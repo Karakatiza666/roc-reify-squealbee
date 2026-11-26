@@ -1,0 +1,6 @@
+-- reify-sql migration 0001_init dialect sqlite from e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+CREATE TABLE "users" ("id" INTEGER PRIMARY KEY, "active" INTEGER NOT NULL DEFAULT (1) CHECK ("active" IN (0, 1)), "bio" TEXT, "email" TEXT NOT NULL, "joined" TEXT NOT NULL, "name" TEXT NOT NULL, "role" TEXT NOT NULL DEFAULT ('Reader') CHECK ("role" IN ('Admin', 'Author', 'Reader')), CONSTRAINT "users_email_unique" UNIQUE ("email"), CONSTRAINT "users_named" CHECK ((NOT ("name" = '')))) STRICT;
+CREATE TABLE "posts" ("id" INTEGER PRIMARY KEY, "author" INTEGER NOT NULL, "reviewer" INTEGER, "score" INTEGER NOT NULL CHECK ("score" BETWEEN -2147483648 AND 2147483647), "title" TEXT NOT NULL, CONSTRAINT "posts_author_fkey" FOREIGN KEY ("author") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE NO ACTION, CONSTRAINT "posts_reviewer_fkey" FOREIGN KEY ("reviewer") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE NO ACTION, CONSTRAINT "posts_score_in_range" CHECK (((-100 <= "score") AND ("score" <= 100)))) STRICT;
+CREATE TABLE "tags" ("post" INTEGER NOT NULL, "label" TEXT NOT NULL, PRIMARY KEY ("post", "label"), CONSTRAINT "tags_post_fkey" FOREIGN KEY ("post") REFERENCES "posts" ("id") ON DELETE CASCADE ON UPDATE NO ACTION) STRICT;
+-- reify: commit
+CREATE INDEX "posts_author_score_index" ON "posts" ("author", "score");

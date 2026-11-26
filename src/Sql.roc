@@ -1,0 +1,4265 @@
+## The user API.
+##
+## The database type `Db(dialect, caps)`, the requirement a dialect type meets,
+## the `Config` a dialect type returns (with the plugin conflict check), table
+## handles, the read builders and their states (05 §4.3), `Prepared`, `Conn`
+## and the error type; table definitions (`table.define()..done()`, `Def`,
+## `Defined`, `schema_text`) and the column types `Date`, `Time`, `Timestamp`,
+## `Uuid` and `JsonOf` (05 §3.1, §4.2, §8).
+##
+## A read is a chain that starts at `Sql.from(table)` and ends in `ready()`.
+## Each lambda in it is translated while the compiler runs (`Translate`), and
+## `ready()` renders the statement for the one dialect the `db` type names,
+## also while the compiler runs: a clause with no SQL form, and a statement the
+## dialect cannot render, stop the build (05 §4.8, 07 F-1.4). Captured values
+## become placeholders. Writes arrive in Phase 5, the runner in Phases 4 to 7.
+import Ast
+import Batch
+import Bind
+import Builtins
+import Clock
+import Decode
+import Dialect
+import Migrate
+import Render
+import Schema
+import Shift
+import Translate
+
+Sql :: {}.{
+
+	## The database type. A phantom: no value of it exists.
+	##
+	## `dialect` is a nominal type with a static method `sql_config` (see `Dialect`
+	## below): `Postgres.Plain`, `Sqlite.Plain`, or an application's own type that
+	## adds plugins. `caps` is the open capability record, such as
+	## `{ postgres : {}, returning : {}, row_locks : {} }`. A statement, a table and a
+	## connection all carry it, so a statement of one database does not run on another.
+	Db(dialect, caps) :: {}
+
+	## What a dialect type provides: its compile-time configuration.
+	dialect.Dialect : where [dialect.sql_config : {} -> Sql.Config]
+
+	## Everything the translator and the renderer need, fixed at compile time:
+	## the dialect's spec and the plugins, merged and checked by `Sql.config`,
+	## and the shapes of the tables that plugin transforms see.
+	Config :: { spec : Dialect.Spec, plugins : List(Dialect.Plugin), capabilities : List(Str), tables : List(Dialect.TableShape) }.{
+		spec : Config -> Dialect.Spec
+		spec = |Config.(c)| c.spec
+
+		plugins : Config -> List(Dialect.Plugin)
+		plugins = |Config.(c)| c.plugins
+
+		## The capability names the config provides: the dialect's, then each plugin's.
+		capabilities : Config -> List(Str)
+		capabilities = |Config.(c)| c.capabilities
+
+		## The table shapes a transform sees (`TransformContext.tables`).
+		tables : Config -> List(Dialect.TableShape)
+		tables = |Config.(c)| c.tables
+	}
+
+	## Merges a dialect spec and its plugins. A conflict between them crashes, so
+	## calling this in a top-level constant (as `Postgres.config` and `Sqlite.config`
+	## are, through a dialect type's `sql_config`) makes a conflict a compile error
+	## that names both plugins.
+	config : Dialect.Spec, List(Dialect.Plugin) -> Sql.Config
+	config = |spec, plugins| Sql.config_with(spec, plugins, [])
+
+	## As `config`, with the shapes of the tables that the plugins' transforms
+	## see (`Sql.shape`), so that a transform such as soft delete finds the
+	## tables that have its column without a list of its own (05 §7.3).
+	config_with : Dialect.Spec, List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
+	config_with = |spec, plugins, tables| match Sql.conflicts(spec, plugins) {
+		[] => Config.({ spec, plugins, capabilities: spec.capabilities.concat(plugins.map(|p| p.capability)), tables })
+		[first, ..] => crash "plugin conflict: ${first}"
+	}
+
+	## The shape of a table, from its handle: its name, its columns (the
+	## fields of its row type) and the ones that may be absent. For
+	## `config_with`: `Postgres.config_with([SoftDelete.plugin("deleted_at")], [Sql.shape(users)])`.
+	shape : Sql.Table(db, row, new) -> Dialect.TableShape
+	shape = |Table.(t)| Translate.shape_of(t.name, Box.unbox(t.ty))
+
+	## What a table's definition finds wrong with its database type and config,
+	## each as a sentence: a capability of the type with no plugin in the
+	## config (05 §4.1, 03 R67), and a table with no shape while a plugin has
+	## transforms (03 R61). `define()..done()` crashes on one, so a schema list
+	## in a top-level constant stops the build.
+	config_problems : Sql.Config, Str, List(Str) -> List(Str)
+	config_problems = |cfg, table_name, caps| {
+		have = cfg.capabilities()
+		lies = caps.drop_if(|c| have.contains(c)).map(|c| "the database type names the capability `${c}`, but its config has no plugin `${c}`: add the plugin to the config, or take `${c}` out of the type")
+		transforming = cfg.plugins().keep_if(|p| !p.transforms.is_empty()).map(|p| p.name)
+		missing =
+			if transforming.is_empty() or cfg.tables().any(|t| t.name == table_name) {
+				[]
+			} else {
+				["the config has plugins with transforms (${Str.join_with(transforming, ", ")}) but no shape of this table, so they would not see it: add `Sql.shape(..)` of it to the shapes of `config_with`"]
+			}
+		lies.concat(missing)
+	}
+
+	## The conflicts between a dialect and its plugins, each as a sentence. Empty
+	## when the plugins can be used together (05 §7.6).
+	conflicts : Dialect.Spec, List(Dialect.Plugin) -> List(Str)
+	conflicts = |spec, plugins| {
+		var $found = []
+		var $seen = []
+		for p in plugins {
+			for q in $seen {
+				if q.name == p.name {
+					$found = $found.append("the plugin ${p.name} is listed twice")
+				} else if q.capability == p.capability {
+					$found = $found.append("the plugins ${q.name} and ${p.name} both declare the capability ${p.capability}")
+				} else {
+					for x in p.extras {
+						if q.extras.any(|y| y.name == x.name) {
+							$found = $found.append("the plugins ${q.name} and ${p.name} both declare the extra ${x.name}")
+						}
+					}
+					for x in p.types {
+						if q.types.any(|y| y.type == x.type) {
+							$found = $found.append("the plugins ${q.name} and ${p.name} both map the type ${x.name}")
+						}
+					}
+					for x in p.functions {
+						if q.functions.any(|y| y.prim == x.prim) {
+							$found = $found.append("the plugins ${q.name} and ${p.name} both lower the function ${x.name}")
+						}
+					}
+				}
+			}
+			if spec.capabilities.contains(p.capability) {
+				$found = $found.append("the plugin ${p.name} declares the capability ${p.capability}, which the dialect ${spec.name} already has")
+			}
+			for x in p.types {
+				if spec.types.any(|y| y.type == x.type) or Sql.column_types.any(|y| y.type == x.type) {
+					$found = $found.append("the plugin ${p.name} maps the type ${x.name}, which the package or the dialect ${spec.name} already maps")
+				}
+			}
+			for x in p.functions {
+				if Sql.prims.any(|e| e.prim == x.prim) {
+					$found = $found.append("the plugin ${p.name} lowers ${x.name}, which the package already translates; a dialect's `Spec` is the place to change a core form")
+				}
+			}
+			var $nodes = []
+			for n in p.nodes {
+				for d in n.dialects {
+					if $nodes.contains("${n.name} ${d}") {
+						$found = $found.append("the plugin ${p.name} renders the node ${n.name} twice on ${d}")
+					}
+					$nodes = $nodes.append("${n.name} ${d}")
+				}
+			}
+			$seen = $seen.append(p)
+		}
+		$found
+	}
+
+	## The config of the dialect that a table's database type names. Read at
+	## compile time by the builders of Phase 2, which start from a table.
+	config_of : Sql.Table(Sql.Db(d, c), row, new) -> Sql.Config where [d.Sql.Dialect]
+	config_of = |_table| {
+		D : d
+		D.sql_config({})
+	}
+
+	## A table handle: the table's name, so a clause can read it, the type of
+	## its rows, and the start of `dynamic()`, evaluated with the handle (a
+	## table constant is evaluated while the compiler runs), so that
+	## `dynamic()`, which runs when the program runs, need not build them at
+	## each call site (13 F-6.2, §3).
+	## `row` is the record a `SELECT` yields; `new` is the record an `INSERT` takes.
+	Table(db, row, new) :: { name : Str, ty : Box(Code.Ty), dyn : Box(Sql.DynBody) }.{
+		code_primitives = Sql.cut
+
+		name : Table(db, row, new) -> Str
+		name = |Table.(t)| t.name
+
+		## A condition over this table's rows as a value (05 §3.8, §4.7): its
+		## own translation, while the compiler runs, holding its own captured
+		## values. A `Dynamic` statement of the table takes it with `filter`:
+		##
+		## in_domain = |domain| users.clause(|u| u.email.ends_with(domain))
+		clause : Table(Sql.Db(d, c), row, new), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Clause(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		clause = |tbl, code| {
+			D : d
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			b = start(D.sql_config({}), tbl.name(), ty, [], 1)
+			clause_built(b, ty, Translate.lowered(code, env_for(b.cfg), [b.ev]))
+		}
+
+		## A condition as a value, with the `Sql.Scope` of the table's
+		## database: what a subquery (`rows(s)`) and a plugin function in the
+		## lambda need (03 R6, 05 §3.8).
+		clause_with : Table(Sql.Db(d, c), row, new), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> Bool)), Bind.Format) -> Sql.Clause(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		clause_with = |tbl, code| {
+			D : d
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			b = start(D.sql_config({}), tbl.name(), ty, [], 1)
+			clause_built(b, ty, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev]))
+		}
+
+		## A sort key as a value (05 §4.7). Its direction is chosen when the
+		## program runs, by `Dynamic.order`; a key that may be absent is placed
+		## as `order_by` places it (03 R3).
+		order : Table(Sql.Db(d, c), row, new), Code(row -> k) -> Sql.Order(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		order = |tbl, code| {
+			D : d
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			b = start(D.sql_config({}), tbl.name(), ty, [], 1)
+			order_built(b, ty, Translate.lowered(code, env_for(b.cfg), [b.ev]), ByDirection)
+		}
+
+		## A sort key as a value, with its absent rows placed explicitly,
+		## whichever the direction (03 R3).
+		order_nulls : Table(Sql.Db(d, c), row, new), Code(row -> k), [NullsFirst, NullsLast] -> Sql.Order(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		order_nulls = |tbl, code, nulls| {
+			D : d
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			b = start(D.sql_config({}), tbl.name(), ty, [], 1)
+			order_built(b, ty, Translate.lowered(code, env_for(b.cfg), [b.ev]), explicit(nulls))
+		}
+
+		## A statement of every row of the table, which the program completes
+		## when it runs (05 §3.8): `filter` with clauses, `order` with sort
+		## keys, `limit`, `offset`, then `ready()` or `ready_paged()`.
+		dynamic : Table(Sql.Db(d, c), row, new) -> Sql.Dynamic(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		dynamic = |Table.(t)| Dynamic.(Code.Bound.of(t.dyn))
+
+		## The table's rows, read inside a lambda: a subquery. `posts.rows(s).any(|p| ..)`
+		## is `EXISTS`, `.len()` is a `COUNT(*)` subquery, `.contains(x)` is `IN`.
+		## `s` is the `Sql.Scope` that `filter_with` and `select_with` give their
+		## lambda: it ties the table to the outer query's database, so a table
+		## of another database is a type error (03 R6).
+		## It exists only in reified code: outside a clause it does not run.
+		rows : Table(db, row, new), Sql.Scope(db) -> List(row)
+
+		## The table's definition (05 §3.1, §4.2): its keys, defaults, checks,
+		## foreign keys and indexes, each written as a lambda over the row, then
+		## `done()`. The row type gives the columns, `?:` the nullable ones.
+		##
+		## users.define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).done()
+		define : Table(Sql.Db(d, c), row, new) -> Sql.Def(Sql.Db(d, c), row, new) where [d.Sql.Dialect]
+		define = |tbl| {
+			D : d
+			row_proxy : Code.Proxy(row)
+			row_proxy = Code.proxy()
+			new_proxy : Code.Proxy(new)
+			new_proxy = Code.proxy()
+			caps_proxy : Code.Proxy(c)
+			caps_proxy = Code.proxy()
+			cfg = D.sql_config({})
+			draft = Schema.draft(tbl.name(), Code.ty_of(row_proxy), Code.ty_of(new_proxy))
+			SqlDef.({ cfg, draft: { ..draft, problems: Sql.config_problems(cfg, tbl.name(), Translate.shape_of("", Code.ty_of(caps_proxy)).columns) } })
+		}
+	}
+
+	## A handle for the table called `name`. Its type names the database:
+	## `users : Sql.Table(Pg, User, NewUser)`.
+	table : Str -> Sql.Table(db, row, new)
+	table = |name| {
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		ty = Box.box(Code.ty_of(proxy))
+		Table.({ name: name, ty, dyn: dyn_table(name, ty) })
+	}
+
+	## The result of a write with no `RETURNING`.
+	Written : { affected : U64 }
+
+	# -----------------------------------------------------------------------
+	# Schema (05 §3.1, §4.2, §8, §9.1).
+
+	## A table definition being built: `table.define()`, then its clauses,
+	## then `done()`. The clauses are methods of this type.
+	Def(db, row, new) : SqlDef(db, row, new)
+
+	## A checked table definition of database `db`. A schema is the list of
+	## them, `List(Sql.Defined(Pg))`, which `schema_text` writes as DDL.
+	Defined(db) :: Schema.Table.{
+
+		## The table's name.
+		name : Sql.Defined(db) -> Str
+		name = |Defined.(t)| t.name
+
+		## The table's statements for the dialect of `db`: its `CREATE TABLE`,
+		## then its `CREATE INDEX`es, each with no `;`.
+		statements : Sql.Defined(db) -> List(Str)
+		statements = |Defined.(t)| t.pre_texts.append(t.create_text).concat(t.index_texts)
+	}
+
+	## The snapshot text of a schema for its one dialect (05 §9.1, 03 Q8): the
+	## `CREATE TABLE` of each table, then each `CREATE INDEX`, one statement per
+	## line, each ending in `;`. The tables are in list order, except that a
+	## table comes after the tables it references (03 R12).
+	##
+	## The checks of the whole list run here: two definitions of one table, a
+	## foreign key to a table the list does not define, or to columns that are
+	## not that table's primary key or a unique key, references in a cycle, and
+	## two indexes with one name. A problem is a crash, so evaluating the text
+	## in a top-level constant or an `expect` stops there with the reason.
+	schema_text : List(Sql.Defined(db)) -> Str
+	schema_text = |defs| match Schema.text(defs.map(|Defined.(t)| t)) {
+		Ok(text) => text
+		Err(why) => crash "schema refused: ${why}"
+	}
+
+	## The statements of a schema, for an empty database: each `CREATE TABLE`
+	## and `CREATE INDEX` of `schema_text`, in its order, as the steps of one
+	## atomic statement. For tests and throwaway databases: an application
+	## creates and changes its tables with reviewed migration files and
+	## `conn.migrate!` (05 §9), which keep a history. A problem of the list,
+	## such as references in a cycle, is `Unsupported` with the reason.
+	create : List(Sql.Defined(db)) -> Sql.Prepared(db, {})
+	create = |defs| {
+		payload = match Schema.statements(defs.map(|Defined.(t)| t)) {
+			Ok(texts) => Ok({ steps: texts.map(|text| { sql: text, plan: [], columns: [] }), pre: [], read: |_| Ok({}), atomic: Bool.True, batches: [] })
+			Err(why) => Err(Unsupported("schema refused: ${why}"))
+		}
+		Prepared.(Code.Bound.of(Box.box(payload)))
+	}
+
+	## The plugins' setup statements (`Dialect.Plugin.ddl`, 05 §7.3) for the
+	## dialect of `db`, in plugin order, as the steps of one atomic statement:
+	## `CREATE EXTENSION`, FTS5's `CREATE VIRTUAL TABLE`. Run it before
+	## `create`; an application writes the same statements at the top of its
+	## first migration file, since the plan does not compare plugin objects.
+	## Write it as a top-level constant, so that it renders while the
+	## compiler runs: `pg_setup : Sql.Prepared(Pg, {})` then `pg_setup = Sql.setup({})`.
+	setup : {} -> Sql.Prepared(Sql.Db(d, c), {}) where [d.Sql.Dialect]
+	setup = |{}| {
+		D : d
+		cfg = D.sql_config({})
+		var $steps = []
+		var $problem = Ok({})
+		for p in cfg.plugins() {
+			for x in p.ddl {
+				match Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), Ddl(x)) {
+					Ok(steps) => {
+						$steps = $steps.concat(steps)
+					}
+					Err(e) => {
+						$problem = Err(Unsupported("the setup of the plugin ${p.name}: ${e.message()}"))
+					}
+				}
+			}
+		}
+		payload = match $problem {
+			Ok(_) => Ok({ steps: $steps, pre: [], read: |_| Ok({}), atomic: Bool.True, batches: [] })
+			Err(e) => Err(e)
+		}
+		Prepared.(Code.Bound.of(Box.box(payload)))
+	}
+
+	## The format a captured value binds in (`Code.Binds`). A plugin's opaque
+	## column type (`Dialect.Plugin.types`) binds through its own
+	## `encoder_for : Sql.BindFormat -> (T, List(U8) -> Try(List(U8), []))`,
+	## which writes the value's text form with `Sql.bind_text`; the
+	## placeholder carries the type's SQL type (`$1::vector`).
+	BindFormat : Bind.Format
+
+	## Writes a value's text form, for a plugin type's `encoder_for`.
+	bind_text : Str, List(U8) -> Try(List(U8), [])
+	bind_text = |text, out| Bind.Format.encode_str(text, out)
+
+	## Writes a value that has no parameter, with the reason: binding it is a
+	## `Bind` error that names the reason.
+	bind_refused : Str, List(U8) -> Try(List(U8), [])
+	bind_refused = |why, out| Ok(Bind.Format.encode_refused(why, out))
+
+	# -----------------------------------------------------------------------
+	# Migrations (05 §3.12, §9; 03 U5, Q4, Q8), as roc-reify-surrealdb has them:
+	# the Roc schema is the source of truth, a plan writes a reviewed file and
+	# the snapshot for each dialect, `check` (an `expect` that CI runs) fails
+	# when the schema has a change that no file has, and `conn.migrate!`
+	# applies the files at start with a checksummed history.
+
+	## What a person reads before a migration file runs (`Plan.warnings`).
+	## Each is a `-- warning:` line of the file.
+	Warning : Migrate.Warning
+
+	## A difference between a schema and the live database (`conn.verify!`).
+	Drift : Migrate.Drift
+
+	## What `conn.migrate!` did: the files it ran, the squashed files it
+	## recorded and did not run, and the history rows that no file of the
+	## list has (a newer app applied them).
+	Applied : { ran : List(Str), adopted : List(Str), ahead : List(Str) }
+
+	## The plan from the snapshot `previous` (the text of `schema_text` that
+	## the migrations so far make, "" for an empty database) to the schema,
+	## for the schema's one dialect (03 Q8: an app on two dialects plans each
+	## with its own snapshot). Only what changed is in it.
+	##
+	## | Change | PostgreSQL | SQLite |
+	## | --- | --- | --- |
+	## | New table | `CREATE TABLE` | `CREATE TABLE .. STRICT` |
+	## | New column, nullable or with a default | `ADD COLUMN` | `ADD COLUMN` |
+	## | New NOT NULL column with no default | `ADD COLUMN .. DEFAULT (<edit>)`, then `DROP DEFAULT` | rebuild, `<edit>` copied |
+	## | Type, nullability, default, column CHECK | `ALTER COLUMN` forms | rebuild |
+	## | Primary key, unique key, CHECK, foreign key | `DROP CONSTRAINT`, `ADD ..` | rebuild |
+	## | Dropped column (`DropData`) | `DROP COLUMN` | `DROP COLUMN`, or a rebuild when a key, index or constraint reads it |
+	## | Kept NOT NULL column with no default (`KeepData`) | `ALTER COLUMN .. DROP NOT NULL` | rebuild |
+	## | Renamed table (`renaming_table`) | `RENAME TO`, and its `<t>_..` constraint and index names | `RENAME TO` |
+	## | Dropped table (`DropData`) | `DROP TABLE` | `DROP TABLE` |
+	## | Index added, changed, dropped | `CREATE INDEX` in the last section; `DROP INDEX` in the first | same |
+	##
+	## With `KeepData` a dropped table or column stays in the database and in
+	## the snapshot; a kept NOT NULL column with no default becomes nullable,
+	## so that inserts without it work (03 R47). A drop and an add of the
+	## same type in one table is a `MaybeRenamed` warning:
+	## `plan.renaming(table, from, to)` makes it a `RENAME COLUMN`, which
+	## keeps the values. A dropped and a new table with the same columns is a
+	## `MaybeRenamedTable` warning: `plan.renaming_table(from, to)`.
+	plan : Str, List(Sql.Defined(Sql.Db(d, c))) -> Try(Sql.Plan, Sql.Error) where [d.Sql.Dialect]
+	plan = |previous, defs| {
+		D : d
+		spec = D.sql_config({}).spec()
+		to = Schema.text(defs.map(|Defined.(t)| t)).map_err(|why| Unsupported("schema refused: ${why}"))?
+		p = Migrate.plan(previous, to, spec).map_err(|e| Migration(e))?
+		Ok(Plan.({ p: p }))
+	}
+
+	## Whether the snapshot is the schema (03 Q4): `Ok` with the tables and
+	## columns that a `KeepData` file kept and the schema dropped, else a
+	## `Migration` error with `Unplanned` and the statements that a new file
+	## needs. For an `expect` next to the schema, which CI runs:
+	##
+	## ```roc
+	## expect Sql.check(pg_snapshot, pg_schema).is_ok()
+	## ```
+	check : Str, List(Sql.Defined(Sql.Db(d, c))) -> Try({ pending_drops : List(Str) }, Sql.Error) where [d.Sql.Dialect]
+	check = |snapshot, defs| {
+		Plan.(m) = Sql.plan(snapshot, defs)?
+		match Migrate.statements(m.p, KeepData).join() {
+			[] => Ok({ pending_drops: Migrate.dropped(m.p) })
+			pending => Err(Migration({ name: "", problem: Unplanned(pending) }))
+		}
+	}
+
+	## The diff from a snapshot to a schema (`Sql.plan`): its statements, its
+	## warnings, the file a person reviews, and the snapshot after it.
+	Plan :: { p : Migrate.Plan }.{
+
+		## The statements of each section, in order, with no `;`.
+		statements : Plan, [KeepData, DropData] -> List(List(Str))
+		statements = |Plan.(m), mode| Migrate.statements(m.p, mode)
+
+		## The tables and the columns (`table.column`) that the schema
+		## dropped: what `DropData` removes with their data.
+		dropped : Plan -> List(Str)
+		dropped = |Plan.(m)| Migrate.dropped(m.p)
+
+		## What a person reads before the file runs.
+		warnings : Plan, [KeepData, DropData] -> List(Sql.Warning)
+		warnings = |Plan.(m), mode| Migrate.diff(m.p, mode).warnings
+
+		## Whether the plan has no statement.
+		is_empty : Plan, [KeepData, DropData] -> Bool
+		is_empty = |Plan.(m), mode| Migrate.diff(m.p, mode).sections.is_empty()
+
+		## The migration file `name`: the header (`-- reify-sql migration
+		## <name> dialect <dialect> from <sha256 of the snapshot>`), the
+		## warnings as comments, the sections split by `-- reify: commit`, a
+		## `-- reify: sqlite-rebuild` line on each SQLite rebuild, and a
+		## `-- reify: edit` line before each statement that needs a value.
+		to_file : Plan, Str, [KeepData, DropData] -> Str
+		to_file = |Plan.(m), name, mode| Migrate.file(name, m.p, mode)
+
+		## The snapshot after the file. With `KeepData` the dropped tables and
+		## columns stay in it.
+		snapshot : Plan, [KeepData, DropData] -> Str
+		snapshot = |Plan.(m), mode| Migrate.snapshot(m.p, mode)
+
+		## A squashed file: the header names the files it replaces. A
+		## database that applied all of them records it and does not run it;
+		## an empty database runs it. Plan it from "".
+		replacing : Plan, List(Str) -> Plan
+		replacing = |Plan.(m), names| Plan.({ p: { ..m.p, replaces: names } })
+
+		## The plan with the column `from` of `table` renamed to `to` (`ALTER
+		## TABLE .. RENAME COLUMN`) instead of dropped and added: the values
+		## stay. A name that the snapshot or the schema does not have is a
+		## `Migration` error.
+		renaming : Plan, Str, Str, Str -> Try(Plan, Sql.Error)
+		renaming = |Plan.(m), on, old_name, new_name| Migrate.renaming(m.p, on, old_name, new_name).map_ok(|p| Plan.({ p: p })).map_err(|e| Migration(e))
+
+		## The plan with the table `from` renamed to `to` (`ALTER TABLE ..
+		## RENAME TO`) instead of dropped and made again: the rows stay, and
+		## the foreign keys of other tables follow it (03 R46). On PostgreSQL
+		## the primary key, the column checks, and the constraints and
+		## indexes named `<from>_..` are renamed after it. Rename the tables
+		## before the columns: `renaming` names a table by its new name. A
+		## name that the snapshot or the schema does not have is a
+		## `Migration` error.
+		renaming_table : Plan, Str, Str -> Try(Plan, Sql.Error)
+		renaming_table = |Plan.(m), old_name, new_name| Migrate.renaming_table(m.p, old_name, new_name).map_ok(|p| Plan.({ p: p })).map_err(|e| Migration(e))
+	}
+
+	## A migration file, read for `conn.migrate!`: its name, its text
+	## (`import "db/postgres/migrations/0002_x.sql" as m0002_x : Str`), its
+	## sections and its checksum.
+	Migration :: { file : Migrate.File }.{
+
+		name : Migration -> Str
+		name = |Migration.(m)| m.file.name
+
+		## The SHA-256 of the text, as the history records it.
+		checksum : Migration -> Str
+		checksum = |Migration.(m)| m.file.checksum
+
+		## The number of sections: each is one transaction.
+		sections : Migration -> U64
+		sections = |Migration.(m)| m.file.sections.len()
+
+		## The files that a squashed file replaces.
+		replaces : Migration -> List(Str)
+		replaces = |Migration.(m)| m.file.replaces
+
+		## The dialect its header names.
+		dialect_name : Migration -> Str
+		dialect_name = |Migration.(m)| m.file.dialect
+	}
+
+	## Reads a migration file. Its header must name `name`. A `-- reify:
+	## edit` line is a `Migration` error with `Edit`: the file needs a value
+	## that a person writes. A `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` or
+	## `RELEASE` is a `Text` error: the runner makes each section one
+	## transaction. A statement ends with a `;` at the end of a line.
+	migration : Str, Str -> Try(Sql.Migration, Sql.Error)
+	migration = |name, text| Migrate.parse(name, text).map_ok(|file| Migration.({ file: file })).map_err(|e| Migration(e))
+
+	## A warning as the text of its `-- warning:` line.
+	warning_text : Sql.Warning -> Str
+	warning_text = |w| Migrate.warning_text(w)
+
+	## A drift as one line of text.
+	drift_text : Sql.Drift -> Str
+	drift_text = |d| Migrate.drift_text(d)
+
+	## `verify!`'s drift split by the snapshot (03 R76): `kept` is each
+	## `ExtraTable` or `ExtraColumn` that `Sql.check(..).pending_drops` lists
+	## (what a `KeepData` file kept: in the database, not in the schema), and
+	## `other` is the rest. A deploy step prints the first and fails on the
+	## second.
+	##
+	## agreed = Sql.check(snapshot, schema)?
+	## split = Sql.kept_drift(conn.verify!(schema)?, agreed.pending_drops)
+	kept_drift : List(Sql.Drift), List(Str) -> { kept : List(Sql.Drift), other : List(Sql.Drift) }
+	kept_drift = |drift, pending| {
+		is_kept = |d| match d {
+			ExtraTable(t) => pending.contains(t)
+			ExtraColumn(c) => pending.contains("${c.table}.${c.column}")
+			_ => Bool.False
+		}
+		{ kept: drift.keep_if(is_kept), other: drift.drop_if(is_kept) }
+	}
+
+	## A calendar date: `DATE` on PostgreSQL, `TEXT` (`YYYY-MM-DD`) on SQLite
+	## (05 §8.3). Years 1 to 9999 of the proleptic Gregorian calendar.
+	##
+	## A result column of this type decodes from the engine's text. A lambda
+	## can compare it (`==`, `<`, `>`, ..), and a captured date binds as a
+	## parameter (`Code.Binds`, 12 F-5.9).
+	Date :: { days : I64 }.{
+
+		## `==`, also in a lambda.
+		is_eq : Sql.Date, Sql.Date -> Bool
+		is_eq = |Date.(a), Date.(b)| a.days == b.days
+
+		## The date of a year, month and day, or `Err(InvalidDate)`.
+		from_ymd : I64, I64, I64 -> Try(Sql.Date, [InvalidDate])
+		from_ymd = |year, month, day| Clock.days_of(year, month, day).map_ok(|n| Date.({ days: n }))
+
+		## The date from `YYYY-MM-DD`.
+		from_str : Str -> Try(Sql.Date, [InvalidDate])
+		from_str = |text| Clock.parse_date(text).map_ok(|n| Date.({ days: n }))
+
+		## The date that many days after 1970-01-01 (before, when negative).
+		from_days : I64 -> Sql.Date
+		from_days = |n| Date.({ days: n })
+
+		## Days since 1970-01-01.
+		days : Sql.Date -> I64
+		days = |Date.(d)| d.days
+
+		to_ymd : Sql.Date -> { year : I64, month : I64, day : I64 }
+		to_ymd = |Date.(d)| Clock.civil(d.days)
+
+		## `YYYY-MM-DD`.
+		to_str : Sql.Date -> Str
+		to_str = |Date.(d)| Clock.date_text(d.days)
+
+		to_inspect : Sql.Date -> Str
+		to_inspect = |d| d.to_str()
+
+		## Earlier and later: `<`, `<=`, `>`, `>=`, also in a lambda (the
+		## column's order: `DATE` on PostgreSQL, the text on SQLite).
+		is_lt : Sql.Date, Sql.Date -> Bool
+		is_lt = |Date.(a), Date.(b)| a.days < b.days
+
+		is_lte : Sql.Date, Sql.Date -> Bool
+		is_lte = |Date.(a), Date.(b)| a.days <= b.days
+
+		is_gt : Sql.Date, Sql.Date -> Bool
+		is_gt = |Date.(a), Date.(b)| a.days > b.days
+
+		is_gte : Sql.Date, Sql.Date -> Bool
+		is_gte = |Date.(a), Date.(b)| a.days >= b.days
+
+		## A captured date binds as its text (`Code.Binds`, `Bind.Format`).
+		encoder_for : Bind.Format -> (Sql.Date, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |Date.(d), out| Bind.Format.encode_str(Clock.date_text(d.days), out)
+
+		parser_for : encoding -> (state -> Try({ value : Sql.Date, rest : state }, err))
+			where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+		parser_for = |encoding| {
+			Encoding : encoding
+			|state| {
+				parsed = Encoding.parse_str(encoding, state)?
+				match Clock.parse_date(parsed.value) {
+					Ok(n) => Ok({ value: Date.({ days: n }), rest: parsed.rest })
+					Err(_) => Err(Encoding.invalid_value(encoding, state))
+				}
+			}
+		}
+	}
+
+	## A time of day, to the microsecond: `TIME`, or `TEXT` on SQLite.
+	Time :: { micros : I64 }.{
+
+		## `==`, also in a lambda.
+		is_eq : Sql.Time, Sql.Time -> Bool
+		is_eq = |Time.(a), Time.(b)| a.micros == b.micros
+
+		## The time of an hour, minute, second and microsecond, or `Err(InvalidDate)`.
+		from_hms : I64, I64, I64, I64 -> Try(Sql.Time, [InvalidDate])
+		from_hms = |h, m, sec, micro|
+			if h < 0 or h > 23 or m < 0 or m > 59 or sec < 0 or sec > 59 or micro < 0 or micro > 999_999 {
+				Err(InvalidDate)
+			} else {
+				Ok(Time.({ micros: ((h * 60 + m) * 60 + sec) * 1_000_000 + micro }))
+			}
+
+		## The time from `HH:MM:SS` with up to six fraction digits.
+		from_str : Str -> Try(Sql.Time, [InvalidDate])
+		from_str = |text| Clock.parse_time(text).map_ok(|m| Time.({ micros: m }))
+
+		## The time that many microseconds after midnight, or `Err(InvalidDate)`
+		## outside a day.
+		from_micros : I64 -> Try(Sql.Time, [InvalidDate])
+		from_micros = |m| if (m < 0 or m >= 86_400_000_000) Err(InvalidDate) else Ok(Time.({ micros: m }))
+
+		## Microseconds since midnight.
+		micros : Sql.Time -> I64
+		micros = |Time.(t)| t.micros
+
+		## `HH:MM:SS.ffffff`.
+		to_str : Sql.Time -> Str
+		to_str = |Time.(t)| Clock.time_text(t.micros)
+
+		to_inspect : Sql.Time -> Str
+		to_inspect = |t| t.to_str()
+
+		is_lt : Sql.Time, Sql.Time -> Bool
+		is_lt = |Time.(a), Time.(b)| a.micros < b.micros
+
+		is_lte : Sql.Time, Sql.Time -> Bool
+		is_lte = |Time.(a), Time.(b)| a.micros <= b.micros
+
+		is_gt : Sql.Time, Sql.Time -> Bool
+		is_gt = |Time.(a), Time.(b)| a.micros > b.micros
+
+		is_gte : Sql.Time, Sql.Time -> Bool
+		is_gte = |Time.(a), Time.(b)| a.micros >= b.micros
+
+		## A captured time binds as its text, `HH:MM:SS.ffffff`.
+		encoder_for : Bind.Format -> (Sql.Time, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |Time.(t), out| Bind.Format.encode_str(Clock.time_text(t.micros), out)
+
+		parser_for : encoding -> (state -> Try({ value : Sql.Time, rest : state }, err))
+			where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+		parser_for = |encoding| {
+			Encoding : encoding
+			|state| {
+				parsed = Encoding.parse_str(encoding, state)?
+				match Clock.parse_time(parsed.value) {
+					Ok(m) => Ok({ value: Time.({ micros: m }), rest: parsed.rest })
+					Err(_) => Err(Encoding.invalid_value(encoding, state))
+				}
+			}
+		}
+	}
+
+	## A point in time with no offset, in UTC, to the microsecond: `TIMESTAMP`,
+	## or `TEXT` (`YYYY-MM-DDTHH:MM:SS.ffffffZ`) on SQLite.
+	Timestamp :: { micros : I64 }.{
+
+		## `==`, also in a lambda.
+		is_eq : Sql.Timestamp, Sql.Timestamp -> Bool
+		is_eq = |Timestamp.(a), Timestamp.(b)| a.micros == b.micros
+
+		## The timestamp of a date and a time of day, in UTC.
+		from_date_time : Sql.Date, Sql.Time -> Sql.Timestamp
+		from_date_time = |Date.(d), Time.(t)| Timestamp.({ micros: d.days * 86_400_000_000 + t.micros })
+
+		## The timestamp from a date and a time joined by `T` or a space, with no
+		## offset or with `Z`. A text with another offset is refused (05 §8.3).
+		from_str : Str -> Try(Sql.Timestamp, [InvalidDate])
+		from_str = |text| Clock.parse_timestamp(text).map_ok(|m| Timestamp.({ micros: m }))
+
+		## The timestamp that many microseconds after 1970-01-01T00:00:00Z.
+		from_micros : I64 -> Sql.Timestamp
+		from_micros = |m| Timestamp.({ micros: m })
+
+		## Microseconds since 1970-01-01T00:00:00Z.
+		micros : Sql.Timestamp -> I64
+		micros = |Timestamp.(t)| t.micros
+
+		## `YYYY-MM-DDTHH:MM:SS.ffffffZ`, the one form SQLite stores (05 §8.3).
+		to_str : Sql.Timestamp -> Str
+		to_str = |Timestamp.(t)| Clock.timestamp_text(t.micros)
+
+		to_inspect : Sql.Timestamp -> Str
+		to_inspect = |t| t.to_str()
+
+		is_lt : Sql.Timestamp, Sql.Timestamp -> Bool
+		is_lt = |Timestamp.(a), Timestamp.(b)| a.micros < b.micros
+
+		is_lte : Sql.Timestamp, Sql.Timestamp -> Bool
+		is_lte = |Timestamp.(a), Timestamp.(b)| a.micros <= b.micros
+
+		is_gt : Sql.Timestamp, Sql.Timestamp -> Bool
+		is_gt = |Timestamp.(a), Timestamp.(b)| a.micros > b.micros
+
+		is_gte : Sql.Timestamp, Sql.Timestamp -> Bool
+		is_gte = |Timestamp.(a), Timestamp.(b)| a.micros >= b.micros
+
+		## A captured timestamp binds as its text, `YYYY-MM-DDTHH:MM:SS.ffffffZ`.
+		encoder_for : Bind.Format -> (Sql.Timestamp, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |Timestamp.(t), out| Bind.Format.encode_str(Clock.timestamp_text(t.micros), out)
+
+		parser_for : encoding -> (state -> Try({ value : Sql.Timestamp, rest : state }, err))
+			where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+		parser_for = |encoding| {
+			Encoding : encoding
+			|state| {
+				parsed = Encoding.parse_str(encoding, state)?
+				match Clock.parse_timestamp(parsed.value) {
+					Ok(m) => Ok({ value: Timestamp.({ micros: m }), rest: parsed.rest })
+					Err(_) => Err(Encoding.invalid_value(encoding, state))
+				}
+			}
+		}
+	}
+
+	## A UUID: `UUID`, or `TEXT` (lowercase canonical) on SQLite. Only the
+	## canonical lowercase form parses, because SQLite compares text exactly
+	## (05 §8.3).
+	Uuid :: { text : Str }.{
+
+		## `==`, also in a lambda.
+		is_eq : Sql.Uuid, Sql.Uuid -> Bool
+		is_eq = |Uuid.(a), Uuid.(b)| a.text == b.text
+
+		## The UUID from its canonical lowercase form,
+		## `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
+		from_str : Str -> Try(Sql.Uuid, [InvalidUuid])
+		from_str = |t| if (is_uuid(t)) Ok(Uuid.({ text: t })) else Err(InvalidUuid)
+
+		to_str : Sql.Uuid -> Str
+		to_str = |Uuid.(u)| u.text
+
+		to_inspect : Sql.Uuid -> Str
+		to_inspect = |u| u.to_str()
+
+		## A captured UUID binds as its canonical text.
+		encoder_for : Bind.Format -> (Sql.Uuid, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |Uuid.(u), out| Bind.Format.encode_str(u.text, out)
+
+		parser_for : encoding -> (state -> Try({ value : Sql.Uuid, rest : state }, err))
+			where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+		parser_for = |encoding| {
+			Encoding : encoding
+			|state| {
+				parsed = Encoding.parse_str(encoding, state)?
+				if is_uuid(parsed.value) {
+					Ok({ value: Uuid.({ text: parsed.value }), rest: parsed.rest })
+				} else {
+					Err(Encoding.invalid_value(encoding, state))
+				}
+			}
+		}
+	}
+
+	## A JSON document holding an `a`: `JSONB`, or `TEXT CHECK (json_valid(..))`
+	## on SQLite, which needs the capability `json1`. (05 §8.3 calls it
+	## `Sql.Json`; a type named `Json` in `Sql` would shadow the builtin `Json`,
+	## a warning that fails every build, 03 R9.) A result column decodes with
+	## `Encoding.Json` into the `a`.
+	JsonOf(a) :: { value : a }.{
+
+		## The document of a value.
+		of : a -> Sql.JsonOf(a)
+		of = |v| JsonOf.({ value: v })
+
+		## The value the document holds.
+		value : Sql.JsonOf(a) -> a
+		value = |JsonOf.(j)| j.value
+
+		## A captured document binds as its JSON text (`Encoding.Json`). A
+		## value that JSON cannot write (a NaN or infinite float) is a `Bind`
+		## error when the statement runs.
+		encoder_for : Bind.Format -> (Sql.JsonOf(a), List(U8) -> Try(List(U8), [])) where [a.Json.Encodable(err)]
+		encoder_for = |_| |JsonOf.(j), out| match Json.to_str_try(j.value) {
+			Ok(text) => Bind.Format.encode_str(text, out)
+			Err(_) => Ok(Bind.Format.encode_refused("a `Sql.JsonOf` value that JSON cannot write (a NaN or an infinite float)", out))
+		}
+
+		parser_for : encoding -> (state -> Try({ value : Sql.JsonOf(a), rest : state }, err))
+			where [
+				encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err),
+				encoding.invalid_value : encoding, state -> err,
+				a.Json.Parseable([InvalidJson(Str)]),
+			]
+		parser_for = |encoding| {
+			Encoding : encoding
+			|state| {
+				parsed = Encoding.parse_str(encoding, state)?
+				match Json.parse(parsed.value) {
+					Ok(v) => Ok({ value: JsonOf.({ value: v }), rest: parsed.rest })
+					Err(_) => Err(Encoding.invalid_value(encoding, state))
+				}
+			}
+		}
+	}
+
+	## The column types of the package itself (05 §8.3).
+	column_types : List(Dialect.ColumnType)
+	column_types = [
+		{ type: Code.type_id(date_proxy), name: "Sql.Date", sql_type: Date },
+		{ type: Code.type_id(time_proxy), name: "Sql.Time", sql_type: Time },
+		{ type: Code.type_id(timestamp_proxy), name: "Sql.Timestamp", sql_type: Timestamp },
+		{ type: Code.type_id(uuid_proxy), name: "Sql.Uuid", sql_type: Uuid },
+		{ type: Code.type_id(json_proxy), name: "Sql.JsonOf", sql_type: Jsonb },
+	]
+
+	## The column types a config knows: the package's, the dialect's, each plugin's.
+	types_of : Sql.Config -> List(Dialect.ColumnType)
+	types_of = |cfg| Sql.column_types.concat(cfg.spec().types).concat(cfg.plugins().join_map(|p| p.types))
+
+	## Where one placeholder's value comes from: a captured input of the bound
+	## chain, an input that sequencing fixed earlier, or a value a transform asked for.
+	Slot : { from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }
+
+	## One statement: its finished text for the one dialect, its placeholders in
+	## order, and the names of its result columns (empty when it returns no rows).
+	Step : { sql : Str, plan : List(Sql.Slot), columns : List(Str) }
+
+	## What a `Prepared` holds: its steps, the inputs that sequencing fixed
+	## (`pre`), the decoder of the replies, whether the steps run in one
+	## transaction (`atomic()`), and the steps whose text depends on rows that
+	## exist only when the program runs (`batches`: an insert of a captured
+	## record or list, by step index; 12 F-5.2). Such a step becomes one or more
+	## statements when the statement runs, and their replies one reply.
+	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Dialect.Reply) -> Try(out, Sql.Error), atomic : Bool, batches : List({ step : U64, template : Batch.Template }) }
+
+	## What a result type provides so that its rows decode (03 R15): the derived
+	## `parser_for` of the row format, which every record, tuple, `Try(a, [Null])`,
+	## union without payloads and column type of this package has. A helper that
+	## is generic over the row writes `where [row.Sql.Readable]`.
+	row.Readable : where [row.Decode.Readable]
+
+	## A finished statement: text rendered at compile time for the dialect of `db`,
+	## its slot plan and its decoder, behind `Box` (05 §4.6). The `Box` keeps
+	## optimised builds near linear in the number of statements (05 §14).
+	Prepared(db, out) :: Code.Bound(Box(Try(Sql.Payload(out), Sql.Error))).{
+
+		## The statements and their plans, with no connection. An insert of a
+		## captured record or list (12 F-5.2) is written out for its rows, as it
+		## will run: one statement per run of rows of one shape and per
+		## `max_params`, and every placeholder of it reads `Pre(k)`.
+		to_sql : Prepared(db, out) -> Try(List(Sql.Step), Sql.Error)
+		to_sql = |Prepared.(b)| match Box.unbox(b.value()) {
+			Ok(p) => expanded(p, b.inputs()).map_ok(|x| x.payload.steps)
+			Err(e) => Err(e)
+		}
+
+		## The values of each step's placeholders, in order, bound as `run!` binds
+		## them (05 §4.6), with no connection. A value a transform asks for
+		## (`with_extra`) is not here, so a statement that needs one is a `Bind`
+		## error; `params_with` takes those values.
+		params : Prepared(Sql.Db(d, c), out) -> Try(List(List(Dialect.Param)), Sql.Error) where [d.Sql.Dialect]
+		params = |p| p.params_with([])
+
+		## As `params`, with the values that transforms ask for by name, as a
+		## connection holds them (`Conn.with_extra`, 05 §7.5).
+		params_with : Prepared(Sql.Db(d, c), out), List({ name : Str, value : Dialect.Param }) -> Try(List(List(Dialect.Param)), Sql.Error) where [d.Sql.Dialect]
+		params_with = |Prepared.(b), extras| {
+			D : d
+			lists = D.sql_config({}).spec().adapter.list_param
+			match Box.unbox(b.value()) {
+				Ok(p) => {
+					x = expanded(p, b.inputs())?
+					x.payload.steps.map_try(|step| Bind.plan(step.plan, { inputs: x.inputs, pre: x.payload.pre, extras, lists }).map_err(|e| Bind(e)))
+				}
+				Err(e) => Err(e)
+			}
+		}
+
+		## The values of the captured inputs, in slot order: what a plan's
+		## `Input(k)` reads. A statement that sequencing built (`then`, `all`,
+		## `atomic`, `map`) has none: its inputs moved to its plans as `Pre(k)`.
+		inputs : Prepared(db, out) -> List(Code.Value)
+		inputs = |Prepared.(b)| b.inputs()
+
+		## Two statements, one request: the first's result and the second's
+		## (05 §3.9, §6.2). Each keeps its own text.
+		then : Prepared(db, a), Prepared(db, b) -> Prepared(db, (a, b))
+		then = |Prepared.(x), Prepared.(y)| {
+			both = match (Box.unbox(x.value()), Box.unbox(y.value())) {
+				(Ok(p), Ok(q)) => Ok(sequenced(p, x.inputs(), q, y.inputs(), |a, b| (a, b)))
+				(Err(e), _) | (_, Err(e)) => Err(e)
+			}
+			Prepared.(Code.Bound.of(Box.box(both)))
+		}
+
+		## The steps in one transaction: `BEGIN`, the steps, `COMMIT`; any
+		## failure rolls all of them back (05 §3.9). A sequence that holds an
+		## atomic statement runs in one transaction as a whole.
+		atomic : Prepared(db, out) -> Prepared(db, out)
+		atomic = |Prepared.(x)| Prepared.(Code.Bound.of(Box.box(Box.unbox(x.value()).map_ok(|p| { ..settled(p, x.inputs()), atomic: Bool.True }))))
+
+		## The result, changed by `f` after decoding.
+		map : Prepared(db, a), (a -> b) -> Prepared(db, b)
+		map = |Prepared.(x), f| Prepared.(
+			Code.Bound.of(
+				Box.box(
+					Box.unbox(x.value()).map_ok(
+						|p| {
+							q = settled(p, x.inputs())
+							read = q.read
+							{ steps: q.steps, pre: q.pre, atomic: q.atomic, batches: q.batches, read: |replies| read(replies).map_ok(f) }
+						},
+					),
+				),
+			),
+		)
+	}
+
+	## Several statements of one result type, one request: each one's result,
+	## in order (05 §3.9).
+	all : List(Sql.Prepared(db, a)) -> Sql.Prepared(db, List(a))
+	all = |items| {
+		empty : Try(Sql.Payload(List(a)), Sql.Error)
+		empty = Ok({ steps: [], pre: [], read: |_| Ok([]), atomic: Bool.False, batches: [] })
+		joined = items.fold(
+			empty,
+			|acc, Prepared.(x)| match (acc, Box.unbox(x.value())) {
+				(Ok(p), Ok(q)) => Ok(sequenced(p, [], q, x.inputs(), |xs, v| xs.append(v)))
+				(Err(e), _) | (_, Err(e)) => Err(e)
+			},
+		)
+		Prepared.(Code.Bound.of(Box.box(joined)))
+	}
+
+	## A page of rows and the number of rows of the whole query: the result of
+	## `ready_paged()` (05 §3.10, 03 Q7).
+	Page(a) : { rows : List(a), total : U64 }
+
+	# -----------------------------------------------------------------------
+	# Dynamic statements (05 §3.8, §4.7, §14.2). A clause, a sort key and the
+	# start of a dynamic statement are each a bound chain, translated while the
+	# compiler runs and holding their own inputs; the program puts them
+	# together when it runs. They hold data only (ASTs and inputs, never
+	# functions), every step only appends, and `ready()` runs the rendering
+	# half of the pipeline (transforms, null lowering, the dialect's renderer)
+	# at run time, the same function `ready()` of a static chain runs while the
+	# compiler runs.
+
+	## What a clause holds: its condition, whose slot `k` reads input `k` of
+	## `held` followed by the clause's bound inputs; whether it is `HAVING`
+	## (a clause over grouped rows or an aggregate); and the shape of the query
+	## it was written over, which must be the dynamic statement's. Internal.
+	ClauseBody : { expr : Ast.Expr, having : Bool, shape : Str, held : List(Code.Value) }
+
+	## What a sort key holds: its orderings for each direction, with the
+	## placement of absent values already chosen (03 R3), and the shape of its
+	## query. Internal.
+	OrderBody : { asc : List(Ast.Ordering), desc : List(Ast.Ordering), shape : Str }
+
+	## What a dynamic statement holds: where it starts (`start`, evaluated
+	## while the compiler ran: the `SELECT`, the shape of its query and the
+	## result's nullable columns, for the decoder), the inputs of that chain
+	## (`held`, once the first step has moved them there), and the parts
+	## appended since, in order, each with its own inputs. A step copies only
+	## this small record (05 §14.2). Internal.
+	##
+	## The start of `table.dynamic()` is only the table's name and row type
+	## (`TableRows`): that call has no lambda, so it is not a bound chain and
+	## may run when the program runs, where building the `SELECT` at each use
+	## would copy the builders into every call site (13 F-6.2). `ready()`
+	## builds it, in the one function every use shares.
+	DynBody : {
+		start : Box({ base : [Select(Ast.Select), TableRows({ name : Str, ty : Box(Code.Ty) })], shape : Str, nullable : List(Str) }),
+		held : List(Code.Value),
+		parts : List(Sql.DynPart),
+	}
+
+	## One part appended to a dynamic statement. Internal.
+	DynPart : [
+		Filter({ value : Box(Try(Sql.ClauseBody, Str)), inputs : List(Code.Value) }),
+		Sort({ value : Box(Sql.OrderBody), inputs : List(Code.Value), desc : Bool }),
+		Limit(U64),
+		Offset(U64),
+	]
+
+	## A condition as a value (05 §4.7): `table.clause(|r| ..)`,
+	## `query.clause(|r| ..)` or `selected.clause(|o| ..)`, translated while the
+	## compiler runs. A captured value is an input of the clause, bound when
+	## the statement runs.
+	Clause(db, row) :: Code.Bound(Box(Try(Sql.ClauseBody, Str))).{
+
+		## One condition that holds when any of `clauses` holds: their `OR`
+		## (Roc's `List.any`, so `any_of([])` holds for no row). Each keeps its
+		## own inputs.
+		any_of : List(Sql.Clause(db, row)) -> Sql.Clause(db, row)
+		any_of = |clauses| {
+			var $held = []
+			var $exprs = []
+			var $shape = ""
+			var $having = Bool.False
+			var $problem = Ok({})
+			for item in clauses {
+				Clause.(c) = item
+				match Box.unbox(c.value()) {
+					Ok(body) => {
+						if $exprs.is_empty() {
+							$shape = body.shape
+							$having = body.having
+						} else if body.shape != $shape {
+							$problem = Err("Sql.Clause.any_of: the clauses were written over different queries")
+						} else if body.having != $having {
+							$problem = Err("Sql.Clause.any_of: a condition over groups and a condition over rows cannot be one OR")
+						}
+						$exprs = $exprs.append(Shift.expr(body.expr, $held.len()))
+						$held = $held.concat(body.held).concat(c.inputs())
+					}
+					Err(why) => {
+						$problem = Err(why)
+					}
+				}
+			}
+			expr = match $exprs {
+				[] => Literal(Bool(Bool.False))
+				[one] => one
+				_ => Or($exprs)
+			}
+			body = match $problem {
+				Ok(_) => Ok({ expr, having: $having, shape: $shape, held: $held })
+				Err(why) => Err(why)
+			}
+			Clause.(Code.Bound.of(Box.box(body)))
+		}
+	}
+
+	## A sort key as a value (05 §4.7): `table.order(|r| ..)`. Its direction is
+	## an argument of `Dynamic.order`, chosen when the program runs.
+	Order(db, row) :: Code.Bound(Box(Sql.OrderBody))
+
+	## A statement that the program completes when it runs (05 §3.8, §4.7):
+	## `table.dynamic()`, `query.dynamic()` or `selected.dynamic()`, evaluated
+	## while the compiler runs, then `filter`, `order`, `limit` and `offset`,
+	## then `ready()` or `ready_paged()`, which render it for the dialect of
+	## `db`. A clause or sort key must be written over the same query as the
+	## statement (a table's, or the same join written again); another query's
+	## is an `Unsupported` error of the finished statement.
+	Dynamic(db, row) :: Code.Bound(Box(Sql.DynBody)).{
+
+		## `WHERE` (or `HAVING`, for a clause over groups) this clause too.
+		filter : Sql.Dynamic(db, row), Sql.Clause(db, row) -> Sql.Dynamic(db, row)
+		filter = |Dynamic.(d), Clause.(c)| Dynamic.(dyn_filtered(Box.box(d), Box.box(c)))
+
+		## `ORDER BY` this key too, after the keys before it.
+		order : Sql.Dynamic(db, row), Sql.Order(db, row), [Asc, Desc] -> Sql.Dynamic(db, row)
+		order = |Dynamic.(d), Order.(o), direction| Dynamic.(dyn_sorted(Box.box(d), Box.box(o), direction))
+
+		## `LIMIT`, bound as a parameter when the statement runs. It replaces
+		## any limit before it.
+		limit : Sql.Dynamic(db, row), U64 -> Sql.Dynamic(db, row)
+		limit = |Dynamic.(d), n| Dynamic.(dyn_bounded(Box.box(d), Limit(n)))
+
+		## `OFFSET`, bound as a parameter. It replaces any offset before it.
+		offset : Sql.Dynamic(db, row), U64 -> Sql.Dynamic(db, row)
+		offset = |Dynamic.(d), n| Dynamic.(dyn_bounded(Box.box(d), Offset(n)))
+
+		## The finished statement, rendered now, when the program runs, for the
+		## dialect of `db`, with its transforms and null lowering, as a static
+		## chain's `ready()` renders it while the compiler runs.
+		ready : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), List(row)) where [d.Sql.Dialect, row.Sql.Readable]
+		ready = |dy| Prepared.(dyn_ready(Box.box(dy)))
+
+		## A page and its total (05 §3.10, 03 Q7): the statement and
+		## `SELECT COUNT(*)` over it without its `ORDER BY`, `LIMIT` and
+		## `OFFSET`, sharing one input list.
+		ready_paged : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), Sql.Page(row)) where [d.Sql.Dialect, row.Sql.Readable]
+		ready_paged = |dy| Prepared.(dyn_ready_paged(Box.box(dy)))
+	}
+
+	## The decoder of a statement that returns rows of type `row`: the `read`
+	## argument of `from_ast` for a hand-built `SELECT` or `RETURNING`.
+	read_rows : List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
+	read_rows = |replies| {
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		reader = list_reader(Decode.nullable_columns(Code.ty_of(proxy)))
+		reader(replies)
+	}
+
+	## The decoder of statements that return no rows: how many rows they
+	## changed, summed over the steps.
+	read_written : List(Dialect.Reply) -> Try(Sql.Written, Sql.Error)
+	read_written = |replies| Ok({ affected: replies.fold(0, |n, r| n + r.affected) })
+
+	## A statement from an AST: the last step of every builder's `ready()`. It runs
+	## the plugin transforms, null lowering and the renderer of the dialect that
+	## `db` names, and keeps the finished steps, their slot plans and `read`, the
+	## decoder. A render error is kept as `Unsupported`, so the value is total;
+	## inside a bound chain (Phase 2) the translator reports it at compile time.
+	##
+	## Called directly, it is the escape hatch for a statement the builders cannot
+	## express, and the way the package's tests render hand-built ASTs. Its
+	## `inputs` are empty: a slot's value is supplied when the statement runs.
+	from_ast : Ast.Stmt, (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(Sql.Db(d, c), out) where [d.Sql.Dialect]
+	from_ast = |stmt, read| {
+		D : d
+		cfg = D.sql_config({})
+		payload = match Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), stmt) {
+			Ok(steps) => Ok({ steps, pre: [], read, atomic: Bool.False, batches: [] })
+			Err(e) => Err(Unsupported(e.message()))
+		}
+		Prepared.(Code.Bound.of(Box.box(payload)))
+	}
+
+	# -----------------------------------------------------------------------
+	# Reads (05 §3.2 to §3.6, §4.3). Each state is a distinct type, so a clause
+	# in the wrong place is a type error (05 §10.2).
+
+	## What every read state holds while its chain runs in the compiler: the
+	## config of the dialect, the `SELECT` so far, what the current row means to
+	## the translator, the next free table alias, and the presence test of each
+	## table an outer join may make absent. Internal: no value of it reaches a
+	## program.
+	Build : {
+		cfg : Sql.Config,
+		sel : Ast.Select,
+		ev : Translate.Ev,
+		next : U64,
+		err : List(Str),
+		grouped : Bool,
+		markers : List({ alias : Str, present : Try(Ast.Expr, Str) }),
+	}
+
+	## The start of a read: every column of `table`, under the alias `t1`.
+	from : Sql.Table(Sql.Db(d, c), row, new) -> Sql.Query(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	from = |tbl| {
+		D : d
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		Query.(start(D.sql_config({}), tbl.name(), Code.ty_of(proxy), [], 1))
+	}
+
+	## A query as a derived table: `SELECT .. FROM (<query>) AS "t1"`. The
+	## query's aliases are renumbered so that none is reused (05 §5.6).
+	from_query : Sql.Selected(db, a) -> Sql.Query(db, a)
+	from_query = |inner| {
+		proxy : Code.Proxy(a)
+		proxy = Code.proxy()
+		ty = Code.ty_of(proxy)
+		Selected.(b) = inner
+		alias = "t1"
+		match body_of(b, ty) {
+			Ok(stmt) => {
+				nested = Translate.renumber(stmt, 2)
+				Query.({ ..b, sel: { ..Ast.select, source: Ok(Derived({ body: nested.stmt, alias, lateral: Bool.False })) }, ev: Translate.columns(ty, alias, ""), next: nested.next, err: [], grouped: Bool.False, markers: [] })
+			}
+			Err(why) => Query.(note(b, why))
+		}
+	}
+
+	## A common table expression: `WITH "big" AS (<query>)`. The handle names it
+	## and gives its row type (02 B3): continue with `.from(handle)`.
+	with_cte : Sql.Table(db, a, new), Sql.Selected(db, a) -> Sql.With(db)
+	with_cte = |handle, query| With.({ ctes: [], next: 1, err: [], cfg: Err(None) }).and_cte(handle, query)
+
+	## A recursive CTE: `WITH RECURSIVE "r" AS (<seed> UNION ALL <step>)`, where
+	## `step` reads the handle with `Sql.from(handle)`.
+	with_recursive : Sql.Table(db, a, new), Sql.Selected(db, a), Sql.Selected(db, a) -> Sql.With(db)
+	with_recursive = |handle, seed, step| {
+		proxy : Code.Proxy(a)
+		proxy = Code.proxy()
+		ty = Code.ty_of(proxy)
+		Selected.(s) = seed
+		Selected.(t) = step
+		match (body_of(s, ty), body_of(t, ty)) {
+			(Ok(a), Ok(b)) => {
+				first = Translate.renumber(a, 1)
+				second = Translate.renumber(b, first.next)
+				body = Compound({ op: UnionAll, left: first.stmt, right: second.stmt, order_by: [], limit: Err(None), offset: Err(None) })
+				With.({ ctes: [{ name: handle.name(), columns: [], recursive: Bool.True, materialized: Default, body }], next: second.next, err: [], cfg: Ok(s.cfg) })
+			}
+			(Err(why), _) | (_, Err(why)) => With.({ ctes: [], next: 1, err: [why], cfg: Ok(s.cfg) })
+		}
+	}
+
+	## CTEs being declared. Offers more CTEs (`and_cte`) and the main query
+	## (`then_from`). (05 §3.5 names them `with_cte` and `from`; a method of a
+	## type inside `Sql` cannot share a name with an item of `Sql`.)
+	With(db) :: { ctes : List(Ast.Cte), next : U64, err : List(Str), cfg : Try(Sql.Config, [None]) }.{
+		and_cte : Sql.With(db), Sql.Table(db, a, new), Sql.Selected(db, a) -> Sql.With(db)
+		and_cte = |With.(w), handle, query| {
+			proxy : Code.Proxy(a)
+			proxy = Code.proxy()
+			Selected.(b) = query
+			match body_of(b, Code.ty_of(proxy)) {
+				Ok(stmt) => {
+					nested = Translate.renumber(stmt, w.next)
+					With.({ ..w, ctes: w.ctes.append({ name: handle.name(), columns: [], recursive: Bool.False, materialized: Default, body: nested.stmt }), next: nested.next, cfg: Ok(b.cfg) })
+				}
+				Err(why) => With.({ ..w, err: w.err.append(why), cfg: Ok(b.cfg) })
+			}
+		}
+
+		## The main query, reading a CTE (or any table) of this database.
+		then_from : Sql.With(db), Sql.Table(db, row, new) -> Sql.Query(db, row)
+		then_from = |With.(w), tbl| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			match w.cfg {
+				Ok(cfg) => {
+					b = start(cfg, tbl.name(), Code.ty_of(proxy), w.ctes, w.next)
+					Query.({ ..b, err: w.err })
+				}
+				Err(_) => crash "Sql.With.from: a WITH with no CTE"
+			}
+		}
+	}
+
+	## A read of rows of type `row`: a table, joined tables (nested pairs), or
+	## a derived table. Offers everything.
+	Query(db, row) :: Sql.Build.{
+		code_primitives = Sql.cut
+
+		## `WHERE`. Several filters are one conjunction.
+		filter : Sql.Query(db, row), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Query(db, row)
+		filter = |Query.(b), code| Query.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [b.ev])))
+
+		## `WHERE`, with the `Sql.Scope` of this query: what a table's `rows(s)`
+		## (a subquery) and a plugin function inside the lambda need (03 R6).
+		filter_with : Sql.Query(db, row), Code.Binds(Code((Sql.Scope(db), row -> Bool)), Bind.Format) -> Sql.Query(db, row)
+		filter_with = |Query.(b), code| Query.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev])))
+
+		## `JOIN .. ON`: the row becomes a pair.
+		join : Sql.Query(db, row), Sql.Table(db, b, new), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(db, (row, b))
+		join = |Query.(q), tbl, code| {
+			proxy : Code.Proxy(b)
+			proxy = Code.proxy()
+			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			Query.(joined(q, side, Inner, Translate.lowered(code, env_for(q.cfg), [q.ev, side.ev])))
+		}
+
+		## `LEFT JOIN .. ON`: the right side may be absent, `Try(b, [Null])`.
+		left_join : Sql.Query(db, row), Sql.Table(db, b, new), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(db, (row, Try(b, [Null])))
+		left_join = |Query.(q), tbl, code| {
+			proxy : Code.Proxy(b)
+			proxy = Code.proxy()
+			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			Query.(joined(q, side, Left, Translate.lowered(code, env_for(q.cfg), [q.ev, side.ev])))
+		}
+
+		## `RIGHT JOIN .. ON`: the rows so far may be absent. Needs `right_join`
+		## (SQLite 3.39 and newer, 05 §3.2).
+		right_join : Sql.Query(Sql.Db(d, { right_join : {}, ..c }), row), Sql.Table(Sql.Db(d, { right_join : {}, ..c }), b, new), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(Sql.Db(d, { right_join : {}, ..c }), (Try(row, [Null]), b))
+		right_join = |Query.(q), tbl, code| {
+			proxy : Code.Proxy(b)
+			proxy = Code.proxy()
+			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			Query.(joined(q, side, Right, Translate.lowered(code, env_for(q.cfg), [q.ev, side.ev])))
+		}
+
+		## `FULL JOIN .. ON`: either side may be absent. Needs `right_join`.
+		full_join : Sql.Query(Sql.Db(d, { right_join : {}, ..c }), row), Sql.Table(Sql.Db(d, { right_join : {}, ..c }), b, new), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(Sql.Db(d, { right_join : {}, ..c }), (Try(row, [Null]), Try(b, [Null])))
+		full_join = |Query.(q), tbl, code| {
+			proxy : Code.Proxy(b)
+			proxy = Code.proxy()
+			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			Query.(joined(q, side, Full, Translate.lowered(code, env_for(q.cfg), [q.ev, side.ev])))
+		}
+
+		## `CROSS JOIN`.
+		cross_join : Sql.Query(db, row), Sql.Table(db, b, new) -> Sql.Query(db, (row, b))
+		cross_join = |Query.(q), tbl| {
+			proxy : Code.Proxy(b)
+			proxy = Code.proxy()
+			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			Query.(joined(q, side, Cross, Ok(Translate.witness)))
+		}
+
+		## `WHERE key IN (<query>)`: the query yields one column.
+		where_in : Sql.Query(db, row), Code.Binds(Code(row -> k), Bind.Format), Sql.Selected(db, k) -> Sql.Query(db, row)
+		where_in = |Query.(b), code, sub| {
+			proxy : Code.Proxy(k)
+			proxy = Code.proxy()
+			Selected.(s) = sub
+			Query.(in_query(b, Translate.lowered(code, env_for(b.cfg), [b.ev]), body_of(s, Code.ty_of(proxy))))
+		}
+
+		## The projection: each field of the result is an output column.
+		select : Sql.Query(db, row), Code.Binds(Code(row -> out), Bind.Format) -> Sql.Selected(db, out)
+		select = |Query.(b), code| Selected.(adopt(b, Translate.lowered(code, env_for(b.cfg), [b.ev])))
+
+		## The projection, with the `Sql.Scope` of this query, for subqueries
+		## (`rows(s)`) in the output (03 R6).
+		select_with : Sql.Query(db, row), Code.Binds(Code((Sql.Scope(db), row -> out)), Bind.Format) -> Sql.Selected(db, out)
+		select_with = |Query.(b), code| Selected.(adopt(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev])))
+
+		## A projection with window functions: only here is the `Win` witness,
+		## so a window function anywhere else is a type error (05 §4.5). The
+		## lambda also gets the `Sql.Scope` of this query, for subqueries
+		## (`rows(s)`) next to the window functions (03 R7):
+		## `select_w(|w, s, p| { r: Sql.rank(w, ..), n: teams.rows(s).len() })`.
+		select_w : Sql.Query(db, row), Code((Sql.Win(row), Sql.Scope(db), row -> out)) -> Sql.Selected(db, out)
+		select_w = |Query.(b), code| Selected.(adopt(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, Translate.witness, b.ev])))
+
+		## `GROUP BY`: continue with `aggregate`.
+		group_by : Sql.Query(db, row), Code(row -> k) -> Sql.Grouped(db, row, k)
+		group_by = |Query.(b), code| match Translate.lowered(code, env_for(b.cfg), [b.ev]) {
+			Ok(key) =>
+				match Translate.keys(key) {
+					Ok(keys) => Grouped.({ b: { ..b, sel: { ..b.sel, group_by: keys } }, key })
+					Err(why) => Grouped.({ b: note(b, why), key })
+				}
+			Err(why) => Grouped.({ b: note(b, why), key: Translate.witness })
+		}
+
+		## One row of aggregates over every row: no `GROUP BY`.
+		totals : Sql.Query(db, row), Code(List(row) -> out) -> Sql.Selected(db, out)
+		totals = |Query.(b), code| Selected.({ ..adopt(b, Translate.lowered(code, env_for(b.cfg), [Translate.group(b.ev)])), grouped: Bool.True })
+
+		## `ORDER BY`. A key that may be absent puts its absent rows first when
+		## ascending and last when descending, on every dialect (03 R3).
+		order_by : Sql.Query(db, row), Code(row -> k), [Asc, Desc] -> Sql.Query(db, row)
+		order_by = |Query.(b), code, direction| Query.(add_order(b, Translate.lowered(code, env_for(b.cfg), [b.ev]), direction, ByDirection))
+
+		## `ORDER BY .. NULLS FIRST` or `NULLS LAST`: where a key's absent rows go,
+		## said explicitly (03 R3). `order_by(k, Asc)` is
+		## `order_by_nulls(k, Asc, NullsFirst)`, and `Desc` is `NullsLast`.
+		order_by_nulls : Sql.Query(db, row), Code(row -> k), [Asc, Desc], [NullsFirst, NullsLast] -> Sql.Query(db, row)
+		order_by_nulls = |Query.(b), code, direction, nulls| Query.(add_order(b, Translate.lowered(code, env_for(b.cfg), [b.ev]), direction, explicit(nulls)))
+
+		## `LIMIT`: a literal, or a placeholder for a run-time value.
+		limit : Sql.Query(db, row), Code(U64) -> Sql.Query(db, row)
+		limit = |Query.(b), code| Query.(set_limit(b, Translate.lowered(code, env_for(b.cfg), []), Limit))
+
+		offset : Sql.Query(db, row), Code(U64) -> Sql.Query(db, row)
+		offset = |Query.(b), code| Query.(set_limit(b, Translate.lowered(code, env_for(b.cfg), []), Offset))
+
+		union : Sql.Query(db, row), Sql.Query(db, row) -> Sql.Compound(db, row)
+		union = |Query.(a), Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			set_op(a, Union, b, Code.ty_of(proxy))
+		}
+
+		union_all : Sql.Query(db, row), Sql.Query(db, row) -> Sql.Compound(db, row)
+		union_all = |Query.(a), Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			set_op(a, UnionAll, b, Code.ty_of(proxy))
+		}
+
+		intersect : Sql.Query(db, row), Sql.Query(db, row) -> Sql.Compound(db, row)
+		intersect = |Query.(a), Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			set_op(a, Intersect, b, Code.ty_of(proxy))
+		}
+
+		except : Sql.Query(db, row), Sql.Query(db, row) -> Sql.Compound(db, row)
+		except = |Query.(a), Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			set_op(a, Except, b, Code.ty_of(proxy))
+		}
+
+		## `FOR UPDATE`: needs `row_locks` (PostgreSQL).
+		for_update : Sql.Query(Sql.Db(d, { row_locks : {}, ..c }), row) -> Sql.Locked(Sql.Db(d, { row_locks : {}, ..c }), row)
+		for_update = |Query.(b)| Locked.({ ..b, sel: { ..b.sel, locks: [{ strength: Update, of: [], wait: Wait }] } })
+
+		## `FOR SHARE`: needs `row_locks`.
+		for_share : Sql.Query(Sql.Db(d, { row_locks : {}, ..c }), row) -> Sql.Locked(Sql.Db(d, { row_locks : {}, ..c }), row)
+		for_share = |Query.(b)| Locked.({ ..b, sel: { ..b.sel, locks: [{ strength: Share, of: [], wait: Wait }] } })
+
+		## The finished statement, rendered while the compiler runs.
+		ready : Sql.Query(db, row) -> Sql.Prepared(db, List(row)) where [row.Sql.Readable]
+		ready = |Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(b, ty), list_reader(Decode.nullable_columns(ty)))
+		}
+
+		## A page and its total (05 §3.10, 03 Q7): two statements rendered while
+		## the compiler runs, the query and `SELECT COUNT(*)` over the query
+		## without its `ORDER BY`, `LIMIT` and `OFFSET`, sharing one input list.
+		ready_paged : Sql.Query(db, row) -> Sql.Prepared(db, Sql.Page(row)) where [row.Sql.Readable]
+		ready_paged = |Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			paged_of(b.cfg, body_of(b, ty), paged_reader(Decode.nullable_columns(ty)))
+		}
+
+		## A condition over this query's rows as a value (05 §3.8): the query
+		## (a join, say) is written again in each clause, so the clause's
+		## columns are those of the `Dynamic` it filters (03 Q3).
+		clause : Sql.Query(db, row), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Clause(db, row)
+		clause = |Query.(b), code| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			clause_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]))
+		}
+
+		## A condition as a value, with the `Sql.Scope` of this query (03 R6).
+		clause_with : Sql.Query(db, row), Code.Binds(Code((Sql.Scope(db), row -> Bool)), Bind.Format) -> Sql.Clause(db, row)
+		clause_with = |Query.(b), code| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			clause_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev]))
+		}
+
+		## A sort key over this query's rows as a value; `Dynamic.order` gives
+		## its direction when the program runs.
+		order : Sql.Query(db, row), Code(row -> k) -> Sql.Order(db, row)
+		order = |Query.(b), code| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			order_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]), ByDirection)
+		}
+
+		## A sort key with its absent rows placed explicitly (03 R3).
+		order_nulls : Sql.Query(db, row), Code(row -> k), [NullsFirst, NullsLast] -> Sql.Order(db, row)
+		order_nulls = |Query.(b), code, nulls| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			order_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]), explicit(nulls))
+		}
+
+		## This query as a statement that the program completes when it runs
+		## (05 §3.8, §4.7). The query is evaluated while the compiler runs.
+		dynamic : Sql.Query(db, row) -> Sql.Dynamic(db, row)
+		dynamic = |Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			dynamic_built(b, Code.ty_of(proxy))
+		}
+	}
+
+	## A query grouped by a key. Offers `aggregate` only.
+	Grouped(db, row, k) :: { b : Sql.Build, key : Translate.Ev }.{
+		code_primitives = Sql.cut
+
+		## The result of each group, from its key and its rows: `rows.len()` is
+		## `COUNT(*)`, `rows.map(..).sum()` is `SUM`, `rows.keep_if(..)` is `FILTER`.
+		aggregate : Sql.Grouped(db, row, k), Code((k, List(row) -> out)) -> Sql.Selected(db, out)
+		aggregate = |Grouped.(g), code| Selected.({ ..adopt(g.b, Translate.lowered(code, env_for(g.b.cfg), [g.key, Translate.group(g.b.ev)])), grouped: Bool.True })
+	}
+
+	## A projected read. Offers `filter` (`HAVING` after an aggregate),
+	## `order_by`, `limit`, `offset`, `distinct`, set operations and `ready`.
+	Selected(db, out) :: Sql.Build.{
+		code_primitives = Sql.cut
+
+		## A filter over the result. After `aggregate` or `totals` it is `HAVING`.
+		filter : Sql.Selected(db, out), Code.Binds(Code(out -> Bool), Bind.Format) -> Sql.Selected(db, out)
+		filter = |Selected.(b), code| Selected.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [b.ev])))
+
+		## A filter over the result, with the `Sql.Scope` of this query (03 R6).
+		filter_with : Sql.Selected(db, out), Code.Binds(Code((Sql.Scope(db), out -> Bool)), Bind.Format) -> Sql.Selected(db, out)
+		filter_with = |Selected.(b), code| Selected.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev])))
+
+		order_by : Sql.Selected(db, out), Code(out -> k), [Asc, Desc] -> Sql.Selected(db, out)
+		order_by = |Selected.(b), code, direction| Selected.(add_order(b, Translate.lowered(code, env_for(b.cfg), [b.ev]), direction, ByDirection))
+
+		order_by_nulls : Sql.Selected(db, out), Code(out -> k), [Asc, Desc], [NullsFirst, NullsLast] -> Sql.Selected(db, out)
+		order_by_nulls = |Selected.(b), code, direction, nulls| Selected.(add_order(b, Translate.lowered(code, env_for(b.cfg), [b.ev]), direction, explicit(nulls)))
+
+		limit : Sql.Selected(db, out), Code(U64) -> Sql.Selected(db, out)
+		limit = |Selected.(b), code| Selected.(set_limit(b, Translate.lowered(code, env_for(b.cfg), []), Limit))
+
+		offset : Sql.Selected(db, out), Code(U64) -> Sql.Selected(db, out)
+		offset = |Selected.(b), code| Selected.(set_limit(b, Translate.lowered(code, env_for(b.cfg), []), Offset))
+
+		## `SELECT DISTINCT`.
+		distinct : Sql.Selected(db, out) -> Sql.Selected(db, out)
+		distinct = |Selected.(b)| Selected.({ ..b, sel: { ..b.sel, distinct: Distinct } })
+
+		union : Sql.Selected(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
+		union = |Selected.(a), Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			set_op(a, Union, b, Code.ty_of(proxy))
+		}
+
+		union_all : Sql.Selected(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
+		union_all = |Selected.(a), Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			set_op(a, UnionAll, b, Code.ty_of(proxy))
+		}
+
+		intersect : Sql.Selected(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
+		intersect = |Selected.(a), Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			set_op(a, Intersect, b, Code.ty_of(proxy))
+		}
+
+		except : Sql.Selected(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
+		except = |Selected.(a), Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			set_op(a, Except, b, Code.ty_of(proxy))
+		}
+
+		ready : Sql.Selected(db, out) -> Sql.Prepared(db, List(out)) where [out.Sql.Readable]
+		ready = |Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(b, ty), list_reader(Decode.nullable_columns(ty)))
+		}
+
+		## A page and its total (05 §3.10, 03 Q7).
+		ready_paged : Sql.Selected(db, out) -> Sql.Prepared(db, Sql.Page(out)) where [out.Sql.Readable]
+		ready_paged = |Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			paged_of(b.cfg, body_of(b, ty), paged_reader(Decode.nullable_columns(ty)))
+		}
+
+		## A condition over the result as a value. After `aggregate` or
+		## `totals` it is a `HAVING` condition, as `filter` is.
+		clause : Sql.Selected(db, out), Code.Binds(Code(out -> Bool), Bind.Format) -> Sql.Clause(db, out)
+		clause = |Selected.(b), code| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			clause_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]))
+		}
+
+		## A sort key over the result as a value.
+		order : Sql.Selected(db, out), Code(out -> k) -> Sql.Order(db, out)
+		order = |Selected.(b), code| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			order_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]), ByDirection)
+		}
+
+		## A sort key over the result with its absent rows placed explicitly.
+		order_nulls : Sql.Selected(db, out), Code(out -> k), [NullsFirst, NullsLast] -> Sql.Order(db, out)
+		order_nulls = |Selected.(b), code, nulls| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			order_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]), explicit(nulls))
+		}
+
+		## This projection as a statement that the program completes when it runs.
+		dynamic : Sql.Selected(db, out) -> Sql.Dynamic(db, out)
+		dynamic = |Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			dynamic_built(b, Code.ty_of(proxy))
+		}
+	}
+
+	## A set operation (05 §3.6). Both arms have one record type, so the output
+	## columns line up by name. Offers more set operations, `order_by` over the
+	## output columns, `limit`, `offset` and `ready`.
+	Compound(db, out) :: { cfg : Sql.Config, body : Try(Ast.Compound, Str), next : U64 }.{
+		code_primitives = Sql.cut
+
+		union : Sql.Compound(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
+		union = |Compound.(c), Selected.(s)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			nest_compound(c, Union, s, Code.ty_of(proxy))
+		}
+
+		union_all : Sql.Compound(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
+		union_all = |Compound.(c), Selected.(s)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			nest_compound(c, UnionAll, s, Code.ty_of(proxy))
+		}
+
+		intersect : Sql.Compound(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
+		intersect = |Compound.(c), Selected.(s)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			nest_compound(c, Intersect, s, Code.ty_of(proxy))
+		}
+
+		except : Sql.Compound(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
+		except = |Compound.(c), Selected.(s)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			nest_compound(c, Except, s, Code.ty_of(proxy))
+		}
+
+		## `ORDER BY` an output column (05 §5.5: names only).
+		order_by : Sql.Compound(db, out), Code(out -> k), [Asc, Desc] -> Sql.Compound(db, out)
+		order_by = |Compound.(c), code, direction| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			names = Translate.columns(Code.ty_of(proxy), "", "")
+			Compound.(compound_order(c, Translate.lowered(code, env_for(c.cfg), [names]), direction, ByDirection))
+		}
+
+		order_by_nulls : Sql.Compound(db, out), Code(out -> k), [Asc, Desc], [NullsFirst, NullsLast] -> Sql.Compound(db, out)
+		order_by_nulls = |Compound.(c), code, direction, nulls| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			names = Translate.columns(Code.ty_of(proxy), "", "")
+			Compound.(compound_order(c, Translate.lowered(code, env_for(c.cfg), [names]), direction, explicit(nulls)))
+		}
+
+		limit : Sql.Compound(db, out), Code(U64) -> Sql.Compound(db, out)
+		limit = |Compound.(c), code| Compound.(compound_limit(c, Translate.lowered(code, env_for(c.cfg), []), Limit))
+
+		offset : Sql.Compound(db, out), Code(U64) -> Sql.Compound(db, out)
+		offset = |Compound.(c), code| Compound.(compound_limit(c, Translate.lowered(code, env_for(c.cfg), []), Offset))
+
+		ready : Sql.Compound(db, out) -> Sql.Prepared(db, List(out)) where [out.Sql.Readable]
+		ready = |Compound.(c)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ready_of(c.cfg, c.body.map_ok(|x| Compound(x)), list_reader(Decode.nullable_columns(Code.ty_of(proxy))))
+		}
+
+		## A page and its total (05 §3.10, 03 Q7).
+		ready_paged : Sql.Compound(db, out) -> Sql.Prepared(db, Sql.Page(out)) where [out.Sql.Readable]
+		ready_paged = |Compound.(c)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			paged_of(c.cfg, c.body.map_ok(|x| Compound(x)), paged_reader(Decode.nullable_columns(Code.ty_of(proxy))))
+		}
+	}
+
+	## A read with a row lock. Offers the wait policy and `ready`.
+	Locked(db, row) :: Sql.Build.{
+
+		## `SKIP LOCKED`.
+		skip_locked : Sql.Locked(db, row) -> Sql.Locked(db, row)
+		skip_locked = |Locked.(b)| Locked.({ ..b, sel: { ..b.sel, locks: b.sel.locks.map(|l| { ..l, wait: SkipLocked }) } })
+
+		## `NOWAIT`.
+		nowait : Sql.Locked(db, row) -> Sql.Locked(db, row)
+		nowait = |Locked.(b)| Locked.({ ..b, sel: { ..b.sel, locks: b.sel.locks.map(|l| { ..l, wait: NoWait }) } })
+
+		ready : Sql.Locked(db, row) -> Sql.Prepared(db, List(row)) where [row.Sql.Readable]
+		ready = |Locked.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(b, ty), list_reader(Decode.nullable_columns(ty)))
+		}
+	}
+
+	# -----------------------------------------------------------------------
+	# Writes (05 §3.7, §4.3, §5.5). A write starts at `Sql.insert`,
+	# `insert_many`, `insert_from`, `update`, `update_from`, `delete` or
+	# `delete_using`, and ends in `ready()`, rendered while the compiler runs
+	# as a read is. The rows of an insert, when they exist only when the
+	# program runs, are written out then (`Batch`).
+
+	## A row of type `new` into the table: `INSERT .. VALUES`. A captured record
+	## binds each field; a `?:` field it leaves out gets the column's default
+	## (`DEFAULT`, or the column left out on SQLite).
+	insert : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code(new), Bind.Format) -> Sql.Insert(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	insert = |tbl, code| {
+		D : d
+		new_proxy : Code.Proxy(new)
+		new_proxy = Code.proxy()
+		Insert.(inserted(D.sql_config({}), tbl.name(), code, Code.ty_of(new_proxy), Bool.False))
+	}
+
+	## Rows of type `new` into the table, in one statement where they fit:
+	## `INSERT .. VALUES (..), (..)`. Rows that leave out different `?:` fields,
+	## on SQLite, and rows beyond `max_params` placeholders, become several
+	## statements of one transaction, in input order. No rows write nothing.
+	insert_many : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code(List(new)), Bind.Format) -> Sql.Insert(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	insert_many = |tbl, code| {
+		D : d
+		new_proxy : Code.Proxy(new)
+		new_proxy = Code.proxy()
+		Insert.(inserted(D.sql_config({}), tbl.name(), code, Code.ty_of(new_proxy), Bool.True))
+	}
+
+	## The rows of a query into the table: `INSERT .. SELECT`. The query's
+	## result is the insert type, so its columns are the insert's.
+	insert_from : Sql.Table(db, row, new), Sql.Selected(db, new) -> Sql.Insert(db, row)
+	insert_from = |tbl, query| {
+		proxy : Code.Proxy(new)
+		proxy = Code.proxy()
+		Selected.(b) = query
+		base = { ctes: [], table: tbl.name(), alias: "t1", columns: [], rows: DefaultValues, conflict: Err(None), returning: [] }
+		match body_of(b, Code.ty_of(proxy)) {
+			Ok(stmt) => {
+				nested = Translate.renumber(stmt, 2)
+				columns = match nested.stmt {
+					Select(q) => q.outputs.map(|o| o.alias)
+					_ => []
+				}
+				Insert.({ cfg: b.cfg, stmt: Insert({ ..base, columns, rows: Query(nested.stmt) }), rows: Fixed, err: [] })
+			}
+			Err(why) => Insert.({ cfg: b.cfg, stmt: Insert(base), rows: Fixed, err: [why] })
+		}
+	}
+
+	## `UPDATE .. SET .. WHERE`: the rows for which `test` holds become what
+	## `patch` returns. A patch is `row -> row`, written as a record update
+	## (`|u| { ..u, name: n }`); only the fields it changes are written (05 §3.7).
+	update : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code(row -> Bool), Bind.Format), Code.Binds(Code(row -> row), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	update = |tbl, test, patch| {
+		D : d
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		cfg = D.sql_config({})
+		ty = Code.ty_of(proxy)
+		env = env_for(cfg)
+		filter = Translate.lowered(test, env, [Translate.row("t1", tbl.name())])
+		sets = patch_of(patch, Translate.lowered(patch, env, [Translate.row_fields(ty, "t1")]), ty, "t1", "")
+		Update.(updated(cfg, tbl.name(), "t1", Err(None), filter, sets))
+	}
+
+	## `UPDATE .. FROM`: each row of the table and a row of `other` for which
+	## `test` holds; the row becomes what `patch` returns, reading both. When
+	## several rows of `other` match one row, the engine uses one of them.
+	update_from : Sql.Table(Sql.Db(d, c), row, new), Sql.Table(Sql.Db(d, c), other, other_new), Code.Binds(Code((row, other -> Bool)), Bind.Format), Code.Binds(Code((row, other -> row)), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	update_from = |tbl, other, test, patch| {
+		D : d
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		other_proxy : Code.Proxy(other)
+		other_proxy = Code.proxy()
+		cfg = D.sql_config({})
+		ty = Code.ty_of(proxy)
+		env = env_for(cfg)
+		# The target is unaliased, named by its table (12 F-5.7).
+		me = tbl.name()
+		filter = Translate.lowered(test, env, [Translate.row(me, me), Translate.row("t2", other.name())])
+		sets = patch_of(patch, Translate.lowered(patch, env, [Translate.row_fields(ty, me), Translate.row_fields(Code.ty_of(other_proxy), "t2")]), ty, me, "")
+		Update.(updated(cfg, me, me, Ok(Table({ name: other.name(), alias: "t2" })), filter, sets))
+	}
+
+	## `DELETE .. WHERE`: the rows for which `test` holds.
+	delete : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Delete(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	delete = |tbl, test| {
+		D : d
+		cfg = D.sql_config({})
+		filter = Translate.lowered(test, env_for(cfg), [Translate.row("t1", tbl.name())])
+		Delete.(deleted(cfg, tbl.name(), Err(None), filter))
+	}
+
+	## A joined delete: the rows of the table for which some row of `other`
+	## makes `test` hold. It renders `DELETE .. WHERE EXISTS (..)` on every
+	## dialect (05 §5.5).
+	delete_using : Sql.Table(Sql.Db(d, c), row, new), Sql.Table(Sql.Db(d, c), other, other_new), Code.Binds(Code((row, other -> Bool)), Bind.Format) -> Sql.Delete(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	delete_using = |tbl, other, test| {
+		D : d
+		cfg = D.sql_config({})
+		filter = Translate.lowered(test, env_for(cfg), [Translate.row("t1", tbl.name()), Translate.row("t2", other.name())])
+		Delete.(deleted(cfg, tbl.name(), Ok(Table({ name: other.name(), alias: "t2" })), filter))
+	}
+
+	## What a write holds while its chain runs in the compiler: the config, the
+	## statement so far, and where an insert's rows come from (`Captured`: a
+	## record or list the program has only when it runs). Internal.
+	Write : {
+		cfg : Sql.Config,
+		stmt : Ast.Stmt,
+		rows : [Fixed, Captured({ source : U64, many : Bool, fields : List({ name : Str, index : U64, optional : Bool, ty : Ast.SqlType }) })],
+		err : List(Str),
+	}
+
+	## An insert. Offers the conflict clauses, `returning` and `ready`.
+	Insert(db, row) :: Sql.Write.{
+		code_primitives = Sql.cut
+
+		## `ON CONFLICT (key) DO UPDATE`: a row whose `key` (a column, or a record
+		## or tuple of columns, with a unique index) is taken becomes what
+		## `patch` returns. `patch` reads the row there (`old`) and the row the
+		## insert proposed (`new`, SQL's `excluded`); only changed fields are written.
+		## Needs `on_conflict` (MySQL has no upsert with a conflict target, 03 R122).
+		on_conflict : Sql.Insert(Sql.Db(d, { on_conflict : {}, ..c }), row), Code(row -> k), Code.Binds(Code((row, row -> row)), Bind.Format) -> Sql.Insert(Sql.Db(d, { on_conflict : {}, ..c }), row)
+		on_conflict = |Insert.(w), key, patch| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			env = env_for(w.cfg)
+			target = conflict_target(key, Translate.lowered(key, env, [Translate.row_fields(ty, "t1")]))
+			sets = patch_of(patch, Translate.lowered(patch, env, [Translate.row_fields(ty, "t1"), Translate.row_fields(ty, "excluded")]), ty, "t1", "; to keep the row there, use `on_conflict_ignore`")
+			Insert.(with_conflict(w, target, sets.map_ok(|xs| Set(xs))))
+		}
+
+		## `ON CONFLICT (key) DO NOTHING`: a row whose `key` is taken is not written.
+		## Needs `on_conflict`.
+		on_conflict_ignore : Sql.Insert(Sql.Db(d, { on_conflict : {}, ..c }), row), Code(row -> k) -> Sql.Insert(Sql.Db(d, { on_conflict : {}, ..c }), row)
+		on_conflict_ignore = |Insert.(w), key| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			target = conflict_target(key, Translate.lowered(key, env_for(w.cfg), [Translate.row_fields(Code.ty_of(proxy), "t1")]))
+			Insert.(with_conflict(w, target, Ok(Nothing)))
+		}
+
+		## MySQL's `ON DUPLICATE KEY UPDATE` (03 R122): a row that a unique
+		## key of the table (any of them, not one named key) refuses becomes
+		## what `patch` returns. `patch` reads the row there (`old`) and the
+		## row the insert proposed (`new`); only changed fields are written.
+		## Needs `on_duplicate_key`.
+		on_duplicate_key : Sql.Insert(Sql.Db(d, { on_duplicate_key : {}, ..c }), row), Code.Binds(Code((row, row -> row)), Bind.Format) -> Sql.Insert(Sql.Db(d, { on_duplicate_key : {}, ..c }), row)
+		on_duplicate_key = |Insert.(w), patch| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			sets = patch_of(patch, Translate.lowered(patch, env_for(w.cfg), [Translate.row_fields(ty, "t1"), Translate.row_fields(ty, "excluded")]), ty, "t1", "")
+			# No conflict target: the clause fires on any unique key.
+			Insert.(with_conflict(w, Ok([]), sets.map_ok(|xs| Set(xs))))
+		}
+
+		## `RETURNING`: the written rows, each as `out`. Needs `returning`.
+		returning : Sql.Insert(Sql.Db(d, { returning : {}, ..c }), row), Code(row -> out) -> Sql.Returning(Sql.Db(d, { returning : {}, ..c }), out)
+		returning = |Insert.(w), code| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			Returning.(with_returning(w, code, Code.ty_of(proxy)))
+		}
+
+		## The finished statement: how many rows it wrote.
+		ready : Sql.Insert(db, row) -> Sql.Prepared(db, Sql.Written)
+		ready = |Insert.(w)| write_ready(w, Sql.read_written)
+	}
+
+	## An update. Offers `returning` and `ready`.
+	Update(db, row) :: Sql.Write.{
+		code_primitives = Sql.cut
+
+		## `RETURNING`: the updated rows as the patch left them, each as `out`.
+		returning : Sql.Update(Sql.Db(d, { returning : {}, ..c }), row), Code(row -> out) -> Sql.Returning(Sql.Db(d, { returning : {}, ..c }), out)
+		returning = |Update.(w), code| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			Returning.(with_returning(w, code, Code.ty_of(proxy)))
+		}
+
+		ready : Sql.Update(db, row) -> Sql.Prepared(db, Sql.Written)
+		ready = |Update.(w)| write_ready(w, Sql.read_written)
+	}
+
+	## A delete. Offers `returning` and `ready`.
+	Delete(db, row) :: Sql.Write.{
+		code_primitives = Sql.cut
+
+		## `RETURNING`: the deleted rows, each as `out`.
+		returning : Sql.Delete(Sql.Db(d, { returning : {}, ..c }), row), Code(row -> out) -> Sql.Returning(Sql.Db(d, { returning : {}, ..c }), out)
+		returning = |Delete.(w), code| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			Returning.(with_returning(w, code, Code.ty_of(proxy)))
+		}
+
+		ready : Sql.Delete(db, row) -> Sql.Prepared(db, Sql.Written)
+		ready = |Delete.(w)| write_ready(w, Sql.read_written)
+	}
+
+	## A write with `RETURNING`. Offers `ready`: the rows, in the order the
+	## engine returns them (an insert's: input order, 12 F-5.4).
+	Returning(db, out) :: Sql.Write.{
+		ready : Sql.Returning(db, out) -> Sql.Prepared(db, List(out)) where [out.Sql.Readable]
+		ready = |Returning.(w)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			write_ready(w, rows_reader(Decode.nullable_columns(Code.ty_of(proxy))))
+		}
+	}
+
+	# -----------------------------------------------------------------------
+	# Functions a clause can call that have no Roc builtin of the right type.
+
+	## A nullable column read with `.?` as a nullable value: `Sql.null(u.?bio)`.
+	## (`u.?bio` alone is `Try(Str, [MissingField])`, which a result cannot hold.)
+	null : Try(a, [MissingField]) -> Try(a, [Null])
+	null = |t| t.map_err(|_| Null)
+
+	## `MAX`: absent for no rows, as Roc's `List.max` would be.
+	max_of : List(a) -> Try(a, [Null]) where [a.is_lt : a, a -> Bool]
+	max_of = |xs| match xs {
+		[] => Err(Null)
+		[first, .. as rest] => Ok(rest.fold(first, |m, x| if (m < x) x else m))
+	}
+
+	## `MIN`: absent for no rows.
+	min_of : List(a) -> Try(a, [Null]) where [a.is_lt : a, a -> Bool]
+	min_of = |xs| match xs {
+		[] => Err(Null)
+		[first, .. as rest] => Ok(rest.fold(first, |m, x| if (x < m) x else m))
+	}
+
+	## `AVG`, as a float: absent for no rows.
+	avg_of : List(a) -> Try(F64, [Null]) where [a.to_f64 : a -> F64]
+	avg_of = |xs| match xs {
+		[] => Err(Null)
+		_ => Ok(xs.fold(0.0, |s, x| s + x.to_f64()) / xs.len().to_f64())
+	}
+
+	## `COUNT(DISTINCT ..)`.
+	count_distinct : List(a) -> U64 where [a.is_eq : a, a -> Bool]
+	count_distinct = |xs| xs.fold([], |seen, x| if (seen.contains(x)) seen else seen.append(x)).len()
+
+	## The functions above have Roc bodies, so a clause can be run as plain Roc
+	## too; the translator reads them by name instead (the cut, reifying.md).
+	cut : List(Code.PrimId)
+	cut = [Code.prim(Sql.null), Code.prim(Sql.max_of), Code.prim(Sql.min_of), Code.prim(Sql.avg_of), Code.prim(Sql.count_distinct)]
+
+	## Window functions (05 §3.4). Only `select_w` supplies the `Win` witness.
+	Win(row) :: {}
+
+	## The witness of a query's database inside a lambda: `filter_with` and
+	## `select_with` give it, and `Table.rows` needs it, so a subquery reads a
+	## table of the outer query's database only (03 R6; 05 §4.5 also gives it
+	## to plugin functions). No value of it exists outside reified code.
+	Scope(db) :: {}
+
+	## A window: `Sql.over(w).partition(p.author).order_desc(p.score)`. A key
+	## that may be absent is placed as `order_by` places it (03 R3);
+	## `order_asc_nulls(k, NullsLast)` and `order_desc_nulls(k, NullsFirst)`
+	## say where explicitly.
+	Over :: {}.{
+		partition : Sql.Over, k -> Sql.Over
+		order_asc : Sql.Over, k -> Sql.Over
+		order_desc : Sql.Over, k -> Sql.Over
+		order_asc_nulls : Sql.Over, k, [NullsFirst, NullsLast] -> Sql.Over
+		order_desc_nulls : Sql.Over, k, [NullsFirst, NullsLast] -> Sql.Over
+		rows_between : Sql.Over, Sql.Bound, Sql.Bound -> Sql.Over
+		range_between : Sql.Over, Sql.Bound, Sql.Bound -> Sql.Over
+		groups_between : Sql.Over, Sql.Bound, Sql.Bound -> Sql.Over
+		exclude_ties : Sql.Over -> Sql.Over
+	}
+
+	## A frame bound, written at the call.
+	Bound : [UnboundedPreceding, Preceding(I64), Current, Following(I64), UnboundedFollowing]
+
+	over : Sql.Win(row) -> Sql.Over
+	row_number : Sql.Win(row), Sql.Over -> I64
+	rank : Sql.Win(row), Sql.Over -> I64
+	dense_rank : Sql.Win(row), Sql.Over -> I64
+	count_over : Sql.Win(row), Sql.Over -> I64
+
+	## The value of the previous row of the window; absent on the first.
+	lag : Sql.Win(row), Sql.Over, a -> Try(a, [Null])
+
+	## The value of the next row of the window; absent on the last.
+	lead : Sql.Win(row), Sql.Over, a -> Try(a, [Null])
+
+	## The sum over the window frame; 0 for an empty frame.
+	sum_over : Sql.Win(row), Sql.Over, a -> a
+
+	## The forms of `Sql`'s own functions, next to the builtins'.
+	intrinsics : List({ prim : Code.PrimId, form : Builtins.Form })
+	intrinsics = [
+		{ prim: Code.prim(Sql.table), form: TableName },
+		{ prim: Code.prim(Sql.Table.rows), form: Rows },
+		{ prim: Code.prim(Sql.null), form: Null },
+		{ prim: Code.prim(Sql.max_of), form: Aggregate(Max) },
+		{ prim: Code.prim(Sql.min_of), form: Aggregate(Min) },
+		{ prim: Code.prim(Sql.avg_of), form: Aggregate(Avg) },
+		{ prim: Code.prim(Sql.count_distinct), form: Aggregate(CountDistinct) },
+		{ prim: Code.prim(Sql.over), form: Over },
+		{ prim: Code.prim(Sql.Over.partition), form: Partition },
+		{ prim: Code.prim(Sql.Over.order_asc), form: OrderBy(Asc) },
+		{ prim: Code.prim(Sql.Over.order_desc), form: OrderBy(Desc) },
+		{ prim: Code.prim(Sql.Over.order_asc_nulls), form: OrderByNulls(Asc) },
+		{ prim: Code.prim(Sql.Over.order_desc_nulls), form: OrderByNulls(Desc) },
+		{ prim: Code.prim(Sql.Over.rows_between), form: Frame(Rows) },
+		{ prim: Code.prim(Sql.Over.range_between), form: Frame(Range) },
+		{ prim: Code.prim(Sql.Over.groups_between), form: Frame(Groups) },
+		{ prim: Code.prim(Sql.Over.exclude_ties), form: ExcludeTies },
+		{ prim: Code.prim(Sql.row_number), form: Window({ name: "row_number", takes_value: Bool.False, nullable: Bool.False }) },
+		{ prim: Code.prim(Sql.rank), form: Window({ name: "rank", takes_value: Bool.False, nullable: Bool.False }) },
+		{ prim: Code.prim(Sql.dense_rank), form: Window({ name: "dense_rank", takes_value: Bool.False, nullable: Bool.False }) },
+		{ prim: Code.prim(Sql.count_over), form: Window({ name: "count", takes_value: Bool.False, nullable: Bool.False }) },
+		{ prim: Code.prim(Sql.lag), form: Window({ name: "lag", takes_value: Bool.True, nullable: Bool.True }) },
+		{ prim: Code.prim(Sql.lead), form: Window({ name: "lead", takes_value: Bool.True, nullable: Bool.True }) },
+		{ prim: Code.prim(Sql.sum_over), form: SumOver },
+	]
+
+	## What the translator reads: the builtins' forms and `Sql`'s.
+	prims : List({ prim : Code.PrimId, form : Builtins.Form })
+	prims = Builtins.table.concat(Sql.intrinsics).concat(Sql.column_type_prims)
+
+	## The comparisons of the package's column types: `==` of each (its
+	## `is_eq`), and the order of a date, a time and a timestamp. The engines
+	## order them as Roc does: PostgreSQL by value, SQLite by the fixed-width
+	## text the package writes (`YYYY-MM-DD`, `HH:MM:SS.ffffff`,
+	## `YYYY-MM-DDTHH:MM:SS.ffffffZ`).
+	column_type_prims : List({ prim : Code.PrimId, form : Builtins.Form })
+	column_type_prims = [
+		{ prim: Code.prim(Sql.Date.is_eq), form: Eq },
+		{ prim: Code.prim(Sql.Date.is_lt), form: Lt },
+		{ prim: Code.prim(Sql.Date.is_lte), form: Le },
+		{ prim: Code.prim(Sql.Date.is_gt), form: Gt },
+		{ prim: Code.prim(Sql.Date.is_gte), form: Ge },
+		{ prim: Code.prim(Sql.Time.is_eq), form: Eq },
+		{ prim: Code.prim(Sql.Time.is_lt), form: Lt },
+		{ prim: Code.prim(Sql.Time.is_lte), form: Le },
+		{ prim: Code.prim(Sql.Time.is_gt), form: Gt },
+		{ prim: Code.prim(Sql.Time.is_gte), form: Ge },
+		{ prim: Code.prim(Sql.Timestamp.is_eq), form: Eq },
+		{ prim: Code.prim(Sql.Timestamp.is_lt), form: Lt },
+		{ prim: Code.prim(Sql.Timestamp.is_lte), form: Le },
+		{ prim: Code.prim(Sql.Timestamp.is_gt), form: Gt },
+		{ prim: Code.prim(Sql.Timestamp.is_gte), form: Ge },
+		{ prim: Code.prim(Sql.Uuid.is_eq), form: Eq },
+	]
+
+	## Opens a connection of database type `db` from a driver (05 §11): it takes
+	## a connection from the driver, then runs the dialect's session statements
+	## (`PRAGMA foreign_keys = ON` on SQLite, `SET TimeZone = 'UTC'` on
+	## PostgreSQL), then each plugin's `on_connect`.
+	##
+	## conn : Sql.Conn(Lite)
+	## conn = Sql.connect!(SqliteCli.driver(db))?
+	connect! : Dialect.Driver => Try(Sql.Conn(Sql.Db(d, c)), Sql.Error) where [d.Sql.Dialect]
+	connect! = |driver| {
+		D : d
+		cfg = D.sql_config({})
+		spec = cfg.spec()
+		a = spec.adapter
+		m = spec.migrations
+		facts = {
+			begin: a.begin_atomic,
+			tx_begin: a.begin,
+			lists: a.list_param,
+			savepoints: a.?savepoints ?? Standard,
+			error_aborts: a.?error_aborts ?? Bool.False,
+			classify: spec.classify,
+			dialect: spec.name,
+			lock: m.lock,
+			rebuild_outside: m.rebuild_outside,
+			alter: m.alter,
+			transactional_ddl: m.transactional_ddl,
+			history_table: m.?history_table ?? Migrate.bootstrap,
+			quote: |name| (spec.quote_ident)(name) ?? name,
+			catalog: m.catalog,
+			rows: cfg.plugins().join_map(|p| p.transform_row),
+		}
+		connection = match (driver.acquire!)({}) {
+			Ok(x) => x
+			Err(e) => return Err(driver_error(e, facts.classify))
+		}
+		for text in spec.on_connect.concat(cfg.plugins().join_map(|p| p.on_connect)) {
+			match (connection.execute!)(plain(text)) {
+				Ok(_) => {}
+				Err(e) => {
+					(connection.release!)({})
+					return Err(driver_error(e, facts.classify))
+				}
+			}
+		}
+		sleep! = match driver.?sleep! {
+			Ok(f) => f
+			Err(MissingField) => |_| {}
+		}
+		Ok(Conn.({ connection, extras: [], facts, sleep! }))
+	}
+
+	## A connection to a database of type `db` (05 §3.9, §11): a statement of
+	## another database is a type error at `run!`. It holds the values that
+	## plugins' transforms ask for (`with_extra`, 05 §7.5).
+	## `sleep!` is the driver's wait between the attempts of a transaction
+	## (03 R44); none when the driver has no `sleep!`.
+	Conn(db) :: ConnState.{
+
+		## Runs a statement of the same database and decodes its result: binds
+		## each step's placeholders, runs the steps in order (in one
+		## transaction when the statement is `atomic()`), and reads the replies.
+		run! : Conn(db), Sql.Prepared(db, out) => Try(out, Sql.Error)
+		run! = |Conn.(c), Prepared.(b)| match Box.unbox(b.value()) {
+			Err(e) => Err(e)
+			Ok(p) => run_payload!(c, p, b.inputs())
+		}
+
+		## The connection with the value a transform asks for under `name`
+		## (05 §7.5). A plugin wraps it in a typed function, so application
+		## code does not spell the name: `Tenancy.scoped(conn, tenant_id)`.
+		with_extra : Conn(db), Str, Dialect.Param -> Conn(db)
+		with_extra = |Conn.(c), name, value| Conn.({ ..c, extras: c.extras.drop_if(|x| x.name == name).append({ name, value }) })
+
+		## Gives the connection back to the driver.
+		close! : Conn(db) => {}
+		close! = |Conn.(c)| (c.connection.release!)({})
+
+		## Runs `body!` in one transaction, with application logic between its
+		## statements (05 §3.9, §6.3): `BEGIN` in the mode `options` asks for,
+		## the body, then `COMMIT`. The body receives a `Tx`, a different type
+		## from `Conn` (03 U8): it runs statements with `tx.run!`, and can nest
+		## `tx.savepoint!`, but cannot start another transaction.
+		##
+		## - The body's `Err(Db(e))` or `Err(App(x))` sends `ROLLBACK` and is
+		##   the result.
+		## - A serialisation failure, a deadlock, `SQLITE_BUSY` or
+		##   `SQLITE_BUSY_SNAPSHOT` (at `BEGIN`, in the body, or at `COMMIT`)
+		##   rolls back, waits (the driver's `sleep!`, 10 ms doubled per attempt,
+		##   at most 1 s), and runs the whole body again, at most `retries` more
+		##   times; a retryable failure of the last attempt is
+		##   `TooManyRetries(last)`. **A retry runs the body again**, so the
+		##   body should do database work only.
+		## - A `COMMIT` that the server answers with `ROLLBACK` (PostgreSQL,
+		##   after a statement of the body failed and the body went on) is
+		##   `Err(Db(RolledBack))`, the same tag as for `atomic()` (03 R43). It
+		##   is not retried.
+		## - PostgreSQL aborts the transaction when a statement fails; SQLite
+		##   does not. Let any error end the body, or recover in a
+		##   `tx.savepoint!`, which behaves the same on both.
+		## - A `Conn` captured by the body is not part of the transaction. A
+		##   driver that can tell returns `Busy(InTransaction)` for it (14
+		##   F-7.1).
+		##
+		## ```roc
+		## conn.transaction!(
+		##     { isolation: Serializable },
+		##     |tx| {
+		##         balance = tx.run!(balance_of(from)).map_err(|e| Db(e))?
+		##         if (balance < amount) Err(App(Insufficient)) else tx.run!(move(from, to, amount)).map_err(|e| Db(e))
+		##     },
+		## )
+		## ```
+		# Generic over the body: kept to the loop and the body's call, so that
+		# each use copies little (13 F-6.11). Opening, committing and rolling
+		# back are the non-generic `tx_open!`, `tx_commit!` and `tx_rollback!`.
+		transaction! : Conn(db), Sql.TxOptions, (Sql.Tx(db) => Try(a, [Db(Sql.Error), App(e)])) => Try(a, [Db(Sql.Error), App(e), TooManyRetries(Sql.Error)])
+		transaction! = |Conn.(c), options, body!| {
+			# A mode the dialect has no form for fails before `BEGIN` (03 R119).
+			mode = match tx_start(c.facts, options) {
+				Ok(x) => x
+				Err(why) => return Err(Db(Unsupported(why)))
+			}
+			var $left = options.retries
+			var $attempt = 1
+			# A placeholder: every pass of the loop sets it.
+			var $out = Err(Db(RolledBack))
+			var $again = Bool.True
+			while $again {
+				$again = Bool.False
+				step = match tx_open!(c, mode, $attempt) {
+					Err(e) => Failed(e)
+					Ok(t) =>
+						match body!(Tx.(t)) {
+							Ok(v) =>
+								match tx_commit!(t, mode) {
+									Ok({}) => Done(v)
+									Err(RolledBack) => Lost
+									Err(Failed(e)) => Failed(e)
+								}
+							Err(Db(e)) => {
+								tx_rollback!(t, mode)
+								Failed(e)
+							}
+							Err(App(x)) => {
+								tx_rollback!(t, mode)
+								Refused(x)
+							}
+						}
+				}
+				$out = match step {
+					Done(v) => Ok(v)
+					Lost => Err(Db(RolledBack))
+					Refused(x) => Err(App(x))
+					Failed(e) =>
+						if !retryable(e) {
+							Err(Db(e))
+						} else if $left == 0 {
+							Err(TooManyRetries(e))
+						} else {
+							$left = $left - 1
+							(c.sleep!)(backoff_ms($attempt))
+							$attempt = $attempt + 1
+							$again = Bool.True
+							Err(TooManyRetries(e))
+						}
+				}
+			}
+			$out
+		}
+
+		## Applies the migration files that the database does not have, in
+		## the order of the list (05 §9.4). The first transaction makes the
+		## history table `_reify_sql_migration` (`IF NOT EXISTS`) and reads
+		## it. Each section of a file is one transaction (`conn.transaction!`,
+		## so a busy or serialisation failure runs it again) that takes the
+		## runners' lock (PostgreSQL's advisory lock; SQLite's `BEGIN
+		## IMMEDIATE`), reads the file's history row again, moves it, and runs
+		## the section's statements: a crash between sections goes on at the
+		## next one, and a second runner skips what the first did.
+		##
+		## A SQLite rebuild section (05 §9.5) turns foreign keys off before
+		## its transaction and on after it, on every path; inside, it saves
+		## the table's indexes and triggers, runs its statements, drops the
+		## old table, renames the new one, makes the indexes and triggers
+		## again, and runs `PRAGMA foreign_key_check`: a broken key rolls the
+		## section back (`ForeignKeyCheck(table)`).
+		##
+		## An applied file whose text changed (`Changed`), a file before an
+		## applied one (`OutOfOrder`), a squashed file over a part of its
+		## files, and a file of another dialect are `Migration` errors, and
+		## nothing runs. Only on `Conn`: a migration cannot run inside a
+		## transaction body (`Tx` has no `migrate!`).
+		# Not generic over the files: `transaction!` is called at one place
+		# with one body type (`mig_job!`, a call, 13 F-6.11).
+		migrate! : Conn(db), List(Sql.Migration) => Try(Sql.Applied, Sql.Error)
+		migrate! = |conn, migrations| {
+			Conn.(c) = conn
+			files = migrations.map(|Migration.(m)| m.file)
+			run_job! = |job| {
+				mig_lock!(c)?
+				rebuilt = mig_rebuilt(job)
+				outside = rebuilt != ""
+				before = if (outside) mig_pragmas!(c, c.facts.rebuild_outside.before) else Ok({})
+				result = if (before.is_ok()) mig_result(conn.transaction!({}, |Tx.(t)| mig_job!(t, job))) else Err(Unsupported("not run"))
+				# On every path, also after an error (05 §9.5).
+				after = if (outside) mig_pragmas!(c, c.facts.rebuild_outside.after) else Ok({})
+				released = mig_unlock!(c)
+				before?
+				out = result?
+				after?
+				released?
+				Ok(out)
+			}
+			rows = match run_job!(History)? {
+				Rows(r) => r
+				_ => []
+			}
+			rebuilds = match c.facts.alter {
+				Rebuild => Bool.True
+				InPlace | Copy => Bool.False
+			}
+			decided = Migrate.decide(rows, files, c.facts.dialect, rebuilds).map_err(|e| Migration(e))?
+			var $ran = []
+			var $adopted = []
+			for action in decided.actions {
+				match action {
+					Run(r) =>
+						match files.find_first(|f| f.name == r.name) {
+							Ok(file) => {
+								var $mine = Bool.False
+								for k in r.from..=file.sections.len() {
+									outside = !c.facts.transactional_ddl or (file.sections.get(k - 1).map_ok(|p| p.outside) ?? Bool.False)
+									job_out = if (outside) mig_outside!(c, run_job!, file, k)? else run_job!(Section({ file, k }))?
+									match job_out {
+										Mine => {
+											$mine = Bool.True
+										}
+										_ => {}
+									}
+								}
+								if $mine {
+									$ran = $ran.append(r.name)
+								}
+							}
+							Err(_) => {}
+						}
+					Adopt(name) =>
+						match files.find_first(|f| f.name == name) {
+							Ok(file) =>
+								match run_job!(Adopt(file))? {
+									Mine => {
+										$adopted = $adopted.append(name)
+									}
+									_ => {}
+								}
+							Err(_) => {}
+						}
+				}
+			}
+			Ok({ ran: $ran, adopted: $adopted, ahead: decided.ahead })
+		}
+
+		## The differences between a schema and the live database (05 §9.6):
+		## missing and extra tables, columns and indexes, a column whose type
+		## or nullability differs, primary, unique and foreign keys, and
+		## SQLite's `STRICT`. It reads the catalog (`pg_catalog`; SQLite's
+		## `pragma_table_list`, `pragma_table_xinfo`, `pragma_foreign_key_list`
+		## and `pragma_index_list`). Defaults and checks are not compared. A
+		## column or table that a `KeepData` file kept is reported as extra.
+		## For CI after the files are applied, and as a start-up check.
+		verify! : Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), Sql.Error)
+		verify! = |Conn.(c), defs| {
+			text = Schema.text(defs.map(|Defined.(t)| t)).map_err(|why| Unsupported("schema refused: ${why}"))?
+			model = Migrate.read(text).map_err(|e| Migration(e))?
+			replies = run_each!(c.connection.execute!, c.facts.classify, c.facts.catalog.requests())?
+			Migrate.drift(model, c.facts.catalog, replies).map_err(|why| Migration({ name: "", problem: Text("the catalog of ${c.facts.dialect}: ${why}") }))
+		}
+	}
+
+	## The options of `conn.transaction!` (05 §6.3). Every field has a
+	## default, so `{}` is a transaction with up to 3 retries, the server's
+	## isolation level, `BEGIN IMMEDIATE` on SQLite, and writes allowed.
+	##
+	## - `retries`: how many more times a retryable failure (serialisation,
+	##   deadlock, busy) runs the body again.
+	## - `isolation`: PostgreSQL's level, on `BEGIN`. SQLite is serialisable
+	##   and ignores it.
+	## - `sqlite_mode`: SQLite's `BEGIN DEFERRED`, `IMMEDIATE` or `EXCLUSIVE`.
+	##   PostgreSQL ignores it.
+	## - `read_only`: `READ ONLY` on PostgreSQL; `BEGIN DEFERRED` with
+	##   `PRAGMA query_only` on SQLite. A write in the body fails on both.
+	TxOptions := {
+		retries : U64 ?? 3,
+		isolation : [Default, ReadCommitted, RepeatableRead, Serializable] ?? Default,
+		sqlite_mode : [Deferred, Immediate, Exclusive] ?? Immediate,
+		read_only : Bool ?? Bool.False,
+	}
+
+	## A connection inside a transaction of `conn.transaction!` (05 §6.3, 03
+	## U8): a different type from `Conn`, so a function can say that it must
+	## run in a transaction (`Sql.Tx(db)`), and a transaction cannot be
+	## started on it (only `savepoint!` nests).
+	Tx(db) :: {
+		pinned : Dialect.Pinned,
+		extras : List({ name : Str, value : Dialect.Param }),
+		facts : Facts,
+		depth : U64,
+		attempt : U64,
+	}.{
+
+		## Which attempt of the transaction this is: 1, then 2 after the first
+		## retry, and so on. For logs, and for a body that must know that it
+		## runs again (05 §6.3: a retry runs the whole body).
+		attempt : Tx(db) -> U64
+		attempt = |Tx.(t)| t.attempt
+
+		## Runs a statement of the same database in the transaction and decodes
+		## its result, as `Conn.run!` does. A statement that is all or nothing
+		## by itself (`atomic()`, or an insert split into several statements)
+		## runs inside a savepoint, so it stays all or nothing when the body
+		## goes on after its failure; no second `BEGIN` is sent (14 F-7.5).
+		run! : Tx(db), Sql.Prepared(db, out) => Try(out, Sql.Error)
+		run! = |Tx.(t), Prepared.(b)| match Box.unbox(b.value()) {
+			Err(e) => Err(e)
+			Ok(p) => tx_payload!(t, p, b.inputs())
+		}
+
+		## Runs `body!` inside a savepoint (`SAVEPOINT`, then `RELEASE`). The
+		## body's error sends `ROLLBACK TO` the savepoint, which undoes the
+		## body's statements and, on PostgreSQL, makes the transaction usable
+		## again; the error is the result, and the transaction goes on.
+		## Savepoints nest; each level has its own name (`sp_1`, `sp_2`, ..).
+		## Needs `savepoints` (DuckDB has none, 03 R119).
+		# Generic over the body: the statements are the non-generic `sp_open!`,
+		# `sp_release!` and `sp_undo!` (13 F-6.11).
+		savepoint! : Tx(Sql.Db(d, { savepoints : {}, ..c })), (Tx(Sql.Db(d, { savepoints : {}, ..c })) => Try(a, [Db(Sql.Error), App(e)])) => Try(a, [Db(Sql.Error), App(e)])
+		savepoint! = |Tx.(t), body!| {
+			inner = match sp_open!(t) {
+				Ok(x) => x
+				Err(e) => return Err(Db(e))
+			}
+			match body!(Tx.(inner)) {
+				Ok(v) =>
+					match sp_release!(inner) {
+						Ok({}) => Ok(v)
+						Err(e) => Err(Db(e))
+					}
+				Err(x) => {
+					sp_undo!(inner)
+					Err(x)
+				}
+			}
+		}
+
+		## The transaction with the value a transform asks for under `name`
+		## (05 §7.5), as `Conn.with_extra`. The transaction starts with the
+		## connection's values.
+		with_extra : Tx(db), Str, Dialect.Param -> Tx(db)
+		with_extra = |Tx.(t), name, value| Tx.({ ..t, extras: t.extras.drop_if(|x| x.name == name).append({ name, value }) })
+	}
+
+	## One error type for every phase (05 §10.1).
+	Error := [
+		## Translation or rendering, only on the run-time path.
+		Unsupported(Str),
+
+		## The database said no, classified.
+		Server(Dialect.ServerError),
+		Decode({ column : Str, expected : Str, found : Str }),
+
+		## Also a missing extra.
+		Bind({ slot : U64, message : Str }),
+		Connection(Str),
+		Timeout(Str),
+		Protocol(Str),
+		Busy([InTransaction, Pool]),
+		RolledBack,
+		Migration({ name : Str, problem : [Changed, OutOfOrder, Text(Str), Edit, ForeignKeyCheck(Str), Unplanned(List(Str))] }),
+		NotFound,
+	].{
+		is_eq : _
+	}
+}
+
+# ---------------------------------------------------------------------------
+# A table definition (05 §3.1, §4.2). The type is `Sql.Def`; it is declared
+# here, outside `Sql`, because a type inside `Sql` cannot have a method with the
+# name of an item of `Sql` (`check`, 09 F-2.6).
+
+SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
+	code_primitives = Sql.cut
+
+	## The table's generated key: `GENERATED BY DEFAULT AS IDENTITY` on
+	## PostgreSQL, `INTEGER PRIMARY KEY` on SQLite (05 §5.5). It is the
+	## primary key, and the insert type leaves it out or makes it `?:`.
+	identity : Sql.Def(db, row, new), Code(row -> I64) -> Sql.Def(db, row, new)
+	identity = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `identity`", |dr, cols| { ..dr, identity: dr.identity.concat(cols) }))
+
+	## The primary key of a table with no identity column: a field, or a
+	## record or tuple of fields (`|m| (m.team, m.person)`).
+	primary_key : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
+	primary_key = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `primary_key`", |dr, cols| { ..dr, primary: dr.primary.append(cols) }))
+
+	## A unique key: `CONSTRAINT "<table>_<columns>_unique" UNIQUE (..)`. A
+	## record or tuple of fields is one key over all of them.
+	unique : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
+	unique = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `unique`", |dr, cols| { ..dr, uniques: dr.uniques.append(cols) }))
+
+	## An index: `CREATE INDEX "<table>_<columns>_index"`. Its key is columns or
+	## expressions the translator maps; a tuple keeps its order, a record is in
+	## field-name order.
+	index : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
+	index = |SqlDef.(d), code| {
+		env = stored_env(d.cfg, "the key of an `index`")
+		match Translate.lowered(code, env, [Translate.row("", d.draft.table)]) {
+			Ok(v) =>
+				match Translate.keys(v) {
+					Ok(keys) => SqlDef.({ ..d, draft: { ..d.draft, indexes: d.draft.indexes.append(keys) } })
+					Err(_) => SqlDef.(def_problem(d, "the key of an `index` must be columns or expressions, or a record or tuple of them"))
+				}
+			Err(why) => SqlDef.(def_problem(d, why))
+		}
+	}
+
+	## The column's default: `.default(|u| u.active, Bool.True)`. The value
+	## is a constant: a literal, a tag of a union without payloads, or `Ok(x)`
+	## for a nullable column.
+	default : Sql.Def(db, row, new), Code(row -> v), Code(v) -> Sql.Def(db, row, new)
+	default = |SqlDef.(d), path, value| {
+		env = stored_env(d.cfg, "a `default`")
+		column = match Translate.lowered(path, env, [Translate.row("", d.draft.table)]) {
+			Ok(v) => Schema.columns_of(v, "the column of a `default`")
+			Err(why) => Err(why)
+		}
+		literal = match Translate.lowered(value, env, []) {
+			Ok(v) => Translate.expr(v).map_err(|_| "the value of a `default` must be one SQL value: a literal, a tag of a union without payloads, or `Ok(x)`")
+			Err(why) => Err(why)
+		}
+		match (column, literal) {
+			(Ok([one]), Ok(e)) => SqlDef.({ ..d, draft: { ..d.draft, defaults: d.draft.defaults.append({ column: one, value: e }) } })
+			(Ok(_), Ok(_)) => SqlDef.(def_problem(d, "a `default` is for one column"))
+			(Err(why), _) | (_, Err(why)) => SqlDef.(def_problem(d, why))
+		}
+	}
+
+	## A rule every row keeps: `CONSTRAINT "<name>" CHECK (..)`. The lambda is
+	## an ordinary Roc function of the row, so a program can call it too; the
+	## database rejects a row for which it is false, with Roc's meaning of `==`
+	## on absent values (05 §5.4).
+	check : Sql.Def(db, row, new), Str, Code(row -> Bool) -> Sql.Def(db, row, new)
+	check = |SqlDef.(d), name, code| {
+		env = stored_env(d.cfg, "a `check`")
+		test = match Translate.lowered(code, env, [Translate.row("", d.draft.table)]) {
+			Ok(v) => Translate.expr(v)
+			Err(why) => Err(why)
+		}
+		match test {
+			Ok(e) => SqlDef.({ ..d, draft: { ..d.draft, checks: d.draft.checks.append({ name, test: e }) } })
+			Err(why) => SqlDef.(def_problem(d, "the check `${name}`: ${why}"))
+		}
+	}
+
+	## A foreign key: `.references(|p| p.author, users, |u| u.id, Cascade)`.
+	## The referenced columns must be the other table's primary key or a
+	## unique key; `schema_text` writes the other table first.
+	## The last argument is what deleting the referenced row does.
+	references : Sql.Def(db, row, new), Code(row -> k), Sql.Table(db, other, other_new), Code(other -> k2), [NoAction, Restrict, Cascade, SetNull, SetDefault] -> Sql.Def(db, row, new)
+	references = |SqlDef.(d), ours, target, theirs, on_delete| {
+		other_proxy : Code.Proxy(other)
+		other_proxy = Code.proxy()
+		env = stored_env(d.cfg, "a foreign key")
+		mine = match Translate.lowered(ours, env, [Translate.row("", d.draft.table)]) {
+			Ok(v) => Schema.columns_of(v, "the columns of a foreign key")
+			Err(why) => Err(why)
+		}
+		referenced = match Translate.lowered(theirs, env, [Translate.row("", target.name())]) {
+			Ok(v) => Schema.columns_of(v, "the referenced columns of a foreign key")
+			Err(why) => Err(why)
+		}
+		match (mine, referenced) {
+			(Ok(cols), Ok(ref_cols)) => {
+				r = { columns: cols, types: field_types(d.draft.row, cols), table: target.name(), ref_columns: ref_cols, ref_types: field_types(Code.ty_of(other_proxy), ref_cols), on_delete: ref_action(on_delete) }
+				SqlDef.({ ..d, draft: { ..d.draft, refs: d.draft.refs.append(r) } })
+			}
+			(Err(why), _) | (_, Err(why)) => SqlDef.(def_problem(d, why))
+		}
+	}
+
+	## The checked definition. The checks of 05 §4.2 run here: the insert type
+	## against the row type, the keys, and that each column type has a form on
+	## this dialect. A problem stops the build where the definition is
+	## evaluated, naming the table and the field.
+	done : Sql.Def(db, row, new) -> Sql.Defined(db)
+	done = |SqlDef.(d)| match Schema.table(d.draft, Sql.types_of(d.cfg), d.cfg.spec(), d.cfg.plugins()) {
+		Ok(t) => Defined.(t)
+		Err(why) => crash "schema refused: the table `${d.draft.table}`: ${why}"
+	}
+}
+
+## What the translator reads for a lambda kept in the database: no captures.
+stored_env : Sql.Config, Str -> Translate.Env
+stored_env = |cfg, what| { ..env_for(cfg), stored: Err(what) }
+
+def_problem : { cfg : Sql.Config, draft : Schema.Draft }, Str -> { cfg : Sql.Config, draft : Schema.Draft }
+def_problem = |d, why| { ..d, draft: { ..d.draft, problems: d.draft.problems.append(why) } }
+
+## A clause whose lambda names columns.
+with_columns : { cfg : Sql.Config, draft : Schema.Draft }, Code(f), Str, (Schema.Draft, List(Str) -> Schema.Draft) -> { cfg : Sql.Config, draft : Schema.Draft }
+with_columns = |d, code, what, add| {
+	env = stored_env(d.cfg, what)
+	cols = match Translate.lowered(code, env, [Translate.row("", d.draft.table)]) {
+		Ok(v) => Schema.columns_of(v, what)
+		Err(why) => Err(why)
+	}
+	match cols {
+		Ok(names) => { ..d, draft: add(d.draft, names) }
+		Err(why) => def_problem(d, why)
+	}
+}
+
+## The Roc types of some fields of a row type.
+field_types : Code.Ty, List(Str) -> List(Code.Ty)
+field_types = |ty, cols| match ty {
+	Record(fields) => cols.map(|c| fields.find_first(|f| f.name == c).map_ok(|f| f.ty) ?? Bool)
+	Named(_, _, backing) => field_types(backing, cols)
+	_ => cols.map(|_| Bool)
+}
+
+ref_action : [NoAction, Restrict, Cascade, SetNull, SetDefault] -> Ast.RefAction
+ref_action = |a| match a {
+	NoAction => NoAction
+	Restrict => Restrict
+	Cascade => Cascade
+	SetNull => SetNull
+	SetDefault => SetDefault
+}
+
+## The canonical lowercase form of a UUID: 8-4-4-4-12 hexadecimal digits.
+is_uuid : Str -> Bool
+is_uuid = |text| {
+	bytes = text.to_utf8()
+	bytes.len() == 36 and bytes.map_with_index(|b, i| (b, i)).all(
+		|(b, i)| match i {
+			8 | 13 | 18 | 23 => b == '-'
+			_ => (b >= '0' and b <= '9') or (b >= 'a' and b <= 'f')
+		},
+	)
+}
+
+date_proxy : Code.Proxy(Sql.Date)
+date_proxy = Code.proxy()
+
+time_proxy : Code.Proxy(Sql.Time)
+time_proxy = Code.proxy()
+
+timestamp_proxy : Code.Proxy(Sql.Timestamp)
+timestamp_proxy = Code.proxy()
+
+uuid_proxy : Code.Proxy(Sql.Uuid)
+uuid_proxy = Code.proxy()
+
+json_proxy : Code.Proxy(Sql.JsonOf({}))
+json_proxy = Code.proxy()
+
+# ---------------------------------------------------------------------------
+# The read builders' steps. They run while the compiler runs, inside a bound
+# chain (05 §4.8), so their cost does not reach a program.
+
+## A table under the alias `t<n>`, as the start of a read.
+start : Sql.Config, Str, Code.Ty, List(Ast.Cte), U64 -> Sql.Build
+start = |cfg, name, ty, ctes, n| {
+	alias = "t${n.to_str()}"
+	{
+		cfg,
+		sel: { ..Ast.select, ctes, source: Ok(Table({ name, alias })) },
+		ev: Translate.row(alias, name),
+		next: n + 1,
+		err: [],
+		grouped: Bool.False,
+		markers: [{ alias, present: marker(ty, alias) }],
+	}
+}
+
+## How a row of type `ty` under `alias` is known to be present after an outer
+## join: one of its required columns is not NULL (05 §4.4). The row type is the
+## schema, so a required field is a `NOT NULL` column.
+marker : Code.Ty, Str -> Try(Ast.Expr, Str)
+marker = |ty, alias| match ty {
+	Record(fields) => {
+		required = fields.find_first(
+			|f| match (f.presence, f.ty) {
+				(Required, Named(name, _, _)) => name != "Builtin.Try"
+				(Required, _) => Bool.True
+				_ => Bool.False
+			},
+		)
+		match required {
+			Ok(f) => Ok(Not(IsNull(Column({ source: alias, name: f.name }))))
+			Err(_) => Err("a table whose row has no required column cannot be outer-joined: nothing tells an absent row from a row of NULLs")
+		}
+	}
+	Named(_, _, backing) => marker(backing, alias)
+	_ => Err("a table's row must be a record")
+}
+
+note : Sql.Build, Str -> Sql.Build
+note = |b, why| { ..b, err: b.err.append(why) }
+
+## The result of a lambda as the current row: `select`, `aggregate`, `totals`.
+adopt : Sql.Build, Try(Translate.Ev, Str) -> Sql.Build
+adopt = |b, t| match t {
+	Ok(v) => { ..b, ev: v }
+	Err(why) => note(b, why)
+}
+
+conj : Try(Ast.Expr, [None]), Ast.Expr -> Try(Ast.Expr, [None])
+conj = |base, e| match base {
+	Ok(And(xs)) => Ok(And(xs.append(e)))
+	Ok(x) => Ok(And([x, e]))
+	Err(_) => Ok(e)
+}
+
+## `WHERE`, or `HAVING` once the rows are grouped. A window function cannot be
+## filtered in the same query: SQL computes it after `WHERE` and `HAVING`.
+add_filter : Sql.Build, Try(Translate.Ev, Str) -> Sql.Build
+add_filter = |b, t| match t {
+	Err(why) => note(b, why)
+	Ok(v) =>
+		match Translate.expr(v) {
+			Err(why) => note(b, why)
+			Ok(e) =>
+				if Translate.has_window(e) {
+					note(b, "a filter over a window function's result has no SQL form in the same query; read the query with `Sql.from_query` and filter that")
+				} else if b.grouped or Translate.has_aggregate(e) {
+					{ ..b, sel: { ..b.sel, having: conj(b.sel.having, e) } }
+				} else {
+					{ ..b, sel: { ..b.sel, filter: conj(b.sel.filter, e) } }
+				}
+		}
+}
+
+## What the translator reads for a chain of this config: the forms, and
+## whether the dialect has a form for `Dec`. It has one when it can write
+## `Dec`'s SQL type; SQLite cannot until the storage choices of 05 §8 exist,
+## so a `Dec` literal, column read, capture or result is refused (03 R5).
+env_for : Sql.Config -> Translate.Env
+env_for = |cfg| {
+	dec = match Dialect.renderer(cfg.spec(), cfg.plugins()).sql_type(Numeric({ precision: 39, scale: 18 })) {
+		Ok(_) => Ok({})
+		Err(e) => Err(e.message())
+	}
+	{ prims: Sql.prims, dec, stored: Ok({}), types: Sql.types_of(cfg), functions: (cfg.spec().?functions ?? []).concat(cfg.plugins().join_map(|p| p.functions)) }
+}
+
+explicit : [NullsFirst, NullsLast] -> [ByDirection, NullsFirst, NullsLast]
+explicit = |nulls| match nulls {
+	NullsFirst => NullsFirst
+	NullsLast => NullsLast
+}
+
+## `ORDER BY`. A key that may be absent sorts its absent rows first when
+## ascending and last when descending, on every dialect, unless the placement
+## is explicit: the engines' defaults differ (PostgreSQL puts NULL last when
+## ascending, SQLite first). Each column of a record key is placed by itself.
+add_order : Sql.Build, Try(Translate.Ev, Str), [Asc, Desc], [ByDirection, NullsFirst, NullsLast] -> Sql.Build
+add_order = |b, t, direction, placement| match t {
+	Err(why) => note(b, why)
+	Ok(v) =>
+		match Translate.orderings(v, direction, placement) {
+			Ok(os) => { ..b, sel: { ..b.sel, order_by: b.sel.order_by.concat(os) } }
+			Err(why) => note(b, why)
+		}
+}
+
+set_limit : Sql.Build, Try(Translate.Ev, Str), [Limit, Offset] -> Sql.Build
+set_limit = |b, t, which| match t.map_ok(Translate.expr) {
+	Ok(Ok(e)) =>
+		match which {
+			Limit => { ..b, sel: { ..b.sel, limit: Ok(e) } }
+			Offset => { ..b, sel: { ..b.sel, offset: Ok(e) } }
+		}
+	Ok(Err(why)) | Err(why) => note(b, why)
+}
+
+## The statement of a read, with every output column named by its path.
+body_of : Sql.Build, Code.Ty -> Try(Ast.Stmt, Str)
+body_of = |b, ty| match b.err {
+	[first, ..] => Err(first)
+	[] =>
+		match env_for(b.cfg).dec {
+			Err(why) if Translate.has_dec(ty) => Err("a result with a Dec column: ${why}")
+			_ => Translate.outputs(b.ev, ty).map_ok(|outs| Select({ ..b.sel, outputs: outs }))
+		}
+}
+
+## The next table of a join: its alias and row.
+side_of : Sql.Build, Str, Code.Ty -> { alias : Str, name : Str, ev : Translate.Ev, present : Try(Ast.Expr, Str) }
+side_of = |b, name, ty| {
+	alias = "t${b.next.to_str()}"
+	{ alias, name, ev: Translate.row(alias, name), present: marker(ty, alias) }
+}
+
+## A join. An outer join wraps the side that may be absent in its presence test.
+joined : Sql.Build, { alias : Str, name : Str, ev : Translate.Ev, present : Try(Ast.Expr, Str) }, [Inner, Left, Right, Full, Cross], Try(Translate.Ev, Str) -> Sql.Build
+joined = |b, side, kind, on| {
+	source = match b.sel.source {
+		Ok(s) => s
+		Err(_) => Table({ name: side.name, alias: side.alias })
+	}
+	right : Ast.Source
+	right = Table({ name: side.name, alias: side.alias })
+	cond = match kind {
+		Cross => Ok(NoCondition)
+		_ =>
+			match on.map_ok(Translate.expr) {
+				Ok(Ok(e)) => Ok(On(e))
+				Ok(Err(why)) | Err(why) => Err(why)
+			}
+	}
+	# The left side's presence: its first table's. When it is absent, all of it is.
+	left_present = match b.markers.first() {
+		Ok(m) => m.present
+		Err(_) => Err("a join with no table on its left")
+	}
+	# The row always becomes the pair, so the next lambda sees the shape its type
+	# says; a missing presence test is recorded and refused at `ready()`.
+	wrap = |present, v| Translate.optional(present ?? Literal(Bool(Bool.True)), v)
+	ev = match kind {
+		Inner | Cross => Translate.pair(b.ev, side.ev)
+		Left => Translate.pair(b.ev, wrap(side.present, side.ev))
+		Right => Translate.pair(wrap(left_present, b.ev), side.ev)
+		Full => Translate.pair(wrap(left_present, b.ev), wrap(side.present, side.ev))
+	}
+	# The presence tests this join needs, and the first that is missing.
+	needed = match kind {
+		Left => [side.present]
+		Right => [left_present]
+		Full => [left_present, side.present]
+		Inner | Cross => []
+	}
+	presence_ok = needed.fold(
+		Ok({}),
+		|acc, p| match (acc, p) {
+			(Ok(_), Err(why)) => Err(why)
+			_ => acc
+		},
+	)
+	# The type gates `right_join` and `full_join`; the config must agree, so a
+	# database type that claims the capability without its plugin is refused.
+	gated = match kind {
+		Right | Full if !b.cfg.capabilities().contains("right_join") => Err("RIGHT and FULL JOIN need the capability `right_join` (SQLite 3.39 and newer), which this ${b.cfg.spec().name} config does not have")
+		_ => Ok({})
+	}
+	source_now = match cond {
+		Ok(c) => Ok(Join({ kind, left: source, right, on: c }))
+		Err(_) => b.sel.source
+	}
+	grown = { ..b, next: b.next + 1, markers: b.markers.append({ alias: side.alias, present: side.present }), sel: { ..b.sel, source: source_now }, ev }
+	match (cond, presence_ok, gated) {
+		(Ok(_), Ok(_), Ok(_)) => grown
+		(Err(why), _, _) | (_, Err(why), _) | (_, _, Err(why)) => note(grown, why)
+	}
+}
+
+## `WHERE key IN (<query>)`. When the key or the query's column may be absent,
+## Roc's `==` decides membership, so it is `EXISTS` with the null-safe form,
+## which is never NULL (07 F-1.10).
+in_query : Sql.Build, Try(Translate.Ev, Str), Try(Ast.Stmt, Str) -> Sql.Build
+in_query = |b, key, body| match (key, body) {
+	(Ok(k), Ok(stmt)) => {
+		nested = Translate.renumber(stmt, b.next)
+		outputs = match nested.stmt {
+			Select(q) => q.outputs
+			_ => []
+		}
+		value = match outputs {
+			[one] => Ok(one)
+			_ => Err("the query of `where_in` must yield one column")
+		}
+		nullable_column = match value {
+			Ok({ value: Column(_), .. }) => Bool.False
+			_ => Bool.True
+		}
+		match (Translate.expr(k), value) {
+			(Ok(e), Ok(_)) => {
+				filter = match k {
+					N(_) =>
+						Exists(Select({ ..Ast.select, outputs: [{ alias: "value", value: Literal(Int(1)) }], source: Ok(Derived({ body: nested.stmt, alias: "t${nested.next.to_str()}", lateral: Bool.False })), filter: Ok(Compare({ op: Same, left: Column({ source: "t${nested.next.to_str()}", name: "value" }), right: e })) }))
+					_ if nullable_column =>
+						Exists(Select({ ..Ast.select, outputs: [{ alias: "value", value: Literal(Int(1)) }], source: Ok(Derived({ body: nested.stmt, alias: "t${nested.next.to_str()}", lateral: Bool.False })), filter: Ok(Compare({ op: Same, left: Column({ source: "t${nested.next.to_str()}", name: "value" }), right: e })) }))
+					_ => InQuery({ value: e, body: nested.stmt })
+				}
+				{ ..b, next: nested.next + 1, sel: { ..b.sel, filter: conj(b.sel.filter, filter) } }
+			}
+			(Err(why), _) | (_, Err(why)) => note(b, why)
+		}
+	}
+	(Err(why), _) | (_, Err(why)) => note(b, why)
+}
+
+## A set operation of two reads with one result type.
+set_op : Sql.Build, [Union, UnionAll, Intersect, IntersectAll, Except, ExceptAll], Sql.Build, Code.Ty -> Sql.Compound(db, out)
+set_op = |a, op, b, ty| match (body_of(a, ty), body_of(b, ty)) {
+	(Ok(x), Ok(y)) => {
+		left = Translate.renumber(x, 1)
+		right = Translate.renumber(y, left.next)
+		Compound.({ cfg: a.cfg, body: Ok({ op, left: left.stmt, right: right.stmt, order_by: [], limit: Err(None), offset: Err(None) }), next: right.next })
+	}
+	(Err(why), _) | (_, Err(why)) => Compound.({ cfg: a.cfg, body: Err(why), next: 1 })
+}
+
+## A set operation of a set operation and another read. The renderer wraps
+## the nested one in a derived table (05 §5.5).
+nest_compound : { cfg : Sql.Config, body : Try(Ast.Compound, Str), next : U64 }, [Union, UnionAll, Intersect, IntersectAll, Except, ExceptAll], Sql.Build, Code.Ty -> Sql.Compound(db, out)
+nest_compound = |c, op, b, ty| match (c.body, body_of(b, ty)) {
+	(Ok(x), Ok(y)) => {
+		right = Translate.renumber(y, c.next)
+		Compound.({ cfg: c.cfg, body: Ok({ op, left: Compound(x), right: right.stmt, order_by: [], limit: Err(None), offset: Err(None) }), next: right.next })
+	}
+	(Err(why), _) | (_, Err(why)) => Compound.({ ..c, body: Err(why) })
+}
+
+compound_order : { cfg : Sql.Config, body : Try(Ast.Compound, Str), next : U64 }, Try(Translate.Ev, Str), [Asc, Desc], [ByDirection, NullsFirst, NullsLast] -> { cfg : Sql.Config, body : Try(Ast.Compound, Str), next : U64 }
+compound_order = |c, key, direction, placement| match (c.body, key.map_ok(|v| Translate.orderings(v, direction, placement))) {
+	(Ok(x), Ok(Ok(os))) => { ..c, body: Ok({ ..x, order_by: x.order_by.concat(os) }) }
+	(Err(why), _) | (_, Ok(Err(why))) | (_, Err(why)) => { ..c, body: Err(why) }
+}
+
+compound_limit : { cfg : Sql.Config, body : Try(Ast.Compound, Str), next : U64 }, Try(Translate.Ev, Str), [Limit, Offset] -> { cfg : Sql.Config, body : Try(Ast.Compound, Str), next : U64 }
+compound_limit = |c, n, which| match (c.body, n.map_ok(Translate.expr)) {
+	(Ok(x), Ok(Ok(e))) =>
+		match which {
+			Limit => { ..c, body: Ok({ ..x, limit: Ok(e) }) }
+			Offset => { ..c, body: Ok({ ..x, offset: Ok(e) }) }
+		}
+	(Err(why), _) | (_, Ok(Err(why))) | (_, Err(why)) => { ..c, body: Err(why) }
+}
+
+## The finished statement of a read: transforms, null lowering, the dialect's
+## renderer and the slot plan, run while the compiler runs (05 §5.1). A
+## statement with no SQL form, and one the dialect cannot render (such as a
+## list parameter without `json1`), stops the build with the reason (07
+## F-1.4). Today that is a compile-time crash; fork change F1 (`refuse_or`)
+## would make it a refusal with a run-time fallback.
+ready_of : Sql.Config, Try(Ast.Stmt, Str), (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+ready_of = |cfg, body, read| {
+	stmt = match body {
+		Ok(s) => s
+		Err(why) => crash "translation refused: ${why}"
+	}
+	match Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), stmt) {
+		Ok(steps) => Prepared.(Code.Bound.of(Box.box(Ok({ steps, pre: [], read, atomic: Bool.False, batches: [] }))))
+		Err(e) => crash "translation refused: ${e.message()}"
+	}
+}
+
+## A page and its total, rendered while the compiler runs (05 §3.10, 03 Q7):
+## the read, then `counted(read)`, as two steps of one `Prepared` sharing its
+## inputs. A refusal stops the build, as in `ready_of`.
+paged_of : Sql.Config, Try(Ast.Stmt, Str), (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+paged_of = |cfg, body, read| {
+	stmt = match body {
+		Ok(s) => s
+		Err(why) => crash "translation refused: ${why}"
+	}
+	match (Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), stmt), Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), counted(stmt))) {
+		(Ok(page), Ok(count)) => Prepared.(Code.Bound.of(Box.box(Ok({ steps: page.concat(count), pre: [], read, atomic: Bool.False, batches: [] }))))
+		(Err(e), _) | (_, Err(e)) => crash "translation refused: ${e.message()}"
+	}
+}
+
+## `SELECT COUNT(*)` over a read without its `ORDER BY`, `LIMIT` and `OFFSET`:
+## the number of rows of all its pages (05 §3.10). The read is a derived
+## table, so its own aliases stay in their own scope.
+counted : Ast.Stmt -> Ast.Stmt
+counted = |stmt| {
+	whole = match stmt {
+		Select(q) => Select({ ..q, order_by: [], limit: Err(None), offset: Err(None) })
+		Compound(c) => Compound({ ..c, order_by: [], limit: Err(None), offset: Err(None) })
+		Insert(_) | Update(_) | Delete(_) | Ddl(_) | Ext(_) => stmt
+	}
+	total = Aggregate({ name: "count", args: [], distinct: Bool.False, filter: Err(None) })
+	Select({ ..Ast.select, outputs: [{ alias: "total", value: total }], source: Ok(Derived({ body: whole, alias: "t1", lateral: Bool.False })) })
+}
+
+## The decoder of a page and its total: the rows of the first reply, and the
+## one row of `COUNT(*)` of the second.
+paged_reader : List(Str) -> (List(Dialect.Reply) -> Try(Sql.Page(row), Sql.Error)) where [row.Sql.Readable]
+paged_reader = |nullable| |replies| match replies {
+	[page, count] => {
+		rows = Decode.rows(page, nullable).map_err(decode_error)?
+		totals : List({ total : U64 })
+		totals = Decode.rows(count, []).map_err(decode_error)?
+		match totals {
+			[t] => Ok({ rows, total: t.total })
+			_ => Err(Protocol("the total of a page is one row, and the driver gave ${totals.len().to_str()}"))
+		}
+	}
+	_ => Err(Protocol("a page and its total expect two replies, and the driver gave ${replies.len().to_str()}"))
+}
+
+# ---------------------------------------------------------------------------
+# Dynamic statements (05 §3.8, §4.7). `clause_built`, `order_built` and
+# `dynamic_built` run while the compiler runs, inside the bound chains of
+# `clause`, `order` and `dynamic`; the `dyn_*` workers and `dyn_rendered` run when the
+# program runs (08 §7: no `==` on AST values, no function arguments in a walk).
+
+## What a dynamic statement's parts must agree on: the query's tables, their
+## aliases and kinds of join, and its output columns (each output's name, and
+## the column it reads when it reads one). A clause written over another query
+## would name other tables' columns under the same aliases. Two projections of
+## the same tables whose outputs have the same names but compute them
+## differently are not told apart. A table's `dynamic()` may be evaluated when
+## the program runs (a chain with no lambda is not bound), so this is cheap
+## and first-order (08 §7).
+shape_of : Sql.Build, Code.Ty -> Str
+shape_of = |b, ty| {
+	var $parts = [
+		match b.sel.source {
+			Ok(s) => source_shape(s)
+			Err(_) => ""
+		},
+	]
+	for o in Translate.outputs(b.ev, ty) ?? [] {
+		read = match o.value {
+			Column(c) => "${c.source}.${c.name}"
+			_ => "_"
+		}
+		$parts = $parts.append("${o.alias}=${read}")
+	}
+	Str.join_with($parts, " ")
+}
+
+source_shape : Ast.Source -> Str
+source_shape = |s| match s {
+	Table(t) => "${t.name} ${t.alias}"
+	Derived(d) => "(derived) ${d.alias}"
+	Join(j) => {
+		kind = match j.kind {
+			Inner => "join"
+			Left => "left join"
+			Right => "right join"
+			Full => "full join"
+			Cross => "cross join"
+		}
+		"${source_shape(j.left)} ${kind} ${source_shape(j.right)}"
+	}
+	Ext(x) => "${x.node.plugin}.${x.node.name} ${x.alias}"
+}
+
+## Stops the build when the read `b`, with what a clause or sort key added,
+## would be refused by `ready()`: the query's own problems (an outer join
+## without a presence test), a filter over a window function, and what the
+## dialect cannot render (a list parameter without `json1`, `ORDER BY` a
+## constant). So a dynamic statement's parts are refused where they are
+## written, while the compiler runs (05 §4.8), and not when the program runs.
+checked : Sql.Build, Code.Ty -> {}
+checked = |b, ty| {
+	stmt = match body_of(b, ty) {
+		Ok(s) => s
+		Err(why) => crash "translation refused: ${why}"
+	}
+	match Render.finished(b.cfg.spec(), b.cfg.plugins(), b.cfg.tables(), stmt) {
+		Ok(_) => {}
+		Err(e) => crash "translation refused: ${e.message()}"
+	}
+}
+
+clause_built : Sql.Build, Code.Ty, Try(Translate.Ev, Str) -> Sql.Clause(db, row)
+clause_built = |b, ty, t| {
+	e = match t.map_ok(Translate.expr) {
+		Ok(Ok(x)) => x
+		Ok(Err(why)) | Err(why) => crash "translation refused: ${why}"
+	}
+	checked(add_filter(b, t), ty)
+	having = b.grouped or Translate.has_aggregate(e)
+	Clause.(Code.Bound.of(Box.box(Ok({ expr: e, having, shape: shape_of(b, ty), held: [] }))))
+}
+
+order_built : Sql.Build, Code.Ty, Try(Translate.Ev, Str), [ByDirection, NullsFirst, NullsLast] -> Sql.Order(db, row)
+order_built = |b, ty, t, placement| {
+	v = match t {
+		Ok(x) => x
+		Err(why) => crash "translation refused: ${why}"
+	}
+	asc = match Translate.orderings(v, Asc, placement) {
+		Ok(os) => os
+		Err(why) => crash "translation refused: ${why}"
+	}
+	desc = match Translate.orderings(v, Desc, placement) {
+		Ok(os) => os
+		Err(why) => crash "translation refused: ${why}"
+	}
+	checked(add_order(b, t, Asc, placement), ty)
+	Order.(Code.Bound.of(Box.box({ asc, desc, shape: shape_of(b, ty) })))
+}
+
+dynamic_built : Sql.Build, Code.Ty -> Sql.Dynamic(db, row)
+dynamic_built = |b, ty| {
+	sel = match body_of(b, ty) {
+		Ok(Select(q)) => q
+		Ok(_) => crash "translation refused: a dynamic statement starts from a read"
+		Err(why) => crash "translation refused: ${why}"
+	}
+	checked(b, ty)
+	Dynamic.(Code.Bound.of(Box.box({ start: Box.box({ base: Select(sel), shape: shape_of(b, ty), nullable: Decode.nullable_columns(ty) }), held: [], parts: [] })))
+}
+
+## The start of `table.dynamic()`, built by `Sql.table` with the handle
+## (13 F-6.2, §3).
+dyn_table : Str, Box(Code.Ty) -> Box(Sql.DynBody)
+dyn_table = |name, ty| Box.box({ start: Box.box({ base: TableRows({ name, ty }), shape: "", nullable: [] }), held: [], parts: [] })
+
+## Every change of a dynamic statement goes through these functions, which
+## only append. The call site boxes the `Code.Bound` records and makes one
+## call; the function does all the work (13 §3, F-6.11). They are not
+## generic, so every call site shares one copy of each (13 F-6.2). Three
+## things keep them out of line, and each one is necessary:
+## - the boxes: an unboxed record lets Roc's SpecConstr copy the worker into
+##   each call site;
+## - more than 32 LIR statements: a smaller body is a wrapper, which LLVM
+##   inlines everywhere;
+## - the call to `moved`, which calls itself: a body that calls nothing is a
+##   leaf, which LLVM also inlines everywhere (04 §11.2).
+dyn_filtered : Box(Code.Bound(Box(Sql.DynBody))), Box(Code.Bound(Box(Try(Sql.ClauseBody, Str)))) -> Code.Bound(Box(Sql.DynBody))
+dyn_filtered = |boxed, clause| {
+	d = Box.unbox(boxed)
+	c = Box.unbox(clause)
+	body = Box.unbox(d.value())
+	held = moved(body.held, d.inputs())
+	Code.Bound.of(Box.box({ start: body.start, held, parts: body.parts.append(Filter({ value: c.value(), inputs: c.inputs() })) }))
+}
+
+dyn_sorted : Box(Code.Bound(Box(Sql.DynBody))), Box(Code.Bound(Box(Sql.OrderBody))), [Asc, Desc] -> Code.Bound(Box(Sql.DynBody))
+dyn_sorted = |boxed, key, direction| {
+	d = Box.unbox(boxed)
+	o = Box.unbox(key)
+	desc = match direction {
+		Asc => Bool.False
+		Desc => Bool.True
+	}
+	body = Box.unbox(d.value())
+	held = moved(body.held, d.inputs())
+	Code.Bound.of(Box.box({ start: body.start, held, parts: body.parts.append(Sort({ value: o.value(), inputs: o.inputs(), desc })) }))
+}
+
+## `held`, then `more`. It calls itself, so it is never inlined, and its
+## callers are not leaves (see above).
+moved : List(Code.Value), List(Code.Value) -> List(Code.Value)
+moved = |held, more| match more {
+	[] => held
+	[.. as front, v] => moved(held, front).append(v)
+}
+
+## `Limit(n)` or `Offset(n)`.
+dyn_bounded : Box(Code.Bound(Box(Sql.DynBody))), Sql.DynPart -> Code.Bound(Box(Sql.DynBody))
+dyn_bounded = |boxed, part| {
+	d = Box.unbox(boxed)
+	body = Box.unbox(d.value())
+	held = moved(body.held, d.inputs())
+	Code.Bound.of(Box.box({ start: body.start, held, parts: body.parts.append(part) }))
+}
+
+## The statement a dynamic value describes, and its inputs in slot order: the
+## base's, then each clause's and each sort key's in the order they were
+## appended, each part's slots moved past the inputs before it; then the
+## `LIMIT` and `OFFSET` values (05 §4.7). Clauses join the base's filter as one
+## conjunction, as a static chain's `filter`s do, so the text is the text of
+## the equivalent static chain.
+dyn_stmt : Sql.Config, Sql.DynBody, List(Code.Value) -> Try({ stmt : Ast.Stmt, inputs : List(Code.Value), nullable : List(Str) }, Sql.Error)
+dyn_stmt = |cfg, d, bound| {
+	first = Box.unbox(d.start)
+	started = match first.base {
+		Select(q) => { base: q, shape: first.shape, nullable: first.nullable }
+		TableRows(t) => {
+			ty = Box.unbox(t.ty)
+			b = start(cfg, t.name, ty, [], 1)
+			match body_of(b, ty) {
+				Ok(Select(q)) => { base: q, shape: shape_of(b, ty), nullable: Decode.nullable_columns(ty) }
+				Ok(_) => return Err(Unsupported("a dynamic statement starts from a read"))
+				Err(why) => return Err(Unsupported(why))
+			}
+		}
+	}
+	base = started.base
+	var $inputs = d.held.concat(bound)
+	var $filter = base.filter
+	var $having = base.having
+	var $order = base.order_by
+	var $limit = Err(None)
+	var $offset = Err(None)
+	for part in d.parts {
+		match part {
+			Filter(f) => {
+				c = Box.unbox(f.value) ? |why| Unsupported(why)
+				if c.shape != "" and c.shape != started.shape {
+					return Err(Unsupported("a clause written over another query than this dynamic statement's"))
+				}
+				e = Shift.expr(c.expr, $inputs.len())
+				if c.having {
+					$having = conj($having, e)
+				} else {
+					$filter = conj($filter, e)
+				}
+				$inputs = $inputs.concat(c.held).concat(f.inputs)
+			}
+			Sort(o) => {
+				k = Box.unbox(o.value)
+				if k.shape != started.shape {
+					return Err(Unsupported("a sort key written over another query than this dynamic statement's"))
+				}
+				$order = $order.concat(Shift.orderings(if (o.desc) k.desc else k.asc, $inputs.len()))
+				$inputs = $inputs.concat(o.inputs)
+			}
+			Limit(n) => {
+				$limit = Ok(n)
+			}
+			Offset(n) => {
+				$offset = Ok(n)
+			}
+		}
+	}
+	# The last `limit` and `offset` win; each is one placeholder, after the
+	# parts' inputs.
+	limit = match $limit {
+		Ok(n) => {
+			_ = Bind.limit(n) ? |why| Bind({ slot: $inputs.len(), message: why })
+			$inputs = $inputs.append(Int(n.to_i128()))
+			Ok(Slot({ at: $inputs.len() - 1, ty: BigInt }))
+		}
+		Err(_) => base.limit
+	}
+	offset = match $offset {
+		Ok(n) => {
+			_ = Bind.limit(n) ? |why| Bind({ slot: $inputs.len(), message: why })
+			$inputs = $inputs.append(Int(n.to_i128()))
+			Ok(Slot({ at: $inputs.len() - 1, ty: BigInt }))
+		}
+		Err(_) => base.offset
+	}
+	Ok({ stmt: Select({ ..base, filter: $filter, having: $having, order_by: $order, limit, offset }), inputs: $inputs, nullable: started.nullable })
+}
+
+## A dynamic statement finished when the program runs: the rendering half of
+## the pipeline for the dialect of `db` (05 §5.1), with its steps' inputs in
+## `pre` (a `Prepared` built at run time has no bound inputs). A refusal is an
+## `Unsupported` error of the statement, not a crash.
+##
+## `dyn_ready` and `dyn_ready_paged` add only the decoder. Neither reads
+## `Code.ty_of` (which would make each use of `ready()` its own copy): the
+## value carries the decoder's nullable columns. `dyn_rendered` takes no
+## function and is not generic, so every use shares it (13 F-6.2; 08 §7).
+##
+## Each use of `ready()` keeps one call to them (13 §3, F-6.11): the
+## argument is boxed (SpecConstr), the early `return` stops Roc from
+## inlining the one call of each specialisation in `ready()` (which is then
+## copied into each use), the loop stops LLVM from treating it as a wrapper,
+## and the call to `dyn_rendered` stops it from being a leaf.
+dyn_ready : Box(Sql.Dynamic(Sql.Db(d, c), row)) -> Code.Bound(Box(Try(Sql.Payload(List(row)), Sql.Error))) where [d.Sql.Dialect, row.Sql.Readable]
+dyn_ready = |boxed| {
+	Dynamic.(b) = Box.unbox(boxed)
+	D : d
+	x = match dyn_rendered(D.sql_config({}), b, Bool.False) {
+		Ok(r) => r
+		Err(e) => return Code.Bound.of(Box.box(Err(e)))
+	}
+	var $steps = []
+	for step in x.steps {
+		$steps = $steps.append(rebased(step, 0, 0))
+	}
+	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: list_reader(x.nullable), atomic: Bool.False, batches: [] })))
+}
+
+dyn_ready_paged : Box(Sql.Dynamic(Sql.Db(d, c), row)) -> Code.Bound(Box(Try(Sql.Payload(Sql.Page(row)), Sql.Error))) where [d.Sql.Dialect, row.Sql.Readable]
+dyn_ready_paged = |boxed| {
+	Dynamic.(b) = Box.unbox(boxed)
+	D : d
+	x = match dyn_rendered(D.sql_config({}), b, Bool.True) {
+		Ok(r) => r
+		Err(e) => return Code.Bound.of(Box.box(Err(e)))
+	}
+	var $steps = []
+	for step in x.steps {
+		$steps = $steps.append(rebased(step, 0, 0))
+	}
+	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: paged_reader(x.nullable), atomic: Bool.False, batches: [] })))
+}
+
+## The steps of a dynamic statement, with their slots not yet moved to `pre`.
+dyn_rendered : Sql.Config, Code.Bound(Box(Sql.DynBody)), Bool -> Try({ steps : List(Sql.Step), pre : List(Code.Value), nullable : List(Str) }, Sql.Error)
+dyn_rendered = |cfg, b, paged| {
+	x = dyn_stmt(cfg, Box.unbox(b.value()), b.inputs())?
+	page = Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), x.stmt)
+	steps = match page {
+		Ok(p) if paged =>
+			match Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), counted(x.stmt)) {
+				Ok(c) => Ok(p.concat(c))
+				Err(e) => Err(e)
+			}
+		_ => page
+	}
+	match steps {
+		Ok(ss) => Ok({ steps: ss, pre: x.inputs, nullable: x.nullable })
+		Err(e) => Err(Unsupported(e.message()))
+	}
+}
+
+## An insert's rows, from the value place of `insert` or `insert_many`. A value
+## the program has only when it runs (a captured record or list, as `form` in
+## `Sql.insert(users, form)`) arrives as one input: its fields become the
+## columns, bound row by row when the statement runs (`Batch`). A value the
+## compiler knows (literals) is translated into `VALUES` here.
+inserted : Sql.Config, Str, Code(v), Code.Ty, Bool -> Sql.Write
+inserted = |cfg, table, code, new_ty, many| {
+	base = { ctes: [], table, alias: "t1", columns: [], rows: DefaultValues, conflict: Err(None), returning: [] }
+	g = code.graph()
+	env = env_for(cfg)
+	match g.to_tree(g.root_row().id) {
+		Block({ defs: [], end: Value([Input(k)]) }) => {
+			ty = g.slots().get(k.to_u64()) ?? new_ty
+			fields = row_fields_of(if (many) list_item(ty) else ty, env)
+			match fields {
+				Ok(fs) => { cfg, stmt: Insert(base), rows: Captured({ source: code.first_slot() + k.to_u64(), many, fields: fs }), err: [] }
+				Err(why) =>
+					match Translate.refuse(code, why) {
+						Ok(never) => never
+						Err(e) => { cfg, stmt: Insert(base), rows: Fixed, err: [e] }
+					}
+			}
+		}
+		_ =>
+			match Translate.lowered(code, env, []) {
+				Ok(v) =>
+					match fixed_rows(v, new_ty, many) {
+						Ok(r) => { cfg, stmt: Insert({ ..base, columns: r.columns, rows: Values(r.rows) }), rows: Fixed, err: [] }
+						Err(why) => { cfg, stmt: Insert(base), rows: Fixed, err: [why] }
+					}
+				Err(why) => { cfg, stmt: Insert(base), rows: Fixed, err: [why] }
+			}
+	}
+}
+
+list_item : Code.Ty -> Code.Ty
+list_item = |ty| match ty {
+	ListOf(item) => item
+	Named(_, _, backing) => list_item(backing)
+	other => other
+}
+
+## The columns of a captured row: each field of its record type, in the order
+## the run-time value holds them, with the SQL type of its value.
+row_fields_of : Code.Ty, Translate.Env -> Try(List({ name : Str, index : U64, optional : Bool, ty : Ast.SqlType }), Str)
+row_fields_of = |ty, env| match ty {
+	Named(_, _, backing) => row_fields_of(backing, env)
+	Record(fields) => {
+		var $out = []
+		var $i = 0
+		for f in fields {
+			value_ty = match f.ty {
+				Named(n, [inner, ..], _) if n == "Builtin.Try" => inner
+				other => other
+			}
+			if Translate.has_dec(value_ty) {
+				match env.dec {
+					Err(why) => return Err("the field `${f.name}` cannot be written: ${why}")
+					Ok(_) => {}
+				}
+			}
+			match Translate.sql_type_in(value_ty, env.types) {
+				Ok(t) => {
+					optional = match f.presence {
+						Optional => Bool.True
+						_ => Bool.False
+					}
+					$out = $out.append({ name: f.name, index: $i, optional, ty: t })
+				}
+				Err(why) => return Err("the field `${f.name}` cannot be written: ${why}")
+			}
+			$i = $i + 1
+		}
+		Ok($out)
+	}
+	_ => Err("the rows of an insert must be records")
+}
+
+## The `VALUES` of rows the compiler knows: one cell per field of the insert
+## type, `DEFAULT` for a `?:` field a row leaves out.
+fixed_rows : Translate.Ev, Code.Ty, Bool -> Try({ columns : List(Str), rows : List(List(Ast.Cell)) }, Str)
+fixed_rows = |v, new_ty, many| {
+	fields = match new_ty {
+		Record(fs) => fs
+		Named(_, _, Record(fs)) => fs
+		_ => return Err("the rows of an insert must be records")
+	}
+	items = match (many, v) {
+		(Bool.True, ListLit(xs)) => xs
+		(Bool.False, _) => [v]
+		_ => return Err("the rows of `insert_many` must be a list")
+	}
+	var $rows = []
+	for item in items {
+		vals = match item {
+			Rec(xs) => xs
+			_ => return Err("a row of an insert must be a record")
+		}
+		var $cells = []
+		for f in fields {
+			cell = match vals.find_first(|x| x.name == f.name) {
+				Ok(x) =>
+					match Translate.expr(x.v) {
+						Ok(e) => Value(e)
+						Err(_) => return Err("the value of `${f.name}` is not one SQL value")
+					}
+				Err(_) => Default
+			}
+			$cells = $cells.append(cell)
+		}
+		$rows = $rows.append($cells)
+	}
+	Ok({ columns: fields.map(|f| f.name), rows: $rows })
+}
+
+## The columns of a conflict target: columns of the table, or a record or
+## tuple of them.
+conflict_target : Code(f), Try(Translate.Ev, Str) -> Try(List(Str), Str)
+conflict_target = |code, t| {
+	why = "a conflict target must be columns of the table, such as `|u| u.email` or `|u| (u.team, u.name)`"
+	match t {
+		Ok(v) =>
+			match Translate.keys(v) {
+				Ok(keys) =>
+					match keys.map_try(
+						|k| match k {
+							Column(c) if c.source == "t1" => Ok(c.name)
+							_ => Err(why)
+						},
+					) {
+						Ok(names) => Ok(names)
+						Err(_) => Translate.refuse(code, why)
+					}
+				Err(_) => Translate.refuse(code, why)
+			}
+		Err(e) => Err(e)
+	}
+}
+
+## What a patch writes, or the build stops at the patch (05 §10.2): its result
+## must be the row as a record, and it must change a field.
+patch_of : Code(f), Try(Translate.Ev, Str), Code.Ty, Str, Str -> Try(List({ column : Str, value : Ast.Expr }), Str)
+patch_of = |code, result, ty, alias, hint| match result {
+	Ok(v) =>
+		match Translate.changes(v, ty, alias) {
+			Ok(sets) => Ok(sets)
+			Err(why) => Translate.refuse(code, "${why}${hint}")
+		}
+	Err(why) => Err(why)
+}
+
+with_conflict : Sql.Write, Try(List(Str), Str), Try([Nothing, Set(List({ column : Str, value : Ast.Expr }))], Str) -> Sql.Write
+with_conflict = |w, target, action| match (w.stmt, target, action) {
+	(Insert(x), Ok(cols), Ok(a)) => { ..w, stmt: Insert({ ..x, conflict: Ok({ target: cols, action: a, filter: Err(None) }) }) }
+	(_, Err(why), _) | (_, _, Err(why)) => { ..w, err: w.err.append(why) }
+	_ => { ..w, err: w.err.append("a conflict clause belongs to an insert") }
+}
+
+## `RETURNING`: the written table's row (`t1`) read as `out`.
+with_returning : Sql.Write, Code(f), Code.Ty -> Sql.Write
+with_returning = |w, code, out_ty| {
+	target = match w.stmt {
+		Insert(x) => { alias: x.alias, name: x.table }
+		Update(x) => { alias: x.alias, name: x.table }
+		Delete(x) => { alias: x.alias, name: x.table }
+		_ => { alias: "t1", name: "" }
+	}
+	outs = match Translate.lowered(code, env_for(w.cfg), [Translate.row(target.alias, target.name)]) {
+		Ok(v) =>
+			match env_for(w.cfg).dec {
+				Err(why) if Translate.has_dec(out_ty) => Err("a result with a Dec column: ${why}")
+				_ => Translate.outputs(v, out_ty)
+			}
+		Err(why) => Err(why)
+	}
+	match outs {
+		Ok(os) =>
+			match w.stmt {
+				Insert(x) => { ..w, stmt: Insert({ ..x, returning: os }) }
+				Update(x) => { ..w, stmt: Update({ ..x, returning: os }) }
+				Delete(x) => { ..w, stmt: Delete({ ..x, returning: os }) }
+				_ => w
+			}
+		Err(why) => { ..w, err: w.err.append(why) }
+	}
+}
+
+updated : Sql.Config, Str, Str, Try(Ast.Source, [None]), Try(Translate.Ev, Str), Try(List({ column : Str, value : Ast.Expr }), Str) -> Sql.Write
+updated = |cfg, table, alias, from, test, sets| {
+	filter = match test {
+		Ok(v) => Translate.expr(v)
+		Err(why) => Err(why)
+	}
+	base = { ctes: [], table, alias, set: [], from, filter: Err(None), returning: [] }
+	match (filter, sets) {
+		(Ok(e), Ok(xs)) => { cfg, stmt: Update({ ..base, set: xs, filter: Ok(e) }), rows: Fixed, err: [] }
+		(Err(why), _) | (_, Err(why)) => { cfg, stmt: Update(base), rows: Fixed, err: [why] }
+	}
+}
+
+deleted : Sql.Config, Str, Try(Ast.Source, [None]), Try(Translate.Ev, Str) -> Sql.Write
+deleted = |cfg, table, using, test| {
+	base = { ctes: [], table, alias: "t1", using, filter: Err(None), returning: [] }
+	filter = match test {
+		Ok(v) => Translate.expr(v)
+		Err(why) => Err(why)
+	}
+	match filter {
+		Ok(e) => { cfg, stmt: Delete({ ..base, filter: Ok(e) }), rows: Fixed, err: [] }
+		Err(why) => { cfg, stmt: Delete(base), rows: Fixed, err: [why] }
+	}
+}
+
+## The finished write, rendered while the compiler runs, as `ready_of` does
+## for a read. An insert of captured rows keeps a template instead of text:
+## one step that `run!` writes out for its rows (`Batch`).
+write_ready : Sql.Write, (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+write_ready = |w, read| match w.err {
+	[first, ..] => crash "translation refused: ${first}"
+	[] =>
+		match (w.rows, w.stmt) {
+			(Captured(c), Insert(x)) =>
+				match Render.template(w.cfg.spec(), w.cfg.plugins(), w.cfg.tables(), x, { source: Input(c.source), many: c.many, fields: c.fields }) {
+					Ok(t) => {
+						step = { sql: "", plan: [], columns: t.result_columns }
+						Prepared.(Code.Bound.of(Box.box(Ok({ steps: [step], pre: [], read, atomic: Bool.False, batches: [{ step: 0, template: t }] }))))
+					}
+					Err(e) => crash "translation refused: ${e.message()}"
+				}
+			_ => ready_of(w.cfg, Ok(w.stmt), read)
+		}
+}
+
+## The decoder of a write's `RETURNING`: the rows of every reply, in order
+## (an insert of several shapes on SQLite has a reply per shape).
+rows_reader : List(Str) -> (List(Dialect.Reply) -> Try(List(row), Sql.Error)) where [row.Sql.Readable]
+rows_reader = |nullable| |replies| replies.map_try(|reply| Decode.rows(reply, nullable).map_err(decode_error)).map_ok(|xs| xs.join_map(|x| x))
+
+## The decoder of a read: one reply, each row as a `row` (05 §4.6). Built
+## while the compiler runs, from the result type (`nullable`).
+list_reader : List(Str) -> (List(Dialect.Reply) -> Try(List(row), Sql.Error)) where [row.Sql.Readable]
+list_reader = |nullable| |replies| match replies {
+	[reply] => Decode.rows(reply, nullable).map_err(decode_error)
+	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
+}
+
+decode_error : Decode.Problem -> Sql.Error
+decode_error = |p| match p {
+	Decode(x) => Decode(x)
+}
+
+## A payload with its own inputs moved to `pre` (`Input(k)` becomes
+## `Pre(k)` after the earlier ones), so it can be rebuilt at run time.
+settled : Sql.Payload(a), List(Code.Value) -> Sql.Payload(a)
+settled = |p, inputs| {
+	at = p.pre.len()
+	{ ..p, steps: p.steps.map(|step| rebased(step, 0, at)), pre: p.pre.concat(inputs), batches: p.batches.map(|b| { ..b, template: Batch.rebased(b.template, 0, at) }) }
+}
+
+## A step whose `Pre(k)` is now `Pre(offset + k)`, and whose `Input(k)` is
+## `Pre(offset + inputs_at + k)`.
+rebased : Sql.Step, U64, U64 -> Sql.Step
+rebased = |step, offset, inputs_at| {
+	..step,
+	plan: step.plan.map(
+		|slot| {
+			from = match slot.from {
+				Input(k) => Pre(offset + inputs_at + k)
+				Pre(k) => Pre(offset + k)
+				Extra(name) => Extra(name)
+			}
+			{ ..slot, from }
+		},
+	),
+}
+
+## Two payloads as one: the first's steps, then the second's, with every
+## input in `pre` (05 §6.2), and a decoder that splits the replies.
+sequenced : Sql.Payload(a), List(Code.Value), Sql.Payload(b), List(Code.Value), (a, b -> c) -> Sql.Payload(c)
+sequenced = |p, p_inputs, q, q_inputs, combine| {
+	first = settled(p, p_inputs)
+	second = settled(q, q_inputs)
+	offset = first.pre.len()
+	n = first.steps.len()
+	read_first = first.read
+	read_second = second.read
+	{
+		steps: first.steps.concat(second.steps.map(|step| rebased(step, offset, 0))),
+		pre: first.pre.concat(second.pre),
+		atomic: first.atomic or second.atomic,
+		batches: first.batches.concat(second.batches.map(|b| { step: n + b.step, template: Batch.rebased(b.template, offset, 0) })),
+		read: |replies| {
+			a = read_first(replies.take_first(n))?
+			b = read_second(replies.drop_first(n))?
+			Ok(combine(a, b))
+		},
+	}
+}
+
+# ---------------------------------------------------------------------------
+# The runner (05 §11): binding, the requests, transactions, errors. Run-time
+# code (08 §7).
+
+## What a connection knows about its dialect at run time: the `BEGIN` of an
+## `atomic()` statement, the statements of a transaction for its options,
+## how a list binds, how savepoints are written, whether an error aborts the
+## transaction, how a server failure is classified, and what the migration
+## runner and `verify!` need (05 §9): the dialect's name (a file's header
+## names it), the runners' lock, the statements around a rebuild's
+## transaction, how a plan alters a table, and the catalog.
+Facts : {
+	begin : Str,
+	tx_begin : Dialect.TxMode -> Try(Dialect.TxStart, Str),
+	lists : [JsonArray, ArrayLiteral],
+	savepoints : [Standard, SaveTransaction, NoSavepoints],
+	error_aborts : Bool,
+	classify : Dialect.ServerFailure -> Dialect.ServerError,
+	dialect : Str,
+	lock : Dialect.MigrationLock,
+	rebuild_outside : { before : List(Str), after : List(Str) },
+	alter : [InPlace, Rebuild, Copy],
+
+	## False: DDL commits the open transaction (MySQL), so every section runs
+	## on the no-transaction path of 05 §9.4 (03 R117).
+	transactional_ddl : Bool,
+
+	## The history table's `CREATE TABLE IF NOT EXISTS`, and how the runner
+	## quotes the history's names (19 G53).
+	history_table : Str,
+	quote : Str -> Str,
+	catalog : Dialect.Catalog,
+
+	## The plugins' `transform_row`, in plugin order (05 §7.3).
+	rows : List(Dialect.RowTransform),
+}
+
+## The replies with each row rewritten by the plugins' `transform_row`.
+rows_transformed : List(Dialect.Reply), List(Dialect.RowTransform) -> List(Dialect.Reply)
+rows_transformed = |replies, fs|
+	if fs.is_empty() {
+		replies
+	} else {
+		var $out = []
+		for reply in replies {
+			var $rows = []
+			for row in reply.rows {
+				var $r = row
+				for f in fs {
+					$r = f.apply($r)
+				}
+				$rows = $rows.append($r)
+			}
+			$out = $out.append({ ..reply, rows: $rows })
+		}
+		$out
+	}
+
+ConnState : {
+	connection : Dialect.Connection,
+	extras : List({ name : Str, value : Dialect.Param }),
+	facts : Facts,
+	sleep! : U64 => {},
+}
+
+## A transaction's pinned connection, and how many savepoints are open.
+TxState : {
+	pinned : Dialect.Pinned,
+	extras : List({ name : Str, value : Dialect.Param }),
+	facts : Facts,
+	depth : U64,
+	attempt : U64,
+}
+
+## A statement with no parameters and no result rows.
+plain : Str -> Dialect.Request
+plain = |text| { sql: text, params: [], columns: [], returns_rows: Bool.False }
+
+driver_error : Dialect.DriverError, (Dialect.ServerFailure -> Dialect.ServerError) -> Sql.Error
+driver_error = |e, classify| match e {
+	Server(f) => Server(classify(f))
+	Connection(why) => Connection(why)
+	Timeout(why) => Timeout(why)
+	Protocol(why) => Protocol(why)
+	InTransaction => Busy(InTransaction)
+}
+
+## The requests of a payload: each step with its parameters bound.
+requests_of : List({ name : Str, value : Dialect.Param }), Facts, Sql.Payload(out), List(Code.Value) -> Try(List(Dialect.Request), Sql.Error)
+requests_of = |extras, facts, p, inputs| {
+	var $out = []
+	for step in p.steps {
+		match Bind.plan(step.plan, { inputs, pre: p.pre, extras, lists: facts.lists }) {
+			Ok(params) => {
+				$out = $out.append({ sql: step.sql, params, columns: step.columns, returns_rows: !step.columns.is_empty() })
+			}
+			Err(b) => return Err(Bind(b))
+		}
+	}
+	Ok($out)
+}
+
+run_payload! : ConnState, Sql.Payload(out), List(Code.Value) => Try(out, Sql.Error)
+run_payload! = |c, p, inputs| {
+	x = expanded(p, inputs)?
+	requests = requests_of(c.extras, c.facts, x.payload, x.inputs)?
+	# A step that became several statements (an insert split by row shape or by
+	# `max_params`) is all or nothing: the whole request runs in one
+	# transaction (12 F-5.5).
+	split = x.counts.any(|n| n > 1)
+	replies = if (x.payload.atomic or split) run_atomic!(c, requests)? else run_each!(c.connection.execute!, c.facts.classify, requests)?
+	(p.read)(regrouped(rows_transformed(replies, c.facts.rows), x.counts))
+}
+
+## A payload inside a transaction (`tx.run!`): the same requests on the
+## pinned connection. A payload that is all or nothing by itself runs inside
+## a savepoint instead of a second `BEGIN` (14 F-7.5).
+tx_payload! : TxState, Sql.Payload(out), List(Code.Value) => Try(out, Sql.Error)
+tx_payload! = |t, p, inputs| {
+	x = expanded(p, inputs)?
+	requests = requests_of(t.extras, t.facts, x.payload, x.inputs)?
+	split = x.counts.any(|n| n > 1)
+	replies = if (x.payload.atomic or split) sp_run!(t, requests)? else run_each!(t.pinned.execute!, t.facts.classify, requests)?
+	(p.read)(regrouped(rows_transformed(replies, t.facts.rows), x.counts))
+}
+
+## The replies of the statements a payload became, as one reply per step of
+## the payload: a step written out as several statements gets their rows in
+## order, and the sum of what they changed.
+regrouped : List(Dialect.Reply), List(U64) -> List(Dialect.Reply)
+regrouped = |replies, counts|
+	if counts.all(|n| n == 1) {
+		replies
+	} else {
+		var $out = []
+		var $at = 0
+		for n in counts {
+			part = replies.sublist({ start: $at, len: n })
+			$at = $at + n
+			$out = $out.append(
+				match part {
+					[one] => one
+					_ => { rows: part.join_map(|r| r.rows), affected: part.fold(0, |sum, r| sum + r.affected), tag: part.last().map_ok(|r| r.tag) ?? "" }
+				},
+			)
+		}
+		$out
+	}
+
+## A payload ready to bind: each batch step written out for its rows (`Batch`),
+## with the row values appended to `pre`, and how many statements each step of
+## `p` became. A payload with no batch step is unchanged.
+expanded : Sql.Payload(out), List(Code.Value) -> Try({ payload : Sql.Payload(out), inputs : List(Code.Value), counts : List(U64) }, Sql.Error)
+expanded = |p, inputs| match p.batches {
+	[] => Ok({ payload: p, inputs, counts: p.steps.map(|_| 1) })
+	_ => {
+		s = settled(p, inputs)
+		var $steps = []
+		var $pre = s.pre
+		var $counts = []
+		var $i = 0
+		for step in s.steps {
+			match s.batches.find_first(|b| b.step == $i) {
+				Ok(b) => {
+					given = match b.template.source {
+						Pre(k) => s.pre.get(k) ?? Absent
+						Input(k) => inputs.get(k) ?? Absent
+					}
+					# A row with a column type of the package arrives as the
+					# bytes `Bind.Format` wrote (`Code.Binds`).
+					value = match given {
+						Encoded(bytes) =>
+							match Bind.decoded(bytes, b.template.fields) {
+								Ok(v) => v
+								Err(why) => return Err(Bind({ slot: 0, message: why }))
+							}
+						_ => given
+					}
+					match Batch.expand(b.template, value, $pre.len()) {
+						Ok(x) => {
+							$steps = $steps.concat(x.steps)
+							$pre = $pre.concat(x.cells)
+							$counts = $counts.append(x.steps.len())
+						}
+						Err(why) => return Err(Unsupported(why))
+					}
+				}
+				Err(_) => {
+					$steps = $steps.append(step)
+					$counts = $counts.append(1)
+				}
+			}
+			$i = $i + 1
+		}
+		Ok({ payload: { ..s, steps: $steps, pre: $pre, batches: [] }, inputs: [], counts: $counts })
+	}
+}
+
+## Each request in turn; the first failure ends the run.
+run_each! : (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), (Dialect.ServerFailure -> Dialect.ServerError), List(Dialect.Request) => Try(List(Dialect.Reply), Sql.Error)
+run_each! = |execute!, classify, requests| {
+	var $replies = []
+	for r in requests {
+		match execute!(r) {
+			Ok(reply) => {
+				$replies = $replies.append(reply)
+			}
+			Err(e) => return Err(driver_error(e, classify))
+		}
+	}
+	Ok($replies)
+}
+
+## The requests in one transaction (05 §6.3): `BEGIN` (the dialect's text),
+## each request, `COMMIT`. A failure sends `ROLLBACK` and is the result; a
+## `COMMIT` that the server answers with the tag `ROLLBACK` is `RolledBack`.
+run_atomic! : ConnState, List(Dialect.Request) => Try(List(Dialect.Reply), Sql.Error)
+run_atomic! = |c, requests| {
+	pinned = match (c.connection.begin!)(c.facts.begin) {
+		Ok(x) => x
+		Err(e) => return Err(driver_error(e, c.facts.classify))
+	}
+	var $replies = []
+	for r in requests {
+		match (pinned.execute!)(r) {
+			Ok(reply) => {
+				$replies = $replies.append(reply)
+			}
+			Err(e) => {
+				_ = (pinned.execute!)(plain("ROLLBACK"))
+				return Err(driver_error(e, c.facts.classify))
+			}
+		}
+	}
+	match (pinned.execute!)(plain("COMMIT")) {
+		Ok(reply) if reply.tag == "ROLLBACK" => Err(RolledBack)
+		Ok(_) => Ok($replies)
+		Err(e) => {
+			_ = (pinned.execute!)(plain("ROLLBACK"))
+			Err(driver_error(e, c.facts.classify))
+		}
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Transactions (05 §6.3, 14). Non-generic, so that the generic
+# `transaction!` and `savepoint!` copy only their loop into each use.
+
+## The statements that start and end a transaction with these options, or
+## why the dialect has none.
+tx_start : Facts, Sql.TxOptions -> Try(Dialect.TxStart, Str)
+tx_start = |facts, o| (facts.tx_begin)({ isolation: o.isolation, sqlite_mode: o.sqlite_mode, read_only: o.read_only })
+
+## The wait after failed attempt `n` of a transaction, when the driver can
+## wait (03 R44): 10 ms, doubled per attempt, at most 1 s.
+backoff_ms : U64 -> U64
+backoff_ms = |n| if (n >= 8) 1000 else (10 * (2.U64).pow(n - 1)).min(1000)
+
+expect backoff_ms(1) == 10
+expect backoff_ms(2) == 20
+expect backoff_ms(7) == 640
+expect backoff_ms(8) == 1000
+
+## A failure that a new attempt of the whole transaction may not meet again
+## (05 §6.3): a serialisation failure (`40001`), a deadlock (`40P01`),
+## `SQLITE_BUSY` and `SQLITE_BUSY_SNAPSHOT`.
+retryable : Sql.Error -> Bool
+retryable = |e| match e {
+	Server(Serialization) | Server(Deadlock) | Server(Busy) | Server(BusySnapshot) => Bool.True
+	_ => Bool.False
+}
+
+## `BEGIN` (through `Connection.begin!`, which pins the connection), then the
+## mode's `enter` statements.
+tx_open! : ConnState, Dialect.TxStart, U64 => Try(TxState, Sql.Error)
+tx_open! = |c, mode, attempt| {
+	pinned = match (c.connection.begin!)(mode.begin) {
+		Ok(x) => x
+		Err(e) => return Err(driver_error(e, c.facts.classify))
+	}
+	t = { pinned, extras: c.extras, facts: c.facts, depth: 0, attempt }
+	for text in mode.enter {
+		match (pinned.execute!)(plain(text)) {
+			Ok(_) => {}
+			Err(e) => {
+				tx_rollback!(t, mode)
+				return Err(driver_error(e, c.facts.classify))
+			}
+		}
+	}
+	Ok(t)
+}
+
+## The mode's `leave` statements, then `COMMIT`. A `COMMIT` answered with the
+## tag `ROLLBACK` did not commit (PostgreSQL reports no error for it). A
+## failed `COMMIT` is followed by `ROLLBACK`: SQLite keeps the transaction
+## open after a busy `COMMIT`, and on PostgreSQL the `ROLLBACK` only warns.
+## A failed `leave` statement is followed by `ROLLBACK`, then every `leave`
+## statement once more: `PRAGMA query_only = OFF` must run on every exit
+## path, so that the connection does not stay read-only (03 R39).
+tx_commit! : TxState, Dialect.TxStart => Try({}, [Failed(Sql.Error), RolledBack])
+tx_commit! = |t, mode| {
+	if t.facts.error_aborts {
+		match tx_probe!(t) {
+			Ok(_) => {}
+			Err(Aborted) => {
+				tx_rollback!(t, mode)
+				return Err(RolledBack)
+			}
+			# Never COMMIT after a failed probe (03 R142 rule 2).
+			Err(Lost(e)) => {
+				tx_rollback!(t, mode)
+				return Err(Failed(driver_error(e, t.facts.classify)))
+			}
+		}
+	}
+	for text in mode.leave {
+		match (t.pinned.execute!)(plain(text)) {
+			Ok(_) => {}
+			Err(e) => {
+				_ = (t.pinned.execute!)(plain("ROLLBACK"))
+				for again in mode.leave {
+					_ = (t.pinned.execute!)(plain(again))
+				}
+				return Err(Failed(driver_error(e, t.facts.classify)))
+			}
+		}
+	}
+	match (t.pinned.execute!)(plain("COMMIT")) {
+		Ok(reply) if reply.tag == "ROLLBACK" => Err(RolledBack)
+		Ok(_) => Ok({})
+		Err(e) => {
+			_ = (t.pinned.execute!)(plain("ROLLBACK"))
+			Err(Failed(driver_error(e, t.facts.classify)))
+		}
+	}
+}
+
+## On a dialect whose errors abort the transaction (`Adapter.error_aborts`,
+## 03 R134): whether the transaction still runs a statement. The engine then
+## answers its `COMMIT` with success and keeps nothing, so a body that went
+## on after a failed statement must end in `ROLLBACK`. Roc keeps no state
+## between the body's statements, so the runner asks the engine once, before
+## `COMMIT` (03 R142): a server error means the transaction was aborted;
+## any other driver error means its state is not known.
+tx_probe! : TxState => Try({}, [Aborted, Lost(Dialect.DriverError)])
+tx_probe! = |t| match (t.pinned.execute!)({ sql: "SELECT 1 AS \"alive\"", params: [], columns: ["alive"], returns_rows: Bool.True }) {
+	Ok(_) => Ok({})
+	Err(Server(_)) => Err(Aborted)
+	Err(e) => Err(Lost(e))
+}
+
+## The mode's `leave` statements, then `ROLLBACK`. Their failures are
+## ignored: the transaction ends either way (a lost connection ends it on the
+## server). `tx_open!` calls it when an `enter` statement fails too, so the
+## `leave` statements run on every exit path (03 R39).
+tx_rollback! : TxState, Dialect.TxStart => {}
+tx_rollback! = |t, mode| {
+	for text in mode.leave {
+		_ = (t.pinned.execute!)(plain(text))
+	}
+	_ = (t.pinned.execute!)(plain("ROLLBACK"))
+	{}
+}
+
+## The name of the savepoint one level below `t`.
+sp_name : TxState -> Str
+sp_name = |t| "sp_${(t.depth + 1).to_str()}"
+
+## `SAVEPOINT sp_N` (`SAVE TRANSACTION sp_N`): the transaction one level
+## down. With `NoSavepoints` no statement: the level runs inline.
+sp_open! : TxState => Try(TxState, Sql.Error)
+sp_open! = |t| {
+	text = match t.facts.savepoints {
+		Standard => ["SAVEPOINT ${sp_name(t)}"]
+		SaveTransaction => ["SAVE TRANSACTION ${sp_name(t)}"]
+		NoSavepoints => []
+	}
+	_ = run_each!(t.pinned.execute!, t.facts.classify, text.map(plain))?
+	Ok({ ..t, depth: t.depth + 1 })
+}
+
+## `RELEASE SAVEPOINT sp_N` of the level `t` is at. SQL Server releases
+## nothing: its savepoint ends with the transaction.
+sp_release! : TxState => Try({}, Sql.Error)
+sp_release! = |t| {
+	text = match t.facts.savepoints {
+		Standard => ["RELEASE SAVEPOINT sp_${t.depth.to_str()}"]
+		SaveTransaction | NoSavepoints => []
+	}
+	_ = run_each!(t.pinned.execute!, t.facts.classify, text.map(plain))?
+	Ok({})
+}
+
+## `ROLLBACK TO SAVEPOINT sp_N`, then `RELEASE SAVEPOINT sp_N`: the level's
+## statements are undone and the savepoint is gone (`ROLLBACK TRANSACTION
+## sp_N` on SQL Server). Failures are ignored (the body's error is the
+## result; a transaction that cannot recover fails at `COMMIT`).
+sp_undo! : TxState => {}
+sp_undo! = |t| {
+	level = "sp_${t.depth.to_str()}"
+	text = match t.facts.savepoints {
+		Standard => ["ROLLBACK TO SAVEPOINT ${level}", "RELEASE SAVEPOINT ${level}"]
+		SaveTransaction => ["ROLLBACK TRANSACTION ${level}"]
+		NoSavepoints => []
+	}
+	for x in text {
+		_ = (t.pinned.execute!)(plain(x))
+	}
+	{}
+}
+
+## The requests of an all-or-nothing payload inside a transaction: in a
+## savepoint, undone when one fails (14 F-7.5).
+sp_run! : TxState, List(Dialect.Request) => Try(List(Dialect.Reply), Sql.Error)
+sp_run! = |t, requests| {
+	inner = sp_open!(t)?
+	match run_each!(inner.pinned.execute!, inner.facts.classify, requests) {
+		Ok(replies) => {
+			sp_release!(inner)?
+			Ok(replies)
+		}
+		Err(e) => {
+			sp_undo!(inner)
+			Err(e)
+		}
+	}
+}
+
+# ---------------------------------------------------------------------------
+# The migration runner (05 §9.4, §9.5). Non-generic: `migrate!` calls
+# `transaction!` with `mig_job!` as its only body.
+
+## What one transaction of the runner does: read the history, run a section,
+## or record a squashed file.
+## `Record` writes the history row of a `-- reify: no-transaction` section
+## whose statements ran outside.
+MigJob : [History, Section({ file : Migrate.File, k : U64 }), Record({ file : Migrate.File, k : U64 }), Adopt(Migrate.File)]
+
+## What it found: the history, or whether this runner did the work.
+MigOut : [Rows(List(Migrate.Row)), Mine, Skipped]
+
+## The table a job rebuilds, or "".
+mig_rebuilt : MigJob -> Str
+mig_rebuilt = |job| match job {
+	Section(s) => s.file.sections.get(s.k - 1).map_ok(|p| p.rebuild) ?? ""
+	_ => ""
+}
+
+## Connection statements outside a transaction (SQLite's pragmas around a rebuild).
+mig_pragmas! : ConnState, List(Str) => Try({}, Sql.Error)
+mig_pragmas! = |c, texts| {
+	_ = run_each!(c.connection.execute!, c.facts.classify, texts.map(plain))?
+	Ok({})
+}
+
+mig_result : Try(MigOut, [Db(Sql.Error), App(Migrate.Problem), TooManyRetries(Sql.Error)]) -> Try(MigOut, Sql.Error)
+mig_result = |r| match r {
+	Ok(x) => Ok(x)
+	Err(Db(e)) => Err(e)
+	Err(App(p)) => Err(Migration(p))
+	Err(TooManyRetries(e)) => Err(e)
+}
+
+## A `-- reify: no-transaction` section (05 §9.4): under the session lock
+## (PostgreSQL), the history row is read; when the section is not done,
+## its statements run one by one with no transaction, then a transaction
+## records it (`Record`, which reads the row again). The lock is released
+## on every path.
+mig_outside! : ConnState, (MigJob => Try(MigOut, Sql.Error)), Migrate.File, U64 => Try(MigOut, Sql.Error)
+mig_outside! = |c, run_job!, file, k| {
+	mig_lock!(c)?
+	result = mig_outside_locked!(c, run_job!, file, k)
+	released = mig_unlock!(c)
+	out = result?
+	released?
+	Ok(out)
+}
+
+mig_outside_locked! : ConnState, (MigJob => Try(MigOut, Sql.Error)), Migrate.File, U64 => Try(MigOut, Sql.Error)
+mig_outside_locked! = |c, run_job!, file, k| {
+	reply = (c.connection.execute!)(Migrate.done_request_in(c.facts.quote, file.name)).map_err(|e| driver_error(e, c.facts.classify))?
+	match Migrate.mark_in(c.facts.quote, file, k, Migrate.done_of(reply.rows)) {
+		Skip => Ok(Skipped)
+		Fail(why) => Err(Migration({ name: file.name, problem: Text(why) }))
+		Write(_) => {
+			part = file.sections.get(k - 1) ?? { rebuild: "", statements: [], outside: Bool.True }
+			match mig_pragmas!(c, part.statements) {
+				Ok(_) => {}
+				# One DDL statement per section (03 R117, R130): it may be applied.
+				Err(e) if !c.facts.transactional_ddl => return Err(Migration({ name: file.name, problem: Text("${c.facts.dialect} DDL is not transactional: section ${k.to_str()} of `${file.name}` may be applied in part; check the table, edit the database, then run again: ${Str.inspect(e)}") }))
+				Err(e) => return Err(e)
+			}
+			run_job!(Record({ file, k }))
+		}
+	}
+}
+
+## PostgreSQL: takes the runners' session lock before a transaction of the
+## runner, never inside one. It tries, and waits with the driver's `sleep!`
+## (50 ms) between tries, at most 12,000 tries (10 minutes with a driver
+## that waits). A waiting statement would hold a snapshot, and another
+## runner's `CREATE INDEX CONCURRENTLY` waits for every snapshot, so a
+## blocking lock deadlocks with it (17 F-10.5). SQLite: nothing.
+mig_lock! : ConnState => Try({}, Sql.Error)
+mig_lock! = |c| match c.facts.lock.poll {
+	Err(None) => Ok({})
+	Ok(l) => {
+		var $tries = 0
+		while $tries < 12_000 {
+			reply = (c.connection.execute!)(l.take()).map_err(|e| driver_error(e, c.facts.classify))?
+			if l.granted(reply) {
+				return Ok({})
+			}
+			(c.sleep!)(50)
+			$tries = $tries + 1
+		}
+		Err(Timeout("another migration runner held the lock for 12,000 tries"))
+	}
+}
+
+mig_unlock! : ConnState => Try({}, Sql.Error)
+mig_unlock! = |c| match c.facts.lock.poll {
+	Err(None) => Ok({})
+	Ok(l) => mig_pragmas!(c, [l.give()])
+}
+
+## The body of one transaction of the runner: the lock, then the job.
+mig_job! : TxState, MigJob => Try(MigOut, [Db(Sql.Error), App(Migrate.Problem)])
+mig_job! = |t, job| {
+	exec! = |req| (t.pinned.execute!)(req).map_err(|e| Db(driver_error(e, t.facts.classify)))
+	for text in t.facts.lock.in_tx {
+		_ = exec!(plain(text))?
+	}
+	match job {
+		History => {
+			_ = exec!(plain(t.facts.history_table))?
+			reply = exec!(Migrate.history_in(t.facts.quote))?
+			Ok(Rows(Migrate.history_of(reply.rows).map_err(|p| App(p))?))
+		}
+		Record(s) => {
+			reply = exec!(Migrate.done_request_in(t.facts.quote, s.file.name))?
+			match Migrate.mark_in(t.facts.quote, s.file, s.k, Migrate.done_of(reply.rows)) {
+				Skip => Ok(Skipped)
+				Fail(why) => Err(App({ name: s.file.name, problem: Text(why) }))
+				Write(sql) => {
+					_ = exec!(plain(sql))?
+					Ok(Mine)
+				}
+			}
+		}
+		Adopt(f) => {
+			reply = exec!(Migrate.done_request_in(t.facts.quote, f.name))?
+			match Migrate.done_of(reply.rows) {
+				Ok(_) => Ok(Skipped)
+				Err(_) => {
+					_ = exec!(plain(Migrate.adopt_in(t.facts.quote, f)))?
+					Ok(Mine)
+				}
+			}
+		}
+		Section(s) => {
+			reply = exec!(Migrate.done_request_in(t.facts.quote, s.file.name))?
+			match Migrate.mark_in(t.facts.quote, s.file, s.k, Migrate.done_of(reply.rows)) {
+				Skip => Ok(Skipped)
+				Fail(why) => Err(App({ name: s.file.name, problem: Text(why) }))
+				Write(sql) => {
+					_ = exec!(plain(sql))?
+					part = s.file.sections.get(s.k - 1) ?? { rebuild: "", statements: [], outside: Bool.False }
+					if part.rebuild == "" {
+						for text in part.statements {
+							_ = exec!(plain(text))?
+						}
+					} else {
+						mig_rebuild!(t, s.file.name, part)?
+					}
+					Ok(Mine)
+				}
+			}
+		}
+	}
+}
+
+## The statements of a SQLite rebuild section inside its transaction (05
+## §9.5). Foreign keys are off (the runner turned them off outside); with
+## them on, `DROP TABLE` would delete or refuse the rows that reference the
+## table, so a connection where they are still on (a pool that ran the
+## pragma on another connection) is refused before anything changes.
+mig_rebuild! : TxState, Str, Migrate.Part => Try({}, [Db(Sql.Error), App(Migrate.Problem)])
+mig_rebuild! = |t, name, part| {
+	exec! = |req| (t.pinned.execute!)(req).map_err(|e| Db(driver_error(e, t.facts.classify)))
+	if Migrate.fk_on(exec!(Migrate.fk_state)?.rows) {
+		return Err(App({ name, problem: Text("foreign keys are on in the transaction that rebuilds `${part.rebuild}`: run migrations on a connection that the driver keeps for the whole run (a pool may run `PRAGMA foreign_keys = OFF` on another connection)") }))
+	}
+	saved = Migrate.saved_of(exec!(Migrate.saved_request(part.rebuild))?.rows)
+	for text in part.statements.concat(Migrate.swap(part.rebuild)).concat(saved) {
+		_ = exec!(plain(text))?
+	}
+	match Migrate.fk_tables(exec!(Migrate.fk_check)?.rows) {
+		[] => Ok({})
+		[first, ..] => Err(App({ name, problem: ForeignKeyCheck(first) }))
+	}
+}
+
+plugin = |name, capability, extras| { ..Dialect.plugin(name, capability), extras }
+
+test_spec : Dialect.Spec
+test_spec = {
+	name: "test",
+	quote_ident: Dialect.sql_ident,
+	placeholder: |k| "$${(k + 1).to_str()}",
+	typed_placeholder: Bool.False,
+	literal: |_| Ok(Dialect.Pieces.text("NULL")),
+	null_safe_eq: { same: "IS", not_same: "IS NOT" },
+	compiler: Dialect.standard,
+	adapter: { begin_atomic: "BEGIN", begin: |_| Ok({ begin: "BEGIN", enter: [], leave: [] }), list_param: JsonArray, default_in_values: Bool.True, max_params: 2 },
+	migrations: { transactional_ddl: Bool.True, alter: InPlace, rebuild_outside: { before: [], after: [] }, drop_dependents: Bool.False, identity: Inline, lock: { poll: Err(None), in_tx: [] }, catalog: Dialect.Catalog.from({ requests: [], read: |_| Ok([]), column_type: |ty| ty, reports: { identity: Bool.False, strict: Bool.False } }) },
+	capabilities: ["test", "returning"],
+	types: [],
+	on_connect: [],
+	classify: |f| Other(f),
+}
+
+expect Sql.conflicts(test_spec, []) == []
+expect Sql.conflicts(test_spec, [plugin("a", "a", []), plugin("b", "b", [])]) == []
+expect Sql.conflicts(test_spec, [plugin("a", "a", []), plugin("a", "a", [])]) == ["the plugin a is listed twice"]
+expect Sql.conflicts(test_spec, [plugin("a", "vec", []), plugin("b", "vec", [])]) == ["the plugins a and b both declare the capability vec"]
+expect Sql.conflicts(test_spec, [plugin("a", "a", [{ name: "tenant", ty: BigInt }]), plugin("b", "b", [{ name: "tenant", ty: Text }])]) == ["the plugins a and b both declare the extra tenant"]
+expect Sql.conflicts(test_spec, [plugin("a", "returning", [])]) == ["the plugin a declares the capability returning, which the dialect test already has"]
+expect Sql.config(test_spec, [plugin("a", "a", [])]).capabilities() == ["test", "returning", "a"]
+
+# Functions, types and nodes (05 §7.6).
+fn_plugin : Str, Str, Code.PrimId -> Dialect.Plugin
+fn_plugin = |name, fn_name, prim| { ..Dialect.plugin(name, name), functions: [{ prim, name: fn_name, lower: |_| Ok(Literal(Null)) }] }
+
+node : Str, List(Str) -> Dialect.Node
+node = |name, dialects| { name, dialects, render: |_, _, _| Ok(Dialect.Pieces.text("")) }
+
+expect Sql.conflicts(test_spec, [fn_plugin("a", "to_str", Code.prim(I64.to_str)), fn_plugin("b", "to_str", Code.prim(I64.to_str))]) == ["the plugins a and b both lower the function to_str"]
+expect Sql.conflicts(test_spec, [fn_plugin("a", "to_str", Code.prim(I64.to_str)), fn_plugin("b", "to_str", Code.prim(U8.to_str))]) == []
+expect Sql.conflicts(test_spec, [fn_plugin("a", "not", Code.prim(Bool.not))]) == ["the plugin a lowers not, which the package already translates; a dialect's `Spec` is the place to change a core form"]
+expect Sql.conflicts(test_spec, [{ ..Dialect.plugin("a", "a"), nodes: [node("x", ["test", "other"]), node("x", ["other"])] }]) == ["the plugin a renders the node x twice on other"]
+expect Sql.conflicts(test_spec, [{ ..Dialect.plugin("a", "a"), types: [{ type: Code.type_id(date_proxy), name: "Sql.Date", sql_type: Text }] }]) == ["the plugin a maps the type Sql.Date, which the package or the dialect test already maps"]
+
+# A table's shape for transforms.
+expect {
+	t : Sql.Table(_, { id : I64, bio ?: Str, gone : Try(I64, [Null]) }, { id : I64 })
+	t = Sql.table("people")
+	Sql.shape(t) == { name: "people", columns: ["bio", "gone", "id"], nullable: ["bio", "gone"] }
+}
+expect {
+	users : Sql.Table(_, { id : I64 }, { id : I64 })
+	users = Sql.table("users")
+	users.name() == "users"
+}
+
+# Decoding the column types (R10): each reads its text form, NULL only through
+# `Try(_, [Null])`, and any other text is refused with the column's name.
+cell : Str, Dialect.Cell -> { name : Str, cell : Dialect.Cell }
+cell = |name, c| { name, cell: c }
+
+Stamped : { day : Sql.Date, at : Sql.Timestamp, clock : Sql.Time, key : Sql.Uuid, doc : Sql.JsonOf({ a : I64, b : List(Str) }) }
+
+stamped : Dialect.Row -> Try(Stamped, Decode.Problem)
+stamped = |r| Decode.row(r, [])
+
+stamped_row : Str, Str, Str, Str -> Dialect.Row
+stamped_row = |day, at, clock, key| [cell("day", Text(day)), cell("at", Text(at)), cell("clock", Text(clock)), cell("key", Text(key)), cell("doc", Text("{\"a\":1,\"b\":[\"x\"]}"))]
+
+expect {
+	r = stamped(stamped_row("2024-02-29", "1969-12-31 23:59:59.5", "23:59:59.999999", "0f6c1b4e-2d3a-4b5c-8d9e-0a1b2c3d4e5f"))
+	match r {
+		Ok(s) => s.day.to_ymd() == { year: 2024, month: 2, day: 29 } and s.at.micros() == -500_000 and s.clock.to_str() == "23:59:59.999999" and s.key.to_str() == "0f6c1b4e-2d3a-4b5c-8d9e-0a1b2c3d4e5f" and s.doc.value() == { a: 1, b: ["x"] }
+		Err(_) => Bool.False
+	}
+}
+
+expect stamped(stamped_row("2023-02-29", "2020-01-01T00:00:00Z", "00:00:00", "0f6c1b4e-2d3a-4b5c-8d9e-0a1b2c3d4e5f")).map_ok(|_| {}) == Err(Decode({ column: "day", expected: "a valid value", found: "the text \"2023-02-29\"" }))
+expect stamped(stamped_row("2023-02-28", "2020-01-01T00:00:00+02:00", "00:00:00", "0f6c1b4e-2d3a-4b5c-8d9e-0a1b2c3d4e5f")).map_ok(|_| {}) == Err(Decode({ column: "at", expected: "a valid value", found: "the text \"2020-01-01T00:00:00+02:00\"" }))
+expect stamped(stamped_row("2023-02-28", "2020-01-01T00:00:00Z", "24:00:00", "0f6c1b4e-2d3a-4b5c-8d9e-0a1b2c3d4e5f")).map_ok(|_| {}) == Err(Decode({ column: "clock", expected: "a valid value", found: "the text \"24:00:00\"" }))
+expect stamped(stamped_row("2023-02-28", "2020-01-01T00:00:00Z", "00:00:00", "0F6C1B4E-2D3A-4B5C-8D9E-0A1B2C3D4E5F")).map_ok(|_| {}) == Err(Decode({ column: "key", expected: "a valid value", found: "the text \"0F6C1B4E-2D3A-4B5C-8D9E-0A1B2C3D4E5F\"" }))
+
+# A date stored as a number is refused, not converted.
+expect {
+	r : Try({ day : Sql.Date }, Decode.Problem)
+	r = Decode.row([cell("day", Int(19000))], [])
+	r == Err(Decode({ column: "day", expected: "text", found: "the integer 19000" }))
+}
+
+# JSON that is not the declared shape.
+expect {
+	r : Try({ doc : Sql.JsonOf({ a : I64 }) }, Decode.Problem)
+	r = Decode.row([cell("doc", Text("{\"a\":\"one\"}"))], [])
+	r.is_err()
+}
+
+# Nullable and optional column types: NULL is `Err(Null)`, or an absent field.
+expect {
+	r : Try({ day : Try(Sql.Date, [Null]), key ?: Sql.Uuid }, Decode.Problem)
+	r = Decode.row([cell("day", Null), cell("key", Null)], ["day"])
+	match r {
+		Ok(x) => x.day == Err(Null) and x.?key.is_err()
+		Err(_) => Bool.False
+	}
+}
+
+expect {
+	r : Try({ id : I64, key ?: Sql.Uuid }, Decode.Problem)
+	r = Decode.row([cell("id", Int(3)), cell("key", Text("11111111-2222-4333-8444-555555555555"))], [])
+	match r {
+		Ok(x) => x.id == 3 and x.?key.map_ok(|k| k.to_str()) == Ok("11111111-2222-4333-8444-555555555555")
+		Err(_) => Bool.False
+	}
+}

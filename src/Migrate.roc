@@ -1,0 +1,1600 @@
+## Migrations, pure (05 §9; ported from roc-reify-surrealdb's `Migrate`): the
+## snapshot read as tables, columns, constraints and indexes; the plan from a
+## snapshot to a schema, in sections, for PostgreSQL's `ALTER TABLE` forms or
+## SQLite's table rebuild; the text of a migration file and what the runner
+## reads from it; what the runner does for each file, from the history; the
+## runner's statements; and the drift between a schema and a live catalog
+## (`verify!`). `Sql` runs it.
+##
+## Internal. Nothing here is reachable from a statement's `ready()`: the plan
+## runs in the plan tool and in the snapshot check (an `expect`), the runner
+## in `conn.migrate!`.
+import Ast
+import Dialect
+
+Migrate :: {}.{
+
+	## What a plan does with a table or a column that the schema dropped.
+	Mode : [KeepData, DropData]
+
+	## A column of a snapshot's `CREATE TABLE` (`Ast.SnapColumn`).
+	Column : Ast.SnapColumn
+
+	## A table constraint of a snapshot (`Ast.SnapConstraint`).
+	Constraint : Ast.SnapConstraint
+
+	Table : Ast.SnapTable
+
+	Index : Ast.SnapIndex
+
+	## A snapshot, read: its tables and indexes in the order of the text.
+	Model : { tables : List(Migrate.Table), indexes : List(Migrate.Index) }
+
+	## A column renamed by `Plan.renaming`.
+	Rename : { table : Str, from : Str, to : Str }
+
+	## A table renamed by `Plan.renaming_table` (03 R46).
+	TableRename : { from : Str, to : Str }
+
+	## How a dialect changes a table (`Dialect.Migrations.alter`): the
+	## `ALTER TABLE` forms, SQLite's rebuild (05 §9.5), or DuckDB's copy (03
+	## R132).
+	Kind : [InPlace, Rebuild, Copy]
+
+	## The diff from the snapshot `from` (read as `old`) to the schema `new`.
+	## `replaces` names the files that a squashed file takes the place of.
+	## `spell` is the dialect's renderer, which writes each statement (03 R112).
+	Plan : { old : Migrate.Model, new : Migrate.Model, from : Str, replaces : List(Str), renames : List(Migrate.Rename), table_renames : List(Migrate.TableRename), dialect : Str, kind : Migrate.Kind, identity : [Inline, Sequence], drop_dependents : Bool, alter_column : [EachChange, WholeColumn], transactional_ddl : Bool, spell : Dialect.Renderer }
+
+	## A statement of a section (no `;`), and what a person must write in it first.
+	Item : { line : Str, edit : Try(Str, [NoEdit]) }
+
+	## A section of a file: one transaction. `rebuild` names the SQLite table
+	## the section rebuilds, or is "".
+	Section : { rebuild : Str, items : List(Migrate.Item) }
+
+	## What a person reads before a migration file runs.
+	Warning : [
+		Dropped(Str),
+		MaybeRenamed({ table : Str, from : Str, to : Str }),
+		MaybeRenamedTable({ from : Str, to : Str }),
+		NoDefault({ table : Str, column : Str }),
+		TypeChanged({ table : Str, column : Str, from : Str, to : Str }),
+		NotNullAdded({ table : Str, column : Str }),
+		ConstraintAdded({ table : Str, name : Str }),
+		Rebuilt(Str),
+		Copied(Str),
+	]
+
+	## The error of this module; `Sql` wraps it as `Migration(..)`.
+	Problem : { name : Str, problem : [Changed, OutOfOrder, Text(Str), Edit, ForeignKeyCheck(Str), Unplanned(List(Str))] }
+
+	## A section of a file as the runner reads it: its statements, split at
+	## each `;` that ends a line, and the table it rebuilds, or "".
+	## `outside`: a `-- reify: no-transaction` section (PostgreSQL's `CREATE INDEX
+	## CONCURRENTLY`, `VACUUM`), run with no transaction around it (05 §9.4).
+	Part : { rebuild : Str, statements : List(Str), outside : Bool }
+
+	## A migration file as the runner reads it.
+	File : { name : Str, dialect : Str, replaces : List(Str), sections : List(Migrate.Part), checksum : Str }
+
+	## A row of the history table `_reify_sql_migration`.
+	Row : { name : Str, checksum : Str, sections : U64, done : U64 }
+
+	## What the runner does with a file: run its sections from `from`
+	## (counted from 1), or record a squashed file whose replaced files the
+	## database applied (`Adopt`).
+	Action : [Run({ name : Str, from : U64 }), Adopt(Str)]
+
+	# ------------------------------------------------------------ snapshots
+
+	## The SHA-256 of a text, as hex.
+	hash : Str -> Str
+	hash = |text| Crypto.SHA256.hash(text.to_utf8()).to_hex()
+
+	## A snapshot's text, read. Each statement is one line ending in `;`, as
+	## `Sql.schema_text` writes it; blank lines and `--` comments are skipped.
+	## A line that is not a `CREATE TABLE` or `CREATE INDEX` of that form is
+	## an error that names it.
+	read : Str -> Try(Migrate.Model, Migrate.Problem)
+	read = |text| {
+		var $tables = []
+		var $indexes = []
+		for raw in text.split_on("\n") {
+			line = raw.trim()
+			if line != "" and !line.starts_with("--") {
+				body = line.drop_suffix(";")
+				if body.starts_with("CREATE TABLE ") {
+					match table_of(body) {
+						Ok(t) => {
+							$tables = $tables.append(t)
+						}
+						Err(why) => return Err({ name: "", problem: Text("the snapshot line `${line}`: ${why}") })
+					}
+				} else {
+					match index_of(body) {
+						Ok(i) => {
+							$indexes = $indexes.append(i)
+						}
+						Err(why) => return Err({ name: "", problem: Text("the snapshot line `${line}`: ${why}") })
+					}
+				}
+			}
+		}
+		Ok({ tables: $tables, indexes: $indexes })
+	}
+
+	## A model as snapshot text: each `CREATE TABLE`, then each `CREATE INDEX`.
+	text_of : Migrate.Model -> Str
+	text_of = |m| m.tables.map(table_text).concat(m.indexes.map(|i| i.text)).map(|l| "${l};\n").fold("", Str.concat)
+
+	# ------------------------------------------------------------ plans
+
+	## The plan from the snapshot `from` to the schema whose snapshot text is
+	## `to`, for a dialect.
+	plan : Str, Str, Dialect.Spec -> Try(Migrate.Plan, Migrate.Problem)
+	plan = |from, to, spec| {
+		old = Migrate.read(from)?
+		new = Migrate.read(to)?
+		Ok({ old, new, from, replaces: [], renames: [], table_renames: [], dialect: spec.name, kind: spec.migrations.alter, identity: spec.migrations.identity, drop_dependents: spec.migrations.drop_dependents, alter_column: spec.migrations.?alter_column ?? EachChange, transactional_ddl: spec.migrations.transactional_ddl, spell: Dialect.renderer(spec, []) })
+	}
+
+	## The plan with a column renamed instead of dropped and added: `from`
+	## is the column in the snapshot, `to` the column of the schema. `table`
+	## is the schema's name of the table, after the table renames.
+	renaming : Migrate.Plan, Str, Str, Str -> Try(Migrate.Plan, Migrate.Problem)
+	renaming = |p, table, from, to| {
+		fail = |why| Err({ name: "", problem: Text("the rename of `${table}.${from}` to `${to}`: ${why}") })
+		old_table = match tables_renamed(p).tables.find_first(|t| t.name == table) {
+			Ok(t) => t
+			Err(_) => return fail("the snapshot has no table `${table}`")
+		}
+		new_table = match p.new.tables.find_first(|t| t.name == table) {
+			Ok(t) => t
+			Err(_) => return fail("the schema has no table `${table}`")
+		}
+		if !old_table.columns.any(|c| c.name == from) {
+			return fail("the snapshot's table has no column `${from}`")
+		}
+		if old_table.columns.any(|c| c.name == to) {
+			return fail("the snapshot's table already has a column `${to}`")
+		}
+		if !new_table.columns.any(|c| c.name == to) {
+			return fail("the schema's table has no column `${to}`")
+		}
+		Ok({ ..p, renames: p.renames.append({ table, from, to }) })
+	}
+
+	## The plan with the table `from` of the snapshot renamed to the table
+	## `to` of the schema (`ALTER TABLE .. RENAME TO`) instead of dropped
+	## and made again: the rows stay (03 R46).
+	renaming_table : Migrate.Plan, Str, Str -> Try(Migrate.Plan, Migrate.Problem)
+	renaming_table = |p, from, to| {
+		fail = |why| Err({ name: "", problem: Text("the rename of the table `${from}` to `${to}`: ${why}") })
+		holds = |m, name| m.tables.any(|t| t.name == name)
+		if !holds(p.old, from) {
+			fail("the snapshot has no table `${from}`")
+		} else if holds(p.new, from) {
+			fail("the schema still has a table `${from}`")
+		} else if !holds(p.new, to) {
+			fail("the schema has no table `${to}`")
+		} else if holds(p.old, to) {
+			fail("the snapshot already has a table `${to}`")
+		} else if p.table_renames.any(|r| r.from == from or r.to == to) {
+			fail("the plan already renames one of them")
+		} else {
+			Ok({ ..p, table_renames: p.table_renames.append({ from, to }) })
+		}
+	}
+
+	## The sections and warnings of a plan. Sections, each one transaction:
+	## 1. renames, dropped and changed indexes, new tables, the `ALTER TABLE`
+	##    forms (constraints dropped, columns, constraints added, foreign keys
+	##    last), and dropped tables when nothing is rebuilt;
+	## 2. on SQLite, one section for each rebuilt table (05 §9.5);
+	## 3. dropped tables, after the rebuilds that removed references to them;
+	## 4. new and changed indexes, apart from the writes they follow (05 §9.3).
+	## A plan with no statement has no section.
+	diff : Migrate.Plan, Migrate.Mode -> { sections : List(Migrate.Section), warnings : List(Migrate.Warning) }
+	diff = |p, mode| {
+		drop = mode == DropData
+		w = p.spell
+		old = renamed(p)
+		new = p.new
+		kept_tables = if (drop) [] else old.tables.keep_if(|t| !new.tables.any(|n| n.name == t.name)).map(|t| t.name)
+		removed_tables = old.tables.keep_if(|t| !new.tables.any(|n| n.name == t.name))
+		var $warnings = removed_tables.map(|t| Dropped(t.name))
+		# DuckDB: the tables that the plan copies (03 R132). Their renames,
+		# indexes and changes are the copy's.
+		copied = match p.kind {
+			Copy => new.tables.keep_if(|n| needs_copy(p, old, n, drop)).map(|n| n.name)
+			_ => []
+		}
+		# Renames: the statements, and the warnings for drop-and-add pairs
+		# that may be renames.
+		renaming_items = p.table_renames.keep_if(|r| !copied.contains(r.to)).join_map(|r| table_rename_items(p, r)).concat(p.renames.keep_if(|r| !copied.contains(r.table)).join_map(|r| rename_items(p, r)))
+		# Indexes, after the renames.
+		index_drops = old.indexes.keep_if(
+			|i| match new.indexes.find_first(|n| n.name == i.name) {
+				Ok(n) => n.text != i.text
+				Err(_) => !kept_tables.contains(i.table) and !removed_tables.any(|t| t.name == i.table)
+			} and !copied.contains(i.table),
+		).map(|i| stmt(w, DropIndex({ name: i.name, table: i.table })))
+		index_creates = new.indexes.keep_if(
+			|i| match old.indexes.find_first(|o| o.name == i.name) {
+				Ok(o) => o.text != i.text
+				Err(_) => Bool.True
+			} and !copied.contains(i.table),
+		).map(|i| stmt(w, CreateSnapIndex(i)))
+		# `drop_dependents` (SQL Server): an unchanged index on a column whose
+		# type changes is dropped first and made again at the end.
+		dependents =
+			if p.drop_dependents {
+				retyped = new.tables.join_map(
+					|n| match old.tables.find_first(|o| o.name == n.name) {
+						Ok(o) => n.columns.keep_if(|c| o.columns.any(|x| x.name == c.name and x.ty != c.ty)).map(|c| (n.name, quote(c.name)))
+						Err(_) => []
+					},
+				)
+				old.indexes.keep_if(|i| new.indexes.any(|n| n.name == i.name and n.text == i.text) and retyped.any(|(table, c)| table == i.table and i.text.contains(c)))
+			} else {
+				[]
+			}
+		# Unchanged indexes: a SQLite column that one of them reads cannot be dropped in place.
+		staying = old.indexes.keep_if(|i| new.indexes.any(|n| n.name == i.name and n.text == i.text))
+		dependent_drops = dependents.map(|i| stmt(w, DropIndex({ name: i.name, table: i.table })))
+		dependent_creates = dependents.map(|i| stmt(w, CreateSnapIndex(i)))
+		creates = new.tables.keep_if(|t| !old.tables.any(|o| o.name == t.name)).join_map(|t| sequences(p, t).map(|q| stmt(w, CreateSequence({ name: q }))).append(stmt(w, CreateSnapTable(t))))
+		var $drop_fks = []
+		var $drop_others = []
+		var $columns = []
+		var $add_keys = []
+		var $add_fks = []
+		var $rebuilds = []
+		for n in new.tables {
+			match old.tables.find_first(|o| o.name == n.name) {
+				Err(_) => {}
+				Ok(o) if copied.contains(n.name) => {
+					ch = copy_of(p, old, new, o, n, drop)
+					$warnings = $warnings.concat(ch.warnings)
+					$rebuilds = $rebuilds.concat(ch.rebuild)
+				}
+				Ok(o) => {
+					ch = changes(w, p.kind, p.alter_column, o, n, drop, staying)
+					$warnings = $warnings.concat(ch.warnings)
+					$drop_fks = $drop_fks.concat(ch.drop_fks)
+					$drop_others = $drop_others.concat(ch.drop_others)
+					$columns = $columns.concat(ch.columns)
+					$add_keys = $add_keys.concat(ch.add_keys)
+					$add_fks = $add_fks.concat(ch.add_fks)
+					$rebuilds = $rebuilds.concat(ch.rebuild)
+				}
+			}
+		}
+		maybe = new.tables.join_map(
+			|n| match old.tables.find_first(|o| o.name == n.name) {
+				Ok(o) => maybe_renamed(o, n)
+				Err(_) => []
+			},
+		)
+		table_drops = if (drop) removed_tables.rev().join_map(|t| [stmt(w, DropTable({ name: t.name, if_present: Bool.False }))].concat(sequences(p, t).map(|q| stmt(w, DropSequence({ name: q }))))) else []
+		alters = $drop_fks.concat($drop_others).concat($columns).concat($add_keys).concat($add_fks)
+		main = renaming_items.concat(index_drops).concat(dependent_drops).concat(creates).concat(alters).concat(if ($rebuilds.is_empty()) table_drops else [])
+		later_drops = if ($rebuilds.is_empty()) [] else table_drops
+		all_sections = [{ rebuild: "", items: main }]
+			.concat($rebuilds)
+			.concat([{ rebuild: "", items: later_drops }, { rebuild: "", items: index_creates.concat(dependent_creates) }])
+			.keep_if(|s| !s.items.is_empty())
+		# MySQL: DDL is not transactional, so one statement per section (03 R117).
+		sections = if (p.transactional_ddl) all_sections else all_sections.join_map(|s| s.items.map(|i| { rebuild: s.rebuild, items: [i] }))
+		created = new.tables.keep_if(|t| !old.tables.any(|o| o.name == t.name))
+		maybe_tables = removed_tables.join_map(|o| created.keep_if(|n| same_columns(o, n)).map(|n| MaybeRenamedTable({ from: o.name, to: n.name })))
+		{ sections, warnings: $warnings.concat(maybe).concat(maybe_tables) }
+	}
+
+	## The snapshot after the plan: the schema's tables and indexes. With
+	## `KeepData` the dropped tables, their indexes and the dropped columns
+	## stay, so that a later plan (or a rebuild) keeps their data.
+	snapshot : Migrate.Plan, Migrate.Mode -> Str
+	snapshot = |p, mode| Migrate.text_of(model_after(p, mode))
+
+	## The tables and the columns (`table.column`) that the schema dropped.
+	dropped : Migrate.Plan -> List(Str)
+	dropped = |p| {
+		old = renamed(p)
+		tables = old.tables.keep_if(|t| !p.new.tables.any(|n| n.name == t.name)).map(|t| t.name)
+		columns = old.tables.join_map(
+			|o| match p.new.tables.find_first(|n| n.name == o.name) {
+				Ok(n) => o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name)).map(|c| "${o.name}.${c.name}")
+				Err(_) => []
+			},
+		)
+		tables.concat(columns)
+	}
+
+	## A warning as the comment of a file.
+	warning_text : Migrate.Warning -> Str
+	warning_text = |w| match w {
+		Dropped(name) => "`${name}` is not in the schema: DropData removes it and its data; KeepData keeps both, and makes a kept NOT NULL column with no default nullable, so that inserts without it work"
+		MaybeRenamed(r) => "`${r.table}.${r.from}` is dropped and `${r.table}.${r.to}` is new, with the same type: for a rename, plan again with the rename (`Plan.renaming`), which keeps the values"
+		MaybeRenamedTable(r) => "the table `${r.from}` is dropped and the table `${r.to}` is new, with the same columns: for a rename, plan again with the rename (`Plan.renaming_table`), which keeps the rows"
+		NoDefault(n) => "`${n.table}.${n.column}` is NOT NULL with no default: write the value for the rows that are there"
+		TypeChanged(t) => "the type of `${t.table}.${t.column}` changes from ${t.from} to ${t.to}: the old values are converted"
+		NotNullAdded(n) => "`${n.table}.${n.column}` becomes NOT NULL: the migration fails when a row there has no value"
+		ConstraintAdded(c) => "the constraint `${c.name}` on `${c.table}` is new or changed: the migration fails when a row there breaks it"
+		Copied(t) => "DuckDB cannot change `${t}` in place: the plan copies it in one transaction (a new table, the rows copied, the old table dropped, the new one renamed, its indexes made again)"
+		Rebuilt(t) => "SQLite cannot change `${t}` in place: the runner rebuilds it (a new table, the rows copied, the old table dropped) with foreign keys off, and checks them before COMMIT"
+	}
+
+	## The text of a migration file: the header, the warnings as comments,
+	## then the sections, split by `-- reify: commit`. A statement that needs
+	## a value has a `-- reify: edit` line before it; a rebuild section starts
+	## with `-- reify: sqlite-rebuild "<table>"`.
+	file : Str, Migrate.Plan, Migrate.Mode -> Str
+	file = |name, p, mode| {
+		d = Migrate.diff(p, mode)
+		replaces = if (p.replaces.is_empty()) "" else " replaces ${Str.join_with(p.replaces, " ")}"
+		header = "-- reify-sql migration ${name} dialect ${p.dialect} from ${Migrate.hash(p.from)}${replaces}"
+		warns = d.warnings.map(|w| "-- warning: ${Migrate.warning_text(w)}")
+		body = d.sections.map(
+			|s| {
+				marker = if (s.rebuild == "") [] else ["-- reify: sqlite-rebuild ${quote(s.rebuild)}"]
+				marker.concat(
+					s.items.join_map(
+						|i| match i.edit {
+							Ok(e) => ["-- reify: edit ${e}; then remove this line", "${i.line};"]
+							Err(_) => ["${i.line};"]
+						},
+					),
+				)
+			},
+		)
+		Str.join_with([header].concat(warns).concat(body.intersperse(["-- reify: commit"]).join()), "\n").concat("\n")
+	}
+
+	## The statements of each section, for the snapshot check.
+	statements : Migrate.Plan, Migrate.Mode -> List(List(Str))
+	statements = |p, mode| Migrate.diff(p, mode).sections.map(|s| s.items.map(|i| i.line))
+
+	# ------------------------------------------------------------ files
+
+	## A migration file, read: the header, the sections, the checksum. A
+	## `-- reify: edit` line, and a `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`
+	## or `RELEASE`, are refused: the runner makes each section one
+	## transaction, except a section with a `-- reify: no-transaction` line,
+	## whose statements run one by one with no transaction (05 §9.4). A
+	## statement ends at a `;` that ends a line.
+	parse : Str, Str -> Try(Migrate.File, Migrate.Problem)
+	parse = |name, text| {
+		fail = |problem| Err({ name, problem })
+		checksum = Migrate.hash(text)
+		all = text.split_on("\n")
+		words = (all.first() ?? "").trim().split_on(" ").keep_if(|w| w != "")
+		if !Migrate.is_name(name) {
+			return fail(Text("a name has only letters, digits, `_`, `-` and `.`"))
+		}
+		rest = match words {
+			["--", "reify-sql", "migration", named, .. as others] if named == name => others
+			["--", "reify-sql", "migration", named, ..] => return fail(Text("the header names `${named}`"))
+			_ => return fail(Text("the first line is not `-- reify-sql migration ${name} dialect <dialect> from <hash>`"))
+		}
+		after = |key| match rest.find_first_index(|w| w == key) {
+			Ok(at) => rest.drop_first(at + 1)
+			Err(_) => []
+		}
+		dialect = match after("dialect").first() {
+			Ok(d) => d
+			Err(_) => return fail(Text("the header has no `dialect`"))
+		}
+		replaces = after("replaces")
+		if !replaces.all(Migrate.is_name) {
+			return fail(Text("a name after `replaces` is not a name"))
+		}
+		body = all.drop_first(1)
+		if body.any(|l| l.trim().starts_with("-- reify: edit")) {
+			return fail(Edit)
+		}
+		groups = body.fold(
+			[[]],
+			|acc, l| if (l.trim() == "-- reify: commit") acc.append([]) else acc.drop_last(1).append((acc.last() ?? []).append(l)),
+		)
+		var $parts = []
+		for (group, k) in groups.map_with_index(|g, k| (g, k)) {
+			markers = group.keep_if(|l| l.trim().starts_with("-- reify: sqlite-rebuild "))
+			rebuild = match markers {
+				[] => ""
+				[m] =>
+					match ident_list(m.trim().drop_prefix("-- reify: sqlite-rebuild ")) {
+						Ok([t]) => t
+						_ => return fail(Text("section ${(k + 1).to_str()}: `-- reify: sqlite-rebuild` names one quoted table"))
+					}
+				_ => return fail(Text("section ${(k + 1).to_str()} rebuilds more than one table"))
+			}
+			outside = group.any(|l| l.trim() == "-- reify: no-transaction")
+			if outside and rebuild != "" {
+				return fail(Text("section ${(k + 1).to_str()} is a rebuild and `-- reify: no-transaction`: a rebuild needs its transaction"))
+			}
+			stmts = split_statements(group)
+			first_word = |s| (s.trim().with_ascii_uppercased().split_on(" ").first() ?? "").split_on("\n").first() ?? ""
+			match stmts.find_first(|s| ["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "END"].contains(first_word(s))) {
+				Ok(s) => return fail(Text("section ${(k + 1).to_str()} has `${first_word(s)}`: a file has no transaction statements, the runner makes each section one transaction"))
+				Err(_) => {}
+			}
+			if !stmts.is_empty() or rebuild != "" {
+				$parts = $parts.append({ rebuild, statements: stmts, outside })
+			}
+		}
+		Ok({ name, dialect, replaces, sections: $parts, checksum })
+	}
+
+	## Letters, digits, `_`, `-` and `.`.
+	is_name : Str -> Bool
+	is_name = |name| !name.is_empty() and name.to_utf8().all(|b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_' or b == '-' or b == '.')
+
+	# ------------------------------------------------------------ runner
+
+	## What the runner does, from the history: each file that is not applied
+	## runs, a partly applied one goes on from its next section, and a
+	## squashed file whose replaced files the database applied is recorded
+	## only. `ahead` names the history rows that no file of the list has or
+	## replaces: a newer app applied them. A file of another dialect, a
+	## changed checksum, and a file before an applied one are errors.
+	decide : List(Migrate.Row), List(Migrate.File), Str, Bool -> Try({ actions : List(Migrate.Action), ahead : List(Str) }, Migrate.Problem)
+	decide = |rows, files, dialect, rebuilds| {
+		fail = |name, problem| Err({ name, problem })
+		names = files.map(|f| f.name)
+		match names.find_first(|n| names.keep_if(|m| m == n).len() > 1) {
+			Ok(n) => return fail(n, Text("two files of the list have this name"))
+			Err(_) => {}
+		}
+		for f in files {
+			if f.dialect != dialect {
+				return fail(f.name, Text("the file is for ${f.dialect}, and the connection is ${dialect}"))
+			}
+			if !rebuilds and f.sections.any(|s| s.rebuild != "") {
+				return fail(f.name, Text("the file has a `-- reify: sqlite-rebuild` section, which ${dialect} does not run"))
+			}
+		}
+		known = names.concat(files.join_map(|f| f.replaces))
+		ahead = rows.keep_if(|h| !known.contains(h.name)).map(|h| h.name)
+		row = |n| rows.find_first(|h| h.name == n)
+		applied = rows.map(|h| h.name)
+		complete = rows.keep_if(|h| h.done >= h.sections).map(|h| h.name)
+		var $actions = []
+		for (f, at) in files.map_with_index(|f, at| (f, at)) {
+			match row(f.name) {
+				Ok(h) => {
+					if h.checksum != f.checksum {
+						return fail(f.name, Changed)
+					}
+					if h.done < h.sections {
+						$actions = $actions.append(Run({ name: f.name, from: h.done + 1 }))
+					}
+				}
+				Err(_) =>
+					if f.replaces.any(|r| applied.contains(r)) {
+						if !f.replaces.all(|r| complete.contains(r)) {
+							return fail(f.name, Text("the database applied only a part of the files that this file replaces"))
+						}
+						$actions = $actions.append(Adopt(f.name))
+					} else if f.sections.is_empty() {
+						# Nothing to run and no history row to write: never out of order.
+						{}
+					} else {
+						later = files.drop_first(at + 1).any(|g| applied.contains(g.name) or g.replaces.any(|r| applied.contains(r)))
+						if later {
+							return fail(f.name, OutOfOrder)
+						}
+						$actions = $actions.append(Run({ name: f.name, from: 1 }))
+					}
+			}
+		}
+		Ok({ actions: $actions, ahead })
+	}
+
+	## The history table. `IF NOT EXISTS`, so it costs nothing after the first run.
+	bootstrap : Str
+	bootstrap = "CREATE TABLE IF NOT EXISTS \"_reify_sql_migration\" (\"name\" TEXT PRIMARY KEY, \"checksum\" TEXT NOT NULL, \"sections\" INTEGER NOT NULL, \"done\" INTEGER NOT NULL, \"kind\" TEXT NOT NULL, \"applied_at\" TEXT)"
+
+	## The history, as a request.
+	history : Dialect.Request
+	history = Migrate.history_in(quote)
+
+	## As `history`, with names quoted by `q` (the dialect's `quote_ident`).
+	history_in : (Str -> Str) -> Dialect.Request
+	history_in = |q| rows_request("SELECT ${q("name")}, ${q("checksum")}, ${q("sections")}, ${q("done")} FROM ${q("_reify_sql_migration")}", ["name", "checksum", "sections", "done"])
+
+	## The history rows of a reply.
+	history_of : List(Dialect.Row) -> Try(List(Migrate.Row), Migrate.Problem)
+	history_of = |rows| rows.map_try(
+		|r| match (text_cell(r, "name"), text_cell(r, "checksum"), int_cell(r, "sections"), int_cell(r, "done")) {
+			(Ok(name), Ok(checksum), Ok(sections), Ok(done)) => Ok({ name, checksum, sections, done })
+			_ => Err({ name: "", problem: Text("a row of _reify_sql_migration is not (name, checksum, sections, done)") })
+		},
+	)
+
+	## How far the history row of a file is, as a request.
+	done_request : Str -> Dialect.Request
+	done_request = |name| Migrate.done_request_in(quote, name)
+
+	done_request_in : (Str -> Str), Str -> Dialect.Request
+	done_request_in = |q, name| rows_request("SELECT ${q("done")} FROM ${q("_reify_sql_migration")} WHERE ${q("name")} = ${literal(name)}", ["done"])
+
+	## The `done` of the reply of `done_request`, or `Err(None)` with no row.
+	done_of : List(Dialect.Row) -> Try(U64, [None])
+	done_of = |rows| match rows.first() {
+		Ok(r) => int_cell(r, "done").map_err(|_| None)
+		Err(_) => Err(None)
+	}
+
+	## The history statement of section `k` (from 1) of a file, given how far
+	## the history row is (`Err(None)`: no row): `Skip` when another runner
+	## did this section; section 1 inserts the row, a later one moves it.
+	mark : Migrate.File, U64, Try(U64, [None]) -> [Skip, Write(Str), Fail(Str)]
+	mark = |f, k, done| Migrate.mark_in(quote, f, k, done)
+
+	mark_in : (Str -> Str), Migrate.File, U64, Try(U64, [None]) -> [Skip, Write(Str), Fail(Str)]
+	mark_in = |q, f, k, done| {
+		count = f.sections.len()
+		applied = if (k == count) "CURRENT_TIMESTAMP" else "NULL"
+		match done {
+			Ok(d) if d >= k => Skip
+			Ok(d) if d + 1 == k => Write("UPDATE ${q("_reify_sql_migration")} SET ${q("done")} = ${k.to_str()}, ${q("applied_at")} = ${applied} WHERE ${q("name")} = ${literal(f.name)}")
+			Ok(d) => Fail("the history row of ${f.name} is at section ${d.to_str()}, and section ${k.to_str()} is next")
+			Err(_) if k == 1 => Write("INSERT INTO ${q("_reify_sql_migration")} (${history_columns(q)}) VALUES (${literal(f.name)}, ${literal(f.checksum)}, ${count.to_str()}, 1, 'run', ${applied})")
+			Err(_) => Fail("the history has no row of ${f.name}, and section ${k.to_str()} is next")
+		}
+	}
+
+	## The history row of a squashed file whose replaced files the database applied.
+	adopt : Migrate.File -> Str
+	adopt = |f| Migrate.adopt_in(quote, f)
+
+	adopt_in : (Str -> Str), Migrate.File -> Str
+	adopt_in = |q, f| {
+		count = f.sections.len().to_str()
+		"INSERT INTO ${q("_reify_sql_migration")} (${history_columns(q)}) VALUES (${literal(f.name)}, ${literal(f.checksum)}, ${count}, ${count}, 'squash', CURRENT_TIMESTAMP)"
+	}
+
+	## The `CREATE INDEX` and `CREATE TRIGGER` texts of a table, which a
+	## rebuild saves and makes again (05 §9.5).
+	saved_request : Str -> Dialect.Request
+	saved_request = |table| rows_request("SELECT \"sql\" FROM sqlite_schema WHERE \"tbl_name\" = ${literal(table)} AND \"type\" IN ('index', 'trigger') AND \"sql\" IS NOT NULL ORDER BY \"type\", \"name\"", ["sql"])
+
+	## The texts of the reply of `saved_request`.
+	saved_of : List(Dialect.Row) -> List(Str)
+	saved_of = |rows| rows.keep_oks(|r| text_cell(r, "sql"))
+
+	## The statements after a rebuild section's own: the old table dropped
+	## and the new one renamed in its place.
+	swap : Str -> List(Str)
+	swap = |table| ["DROP TABLE ${quote(table)}", "ALTER TABLE ${quote(Migrate.new_name(table))} RENAME TO ${quote(table)}"]
+
+	## The name of a rebuild's new table.
+	new_name : Str -> Str
+	new_name = |table| "${table}_reify_new"
+
+	## `PRAGMA foreign_key_check`, as a request; any row is a broken key.
+	fk_check : Dialect.Request
+	fk_check = rows_request("PRAGMA foreign_key_check", ["table", "rowid", "parent", "fkid"])
+
+	## The tables of the reply of `fk_check`.
+	fk_tables : List(Dialect.Row) -> List(Str)
+	fk_tables = |rows| rows.keep_oks(|r| text_cell(r, "table"))
+
+	## Whether foreign keys are on, as a request (`PRAGMA foreign_keys`).
+	fk_state : Dialect.Request
+	fk_state = rows_request("PRAGMA foreign_keys", ["foreign_keys"])
+
+	## Whether the reply of `fk_state` says that foreign keys are on.
+	fk_on : List(Dialect.Row) -> Bool
+	fk_on = |rows| rows.any(|r| bool_cell(r, "foreign_keys"))
+
+	# ------------------------------------------------------------ drift
+
+	## A difference between a schema and the live database (`conn.verify!`).
+	Drift : [
+		MissingTable(Str),
+		ExtraTable(Str),
+		MissingColumn({ table : Str, column : Str }),
+		ExtraColumn({ table : Str, column : Str }),
+		Column({ table : Str, column : Str, expected : Str, found : Str }),
+		Keys({ table : Str, missing : List(Str), extra : List(Str) }),
+		MissingIndex({ table : Str, name : Str }),
+		ExtraIndex({ table : Str, name : Str }),
+		Strict({ table : Str, expected : Bool }),
+	]
+
+	## The differences between the schema (its snapshot text, read) and the
+	## replies of the dialect's catalog requests (`Dialect.Catalog`), or why
+	## the catalog reader could not read them. Defaults and checks are not
+	## compared: each engine writes them back in its own form. The history
+	## table is not reported.
+	drift : Migrate.Model, Dialect.Catalog, List(Dialect.Reply) -> Try(List(Migrate.Drift), Str)
+	drift = |expected, catalog, replies| {
+		found = catalog.read(replies)?
+		missing = expected.tables.keep_if(|t| !found.any(|f| f.name == t.name)).map(|t| MissingTable(t.name))
+		extra = found.keep_if(|f| f.name != "_reify_sql_migration" and !expected.tables.any(|t| t.name == f.name)).map(|f| ExtraTable(f.name))
+		per_table = expected.tables.join_map(
+			|t| match found.find_first(|f| f.name == t.name) {
+				Ok(f) => table_drift(catalog, t, f, expected.indexes.keep_if(|i| i.table == t.name).map(|i| i.name))
+				Err(_) => []
+			},
+		)
+		Ok(missing.concat(extra).concat(per_table))
+	}
+
+	## A drift as one line of text.
+	drift_text : Migrate.Drift -> Str
+	drift_text = |d| match d {
+		MissingTable(t) => "the table `${t}` is missing"
+		ExtraTable(t) => "the table `${t}` is not in the schema"
+		MissingColumn(c) => "the column `${c.table}.${c.column}` is missing"
+		ExtraColumn(c) => "the column `${c.table}.${c.column}` is not in the schema"
+		Column(c) => "the column `${c.table}.${c.column}` is ${c.found}, and the schema says ${c.expected}"
+		Keys(k) => "the keys of `${k.table}`: missing ${Str.join_with(k.missing, "; ")}; not in the schema ${Str.join_with(k.extra, "; ")}"
+		MissingIndex(i) => "the index `${i.name}` on `${i.table}` is missing"
+		ExtraIndex(i) => "the index `${i.name}` on `${i.table}` is not in the schema"
+		Strict(s) => "the table `${s.table}` is ${if (s.expected) "not STRICT" else "STRICT"}"
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Reading the snapshot's own DDL text. The renderer writes it, so the forms are
+# few: quoted identifiers ("" inside), strings ('' inside), parentheses.
+
+dq : U8
+dq = 34
+
+sq : U8
+sq = 39
+
+## For each byte, whether it is outside quotes and parentheses (an opening
+## parenthesis at depth 0 counts as outside).
+top_flags : List(U8) -> List(Bool)
+top_flags = |bytes| {
+	var $flags = []
+	var $depth = 0
+	var $in_dq = Bool.False
+	var $in_sq = Bool.False
+	for b in bytes {
+		top = !$in_dq and !$in_sq and $depth == 0
+		$flags = $flags.append(top)
+		if $in_dq {
+			if b == dq {
+				$in_dq = Bool.False
+			}
+		} else if $in_sq {
+			if b == sq {
+				$in_sq = Bool.False
+			}
+		} else if b == dq {
+			$in_dq = Bool.True
+		} else if b == sq {
+			$in_sq = Bool.True
+		} else if b == '(' {
+			$depth = $depth + 1
+		} else if b == ')' and $depth > 0 {
+			$depth = $depth - 1
+		}
+	}
+	$flags
+}
+
+## The first place at or after `from` where `pat` starts at the top level.
+find_top : List(U8), List(Bool), Str, U64 -> Try(U64, [NotFound])
+find_top = |bytes, flags, pat, from| {
+	p = pat.to_utf8()
+	n = bytes.len()
+	var $i = from
+	while $i + p.len() <= n {
+		if (flags.get($i) ?? Bool.False) and bytes.sublist({ start: $i, len: p.len() }) == p {
+			return Ok($i)
+		}
+		$i = $i + 1
+	}
+	Err(NotFound)
+}
+
+## The text of bytes `start` to `end` (not included).
+sub : List(U8), U64, U64 -> Str
+sub = |bytes, start, end| Str.from_utf8(bytes.sublist({ start, len: end - start })) ?? ""
+
+## The parts of a text between top-level `", "`.
+split_top : Str -> List(Str)
+split_top = |text| {
+	bytes = text.to_utf8()
+	flags = top_flags(bytes)
+	var $parts = []
+	var $start = 0
+	var $at = 0
+	var $going = Bool.True
+	while $going {
+		match find_top(bytes, flags, ", ", $at) {
+			Ok(i) => {
+				$parts = $parts.append(sub(bytes, $start, i))
+				$start = i + 2
+				$at = i + 2
+			}
+			Err(_) => {
+				$going = Bool.False
+			}
+		}
+	}
+	$parts.append(sub(bytes, $start, bytes.len()))
+}
+
+## The index of the `)` that closes the `(` at `open`.
+close_of : List(U8), U64 -> Try(U64, [NotFound])
+close_of = |bytes, open| {
+	var $depth = 0
+	var $in_dq = Bool.False
+	var $in_sq = Bool.False
+	var $i = open
+	while $i < bytes.len() {
+		b = bytes.get($i) ?? 0
+		if $in_dq {
+			if b == dq {
+				$in_dq = Bool.False
+			}
+		} else if $in_sq {
+			if b == sq {
+				$in_sq = Bool.False
+			}
+		} else if b == dq {
+			$in_dq = Bool.True
+		} else if b == sq {
+			$in_sq = Bool.True
+		} else if b == '(' {
+			$depth = $depth + 1
+		} else if b == ')' {
+			$depth = $depth - 1
+			if $depth == 0 {
+				return Ok($i)
+			}
+		}
+		$i = $i + 1
+	}
+	Err(NotFound)
+}
+
+## The quoted identifier that starts at `at`, and the index after it.
+ident_at : List(U8), U64 -> Try({ name : Str, end : U64 }, [NotIdent])
+ident_at = |bytes, at| {
+	if bytes.get(at) != Ok(dq) {
+		return Err(NotIdent)
+	}
+	var $out = []
+	var $i = at + 1
+	while $i < bytes.len() {
+		b = bytes.get($i) ?? 0
+		if b == dq {
+			if bytes.get($i + 1) == Ok(dq) {
+				$out = $out.append(dq)
+				$i = $i + 2
+			} else {
+				return Ok({ name: Str.from_utf8($out) ?? "", end: $i + 1 })
+			}
+		} else {
+			$out = $out.append(b)
+			$i = $i + 1
+		}
+	}
+	Err(NotIdent)
+}
+
+## The identifiers of `"a", "b"`, or of `("a", "b")`.
+ident_list : Str -> Try(List(Str), [NotIdent])
+ident_list = |text| {
+	inner = if (text.starts_with("(")) text.drop_prefix("(").drop_suffix(")") else text
+	split_top(inner).map_try(
+		|part| {
+			bytes = part.trim().to_utf8()
+			i = ident_at(bytes, 0)?
+			if (i.end == bytes.len()) Ok(i.name) else Err(NotIdent)
+		},
+	)
+}
+
+## An identifier, quoted.
+quote : Str -> Str
+quote = |name| "\"${name.replace_each("\"", "\"\"")}\""
+
+history_columns : (Str -> Str) -> Str
+history_columns = |q| Str.join_with(["name", "checksum", "sections", "done", "kind", "applied_at"].map(q), ", ")
+
+## A string literal.
+literal : Str -> Str
+literal = |s| "'${s.replace_each("'", "''")}'"
+
+## A `CREATE TABLE "t" (..)[ STRICT]` line, read.
+table_of : Str -> Try(Migrate.Table, Str)
+table_of = |line| {
+	bytes = line.to_utf8()
+	start = "CREATE TABLE ".count_utf8_bytes()
+	head = ident_at(bytes, start) ? |_| "no quoted table name"
+	if bytes.get(head.end) != Ok(' ') or bytes.get(head.end + 1) != Ok('(') {
+		return Err("no `(` after the table name")
+	}
+	close = close_of(bytes, head.end + 1) ? |_| "no `)` closes the columns"
+	tail = sub(bytes, close + 1, bytes.len())
+	strict = match tail {
+		"" => Bool.False
+		" STRICT" => Bool.True
+		_ => return Err("`${tail}` after the columns")
+	}
+	var $columns = []
+	var $constraints = []
+	for part in split_top(sub(bytes, head.end + 2, close)) {
+		if part.starts_with("\"") {
+			$columns = $columns.append(column_of(part)?)
+		} else {
+			$constraints = $constraints.append(constraint_of(part)?)
+		}
+	}
+	Ok({ name: head.name, columns: $columns, constraints: $constraints, strict })
+}
+
+## A column definition, read.
+column_of : Str -> Try(Migrate.Column, Str)
+column_of = |text| {
+	bytes = text.to_utf8()
+	head = ident_at(bytes, 0) ? |_| "a column with no quoted name"
+	flags = top_flags(bytes)
+	at = |pat| find_top(bytes, flags, pat, head.end)
+	ends = [" GENERATED ", " NOT NULL", " DEFAULT (", " CHECK ("].keep_oks(at)
+	ty_end = ends.fold(bytes.len(), |m, i| if (i < m) i else m)
+	ty = sub(bytes, head.end + 1, ty_end)
+	default = match at(" DEFAULT (") {
+		Ok(i) =>
+			match close_of(bytes, i + " DEFAULT ".count_utf8_bytes()) {
+				Ok(c) => sub(bytes, i + 1, c + 1)
+				Err(_) => return Err("the DEFAULT of `${head.name}` has no `)`")
+			}
+		Err(_) => ""
+	}
+	checks = match at(" CHECK (") {
+		Ok(i) => sub(bytes, i + 1, bytes.len())
+		Err(_) => ""
+	}
+	identity = at(" GENERATED BY DEFAULT AS IDENTITY").is_ok() or ty == "INTEGER PRIMARY KEY"
+	Ok({ name: head.name, text, ty, not_null: at(" NOT NULL").is_ok(), default, checks, identity })
+}
+
+## A table constraint, read.
+constraint_of : Str -> Try(Migrate.Constraint, Str)
+constraint_of = |text| {
+	plain_key = { key: "", kind: Check, text, columns: [], ref_table: "", ref_columns: [], refs: "", on_delete: "" }
+	if text.starts_with("PRIMARY KEY (") {
+		cols = ident_list(text.drop_prefix("PRIMARY KEY ")) ? |_| "a PRIMARY KEY with no column list"
+		return Ok({ ..plain_key, key: "PRIMARY KEY", kind: PrimaryKey, columns: cols })
+	}
+	bytes = text.to_utf8()
+	head = ident_at(bytes, "CONSTRAINT ".count_utf8_bytes()) ? |_| "`${text}` is not a column or a constraint"
+	rest = sub(bytes, head.end + 1, bytes.len())
+	named = { ..plain_key, key: head.name }
+	if rest.starts_with("UNIQUE (") {
+		cols = ident_list(rest.drop_prefix("UNIQUE ")) ? |_| "the UNIQUE `${head.name}` has no column list"
+		Ok({ ..named, kind: Unique, columns: cols })
+	} else if rest.starts_with("CHECK (") {
+		Ok(named)
+	} else if rest.starts_with("FOREIGN KEY (") {
+		r = rest.to_utf8()
+		open = "FOREIGN KEY ".count_utf8_bytes()
+		close = close_of(r, open) ? |_| "the foreign key `${head.name}` has no `)`"
+		cols = ident_list(sub(r, open, close + 1)) ? |_| "the foreign key `${head.name}` has no column list"
+		tail = sub(r, close + 1, r.len())
+		if !tail.starts_with(" REFERENCES ") {
+			return Err("the foreign key `${head.name}` has no REFERENCES")
+		}
+		a = tail.to_utf8()
+		target = ident_at(a, " REFERENCES ".count_utf8_bytes()) ? |_| "the foreign key `${head.name}` references no quoted table"
+		ref_close = close_of(a, target.end + 1) ? |_| "the foreign key `${head.name}` has no referenced columns"
+		ref_cols = ident_list(sub(a, target.end + 1, ref_close + 1)) ? |_| "the foreign key `${head.name}` has no referenced columns"
+		actions = sub(a, ref_close + 1, a.len())
+		on_delete = match actions.drop_prefix(" ON DELETE ").split_first(" ON UPDATE ") {
+			Ok(parts) => parts.before
+			Err(_) => actions
+		}
+		Ok({ ..named, kind: ForeignKey, columns: cols, ref_table: target.name, ref_columns: ref_cols, refs: sub(a, 1, ref_close + 1), on_delete })
+	} else {
+		Err("`${text}` is not a column or a constraint")
+	}
+}
+
+## A `CREATE [UNIQUE ]INDEX "n" ON "t" (..)` line, read.
+index_of : Str -> Try(Migrate.Index, Str)
+index_of = |line| {
+	start =
+		if line.starts_with("CREATE INDEX ") {
+			"CREATE INDEX ".count_utf8_bytes()
+		} else if line.starts_with("CREATE UNIQUE INDEX ") {
+			"CREATE UNIQUE INDEX ".count_utf8_bytes()
+		} else {
+			return Err("not a CREATE TABLE or CREATE INDEX")
+		}
+	bytes = line.to_utf8()
+	name = ident_at(bytes, start) ? |_| "an index with no quoted name"
+	on = " ON ".count_utf8_bytes()
+	if sub(bytes, name.end, name.end + on) != " ON " {
+		return Err("an index with no ON")
+	}
+	table = ident_at(bytes, name.end + on) ? |_| "an index on no quoted table"
+	Ok({ name: name.name, table: table.name, text: line })
+}
+
+## A table as its `CREATE TABLE` line.
+table_text : Migrate.Table -> Str
+table_text = |t| {
+	parts = t.columns.map(|c| c.text).concat(t.constraints.map(|k| k.text))
+	"CREATE TABLE ${quote(t.name)} (${Str.join_with(parts, ", ")})${if (t.strict) " STRICT" else ""}"
+}
+
+# ---------------------------------------------------------------------------
+# The diff.
+
+plain : Str -> Migrate.Item
+plain = |line| { line, edit: Err(NoEdit) }
+
+## A statement of the plan, spelled by the dialect's compiler (03 R112). A
+## node with no form on the dialect is a statement that a person writes.
+stmt : Dialect.Renderer, Ast.Ddl -> Migrate.Item
+stmt = |r, d| match r.ddl(d) {
+	Ok(pieces) => plain(Dialect.Pieces.finish(pieces, |_| "").sql)
+	Err(e) => { line: "-- ${e.message()}", edit: Ok("write this statement for ${r.dialect()} by hand") }
+}
+
+## As `stmt`, with what a person must write in it first.
+edited : Dialect.Renderer, Ast.Ddl, Str -> Migrate.Item
+edited = |r, d, why| {
+	item = stmt(r, d)
+	match item.edit {
+		Ok(_) => item
+		Err(_) => { ..item, edit: Ok(why) }
+	}
+}
+
+## The snapshot's model after the table renames, then the column renames.
+renamed : Migrate.Plan -> Migrate.Model
+renamed = |p| p.renames.fold(tables_renamed(p), rename_one)
+
+## The snapshot's model after the table renames.
+tables_renamed : Migrate.Plan -> Migrate.Model
+tables_renamed = |p| p.table_renames.fold(p.old, |m, r| rename_table_one(p.kind, p.new, m, r))
+
+## A name `<from>_x` as `<to>_x` when `names` has that, else the name.
+moved : Str, Str, List(Str), Str -> Str
+moved = |from, to, names, name| {
+	prefix = "${from}_"
+	if name.starts_with(prefix) {
+		candidate = "${to}_${name.drop_prefix(prefix)}"
+		if (names.contains(candidate)) candidate else name
+	} else {
+		name
+	}
+}
+
+## The model after a table rename: the table's name; the foreign keys of
+## every table that reference it, as both engines do; the names of its
+## constraints that start with `<from>_` (when the schema has the same name
+## with `<to>_`); and its indexes. PostgreSQL renames such an index, SQLite
+## cannot, so there it keeps its name, and the plan drops and makes it again.
+rename_table_one : Migrate.Kind, Migrate.Model, Migrate.Model, Migrate.TableRename -> Migrate.Model
+rename_table_one = |kind, new, m, r| {
+	keys = new.tables.find_first(|t| t.name == r.to).map_ok(|t| t.constraints.map(|k| k.key)) ?? []
+	index_names = new.indexes.keep_if(|i| i.table == r.to).map(|i| i.name)
+	ref_moved = |k|
+		if k.ref_table == r.from {
+			refs = k.refs.replace_first("REFERENCES ${quote(r.from)} ", "REFERENCES ${quote(r.to)} ")
+			{ ..k, text: k.text.replace_each(k.refs, refs), refs, ref_table: r.to }
+		} else {
+			k
+		}
+	key_moved = |k| {
+		key = if (k.key == "PRIMARY KEY") k.key else moved(r.from, r.to, keys, k.key)
+		if key == k.key {
+			k
+		} else {
+			{ ..k, key, text: "CONSTRAINT ${quote(key)}${k.text.drop_prefix("CONSTRAINT ${quote(k.key)}")}" }
+		}
+	}
+	tables = m.tables.map(
+		|t|
+			if t.name == r.from {
+				{ ..t, name: r.to, constraints: t.constraints.map(|k| ref_moved(key_moved(k))) }
+			} else {
+				{ ..t, constraints: t.constraints.map(ref_moved) }
+			},
+	)
+	indexes = m.indexes.map(
+		|i|
+			if i.table == r.from {
+				name = match kind {
+					InPlace | Copy => moved(r.from, r.to, index_names, i.name)
+					Rebuild => i.name
+				}
+				{ name, table: r.to, text: i.text.replace_first("${quote(i.name)} ON ${quote(r.from)}", "${quote(name)} ON ${quote(r.to)}") }
+			} else {
+				i
+			},
+	)
+	{ tables, indexes }
+}
+
+## The statements of a table rename: `RENAME TO`, and on PostgreSQL the
+## names that follow the table's: its primary key `<t>_pkey`, its column
+## checks `<t>_<c>_check`, and the constraints and indexes that
+## `rename_table_one` moves.
+table_rename_items : Migrate.Plan, Migrate.TableRename -> List(Migrate.Item)
+table_rename_items = |p, r| {
+	base = [stmt(p.spell, RenameTable({ from: r.from, to: r.to }))]
+	match p.kind {
+		Rebuild | Copy => base
+		InPlace => {
+			before = p.table_renames.take_first(p.table_renames.find_first_index(|x| x == r) ?? 0).fold(p.old, |m, x| rename_table_one(p.kind, p.new, m, x))
+			after = rename_table_one(p.kind, p.new, before, r)
+			old_table = before.tables.find_first(|x| x.name == r.from) ?? { name: r.from, columns: [], constraints: [], strict: Bool.False }
+			new_table = after.tables.find_first(|x| x.name == r.to) ?? old_table
+			rename_constraint = |a, b| stmt(p.spell, RenameConstraint({ table: r.to, from: a, to: b }))
+			pkey = if (old_table.constraints.any(|k| k.key == "PRIMARY KEY")) [rename_constraint("${r.from}_pkey", "${r.to}_pkey")] else []
+			checks = old_table.columns.keep_if(|c| c.checks != "").map(|c| rename_constraint(check_name(r.from, c.name), check_name(r.to, c.name)))
+			named = old_table.constraints.map2(new_table.constraints, |a, b| (a.key, b.key)).keep_if(|(a, b)| a != b).map(|(a, b)| rename_constraint(a, b))
+			olds = before.indexes.keep_if(|i| i.table == r.from)
+			news = after.indexes.keep_if(|i| i.table == r.to)
+			indexes = olds.map2(news, |a, b| (a.name, b.name)).keep_if(|(a, b)| a != b).map(|(a, b)| stmt(p.spell, RenameIndex({ table: r.to, from: a, to: b })))
+			base.concat(pkey).concat(checks).concat(named).concat(indexes)
+		}
+	}
+}
+
+## Whether two tables have the same columns, by name and type.
+same_columns : Migrate.Table, Migrate.Table -> Bool
+same_columns = |a, b| a.columns.map(|c| "${c.name} ${c.ty}") == b.columns.map(|c| "${c.name} ${c.ty}")
+
+rename_one : Migrate.Model, Migrate.Rename -> Migrate.Model
+rename_one = |m, r| {
+	from = quote(r.from)
+	to = quote(r.to)
+	swap_name = |n| if (n == r.from) r.to else n
+	tables = m.tables.map(
+		|t|
+			if t.name == r.table {
+				columns = t.columns.map(
+					|c| {
+						text = c.text.replace_each(from, to)
+						{ ..c, name: swap_name(c.name), text, checks: c.checks.replace_each(from, to) }
+					},
+				)
+				constraints = t.constraints.map(|k| { ..k, text: k.text.replace_each(from, to), columns: k.columns.map(swap_name), ref_columns: if (k.ref_table == r.table) k.ref_columns.map(swap_name) else k.ref_columns })
+				{ ..t, columns, constraints }
+			} else {
+				constraints = t.constraints.map(
+					|k|
+						if k.ref_table == r.table and k.ref_columns.contains(r.from) {
+							refs = k.refs.replace_each(from, to)
+							{ ..k, text: k.text.replace_each(k.refs, refs), refs, ref_columns: k.ref_columns.map(swap_name) }
+						} else {
+							k
+						},
+				)
+				{ ..t, constraints }
+			},
+	)
+	indexes = m.indexes.map(|i| if (i.table == r.table) { ..i, text: i.text.replace_each(from, to) } else i)
+	{ tables, indexes }
+}
+
+## The statements of a rename: `RENAME COLUMN`, and on PostgreSQL the
+## column's CHECK constraint renamed after it, so that its name stays the
+## one PostgreSQL gives (`<table>_<column>_check`).
+rename_items : Migrate.Plan, Migrate.Rename -> List(Migrate.Item)
+rename_items = |p, r| {
+	base = [stmt(p.spell, RenameColumn({ table: r.table, from: r.from, to: r.to }))]
+	has_checks = tables_renamed(p).tables.find_first(|x| x.name == r.table).map_ok(|x| x.columns.any(|c| c.name == r.from and c.checks != "")) ?? Bool.False
+	match p.kind {
+		InPlace if has_checks => base.append(stmt(p.spell, RenameConstraint({ table: r.table, from: check_name(r.table, r.from), to: check_name(r.table, r.to) })))
+		_ => base
+	}
+}
+
+## The name PostgreSQL gives a column's CHECK.
+check_name : Str, Str -> Str
+check_name = |table, column| "${table}_${column}_check"
+
+## Dropped columns and added columns of one table with the same type.
+maybe_renamed : Migrate.Table, Migrate.Table -> List(Migrate.Warning)
+maybe_renamed = |o, n| {
+	gone = o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name))
+	added = n.columns.keep_if(|c| !o.columns.any(|x| x.name == c.name))
+	gone.join_map(|g| added.keep_if(|a| a.ty == g.ty).map(|a| MaybeRenamed({ table: n.name, from: g.name, to: a.name })))
+}
+
+## Whether a type change keeps every value without a cast that can lose one.
+widens : Str, Str -> Bool
+widens = |from_text, to_text| {
+	# MySQL writes `INT`, `FLOAT` and `DOUBLE`.
+	same_type = |ty| match ty {
+		"INT" => "INTEGER"
+		"FLOAT" => "REAL"
+		"DOUBLE" => "DOUBLE PRECISION"
+		other => other
+	}
+	from = same_type(from_text)
+	to = same_type(to_text)
+	ints = ["SMALLINT", "INTEGER", "BIGINT"]
+	match (ints.find_first_index(|x| x == from), ints.find_first_index(|x| x == to)) {
+		(Ok(a), Ok(b)) => a < b
+		(Ok(_), Err(_)) => to.starts_with("NUMERIC(")
+		_ => (from == "REAL" and to == "DOUBLE PRECISION") or (from == "INTEGER" and to == "REAL")
+	}
+}
+
+## The changes of one table that both the snapshot and the schema have.
+Changes : {
+	warnings : List(Migrate.Warning),
+	drop_fks : List(Migrate.Item),
+	drop_others : List(Migrate.Item),
+	columns : List(Migrate.Item),
+	add_keys : List(Migrate.Item),
+	add_fks : List(Migrate.Item),
+	rebuild : List(Migrate.Section),
+}
+
+changes : Dialect.Renderer, Migrate.Kind, [EachChange, WholeColumn], Migrate.Table, Migrate.Table, Bool, List(Migrate.Index) -> Changes
+changes = |r, kind, per, o, n, drop, staying| match kind {
+	InPlace | Copy => in_place(r, per, o, n, drop)
+	Rebuild => rebuilt(r, o, n, drop, staying)
+}
+
+## PostgreSQL: the `ALTER TABLE` forms. With `WholeColumn` (MySQL, 03 R141)
+## the changes of one column are one `AlterColumn` with `Whole(changes)`.
+in_place : Dialect.Renderer, [EachChange, WholeColumn], Migrate.Table, Migrate.Table, Bool -> Changes
+in_place = |r, per, o, n, drop| {
+	t = n.name
+	whole = per == WholeColumn
+	one = |from, to, change| AlterColumn({ table: t, from, to, change: if (whole) Whole([change]) else widen(change) })
+	alter = |from, to, change| stmt(r, one(from, to, change))
+	var $warnings = []
+	var $columns = []
+	# Columns the schema dropped.
+	for c in o.columns {
+		if !n.columns.any(|x| x.name == c.name) {
+			$warnings = $warnings.append(Dropped("${n.name}.${c.name}"))
+			if drop {
+				$columns = $columns.append(stmt(r, DropColumn({ table: t, column: c.name })))
+			} else if loose(c) {
+				$columns = $columns.append(alter(c, loosened(c), DropNotNull))
+			}
+		}
+	}
+	for c in n.columns {
+		match o.columns.find_first(|x| x.name == c.name) {
+			Err(_) =>
+				if c.not_null and c.default == "" and !c.identity {
+					$warnings = $warnings.append(NoDefault({ table: n.name, column: c.name }))
+					filled = { ..c, text: with_default(c.text), default: "DEFAULT (NULL)" }
+					$columns = $columns
+						.append(edited(r, AddSnapColumn({ table: t, column: filled }), "write the value that the rows of `${n.name}` get for `${c.name}`, in place of NULL in DEFAULT (NULL)"))
+						.append(alter(filled, c, DropDefault))
+				} else {
+					$columns = $columns.append(stmt(r, AddSnapColumn({ table: t, column: c })))
+				}
+			Ok(x) if x.text == c.text => {}
+			Ok(x) => {
+				checks_changed = x.checks != c.checks
+				default_changed = x.default != c.default
+				if checks_changed and x.checks != "" {
+					$columns = $columns.append(stmt(r, DropConstraint({ table: t, name: check_name(n.name, c.name), kind: Check })))
+				}
+				var $cs = []
+				if default_changed and x.default != "" {
+					$cs = $cs.append(DropDefault)
+				}
+				if x.identity and !c.identity {
+					$cs = $cs.append(DropIdentity)
+				}
+				if x.ty != c.ty {
+					$warnings = $warnings.append(TypeChanged({ table: n.name, column: c.name, from: x.ty, to: c.ty }))
+					$cs = $cs.append(Type({ convert: !widens(x.ty, c.ty) }))
+				}
+				if default_changed and c.default != "" {
+					$cs = $cs.append(SetDefault)
+				}
+				if x.not_null and !c.not_null {
+					$cs = $cs.append(DropNotNull)
+				}
+				if !x.not_null and c.not_null {
+					$warnings = $warnings.append(NotNullAdded({ table: n.name, column: c.name }))
+					$cs = $cs.append(SetNotNull)
+				}
+				if !x.identity and c.identity {
+					$cs = $cs.append(AddIdentity)
+				}
+				converts = $cs.any(
+					|k| match k {
+						Type(ty) => ty.convert
+						_ => Bool.False
+					},
+				)
+				$columns =
+					if whole {
+						if $cs.is_empty() {
+							$columns
+						} else if converts {
+							$columns.append(edited(r, AlterColumn({ table: t, from: x, to: c, change: Whole($cs) }), "check that every value of `${n.name}.${c.name}` converts from ${x.ty} to ${c.ty}"))
+						} else {
+							$columns.append(stmt(r, AlterColumn({ table: t, from: x, to: c, change: Whole($cs) })))
+						}
+					} else {
+						$columns.concat(
+							$cs.map(
+								|k| match k {
+									Type(ty) if ty.convert => edited(r, AlterColumn({ table: t, from: x, to: c, change: Type({ convert: Bool.True }) }), "check that every value of `${n.name}.${c.name}` converts from ${x.ty} to ${c.ty}, or write the conversion after USING")
+									_ => alter(x, c, k)
+								},
+							),
+						)
+					}
+				if checks_changed and c.checks != "" {
+					name = check_name(n.name, c.name)
+					$warnings = $warnings.append(ConstraintAdded({ table: n.name, name }))
+					$columns = $columns.append(stmt(r, AddConstraint({ table: t, constraint: { key: name, kind: Check, text: "CONSTRAINT ${quote(name)} ${c.checks}", columns: [c.name], ref_table: "", ref_columns: [], refs: "", on_delete: "" } })))
+				}
+			}
+		}
+	}
+	# Table constraints, by name; the primary key is `<table>_pkey`.
+	gone = o.constraints.keep_if(|k| !n.constraints.any(|x| x.key == k.key and x.text == k.text))
+	added = n.constraints.keep_if(|k| !o.constraints.any(|x| x.key == k.key and x.text == k.text))
+	drop_of = |k| match k.kind {
+		PrimaryKey => stmt(r, DropConstraint({ table: t, name: "${n.name}_pkey", kind: PrimaryKey }))
+		_ => stmt(r, DropConstraint({ table: t, name: k.key, kind: k.kind }))
+	}
+	is_fk = |k| match k.kind {
+		ForeignKey => Bool.True
+		_ => Bool.False
+	}
+	added_warnings = added.map(|k| ConstraintAdded({ table: n.name, name: if (k.key == "PRIMARY KEY") "${n.name}_pkey" else k.key }))
+	{
+		warnings: $warnings.concat(added_warnings),
+		drop_fks: gone.keep_if(is_fk).map(drop_of),
+		drop_others: gone.drop_if(is_fk).map(drop_of),
+		columns: $columns,
+		add_keys: added.drop_if(is_fk).map(|k| stmt(r, AddConstraint({ table: t, constraint: k }))),
+		add_fks: added.keep_if(is_fk).map(|k| stmt(r, AddConstraint({ table: t, constraint: k }))),
+		rebuild: [],
+	}
+}
+
+## A change of one column as a `ColumnChange`.
+widen : Ast.OneChange -> Ast.ColumnChange
+widen = |k| match k {
+	DropDefault => DropDefault
+	SetDefault => SetDefault
+	DropIdentity => DropIdentity
+	AddIdentity => AddIdentity
+	Type(ty) => Type(ty)
+	DropNotNull => DropNotNull
+	SetNotNull => SetNotNull
+}
+
+## The sequences of a table's identity columns, on a dialect that writes
+## identity as a sequence (03 R116).
+sequences : Migrate.Plan, Migrate.Table -> List(Str)
+sequences = |p, t| match p.identity {
+	Sequence => t.columns.keep_if(|c| c.identity).map(|c| Dialect.sequence_name(t.name, c.name))
+	Inline => []
+}
+
+## Whether DuckDB must copy a table (03 R132, 20 F-12.0.11, 12.2): on a
+## table with an explicit index, or one that another table's foreign key
+## references, every `ALTER` fails but `SET`/`DROP DEFAULT` and `ADD COLUMN`
+## of a nullable column; constraints cannot be added or dropped; a key,
+## foreign key or CHECK column keeps its type; identity is a sequence default. `old`
+## is the snapshot after the renames. A copy of a referenced table is
+## refused by `copy_of`.
+needs_copy : Migrate.Plan, Migrate.Model, Migrate.Table, Bool -> Bool
+needs_copy = |p, old, n, drop| match old.tables.find_first(|o| o.name == n.name) {
+	Err(_) => Bool.False
+	Ok(o) => {
+		gone = o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name))
+		added = n.columns.keep_if(|c| !o.columns.any(|x| x.name == c.name))
+		pairs = n.columns.keep_oks(|c| o.columns.find_first(|x| x.name == c.name and x.text != c.text).map_ok(|x| (x, c)))
+		in_key = |name| o.constraints.any(
+			|k| match k.kind {
+				Check => Bool.False
+				_ => k.columns.contains(name)
+			},
+		)
+		constraints_changed = o.constraints.len() != n.constraints.len() or !n.constraints.all(|k| o.constraints.any(|x| x.key == k.key and x.text == k.text))
+		checks_changed = pairs.any(|(x, c)| x.checks != c.checks)
+		identity_changed = pairs.any(|(x, c)| x.identity != c.identity) or added.any(|c| c.identity)
+		# DuckDB cannot change the type of a column that a CHECK reads.
+		in_check = |x| x.checks != "" or o.constraints.any(|k| k.kind == Check and k.text.contains("\"${x.name}\""))
+		key_type = pairs.any(|(x, c)| x.ty != c.ty and (in_key(c.name) or in_check(x)))
+		gone_key = drop and gone.any(|c| in_key(c.name))
+		not_default = pairs.any(|(x, c)| x.ty != c.ty or x.not_null != c.not_null)
+		touched = not_default or added.any(|c| c.not_null) or (drop and !gone.is_empty()) or (!drop and gone.any(loose))
+		was_renamed = p.renames.any(|r| r.table == n.name) or p.table_renames.any(|r| r.to == n.name)
+		blocked = old.indexes.any(|i| i.table == n.name) or !referencing(old, n.name).is_empty()
+		constraints_changed or checks_changed or identity_changed or key_type or gone_key or (blocked and (touched or was_renamed))
+	}
+}
+
+## The other tables whose foreign keys reference a table.
+referencing : Migrate.Model, Str -> List(Str)
+referencing = |m, name| m.tables.keep_if(|t| t.name != name and t.constraints.any(|k| k.ref_table == name)).map(|t| t.name)
+
+## The copy of a table on DuckDB (03 R132): one ordinary section with the new
+## table, the rows copied, the old table dropped, the new one renamed, and
+## the model's indexes. A table that another table's foreign key references
+## cannot be dropped, so that section asks a person to write it.
+copy_of : Migrate.Plan, Migrate.Model, Migrate.Model, Migrate.Table, Migrate.Table, Bool -> Changes
+copy_of = |p, old, new, o, n, drop| {
+	r = p.spell
+	gone_columns = o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name))
+	target = if (drop) n else { ..n, columns: n.columns.concat(gone_columns.map(loosened)) }
+	source = p.table_renames.find_first(|x| x.to == n.name).map_ok(|x| x.from) ?? n.name
+	source_column = |name| p.renames.find_first(|x| x.table == n.name and x.to == name).map_ok(|x| x.from) ?? name
+	rows = copy_rows(o, n, target, source_column)
+	refs = referencing(old, n.name).concat(referencing(new, n.name))
+	blocked = |item| match refs.fold([], |acc, x| if (acc.contains(x)) acc else acc.append(x)) {
+		[] => item
+		names => { ..item, edit: Ok("the tables ${Str.join_with(names.map(quote), ", ")} reference ${quote(n.name)} with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132)") }
+	}
+	# A renamed table's identity gets a sequence of the new name, which starts at 1.
+	new_sequences = sequences(p, n).keep_if(|q| !sequences(p, { ..o, name: source }).contains(q) or source != n.name).map(
+		|q| if (source == n.name) stmt(r, CreateSequence({ name: q })) else edited(r, CreateSequence({ name: q }), "the copied rows keep their ids: write START WITH <the largest id + 1> after the name"),
+	)
+	temp = Migrate.new_name(n.name)
+	create = blocked(stmt(r, CreateSnapTable({ ..target, name: temp })))
+	insert = { line: "INSERT INTO ${quote(temp)} (${Str.join_with(rows.names, ", ")}) SELECT ${Str.join_with(rows.values, ", ")} FROM ${quote(source)}", edit: if (rows.edits.is_empty()) Err(NoEdit) else Ok(Str.join_with(rows.edits, "; ")) }
+	indexes = new.indexes.keep_if(|i| i.table == n.name).map(|i| stmt(r, CreateSnapIndex(i)))
+	items = new_sequences.concat([create, insert, stmt(r, DropTable({ name: source, if_present: Bool.False })), stmt(r, RenameTable({ from: temp, to: n.name }))]).concat(indexes)
+	added = n.constraints.keep_if(|k| !o.constraints.any(|x| x.key == k.key and x.text == k.text))
+	warnings = gone_columns.map(|c| Dropped("${n.name}.${c.name}")).concat(rows.warnings).append(Copied(n.name)).concat(added.map(|k| ConstraintAdded({ table: n.name, name: k.key })))
+	{ warnings, drop_fks: [], drop_others: [], columns: [], add_keys: [], add_fks: [], rebuild: [{ rebuild: "", items }] }
+}
+
+## The column names and values of a copy or a rebuild's `INSERT .. SELECT`:
+## a changed type is a `CAST`, a new NOT NULL column with no default a `NULL`
+## that a person replaces. `source_column` names a column in the old table.
+copy_rows : Migrate.Table, Migrate.Table, Migrate.Table, (Str -> Str) -> { names : List(Str), values : List(Str), edits : List(Str), warnings : List(Migrate.Warning) }
+copy_rows = |o, n, target, source_column| {
+	var $warnings = []
+	var $names = []
+	var $values = []
+	var $edits = []
+	for c in target.columns {
+		match o.columns.find_first(|x| x.name == c.name) {
+			Ok(x) => {
+				$names = $names.append(quote(c.name))
+				from = quote(source_column(c.name))
+				if x.ty != c.ty {
+					ty = c.ty.drop_suffix(" PRIMARY KEY")
+					$warnings = $warnings.append(TypeChanged({ table: n.name, column: c.name, from: x.ty, to: c.ty }))
+					$values = $values.append("CAST(${from} AS ${ty})")
+					if !widens(x.ty.drop_suffix(" PRIMARY KEY"), ty) {
+						$edits = $edits.append("check that every value of `${n.name}.${c.name}` converts from ${x.ty} to ${c.ty}, or write the conversion in place of CAST(..)")
+					}
+				} else {
+					$values = $values.append(from)
+				}
+				if !x.not_null and c.not_null and !c.identity {
+					$warnings = $warnings.append(NotNullAdded({ table: n.name, column: c.name }))
+				}
+			}
+			Err(_) =>
+				if c.not_null and c.default == "" and !c.identity {
+					$warnings = $warnings.append(NoDefault({ table: n.name, column: c.name }))
+					$names = $names.append(quote(c.name))
+					$values = $values.append("NULL")
+					$edits = $edits.append("write the value that the rows of `${n.name}` get for `${c.name}`, in place of the NULL for it")
+				} else {
+					{}
+				}
+		}
+	}
+	{ names: $names, values: $values, edits: $edits, warnings: $warnings }
+}
+
+## A column that `KeepData` keeps and the app no longer writes: with NOT
+## NULL and no default, every insert fails, so the plan makes it nullable
+## (03 R47). An identity column has its own default.
+loose : Migrate.Column -> Bool
+loose = |c| c.not_null and c.default == "" and !c.identity
+
+## A kept column as the snapshot records it: nullable when it is `loose`.
+loosened : Migrate.Column -> Migrate.Column
+loosened = |c| if (loose(c)) { ..c, text: c.text.replace_first(" NOT NULL", ""), not_null: Bool.False } else c
+
+## A NOT NULL column's text with `DEFAULT (NULL)` after `NOT NULL`, for the
+## person to fill.
+with_default : Str -> Str
+with_default = |text| match text.split_first(" NOT NULL") {
+	Ok(parts) => "${parts.before} NOT NULL DEFAULT (NULL)${parts.after}"
+	Err(_) => "${text} DEFAULT (NULL)"
+}
+
+## SQLite: `ADD COLUMN`, `DROP COLUMN` where SQLite allows them, else the
+## rebuild of 05 §9.5.
+rebuilt : Dialect.Renderer, Migrate.Table, Migrate.Table, Bool, List(Migrate.Index) -> Changes
+rebuilt = |r, o, n, drop, staying| {
+	t = quote(n.name)
+	gone_columns = o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name))
+	added_columns = n.columns.keep_if(|c| !o.columns.any(|x| x.name == c.name))
+	changed = n.columns.keep_if(|c| o.columns.any(|x| x.name == c.name and x.text != c.text))
+	constraints_changed = o.constraints.len() != n.constraints.len() or !n.constraints.all(|k| o.constraints.any(|x| x.key == k.key and x.text == k.text))
+	used = |c| {
+		q = quote(c.name)
+		c.identity or o.constraints.any(|k| k.text.contains(q)) or staying.any(|i| i.table == o.name and i.text.contains(q))
+	}
+	addable = |c| !c.identity and (!c.not_null or c.default != "")
+	needs = !changed.is_empty() or constraints_changed or o.strict != n.strict or added_columns.any(|c| !addable(c)) or (drop and gone_columns.any(used)) or (!drop and gone_columns.any(loose))
+	dropped_warnings = gone_columns.map(|c| Dropped("${n.name}.${c.name}"))
+	if !needs {
+		adds = added_columns.map(|c| stmt(r, AddSnapColumn({ table: n.name, column: c })))
+		drops = if (drop) gone_columns.map(|c| stmt(r, DropColumn({ table: n.name, column: c.name }))) else []
+		{ warnings: dropped_warnings, drop_fks: [], drop_others: [], columns: drops.concat(adds), add_keys: [], add_fks: [], rebuild: [] }
+	} else {
+		# The table as it will be: the schema's, with the kept columns.
+		target = if (drop) n else { ..n, columns: n.columns.concat(gone_columns.map(loosened)) }
+		rows = copy_rows(o, n, target, |name| name)
+		added = n.constraints.keep_if(|k| !o.constraints.any(|x| x.key == k.key and x.text == k.text))
+		warnings = dropped_warnings.append(Rebuilt(n.name)).concat(rows.warnings).concat(added.map(|k| ConstraintAdded({ table: n.name, name: k.key })))
+		create = stmt(r, CreateSnapTable({ ..target, name: Migrate.new_name(n.name) }))
+		insert = "INSERT INTO ${quote(Migrate.new_name(n.name))} (${Str.join_with(rows.names, ", ")}) SELECT ${Str.join_with(rows.values, ", ")} FROM ${t}"
+		edit = if (rows.edits.is_empty()) Err(NoEdit) else Ok(Str.join_with(rows.edits, "; "))
+		{ warnings, drop_fks: [], drop_others: [], columns: [], add_keys: [], add_fks: [], rebuild: [{ rebuild: n.name, items: [create, { line: insert, edit }] }] }
+	}
+}
+
+## The model after a plan: the schema's, with what `KeepData` keeps.
+model_after : Migrate.Plan, Migrate.Mode -> Migrate.Model
+model_after = |p, mode| match mode {
+	DropData => p.new
+	KeepData => {
+		old = renamed(p)
+		tables = p.new.tables.map(
+			|n| match old.tables.find_first(|o| o.name == n.name) {
+				Ok(o) => { ..n, columns: n.columns.concat(o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name)).map(loosened)) }
+				Err(_) => n
+			},
+		)
+		kept = old.tables.keep_if(|o| !p.new.tables.any(|n| n.name == o.name))
+		kept_indexes = old.indexes.keep_if(|i| kept.any(|k| k.name == i.table) and !p.new.indexes.any(|n| n.name == i.name))
+		{ tables: tables.concat(kept), indexes: p.new.indexes.concat(kept_indexes) }
+	}
+}
+
+## A section's statements: each ends at a `;` that ends a line, outside
+## quotes. Comment lines are left out; a last statement with no `;` counts.
+split_statements : List(Str) -> List(Str)
+split_statements = |lines| {
+	var $out = []
+	var $current = []
+	var $in_dq = Bool.False
+	var $in_sq = Bool.False
+	for raw in lines {
+		line = raw.trim_end()
+		if !(line.trim().starts_with("--") and $current.is_empty()) and line.trim() != "" {
+			for b in line.to_utf8() {
+				if $in_dq {
+					if b == dq {
+						$in_dq = Bool.False
+					}
+				} else if $in_sq {
+					if b == sq {
+						$in_sq = Bool.False
+					}
+				} else if b == dq {
+					$in_dq = Bool.True
+				} else if b == sq {
+					$in_sq = Bool.True
+				}
+			}
+			if line.ends_with(";") and !$in_dq and !$in_sq {
+				$out = $out.append(Str.join_with($current.append(line.drop_suffix(";")), "\n").trim())
+				$current = []
+			} else {
+				$current = $current.append(line)
+			}
+		}
+	}
+	rest = Str.join_with($current, "\n").trim()
+	if (rest == "") $out else $out.append(rest)
+}
+
+# ---------------------------------------------------------------------------
+# Requests and cells.
+
+rows_request : Str, List(Str) -> Dialect.Request
+rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
+
+cell_of : Dialect.Row, Str -> Try(Dialect.Cell, [Missing])
+cell_of = |row, name| row.find_first(|c| c.name == name).map_ok(|c| c.cell).map_err(|_| Missing)
+
+text_cell : Dialect.Row, Str -> Try(Str, [Missing, NotText])
+text_cell = |row, name| match cell_of(row, name)? {
+	Text(s) => Ok(s)
+	Typed(t) => Ok(t.text)
+	_ => Err(NotText)
+}
+
+int_cell : Dialect.Row, Str -> Try(U64, [Missing, NotInt])
+int_cell = |row, name| match cell_of(row, name)? {
+	Int(n) => n.to_u64_try().map_err(|_| NotInt)
+	Text(s) => U64.from_str(s).map_err(|_| NotInt)
+	_ => Err(NotInt)
+}
+
+bool_cell : Dialect.Row, Str -> Bool
+bool_cell = |row, name| match cell_of(row, name) {
+	Ok(Bool(b)) => b
+	Ok(Int(n)) => n != 0
+	Ok(Text(s)) => s == "t" or s == "true" or s == "1"
+	_ => Bool.False
+}
+
+# ---------------------------------------------------------------------------
+# The live catalog against the schema. The dialect's `Catalog` reads it.
+
+## A key as text, the same for both sides of the comparison.
+key_text : Str, List(Str), Str, List(Str), Str -> Str
+key_text = |kind, cols, ref_table, ref_cols, on_delete| match kind {
+	"PRIMARY KEY" => "PRIMARY KEY (${Str.join_with(cols, ", ")})"
+	"UNIQUE" => "UNIQUE (${Str.join_with(cols, ", ")})"
+	_ => "FOREIGN KEY (${Str.join_with(cols, ", ")}) REFERENCES ${ref_table} (${Str.join_with(ref_cols, ", ")}) ON DELETE ${on_delete}"
+}
+
+live_key_text : Dialect.LiveKey -> Str
+live_key_text = |k| {
+	kind = match k.kind {
+		PrimaryKey => "PRIMARY KEY"
+		Unique => "UNIQUE"
+		ForeignKey => "FOREIGN KEY"
+	}
+	key_text(kind, k.columns, k.ref_table, k.ref_columns, k.on_delete)
+}
+
+table_drift : Dialect.Catalog, Migrate.Table, Dialect.LiveTable, List(Str) -> List(Migrate.Drift)
+table_drift = |catalog, t, live, index_names| {
+	reports = catalog.reports()
+	describe = |ty, not_null, identity| "${ty}${if (not_null) " NOT NULL" else ""}${if (identity) " IDENTITY" else ""}"
+	expected_columns = t.columns.map(
+		|c| {
+			ty = c.ty.drop_suffix(" PRIMARY KEY")
+			{ name: c.name, text: describe(catalog.column_type(ty), c.not_null, reports.identity and c.identity) }
+		},
+	)
+	missing = expected_columns.keep_if(|c| !live.columns.any(|l| l.name == c.name)).map(|c| MissingColumn({ table: t.name, column: c.name }))
+	extra = live.columns.keep_if(|l| !expected_columns.any(|c| c.name == l.name)).map(|l| ExtraColumn({ table: t.name, column: l.name }))
+	differ = expected_columns.keep_oks(
+		|c| match live.columns.find_first(|l| l.name == c.name) {
+			Ok(l) => {
+				found = describe(l.ty, l.not_null, reports.identity and l.identity)
+				if (found == c.text) Err(Same) else Ok(Column({ table: t.name, column: c.name, expected: c.text, found }))
+			}
+			Err(_) => Err(Same)
+		},
+	)
+	pk_identity = t.columns.keep_if(|c| c.identity and c.ty == "INTEGER PRIMARY KEY").map(|c| key_text("PRIMARY KEY", [c.name], "", [], ""))
+	expected_keys = pk_identity.concat(
+		t.constraints.keep_oks(
+			|k| match k.kind {
+				PrimaryKey => Ok(key_text("PRIMARY KEY", k.columns, "", [], ""))
+				Unique => Ok(key_text("UNIQUE", k.columns, "", [], ""))
+				ForeignKey => Ok(key_text("FOREIGN KEY", k.columns, k.ref_table, k.ref_columns, k.on_delete))
+				Check => Err(NotAKey)
+			},
+		),
+	)
+	live_keys = live.keys.map(live_key_text)
+	keys_missing = expected_keys.keep_if(|k| !live_keys.contains(k))
+	keys_extra = live_keys.keep_if(|k| !expected_keys.contains(k))
+	keys = if (keys_missing.is_empty() and keys_extra.is_empty()) [] else [Keys({ table: t.name, missing: keys_missing, extra: keys_extra })]
+	index_missing = index_names.keep_if(|i| !live.indexes.contains(i)).map(|i| MissingIndex({ table: t.name, name: i }))
+	index_extra = live.indexes.keep_if(|i| !index_names.contains(i)).map(|i| ExtraIndex({ table: t.name, name: i }))
+	strict = if (reports.strict and live.strict != t.strict) [Strict({ table: t.name, expected: t.strict })] else []
+	missing.concat(extra).concat(differ).concat(keys).concat(index_missing).concat(index_extra).concat(strict)
+}

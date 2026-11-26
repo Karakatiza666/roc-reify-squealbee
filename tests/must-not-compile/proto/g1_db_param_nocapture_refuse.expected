@@ -1,0 +1,3 @@
+g1_db_param_nocapture_refuse.roc:15:53
+translation refused
+`Str.starts_with` has no SQL form on this dialect

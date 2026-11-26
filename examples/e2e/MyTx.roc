@@ -1,0 +1,155 @@
+import sql.Sql
+import sql.Mysql
+
+## The transactions of Phase 12.3 on MySQL 8.4 (19 G42 to G46, 03 R135),
+## through tests/relay_mysql.py (`cli.roc my`, connection 1).
+##
+## | Check | MySQL |
+## | --- | --- |
+## | a commit | `START TRANSACTION` .. `COMMIT` |
+## | a body that catches a unique violation (1062) and goes on | the statement fails alone; the transaction commits |
+## | `atomic()` inside a transaction | a savepoint: only its writes roll back |
+## | a read-only transaction | `SET TRANSACTION READ ONLY` refuses a write (1792) |
+## | a deadlock with the relay's second session (`--contend`) | 1213 is `Deadlock`; the retry commits |
+## | a long key value | an error (1406), never cut |
+MyTx :: [].{
+
+	My : Mysql.Db({})
+
+	Outcome : { name : Str, problem : Try({}, Str) }
+
+	## Runs every check on `conn` (a fresh database) and reports each one with
+	## `report!`. The result is the number of checks that failed.
+	run_all! : Sql.Conn(MyTx.My), (MyTx.Outcome => {}) => Try(U64, Sql.Error)
+	run_all! = |conn, report!| {
+		_ = conn.run!(Sql.create(schema))?
+		var $out = []
+
+		opened = conn.transaction!(
+			{},
+			|tx| {
+				_ = tx.run!(open("ann", 100)).map_err(|e| Db(e))?
+				_ = tx.run!(open("bob", 50)).map_err(|e| Db(e))?
+				Ok({})
+			},
+		)
+		$out = $out.append(equal("commit", opened.map_err(Str.inspect), Ok({})))
+		$out = $out.append(equal("commit: both rows", conn.run!(balances({})), Ok([("ann", 100), ("bob", 50)])))
+
+		# A failed statement does not end a MySQL transaction: the body that
+		# catches it goes on, and the transaction commits.
+		went_on = conn.transaction!(
+			{},
+			|tx| {
+				_ = tx.run!(open("cy", 1)).map_err(|e| Db(e))?
+				caught = tx.run!(open("ann", 1))
+				_ = tx.run!(open("dee", 1)).map_err(|e| Db(e))?
+				Ok(caught.map_ok(|_| {}))
+			},
+		)
+		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on, Ok(Err(Server(Unique({ constraint: "accounts_owner_unique" }))))))
+		$out = $out.append(equal("the rows of the body are kept, the failed row is not", conn.run!(owners({})), Ok(["ann", "bob", "cy", "dee"])))
+
+		# A savepoint: `atomic()` inside a transaction rolls back its own writes only.
+		saved = conn.transaction!(
+			{},
+			|tx| {
+				failed = tx.run!(open("gus", 1).then(open("ann", 1)).atomic())
+				_ = tx.run!(open("ivy", 1)).map_err(|e| Db(e))?
+				Ok(failed.is_err())
+			},
+		)
+		$out = $out.append(equal("atomic() inside a transaction: a savepoint", saved.map_err(Str.inspect), Ok(Bool.True)))
+		$out = $out.append(equal("atomic(): its writes roll back, the others stay", conn.run!(owners({})), Ok(["ann", "bob", "cy", "dee", "ivy"])))
+
+		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)).map_err(|e| Db(e)))
+		$out = $out.append(
+			named(
+				"a read-only transaction refuses a write",
+				match read_only {
+					Err(Db(Server(Other(f)))) if f.code == "1792" => Ok({})
+					_ => Err("got ${Str.inspect(read_only.map_ok(|_| {}))}")
+				},
+			),
+		)
+
+		# 03 R135: the relay's second session (`--contend`) locks `b`, waits for
+		# `a`, which this transaction holds; this transaction then waits for
+		# `b`: a deadlock. InnoDB rolls back the smaller transaction (this one).
+		_ = conn.run!(count_open("a"))?
+		_ = conn.run!(count_open("b"))?
+		retried = conn.transaction!(
+			{},
+			|tx| {
+				_ = tx.run!(bump("a")).map_err(|e| Db(e))?
+				_ = tx.run!(bump("b")).map_err(|e| Db(e))?
+				Ok(tx.attempt())
+			},
+		)
+		$out = $out.append(equal("a deadlock (1213), then a retry that commits", retried.map_err(Str.inspect), Ok(2)))
+		$out = $out.append(equal("the retry saw the other session's changes", (conn.run!(count_of("a")), conn.run!(count_of("b"))), (Ok([101]), Ok([101]))))
+
+		# 19 G41: a key text longer than its column is an error, never cut.
+		long = conn.run!(open(Str.repeat("x", 300), 1))
+		$out = $out.append(
+			named(
+				"a key text longer than VARCHAR(255) is an error",
+				match long {
+					Err(Server(Other(f))) if f.code == "1406" => Ok({})
+					_ => Err("got ${Str.inspect(long.map_ok(|_| {}))}")
+				},
+			),
+		)
+
+		var $failed = 0
+		for o in $out {
+			if o.problem.is_err() {
+				$failed = $failed + 1
+			}
+			report!(o)
+		}
+		Ok($failed)
+	}
+}
+
+equal : Str, a, a -> MyTx.Outcome where [a.is_eq : a, a -> Bool]
+equal = |name, got, want| { name, problem: if (got == want) Ok({}) else Err("got ${Str.inspect(got)}, want ${Str.inspect(want)}") }
+
+named : Str, Try({}, Str) -> MyTx.Outcome
+named = |name, problem| { name, problem }
+
+Account : { id : I64, owner : Str, balance : I64 }
+
+NewAccount : { owner : Str, balance : I64 }
+
+Counter : { name : Str, n : I64 }
+
+accounts : Sql.Table(MyTx.My, Account, NewAccount)
+accounts = Sql.table("accounts")
+
+counters : Sql.Table(MyTx.My, Counter, Counter)
+counters = Sql.table("counters")
+
+schema : List(Sql.Defined(MyTx.My))
+schema = [
+	accounts.define().identity(|a| a.id).unique(|a| a.owner).done(),
+	counters.define().primary_key(|c| c.name).done(),
+]
+
+open : Str, I64 -> Sql.Prepared(MyTx.My, Sql.Written)
+open = |owner, balance| Sql.insert(accounts, { owner, balance }).ready()
+
+owners : {} -> Sql.Prepared(MyTx.My, List(Str))
+owners = |{}| Sql.from(accounts).select(|a| { owner: a.owner }).order_by(|r| r.owner, Asc).ready().map(|rows| rows.map(|r| r.owner))
+
+balances : {} -> Sql.Prepared(MyTx.My, List((Str, I64)))
+balances = |{}| Sql.from(accounts).select(|a| { owner: a.owner, balance: a.balance }).order_by(|r| r.owner, Asc).ready().map(|rows| rows.map(|r| (r.owner, r.balance)))
+
+count_open : Str -> Sql.Prepared(MyTx.My, Sql.Written)
+count_open = |name| Sql.insert(counters, { name, n: 0 }).ready()
+
+bump : Str -> Sql.Prepared(MyTx.My, Sql.Written)
+bump = |name| Sql.update(counters, |c| c.name == name, |c| { ..c, n: c.n + 1 }).ready()
+
+count_of : Str -> Sql.Prepared(MyTx.My, List(I64))
+count_of = |name| Sql.from(counters).filter(|c| c.name == name).select(|c| c.n).ready()

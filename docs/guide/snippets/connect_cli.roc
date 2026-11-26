@@ -1,0 +1,65 @@
+# A basic-cli app that reads from SQLite and from PostgreSQL.
+#   PGPASSWORD=.. roc docs/guide/snippets/connect_cli.roc
+app [main!] {
+	cli_sql: "../../../adapters/basic-cli/main.roc",
+	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	sql: "../../../src/main.roc",
+}
+
+import pf.Env
+import pf.OsStr
+import pf.Sqlite
+import pf.Stdout
+import sql.Sql
+import sql.Postgres
+import sql.Sqlite as Lite
+import cli_sql.PgCli
+import cli_sql.SqliteCli
+
+# snippet: types
+## One database type for each database. The type names the dialect, so a
+## statement of one database cannot run on a connection of the other.
+Pg : Postgres.Db({})
+
+Db : Lite.Db({})
+
+Note : { id : I64, body : Str }
+
+NewNote : { body : Str }
+
+pg_notes : Sql.Table(Pg, Note, NewNote)
+pg_notes = Sql.table("notes")
+
+lite_notes : Sql.Table(Db, Note, NewNote)
+lite_notes = Sql.table("notes")
+
+# snippet end: types
+
+main! : List(OsStr) => Try({}, _)
+main! = |_args| {
+	# snippet: sqlite
+	# Each `?` gives the error a tag: `Sql.Error` is not a tag union.
+	db = Sqlite.open_in_memory!()?
+	lite : Sql.Conn(Db)
+	lite = Sql.connect!(SqliteCli.driver(db)) ? |e| Db(e)
+	_ = lite.run!(Sql.create([lite_notes.define().identity(|n| n.id).done()])) ? |e| Db(e)
+	_ = lite.run!(Sql.insert(lite_notes, { body: "first" }).ready()) ? |e| Db(e)
+	bodies = lite.run!(Sql.from(lite_notes).select(|n| n.body).ready()) ? |e| Db(e)
+	lite.close!()
+	# snippet end: sqlite
+	Stdout.line!(Str.join_with(bodies, ", "))?
+	# snippet: postgres
+	password = Env.var_str!(OsStr.from_str("PGPASSWORD")) ?? ""
+	# SCRAM-SHA-256 only: the default.
+	pg : Sql.Conn(Pg)
+	pg = Sql.connect!(PgCli.driver({ host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password })) ? |e| Db(e)
+	count = pg.run!(Sql.from(pg_notes).totals(|n| n.len()).ready()) ? |e| Db(e)
+	pg.close!()
+	# A server that still asks for md5: name it. Do not do this on a network you do not control.
+	legacy : PgCli.Config
+	legacy = { host: "127.0.0.1", port: 5432, user: "old", database: "app", password: password, allow: [Scram, Md5] }
+	# snippet end: postgres
+	_ = legacy
+	Stdout.line!("notes on PostgreSQL: ${Str.inspect(count)}")?
+	Ok({})
+}

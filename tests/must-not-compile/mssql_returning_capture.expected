@@ -1,0 +1,3 @@
+mssql_returning_capture.roc:20:13
+compile time crash
+a RETURNING that reads a captured value, in an insert of captured rows has no form on mssql

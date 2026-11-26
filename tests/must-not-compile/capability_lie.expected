@@ -1,0 +1,3 @@
+capability_lie.roc:25:1
+compile time crash
+the database type names the capability `tenancy`, but its config has no plugin `tenancy`

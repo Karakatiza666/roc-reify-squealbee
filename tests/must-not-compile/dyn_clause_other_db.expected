@@ -1,0 +1,3 @@
+dyn_clause_other_db.roc:39:14
+type mismatch
+Sql.Clause(Sql.Db(Sqlite.Plain, Sqlite.Caps({})), Slim)

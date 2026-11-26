@@ -1,0 +1,4 @@
+duckdb_savepoint.roc:20:42
+type mismatch
+savepoints: {}
+Sql.Tx(Duck)

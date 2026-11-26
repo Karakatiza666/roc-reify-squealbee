@@ -1,0 +1,58 @@
+# Reads: each chain is a Roc lambda that the compiler translates to SQL for
+# the dialect of the table's database type. Run: roc docs/guide/snippets/queries.roc
+app [] { sql: "../../../src/main.roc" }
+
+import sql.Sql
+import sql.Postgres
+
+Pg : Postgres.Db({})
+
+Author : { id : I64, name : Str }
+
+NewAuthor : { name : Str }
+
+Post : { id : I64, author : I64, title : Str, score : I32 }
+
+NewPost : { author : I64, title : Str, score : I32 }
+
+authors : Sql.Table(Pg, Author, NewAuthor)
+authors = Sql.table("authors")
+
+posts : Sql.Table(Pg, Post, NewPost)
+posts = Sql.table("posts")
+
+# snippet: read
+## The run-time values (`min`, `n`) are captures of the lambdas, or the
+## value of `limit`: each one becomes a bound parameter.
+top_posts : I32, U64 -> Sql.Prepared(Pg, List({ title : Str, by : Str }))
+top_posts = |min, n|
+	Sql.from(posts)
+		.join(authors, |p, a| p.author == a.id)
+		.filter(|(p, _)| p.score >= min)
+		.order_by(|(p, _)| p.score, Desc)
+		.limit(n)
+		.select(|(p, a)| { title: p.title, by: a.name })
+		.ready()
+
+# snippet end: read
+
+# snippet: bases
+## Two statements on the same base: write the base inside each chain.
+by_author : I64 -> Sql.Prepared(Pg, List(Post))
+by_author = |id| Sql.from(posts).filter(|p| p.author == id and p.score > 0).ready()
+
+titles_by_author : I64 -> Sql.Prepared(Pg, List(Str))
+titles_by_author = |id| Sql.from(posts).filter(|p| p.author == id and p.score > 0).select(|p| p.title).ready()
+
+# Do not do this: a base in a top-level value compiles and gives the same SQL,
+# but the translator becomes part of the program (a larger binary, a slower build).
+#   visible = Sql.from(posts).filter(|p| p.score > 0)
+#   titles = |id| visible.filter(|p| p.author == id).select(|p| p.title).ready()
+# snippet end: bases
+
+main! = |_args| {
+	echo!(Str.inspect(top_posts(10, 5).to_sql()))
+	echo!(Str.inspect(by_author(1).to_sql()))
+	echo!(Str.inspect(titles_by_author(1).to_sql()))
+	Ok({})
+}

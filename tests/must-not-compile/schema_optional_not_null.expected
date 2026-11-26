@@ -1,0 +1,3 @@
+schema_optional_not_null.roc:19:1
+compile time crash
+schema refused: the table `items`: the field `note` is `?:` in the insert type, but its column is NOT NULL with no default

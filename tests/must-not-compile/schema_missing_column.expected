@@ -1,0 +1,3 @@
+schema_missing_column.roc:19:1
+compile time crash
+schema refused: the table `items`: the column `active` is NOT NULL with no default, and the insert type has no field `active`: every insert would fail

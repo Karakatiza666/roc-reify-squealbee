@@ -1,0 +1,10 @@
+connect
+  > PRAGMA foreign_keys = ON
+  > PRAGMA shout = ON
+run on tenant 7
+  > SELECT "t1"."body" AS "body" FROM "notes" AS "t1" WHERE ("t1"."tenant_id" = :p1) [7]
+  = Ok([{ body: "A" }, { body: "C" }])
+run with no tenant
+  = Err(Bind({ message: "the value `tenant` that a transform asked for was not supplied; add it to the connection with `with_extra`", slot: 0 }))
+  > (release)
+ok

@@ -1,0 +1,4 @@
+write_upsert_no_change.roc:21:9
+compile time crash
+this patch changes no field
+to keep the row there, use `on_conflict_ignore`

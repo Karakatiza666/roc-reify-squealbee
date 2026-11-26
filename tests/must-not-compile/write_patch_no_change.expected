@@ -1,0 +1,3 @@
+write_patch_no_change.roc:21:10
+compile time crash
+translation refused: this patch changes no field, so it would write nothing

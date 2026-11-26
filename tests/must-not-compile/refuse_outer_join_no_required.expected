@@ -1,0 +1,3 @@
+refuse_outer_join_no_required.roc:28:8
+compile time crash
+translation refused: a table whose row has no required column cannot be outer-joined: nothing tells an absent row from a row of NULLs

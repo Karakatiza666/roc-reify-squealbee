@@ -1,0 +1,3 @@
+duckdb_fk_cascade.roc:22:1
+compile time crash
+schema refused: the table `posts`: ON DELETE CASCADE has no form on duckdb

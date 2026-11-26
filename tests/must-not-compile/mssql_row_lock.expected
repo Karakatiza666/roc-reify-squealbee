@@ -1,0 +1,4 @@
+mssql_row_lock.roc:17:10
+type mismatch
+row_locks: {}
+Mssql.Caps({})

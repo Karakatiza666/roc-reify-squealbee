@@ -1,0 +1,88 @@
+# The PostgreSQL driver
+
+`roc-postgres-wire` (`postgres-wire/` in this repository) speaks PostgreSQL's protocol in pure Roc. `PgCli` (basic-cli) and `PgServer` (basic-webserver) give it the platform's TCP stream; `PgSession` is the part that both share.
+
+| Item | What the driver does |
+| --- | --- |
+| Sessions | One session for each `Sql.connect!`; `conn.close!()` ends it |
+| Statements | The extended protocol, the unnamed statement, text format. Every parameter has type OID 0, so the server infers each type; where it cannot, the SQL has a cast (`$1::TIMESTAMPTZ`) |
+| Results | `int2`, `int4`, `int8`, `oid` as integers; `float4`, `float8` as floats; `bool`; `bytea` as bytes; the rest as text |
+| Session settings | `client_encoding` UTF8, `DateStyle` ISO, `TimeZone` UTC |
+| `sleep!` | Both drivers give it (`Sleep.millis!`) |
+
+## No TLS
+
+Neither platform's TCP has TLS, and the driver never sends `SSLRequest`.
+
+- Every byte is plain text: statements, parameters, rows and the login. A person on the network path can read and change them.
+- SCRAM-SHA-256 keeps the password off the wire. Without channel binding it does not protect the session.
+- Use the driver only to a server on the same host (`127.0.0.1`), on a private network that you control, or through a local TLS tunnel that listens on `127.0.0.1` (for example `stunnel`, `ssh -L`, or a cloud provider's SQL proxy).
+- Hosted PostgreSQL services that require TLS refuse the connection. A server with only `hostssl` rules refuses the login: there is no silent fallback to plain text.
+
+## Login methods
+
+| `pg_hba.conf` method | Default (`allow` absent) | `allow: [Scram, Md5]` | `allow: [Scram, Cleartext]` |
+| --- | --- | --- | --- |
+| `trust` | Logs in | Logs in | Logs in |
+| `scram-sha-256` | Logs in | Logs in | Logs in |
+| `md5` | `Connection` error that names `md5` and the option `allow` | Logs in | Refused |
+| `password` (cleartext) | Refused the same way | Refused | Logs in |
+
+Use `scram-sha-256` in `pg_hba.conf`; PostgreSQL deprecates `md5`. With no TLS, a false server or a person on the path can ask for `md5` or cleartext to get the password; the default answers only SCRAM, so the password is never sent. Name the other methods only for a server that you control on a network that you trust:
+
+<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres -->
+```roc
+password = Env.var_str!(OsStr.from_str("PGPASSWORD")) ?? ""
+# SCRAM-SHA-256 only: the default.
+pg : Sql.Conn(Pg)
+pg = Sql.connect!(PgCli.driver({ host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password })) ? |e| Db(e)
+count = pg.run!(Sql.from(pg_notes).totals(|n| n.len()).ready()) ? |e| Db(e)
+pg.close!()
+# A server that still asks for md5: name it. Do not do this on a network you do not control.
+legacy : PgCli.Config
+legacy = { host: "127.0.0.1", port: 5432, user: "old", database: "app", password: password, allow: [Scram, Md5] }
+```
+
+## SCRAM passwords
+
+The driver sends the password as its UTF-8 bytes and does not apply SASLprep. Use an ASCII password, or Unicode text that SASLprep does not change (NFKC, no mapped or prohibited characters). Else the login fails with "password authentication failed", and the error says that the driver does not apply SASLprep. It never logs in with a wrong password.
+
+## After a `Connection` error, let the `Conn` go
+
+After any `Connection` error from the stream (a read or a write failed, or timed out), the session is out of step with the server: the next statement can read the reply of the last one. Do not use that `Conn` again. Let it go and connect again. A server error (`Server(..)`) is different: the session stays usable.
+
+## No cancel and no statement timeout
+
+The driver cannot cancel a running statement and has no timeout of its own. Set a limit on the server:
+
+```sql
+ALTER ROLE app SET statement_timeout = '30s';
+```
+
+A statement over the limit fails with `Server(Other({ code: "57014", .. }))`. On basic-cli, `PgCli` also has a stream timeout of 120 s on each read and write.
+
+## The busy guard costs one round trip
+
+A statement that does not come through a transaction's `tx` first sends a Sync alone and reads the session's transaction status. When the session is in a transaction, the statement fails with `Busy(InTransaction)` (see [transactions](transactions.md#do-not-use-the-outer-conn-in-the-body)). The probe costs one more round trip, about 50 µs on localhost. A statement inside a transaction sends no probe.
+
+## A driver of your own
+
+A driver is a record of effects, `Dialect.Driver`: `acquire!` opens a connection, `shutdown!` ends the driver, and `sleep!` waits about `ms` milliseconds. The package works without `sleep!`, but a PostgreSQL driver must give it: the migration runner waits with it between tries of its advisory lock (every 50 ms, up to 10 minutes). Without it, the runner tries again at once, with no wait, and uses a CPU core while another runner holds the lock.
+
+<!-- snippet: docs/guide/snippets/driver.roc#driver -->
+```roc
+## `acquire!` opens a connection, `shutdown!` ends the driver, and `sleep!`
+## waits about `ms` milliseconds. `sleep!` is optional, but a PostgreSQL
+## driver must give it: the migration runner waits with it between tries of
+## its lock. Without it the runner tries again at once, with no wait.
+with_sleep : Dialect.Driver -> Dialect.Driver
+with_sleep = |inner| {
+	acquire!: inner.acquire!,
+	shutdown!: inner.shutdown!,
+	sleep!: |ms| {
+		_ = Sleep.millis!(ms)
+		{}
+	},
+}
+
+```

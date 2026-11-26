@@ -1,0 +1,3 @@
+schema_type_record.roc:19:1
+compile time crash
+schema refused: the table `items`: the column `size`: a record has no column type; use Sql.JsonOf(a), or a column for each field

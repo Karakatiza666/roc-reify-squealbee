@@ -1,0 +1,4 @@
+misspelled_column.roc:16:43
+type mismatch
+This record does not have a field named emial.
+So maybe emial should be email?

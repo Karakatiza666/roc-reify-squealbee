@@ -1,0 +1,639 @@
+## The DuckDB dialect (2.0.1, pinned: 19 §1, 03 R108). Built only from the
+## public `Sql`, `Dialect` and `Ast` surface, as a third-party dialect would be.
+##
+## The package is a query builder only for DuckDB (03 R128): it writes the SQL,
+## the types and the migrations; the application gives the `Dialect.Driver`.
+## The spelling is PostgreSQL's (`Dialect.standard`) with the lowerings of 19 §4:
+## `$N::T` placeholders, a list parameter through a JSON cast, `strlen` for a
+## byte count, UTC forms of the time keywords, the repeated-key guard of an
+## upsert (03 R136), and DuckDB's DDL (sequences for identity columns, no
+## foreign key actions, no partial index, the `Copy` plan of 03 R132).
+import Sql
+import Dialect
+import Ast
+import Postgres
+import Sqlite
+import Render
+import Batch
+
+Duckdb :: {}.{
+
+	## The capabilities of DuckDB 2.0.1. `extra` adds a plugin's. No `row_locks`
+	## and no `savepoints` (19 G44, 03 R113).
+	Caps(extra) : { duckdb : {}, returning : {}, distinct_on : {}, right_join : {}, on_conflict : {}, ..extra }
+
+	## The database type of an application with no plugins: `Duck : Duckdb.Db({})`.
+	Db(extra) : Sql.Db(Duckdb.Plain, Duckdb.Caps(extra))
+
+	## Placeholders are `$N::T`: the compiler writes the cast itself
+	## (`typed_placeholder` is false), so that a list parameter can be cast
+	## from JSON (19 G21, 20 P4).
+	spec : Dialect.Spec
+	spec = {
+		name: "duckdb",
+		quote_ident: Dialect.sql_ident,
+		placeholder: |k| "$${(k + 1).to_str()}",
+		typed_placeholder: Bool.False,
+		literal: Duckdb.literal,
+		null_safe_eq: { same: "IS NOT DISTINCT FROM", not_same: "IS DISTINCT FROM" },
+		compiler: Duckdb.compiler,
+		adapter: {
+			begin_atomic: "BEGIN",
+			begin: |m| Ok(Duckdb.begin(m)),
+			list_param: JsonArray,
+			default_in_values: Bool.True,
+			max_params: 65535,
+			# DuckDB has no SAVEPOINT; any error aborts the whole transaction, so
+			# an inline `atomic()` stays all or nothing (19 G44, 03 R119).
+			savepoints: NoSavepoints,
+			# The COMMIT of an aborted transaction succeeds and keeps nothing (03 R134).
+			error_aborts: Bool.True,
+			# Two captured rows with one upsert key: the first is kept with no
+			# error, so `Batch.expand` refuses them (03 R147).
+			repeated_upsert_key: KeepsFirst,
+			# An upsert of several rows returns its rows in no fixed order (03 R150).
+			upsert_returning_in_order: Bool.False,
+		},
+		migrations: {
+			transactional_ddl: Bool.True,
+			alter: Copy,
+			rebuild_outside: { before: [], after: [] },
+			drop_dependents: Bool.False,
+			identity: Sequence,
+			# One writer process per file; two connections of one process meet a
+			# write-write conflict on the history row and retry (03 R118).
+			lock: { poll: Err(None), in_tx: [] },
+			catalog: Duckdb.catalog,
+		},
+		capabilities: ["duckdb", "returning", "distinct_on", "right_join", "on_conflict"],
+		# `Postgres.Timestamptz` is DuckDB's `TIMESTAMPTZ`, an instant (03 R123).
+		types: Postgres.spec.types,
+		functions: Postgres.spec.?functions ?? [],
+		# `TIMESTAMPTZ` text is read in the session's time zone (19 §4).
+		on_connect: ["SET TimeZone = 'UTC'"],
+		classify: Duckdb.classify,
+	}
+
+	## The `BEGIN` of `conn.transaction!`. DuckDB has snapshot isolation only,
+	## so `isolation` is ignored (03 R40); a read-only transaction is
+	## `BEGIN TRANSACTION READ ONLY` (20 P15).
+	begin : Dialect.TxMode -> Dialect.TxStart
+	begin = |m| { begin: if (m.read_only) "BEGIN TRANSACTION READ ONLY" else "BEGIN", enter: [], leave: [] }
+
+	## DuckDB's classification (19 §2.8, 20 F-12.0.12): the driver puts the
+	## error type in `code` (`Constraint Error`) and the rest in `message`;
+	## both are read with ASCII case ignored. No form names the constraint, so
+	## `Unique` has `""` (03 R137).
+	classify : Dialect.ServerFailure -> Dialect.ServerError
+	classify = |f| {
+		code = f.code.with_ascii_lowercased()
+		text = f.message.with_ascii_lowercased()
+		if code == "constraint error" {
+			if text.contains("duplicate key") {
+				Unique({ constraint: "" })
+			} else if text.contains("foreign key") {
+				ForeignKey
+			} else if text.contains("check constraint") {
+				Check
+			} else if text.contains("not null") {
+				NotNull
+			} else {
+				Other(f)
+			}
+		} else if code == "transactioncontext error" and text.contains("failed to commit") and text.contains("duplicate key") {
+			# Two transactions that insert one key: the second COMMIT fails (20 Q-12.2.2).
+			Unique({ constraint: "" })
+		} else if code == "transactioncontext error" and text.contains("conflict") {
+			Serialization
+		} else {
+			Other(f)
+		}
+	}
+
+	## The catalog that `verify!` reads (19 G50): `duckdb_tables()`,
+	## `duckdb_columns()`, `duckdb_constraints()` and `duckdb_indexes()` of
+	## the current database and schema. The catalog shows no identity (a
+	## sequence default) and no foreign key action.
+	catalog : Dialect.Catalog
+	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.False, strict: Bool.False } })
+
+	## The standard renderer with DuckDB's differences (19 §4).
+	compiler : Dialect.Compiler
+	compiler = {
+		..Dialect.standard,
+		stmt: |r, s| match s {
+			Insert(x) => insert(r, x)
+			_ => (Dialect.standard.stmt)(r, s)
+		},
+		expr: |r, e| match e {
+			Slot(s) => typed(r, e, s.ty)
+			Extra(x) => typed(r, e, x.ty)
+			# A list bound as one JSON text (20 P4): `$1` is the bare placeholder.
+			InSlot(i) => {
+				mark = (Dialect.standard.expr)(r, Slot({ at: i.at, ty: ArrayOf(i.item) }))?
+				Ok(cat([t("("), r.expr(i.value)?, t(" IN (SELECT unnest(CAST(CAST("), mark, t(" AS JSON) AS "), r.sql_type(ArrayOf(i.item))?, t("))))")]))
+			}
+			# DuckDB's `octet_length` takes a BLOB only; `strlen` counts UTF-8 bytes (19 G16).
+			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("strlen("), r.expr(x)?, t(")")]))
+			# Not the session time zone (19 §4, 20 P8).
+			Keyword(k) => {
+				to = match k {
+					CurrentTimestamp => "TIMESTAMP"
+					CurrentDate => "DATE"
+					CurrentTime => "TIME"
+				}
+				Ok(t("CAST(now() AT TIME ZONE 'UTC' AS ${to})"))
+			}
+			_ => (Dialect.standard.expr)(r, e)
+		},
+		sql_type: |r, ty| match ty {
+			Text | Varchar(_) => Ok(t("VARCHAR"))
+			Double => Ok(t("DOUBLE"))
+			# DuckDB's widest DECIMAL has 38 digits: a `Dec` holds 20 integer digits (19 §2.5).
+			Numeric(n) => Ok(t("DECIMAL(${(if (n.precision > 38) 38 else n.precision).to_str()}, ${n.scale.to_str()})"))
+			Bytes => Ok(t("BLOB"))
+			Jsonb => Ok(t("JSON"))
+			_ => (Dialect.standard.sql_type)(r, ty)
+		},
+		ddl: |r, d| match d {
+			CreateTable(x) => {
+				constraints = x.constraints.map_try(|k| fk_action(r, k))?
+				(Dialect.standard.ddl)(r, CreateTable({ ..x, constraints }))
+			}
+			CreateIndex(x) if x.filter.is_ok() => Err(NoForm({ what: "a partial index (an index with a filter)", dialect: r.dialect() }))
+			CreateSnapTable(x) => (Dialect.standard.ddl)(r, CreateSnapTable({ ..x, columns: x.columns.map(|c| sequence_column(x.name, c)) }))
+			AlterColumn({ change: DropIdentity, .. }) | AlterColumn({ change: AddIdentity, .. }) => Err(NoForm({ what: "a change of an identity column in place", dialect: r.dialect() }))
+			AddConstraint(_) | DropConstraint(_) | RenameConstraint(_) => Err(NoForm({ what: "ALTER TABLE .. ADD, DROP or RENAME CONSTRAINT", dialect: r.dialect() }))
+			RenameIndex(_) => Err(NoForm({ what: "ALTER INDEX .. RENAME", dialect: r.dialect() }))
+			_ => (Dialect.standard.ddl)(r, d)
+		},
+	}
+
+	## A literal: booleans as `TRUE` and `FALSE`, bytes as a `BLOB` with `\x` escapes.
+	literal : Ast.Literal -> Try(Dialect.Pieces, Dialect.RenderError)
+	literal = |l| match l {
+		Bytes(b) => Ok(t("'${b.map(|x| "\\x${Dialect.hex([x])}").fold("", Str.concat)}'::BLOB"))
+		_ => Postgres.literal(l)
+	}
+
+	## The config of DuckDB with these plugins. Call it in a top-level constant,
+	## so that a plugin conflict stops the build.
+	config : List(Dialect.Plugin) -> Sql.Config
+	config = |plugins| Sql.config(Duckdb.spec, plugins)
+
+	## As `config`, with the table shapes that plugin transforms see (`Sql.shape`).
+	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
+	config_with = |plugins, tables| Sql.config_with(Duckdb.spec, plugins, tables)
+
+	## DuckDB with no plugins.
+	Plain :: {}.{
+		sql_config : {} -> Sql.Config
+		sql_config = |{}| Duckdb.plain_config
+	}
+
+	plain_config : Sql.Config
+	plain_config = Duckdb.config([])
+}
+
+t : Str -> Dialect.Pieces
+t = |s| Dialect.Pieces.text(s)
+
+cat : List(Dialect.Pieces) -> Dialect.Pieces
+cat = |ps| Dialect.Pieces.concat(ps)
+
+## A placeholder with its cast, `$1::BIGINT`.
+typed : Dialect.Renderer, Ast.Expr, Ast.SqlType -> Try(Dialect.Pieces, Dialect.RenderError)
+typed = |r, e, ty| Ok(cat([(Dialect.standard.expr)(r, e)?, t("::"), r.sql_type(ty)?]))
+
+## DuckDB has only `NO ACTION` and `RESTRICT`, which act the same with no
+## deferred checks: `RESTRICT` is written `NO ACTION`, the others are refused (19 G38).
+fk_action : Dialect.Renderer, Ast.TableConstraint -> Try(Ast.TableConstraint, Dialect.RenderError)
+fk_action = |r, k| match k {
+	ForeignKey(f) => {
+		on_delete = match f.on_delete {
+			NoAction | Restrict => NoAction
+			Cascade => return Err(NoForm({ what: "ON DELETE CASCADE", dialect: r.dialect() }))
+			SetNull => return Err(NoForm({ what: "ON DELETE SET NULL", dialect: r.dialect() }))
+			SetDefault => return Err(NoForm({ what: "ON DELETE SET DEFAULT", dialect: r.dialect() }))
+		}
+		Ok(ForeignKey({ ..f, on_delete, on_update: NoAction }))
+	}
+	other => Ok(other)
+}
+
+## An identity column of a snapshot as DuckDB's sequence default (19 G36,
+## 20 P10): the canonical `GENERATED BY DEFAULT AS IDENTITY` (03 R112) becomes
+## `DEFAULT (nextval('<t>_<c>_seq'))`. A copy's new table (`<t>_reify_new`,
+## 03 R132) uses the sequence of the table it replaces.
+sequence_column : Str, Ast.SnapColumn -> Ast.SnapColumn
+sequence_column = |table, c|
+	if c.identity {
+		seq = Dialect.sequence_name(table.drop_suffix("_reify_new"), c.name)
+		{ ..c, text: "${c.text.replace_first(" GENERATED BY DEFAULT AS IDENTITY", "")} DEFAULT (nextval(${Dialect.sql_string(seq) ?? "''"}))" }
+	} else {
+		c
+	}
+
+## An upsert with `DO UPDATE` and more than one source row: DuckDB applies the
+## first of two rows with one key and gives no error, where PostgreSQL fails
+## (20 F-12.0.13). The source becomes the CTE `reify_src`, and the `SELECT`
+## from it is guarded so that a repeated key fails on both engines (03 R136).
+## A `NULL` key never conflicts, so it is not counted.
+insert : Dialect.Renderer, Ast.Insert -> Try(Dialect.Pieces, Dialect.RenderError)
+insert = |r, x| match x.conflict {
+	# The rows of a multi-row upsert come back in no fixed order (03 R150, 20 F-12.2b.1).
+	Ok(c) if guarded(c, x.rows) and !x.returning.is_empty() and given_rows(x.rows) =>
+		Err(NoForm({ what: "an upsert of several rows with RETURNING; give the rows as a list", dialect: r.dialect() }))
+	Ok(c) if guarded(c, x.rows) => {
+		body = match x.rows {
+			Values(rows) => {
+				parts = rows.map_try(|row| Ok(cat([t("("), Dialect.Pieces.join(row.map_try(|v| cell(r, v))?, ", "), t(")")])))?
+				cat([t("VALUES "), Dialect.Pieces.join(parts, ", ")])
+			}
+			# `insert_from` of a whole table: `SELECT * FROM src`, as `Dialect.standard` writes it.
+			Query(Select({ outputs: [], source: Ok(from), filter, .. })) => {
+				cond = match filter {
+					Ok(f) => cat([t(" WHERE "), r.expr(f)?])
+					Err(_) => t("")
+				}
+				cat([t("SELECT * FROM "), r.source(from)?, cond])
+			}
+			Query(q) => r.stmt(q)?
+			DefaultValues => return (Dialect.standard.stmt)(r, Insert(x))
+		}
+		cols = Dialect.Pieces.join(x.columns.map_try(|n| r.ident(n))?, ", ")
+		keys = Dialect.Pieces.join(c.target.map_try(|n| r.ident(n))?, ", ")
+		present = Dialect.Pieces.join(c.target.map_try(|n| Ok(cat([r.ident(n)?, t(" IS NOT NULL")])))?, " AND ")
+		src = r.ident("reify_src")?
+		guard = cat([t("(SELECT CASE WHEN count(*) = count(DISTINCT ("), keys, t(")) THEN TRUE ELSE error('reify: ON CONFLICT DO UPDATE would change one row twice') END FROM "), src, t(" WHERE "), present, t(")")])
+		ctes = x.ctes.map_try(|q| cte(r, q))?
+		mine = cat([src, t(" ("), cols, t(") AS ("), body, t(")")])
+		recursive = if (x.ctes.any(|q| q.recursive)) "RECURSIVE " else ""
+		prefix = cat([t("WITH ${recursive}"), Dialect.Pieces.join(ctes.append(mine), ", "), t(" ")])
+		Ok(cat([prefix, t("INSERT INTO "), r.ident(x.table)?, t(" AS "), r.ident(x.alias)?, t(" ("), cols, t(") SELECT "), cols, t(" FROM "), src, t(" WHERE "), guard, conflict(r, c)?, returning(r, x)?]))
+	}
+	_ => (Dialect.standard.stmt)(r, Insert(x))
+}
+
+## Rows given in the statement (`VALUES`), which have an input order.
+given_rows : [Values(List(List(Ast.Cell))), Query(Ast.Stmt), DefaultValues] -> Bool
+given_rows = |rows| match rows {
+	Values(_) => Bool.True
+	Query(_) | DefaultValues => Bool.False
+}
+
+## `DO UPDATE` with more than one source row: a multi-row `VALUES`, or a query.
+guarded : Ast.Conflict, [Values(List(List(Ast.Cell))), Query(Ast.Stmt), DefaultValues] -> Bool
+guarded = |c, rows| if (c.target.is_empty()) Bool.False else match (c.action, rows) {
+	(Set(_), Values(rs)) => rs.len() > 1
+	(Set(_), Query(_)) => Bool.True
+	_ => Bool.False
+}
+
+## A cell of a guarded upsert. `DEFAULT` has no meaning in a CTE, and the
+## compiler does not know the column's default.
+cell : Dialect.Renderer, Ast.Cell -> Try(Dialect.Pieces, Dialect.RenderError)
+cell = |r, c| match c {
+	Value(e) => r.expr(e)
+	Default => Err(NoForm({ what: "an upsert (ON CONFLICT DO UPDATE) of several rows with an absent field", dialect: r.dialect() }))
+}
+
+cte : Dialect.Renderer, Ast.Cte -> Try(Dialect.Pieces, Dialect.RenderError)
+cte = |r, c| {
+	cols = if (c.columns.is_empty()) t("") else cat([t("("), Dialect.Pieces.join(c.columns.map_try(|n| r.ident(n))?, ", "), t(")")])
+	match c.materialized {
+		Default => Ok(cat([r.ident(c.name)?, cols, t(" AS ("), r.stmt(c.body)?, t(")")]))
+		_ => Err(NeedsCapability({ what: "a CTE materialization hint", capability: "cte_hints", dialect: r.dialect() }))
+	}
+}
+
+## ` ON CONFLICT (..) DO ..`, as `Dialect.standard` writes it.
+conflict : Dialect.Renderer, Ast.Conflict -> Try(Dialect.Pieces, Dialect.RenderError)
+conflict = |r, c| {
+	target = Dialect.Pieces.join(c.target.map_try(|n| r.ident(n))?, ", ")
+	action = match c.action {
+		Nothing => t(" DO NOTHING")
+		Set(sets) => {
+			parts = sets.map_try(|a| Ok(cat([r.ident(a.column)?, t(" = "), r.expr(a.value)?])))?
+			filter = match c.filter {
+				Ok(f) => cat([t(" WHERE "), r.expr(f)?])
+				Err(_) => t("")
+			}
+			cat([t(" DO UPDATE SET "), Dialect.Pieces.join(parts, ", "), filter])
+		}
+	}
+	Ok(cat([t(" ON CONFLICT ("), target, t(")"), action]))
+}
+
+## ` RETURNING ..`, the written table's columns unqualified, as `Dialect.standard` writes it.
+returning : Dialect.Renderer, Ast.Insert -> Try(Dialect.Pieces, Dialect.RenderError)
+returning = |r, x|
+	if x.returning.is_empty() {
+		Ok(t(""))
+	} else {
+		parts = x.returning.map_try(|o| Ok(cat([r.expr(unqualified(o.value, [x.alias, x.table]))?, t(" AS "), r.ident(o.alias)?])))?
+		Ok(cat([t(" RETURNING "), Dialect.Pieces.join(parts, ", ")]))
+	}
+
+unqualified : Ast.Expr, List(Str) -> Ast.Expr
+unqualified = |e, names| match e {
+	Column(c) if names.contains(c.source) => Column({ ..c, source: "" })
+	other => Ast.map_children(other, |y| unqualified(y, names), |s| s)
+}
+
+rows_request : Str, List(Str) -> Dialect.Request
+rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
+
+## The current database and schema; DuckDB lists its own views in `duckdb_columns()` too.
+here : Str
+here = "database_name = current_database() AND schema_name = current_schema() AND NOT internal"
+
+catalog_requests : List(Dialect.Request)
+catalog_requests = [
+	rows_request("SELECT table_name AS \"table\" FROM duckdb_tables() WHERE ${here} ORDER BY 1", ["table"]),
+	rows_request("SELECT c.table_name AS \"table\", c.column_name AS \"column\", c.data_type AS \"type\", NOT c.is_nullable AS \"not_null\" FROM duckdb_columns() AS c JOIN duckdb_tables() AS t ON t.table_oid = c.table_oid WHERE t.database_name = current_database() AND t.schema_name = current_schema() AND NOT t.internal ORDER BY c.table_name, c.column_index", ["table", "column", "type", "not_null"]),
+	rows_request("SELECT table_name AS \"table\", constraint_type AS \"kind\", array_to_string(constraint_column_names, ',') AS \"columns\", COALESCE(referenced_table, '') AS \"ref_table\", array_to_string(referenced_column_names, ',') AS \"ref_columns\" FROM duckdb_constraints() WHERE database_name = current_database() AND schema_name = current_schema() AND constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') ORDER BY 1, constraint_index", ["table", "kind", "columns", "ref_table", "ref_columns"]),
+	rows_request("SELECT table_name AS \"table\", index_name AS \"name\" FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = current_schema() ORDER BY 1, 2", ["table", "name"]),
+]
+
+## The live tables of the replies of `catalog_requests`. A foreign key's
+## action is not in the catalog; DuckDB has only `NO ACTION` (19 G38).
+live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
+live_tables = |replies| {
+	rows = |k| replies.get(k).map_ok(|x| x.rows) ?? []
+	columns = rows(1)
+	keys = rows(2)
+	indexes = rows(3)
+	split = |s| if (s == "") [] else s.split_on(",")
+	rows(0).map(
+		|tr| {
+			name = Dialect.cell_text(tr, "table")
+			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name)
+			{
+				name,
+				strict: Bool.False,
+				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False }),
+				keys: mine(keys).map(
+					|x| {
+						kind = match Dialect.cell_text(x, "kind") {
+							"PRIMARY KEY" => PrimaryKey
+							"UNIQUE" => Unique
+							_ => ForeignKey
+						}
+						on_delete = match kind {
+							ForeignKey => "NO ACTION"
+							_ => ""
+						}
+						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete }
+					},
+				),
+				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
+			}
+		},
+	)
+}
+
+## A snapshot type as `duckdb_columns()` writes it.
+catalog_type : Str -> Str
+catalog_type = |ty| match ty {
+	"REAL" => "FLOAT"
+	"TIMESTAMPTZ" => "TIMESTAMP WITH TIME ZONE"
+	"TEXT" => "VARCHAR"
+	_ => if (ty.starts_with("DECIMAL(")) ty.replace_each(", ", ",") else ty
+}
+
+Duck : Duckdb.Db({})
+
+users : Sql.Table(Duck, { id : I64 }, { id : I64 })
+users = Sql.table("users")
+
+## The finished text of one statement, or the error's message.
+sql : Ast.Stmt -> Str
+sql = |s| match prepared(s).to_sql() {
+	Ok([step]) => step.sql
+	Ok(steps) => Str.join_with(steps.map(|x| x.sql), "; ")
+	Err(Unsupported(why)) => "ERROR: ${why}"
+	Err(_) => "ERROR"
+}
+
+prepared : Ast.Stmt -> Sql.Prepared(Duck, {})
+prepared = |s| Sql.from_ast(s, |_| Err(NotFound))
+
+col : Str -> Ast.Expr
+col = |name| Column({ source: "t1", name })
+
+read : Ast.Expr -> Ast.Stmt
+read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(filter) })
+
+column : Str, Ast.SqlType -> Ast.ColumnDef
+column = |name, ty| { name, ty, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }
+
+expect (Duckdb.spec.placeholder)(0) == "$1"
+expect Sql.config_of(users).spec().name == "duckdb"
+expect Sql.config_of(users).capabilities() == ["duckdb", "returning", "distinct_on", "right_join", "on_conflict"]
+
+# Placeholders: `$N::T`, numbered densely by first use; DuckDB's type names.
+expect sql(read(And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Gt, left: Slot({ at: 0, ty: Text }), right: col("b") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) }), Compare({ op: Eq, left: col("d"), right: Slot({ at: 2, ty: Bytes }) }), Compare({ op: Eq, left: col("e"), right: Slot({ at: 3, ty: Numeric({ precision: 39, scale: 18 }) }) })]))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (($1::BIGINT < \"t1\".\"a\") AND ($2::VARCHAR > \"t1\".\"b\") AND (\"t1\".\"c\" = $1::BIGINT) AND (\"t1\".\"d\" = $3::BLOB) AND (\"t1\".\"e\" = $4::DECIMAL(38, 18)))"
+
+# A list parameter is one JSON text, cast to a list (20 P4); the plan keeps the list type.
+expect sql(read(InSlot({ value: col("a"), at: 0, item: Text }))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (\"t1\".\"a\" IN (SELECT unnest(CAST(CAST($1 AS JSON) AS VARCHAR[]))))"
+expect prepared(read(InSlot({ value: col("a"), at: 0, item: BigInt }))).to_sql().map_ok(|steps| steps.map(|s| s.plan)) == Ok([[{ from: Input(0), ty: ArrayOf(BigInt) }]])
+
+# Null lowering: the long forms.
+expect sql(read(Not(Compare({ op: MaybeEq, left: col("a"), right: col("c") })))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (NOT (\"t1\".\"a\" IS NOT DISTINCT FROM \"t1\".\"c\"))"
+
+# Literals; a byte count is `strlen`; the time keywords in UTC.
+expect {
+	lit = |l| sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Literal(l) }] }))
+	lit(Bool(Bool.True)) == "SELECT TRUE AS \"v\"" and lit(Bytes([0, 255, 39])) == "SELECT '\\x00\\xff\\x27'::BLOB AS \"v\"" and lit(Text("it's")) == "SELECT 'it''s' AS \"v\""
+}
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Call({ name: "octet_length", args: [Literal(Text("é"))], distinct: Bool.False }) }] })) == "SELECT strlen('é') AS \"v\""
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Keyword(CurrentTimestamp) }] })) == "SELECT CAST(now() AT TIME ZONE 'UTC' AS TIMESTAMP) AS \"v\""
+
+# No row locks (19 §1.1).
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), locks: [{ strength: Update, of: [], wait: Wait }] })) == "ERROR: a row lock needs the capability `row_locks`, which this duckdb database type does not declare"
+
+# DDL: DuckDB's types; RESTRICT is NO ACTION, CASCADE is refused; no partial index (19 G38, G39).
+expect sql(Ddl(CreateTable({ name: "k", if_absent: Bool.False, columns: [column("s", Text), column("f", Double), column("d", Numeric({ precision: 39, scale: 18 })), column("b", Bytes), column("j", Jsonb), column("z", TimestampTz)], constraints: [] }))) == "CREATE TABLE \"k\" (\"s\" VARCHAR NOT NULL, \"f\" DOUBLE NOT NULL, \"d\" DECIMAL(38, 18) NOT NULL, \"b\" BLOB NOT NULL, \"j\" JSON NOT NULL, \"z\" TIMESTAMPTZ NOT NULL)"
+expect {
+	fk = |action| Ddl(CreateTable({ name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
+	sql(fk(Restrict)) == "CREATE TABLE \"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION)"
+		and sql(fk(Cascade)) == "ERROR: ON DELETE CASCADE has no form on duckdb"
+}
+expect sql(Ddl(CreateIndex({ name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(Literal(Bool(Bool.True))) }))) == "ERROR: a partial index (an index with a filter) has no form on duckdb"
+
+# A plan's new table: the canonical identity is a sequence default (19 G36);
+# a copy's new table uses the sequence of the table it replaces (03 R132).
+expect {
+	id = { name: "id", text: "\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.True }
+	snap = |name| Ddl(CreateSnapTable({ name, columns: [id], constraints: [], strict: Bool.False }))
+	sql(snap("items")) == "CREATE TABLE \"items\" (\"id\" BIGINT NOT NULL DEFAULT (nextval('items_id_seq')))"
+		and sql(snap("items_reify_new")) == "CREATE TABLE \"items_reify_new\" (\"id\" BIGINT NOT NULL DEFAULT (nextval('items_id_seq')))"
+}
+
+# An upsert of several rows is guarded against a repeated key (03 R136); one row is not.
+# With RETURNING its rows come back in no fixed order, so it is refused (03 R150).
+expect {
+	sets = Set([{ column: "a", value: Arith({ op: Add, left: Column({ source: "excluded", name: "a" }), right: col("a") }) }])
+	row = |id, a| [Value(Literal(Int(id))), Value(Literal(Int(a)))]
+	up = |rows, ret| Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Values(rows), conflict: Ok({ target: ["id"], action: sets, filter: Err(None) }), returning: ret })
+	id_out = [{ alias: "id", value: col("id") }]
+	sql(up([row(1, 100), row(9, 9)], [])) == "WITH \"reify_src\" (\"id\", \"a\") AS (VALUES (1, 100), (9, 9)) INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") SELECT \"id\", \"a\" FROM \"reify_src\" WHERE (SELECT CASE WHEN count(*) = count(DISTINCT (\"id\")) THEN TRUE ELSE error('reify: ON CONFLICT DO UPDATE would change one row twice') END FROM \"reify_src\" WHERE \"id\" IS NOT NULL) ON CONFLICT (\"id\") DO UPDATE SET \"a\" = (\"excluded\".\"a\" + \"t1\".\"a\")"
+		and sql(up([row(1, 100), row(9, 9)], id_out)) == "ERROR: an upsert of several rows with RETURNING; give the rows as a list has no form on duckdb"
+		and sql(up([row(1, 100)], id_out)) == "INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (1, 100) ON CONFLICT (\"id\") DO UPDATE SET \"a\" = (\"excluded\".\"a\" + \"t1\".\"a\") RETURNING \"id\" AS \"id\""
+		and sql(up([row(1, 100), [Value(Literal(Int(2))), Default]], [])) == "ERROR: an upsert (ON CONFLICT DO UPDATE) of several rows with an absent field has no form on duckdb"
+}
+
+# `DO NOTHING` of several rows with RETURNING is one row per step (03 R150, 20 F-12.2b.1).
+expect {
+	row = |id| [Value(Literal(Int(id))), Value(Literal(Int(0)))]
+	ignore = |ret| Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1), row(2)]), conflict: Ok({ target: ["id"], action: Nothing, filter: Err(None) }), returning: ret })
+	sql(ignore([{ alias: "id", value: col("id") }])) == "INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (1, 0) ON CONFLICT (\"id\") DO NOTHING RETURNING \"id\" AS \"id\"; INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (2, 0) ON CONFLICT (\"id\") DO NOTHING RETURNING \"id\" AS \"id\""
+		and sql(ignore([])) == "INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (1, 0), (2, 0) ON CONFLICT (\"id\") DO NOTHING"
+}
+
+# The check of captured upsert rows (03 R147): the template's `repeat_check`.
+up_ins : List(Str), Bool -> Ast.Insert
+up_ins = |target, update| {
+	action = if (update) Set([{ column: "a", value: Column({ source: "excluded", name: "a" }) }]) else Nothing
+	{ ctes: [], table: "w", alias: "t1", columns: [], rows: DefaultValues, conflict: Ok({ target, action, filter: Err(None) }), returning: [] }
+}
+
+up_fields : List({ name : Str, index : U64, optional : Bool, ty : Ast.SqlType })
+up_fields = [{ name: "a", index: 0, optional: Bool.False, ty: BigInt }, { name: "f", index: 1, optional: Bool.False, ty: Double }, { name: "id", index: 2, optional: Bool.True, ty: BigInt }, { name: "k", index: 3, optional: Bool.False, ty: Text }]
+
+check_of : Dialect.Spec, List(Dialect.Plugin), Ast.Insert -> Str
+check_of = |spec, plugins, x| check_many(spec, plugins, x, Bool.True)
+
+## The check of a captured record (`many: false`) or list (03 R166): the function value is not shown.
+check_many : Dialect.Spec, List(Dialect.Plugin), Ast.Insert, Bool -> Str
+check_many = |spec, plugins, x, many| match Render.template(spec, plugins, [], x, { source: Input(0), many, fields: up_fields }) {
+	Ok(tpl) =>
+		match tpl.repeat_check {
+			Off => "Off"
+			AnyTwo(w) => "AnyTwo(${Str.inspect(w)})"
+			Keys(k) => "Keys(${Str.inspect(key_places(tpl.columns))}, ${Str.inspect(k.when)})"
+		}
+	Err(e) => Str.inspect(e)
+}
+
+## The places of the columns marked `key` (03 R166).
+key_places : List(Batch.Column) -> List(U64)
+key_places = |columns| {
+	var $out = []
+	var $i = 0
+	for c in columns {
+		match c.cell {
+			Field(f) if f.key => {
+				$out = $out.append($i)
+			}
+			_ => {}
+		}
+		$i = $i + 1
+	}
+	$out
+}
+
+## A transform that writes the column `tenant` as a value of the connection (`Fixed`).
+tenant_plugin : Dialect.Plugin
+tenant_plugin = {
+	..Dialect.plugin("tenancy", "tenancy"),
+	extras: [{ name: "tenant", ty: BigInt }],
+	transforms: [
+		|_, s| match s {
+			Insert(x) =>
+				match x.rows {
+					Values([row]) => Insert({ ..x, columns: x.columns.append("tenant"), rows: Values([row.append(Value(Extra({ name: "tenant", ty: BigInt })))]) })
+					_ => s
+				}
+			_ => s
+		},
+	],
+}
+
+# DuckDB `Keys` with `Always` (places in the columns a, f, id, k); PostgreSQL
+# `Keys` with `Split` (03 R167); `DO NOTHING` `Off`.
+expect check_of(Duckdb.spec, [], up_ins(["k"], Bool.True)) == "Keys([3], Always)"
+expect check_of(Duckdb.spec, [], up_ins(["k", "a"], Bool.True)) == "Keys([0, 3], Always)"
+expect check_of(Postgres.spec, [], up_ins(["k"], Bool.True)) == "Keys([3], Split)"
+# SQLite applies the rows in turn (03 R168): `Always`.
+expect check_of(Sqlite.spec, [], up_ins(["k"], Bool.True)) == "Keys([3], Always)"
+expect check_of(Duckdb.spec, [], up_ins(["k"], Bool.False)) == "Off"
+# A single captured record: one row cannot repeat a key (03 R166 (2)).
+expect check_many(Duckdb.spec, [], up_ins(["k"], Bool.True), Bool.False) == "Off"
+expect check_many(Postgres.spec, [], up_ins(["f"], Bool.True), Bool.False) == "Off"
+# A float key, and a key column the insert does not write, cannot be compared.
+expect check_of(Duckdb.spec, [], up_ins(["f"], Bool.True)) == "AnyTwo(Always)"
+expect check_of(Duckdb.spec, [], up_ins(["z"], Bool.True)) == "AnyTwo(Always)"
+expect check_of(Postgres.spec, [], up_ins(["f"], Bool.True)) == "AnyTwo(Split)"
+# A `Fixed` tenant column is left out; alone, nothing is left to compare.
+expect check_of(Duckdb.spec, [tenant_plugin], up_ins(["tenant", "k"], Bool.True)) == "Keys([3], Always)"
+expect check_of(Duckdb.spec, [tenant_plugin], up_ins(["tenant"], Bool.True)) == "AnyTwo(Always)"
+
+## `Batch.expand` of rows `(a, f, id, k)` on the template of `target`, with
+## `returning` when `ret`: the statements' count, or the error.
+expanded_rows : List(Str), Bool, List(Code.Value) -> Str
+expanded_rows = |target, ret, rows| expanded_on(Duckdb.spec, target, ret, rows)
+
+## The same on another dialect.
+expanded_on : Dialect.Spec, List(Str), Bool, List(Code.Value) -> Str
+expanded_on = |spec, target, ret, rows| {
+	x = { ..up_ins(target, Bool.True), returning: if (ret) [{ alias: "a", value: col("a") }] else [] }
+	match Render.template(spec, [], [], x, { source: Input(0), many: Bool.True, fields: up_fields }) {
+		Ok(tpl) =>
+			match Batch.expand(tpl, List(rows), 0) {
+				Ok(e) => "${e.steps.len().to_str()} steps"
+				Err(why) => why
+			}
+		Err(e) => Str.inspect(e)
+	}
+}
+
+key_row : I128, Code.Value, Str -> Code.Value
+key_row = |a, id, k| Record([Int(a), Frac(0.5), id, Str(k)])
+
+refused = "reify: ON CONFLICT DO UPDATE would change one row twice"
+
+# Distinct keys: one statement; a repeated key: refused before any statement.
+expect expanded_rows(["k"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "y")]) == "1 steps"
+expect expanded_rows(["k"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "y"), key_row(3, Int(3), "x")]) == refused
+# Two cells: a repeat needs both; the byte counts keep `1` + `1x` apart from `11` + `x`.
+expect expanded_rows(["k", "a"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "x")]) == "1 steps"
+expect expanded_rows(["a", "k"], Bool.False, [key_row(1, Int(1), "1x"), key_row(11, Int(2), "x")]) == "1 steps"
+expect expanded_rows(["a", "k"], Bool.False, [key_row(1, Int(1), "1:x"), key_row(1, Int(2), "1:x")]) == refused
+# A NULL key never conflicts.
+expect expanded_rows(["id"], Bool.False, [key_row(1, Tag("Err", []), "x"), key_row(2, Tag("Err", []), "y")]) == "1 steps"
+# A key field left out (`DEFAULT`): refused with two rows, not with one.
+expect expanded_rows(["id"], Bool.False, [key_row(1, Absent, "x"), key_row(2, Int(2), "y")]) == refused
+expect expanded_rows(["id"], Bool.False, [key_row(1, Absent, "x")]) == "1 steps"
+# A float key: two rows are refused, one is not.
+expect expanded_rows(["f"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "y")]) == refused
+expect expanded_rows(["f"], Bool.False, [key_row(1, Int(1), "x")]) == "1 steps"
+# With RETURNING: one row per step, after the check of all rows (03 R150).
+expect expanded_rows(["k"], Bool.True, [key_row(1, Int(1), "x"), key_row(2, Int(2), "y"), key_row(3, Int(3), "z")]) == "3 steps"
+expect expanded_rows(["k"], Bool.True, [key_row(1, Int(1), "x"), key_row(2, Int(2), "y"), key_row(3, Int(3), "x")]) == refused
+
+## PostgreSQL with 7 placeholders a statement: one row of `(a, f, id, k)` is 4.
+tiny_pg_spec : Dialect.Spec
+tiny_pg_spec = { ..Postgres.spec, adapter: { ..Postgres.spec.adapter, max_params: 7 } }
+
+# `Split` (03 R167): one statement is left to the engine; rows split into two
+# statements are checked.
+expect expanded_on(Postgres.spec, ["k"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "x")]) == "1 steps"
+expect expanded_on(tiny_pg_spec, ["k"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "x")]) == refused
+expect expanded_on(tiny_pg_spec, ["k"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "y")]) == "2 steps"
+expect expanded_on(tiny_pg_spec, ["f"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "y")]) == refused
+expect expanded_on(Postgres.spec, ["f"], Bool.False, [key_row(1, Int(1), "x"), key_row(2, Int(2), "y")]) == "1 steps"
+
+expect Duckdb.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only: Bool.False }) == { begin: "BEGIN", enter: [], leave: [] }
+expect Duckdb.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.True }).begin == "BEGIN TRANSACTION READ ONLY"
+
+# Classification by message text, case ignored (20 F-12.0.12, 03 R137).
+expect Duckdb.classify({ code: "Constraint Error", message: "Duplicate key \"id: 1\" violates primary key constraint." }) == Unique({ constraint: "" })
+expect Duckdb.classify({ code: "Constraint Error", message: "PRIMARY KEY or UNIQUE constraint violation: duplicate key \"1, a\"" }) == Unique({ constraint: "" })
+expect Duckdb.classify({ code: "Constraint Error", message: "Violates foreign key constraint because key \"id: 99\" does not exist in the referenced table" }) == ForeignKey
+expect Duckdb.classify({ code: "Constraint Error", message: "CHECK constraint failed on table \"e\" with expression CHECK((c > 0))" }) == Check
+expect Duckdb.classify({ code: "Constraint Error", message: "NOT NULL constraint failed: e.n" }) == NotNull
+expect Duckdb.classify({ code: "TransactionContext Error", message: "Failed to commit: PRIMARY KEY or UNIQUE constraint violation: duplicate key \"3\"" }) == Unique({ constraint: "" })
+expect Duckdb.classify({ code: "TransactionContext Error", message: "Conflict on update!" }) == Serialization
+expect Duckdb.classify({ code: "TransactionContext Error", message: "Current transaction is aborted (please ROLLBACK)" }) == Other({ code: "TransactionContext Error", message: "Current transaction is aborted (please ROLLBACK)" })

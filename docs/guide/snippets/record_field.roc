@@ -1,0 +1,27 @@
+# This compiler reads `{ name }` (a record with one field, written with the
+# field's name only) as a block that returns `name`, not as a record.
+# Write the field and its value: `{ name: name }` (Karakatiza666/roc#14).
+app [] { sql: "../../../src/main.roc" }
+
+import sql.Sql
+import sql.Postgres
+
+Pg : Postgres.Db({})
+
+Visit : { id : I64, owner : Str }
+
+NewVisit : { owner : Str }
+
+visits : Sql.Table(Pg, Visit, NewVisit)
+visits = Sql.table("visits")
+
+# snippet: field
+add : Str -> Sql.Prepared(Pg, Sql.Written)
+add = |owner| Sql.insert(visits, { owner: owner }).ready()
+
+# snippet end: field
+
+main! = |_args| {
+	echo!(Str.inspect(add("ann").to_sql()))
+	Ok({})
+}

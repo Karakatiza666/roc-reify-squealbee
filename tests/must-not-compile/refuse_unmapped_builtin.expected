@@ -1,0 +1,3 @@
+refuse_unmapped_builtin.roc:25:37
+translation refused
+`Num.I64.div_trunc_by` has no SQL form

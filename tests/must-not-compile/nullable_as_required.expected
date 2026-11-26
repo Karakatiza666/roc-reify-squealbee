@@ -1,0 +1,5 @@
+nullable_as_required.roc:16:13
+type mismatch
+This expression is used in an unexpected way.
+List(Try(Str, [Null]))
+Sql.Prepared(Pg, List(Str))

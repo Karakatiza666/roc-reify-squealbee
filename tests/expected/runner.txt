@@ -1,0 +1,368 @@
+# connect: the session statements of SQLite, then a read
+  > PRAGMA foreign_keys = ON
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+ok    run! decodes the rows
+# then: two statements, two results
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(5)]
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+ok    then
+# all and map
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(2)]
+ok    all, map
+# atomic: BEGIN IMMEDIATE, the steps, COMMIT
+  > BEGIN IMMEDIATE
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(7)]
+  > COMMIT
+ok    atomic
+# a missing extra: nothing is sent
+ok    missing extra
+# a server error, classified
+  > PRAGMA foreign_keys = ON
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+ok    unique
+# a decode error names the column
+  > PRAGMA foreign_keys = ON
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+ok    decode
+# a failed step inside atomic: ROLLBACK, and its error
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(7)]
+  > ROLLBACK
+ok    atomic failure
+# PostgreSQL: the session statement; a COMMIT answered with ROLLBACK
+  > SET TimeZone = 'UTC'
+  > BEGIN
+  > SELECT "t1"."name" AS "name" FROM "people" AS "t1" WHERE ($1::BIGINT < "t1"."id")  [Int(1)]
+  > COMMIT
+ok    rolled back
+# a connection failure while opening
+  > PRAGMA foreign_keys = ON
+  > (release)
+ok    connection
+# a reply count the statement did not expect: two steps (two row shapes) read as rows
+  > INSERT INTO "people" AS "t1" ("id") VALUES (1) RETURNING "id" AS "id"
+  > INSERT INTO "people" AS "t1" ("id", "team") VALUES (2, 5) RETURNING "id" AS "id"
+ok    protocol
+# insert_many of two row shapes: a statement per run of a shape, in one transaction; RETURNING rows in input order
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > INSERT INTO "notes" AS "t1" ("text") VALUES (?1), (?2) RETURNING "id" AS "id"  [Text("a"), Text("b")]
+  > INSERT INTO "notes" AS "t1" ("tag", "text") VALUES (?1, ?2) RETURNING "id" AS "id"  [Text("x"), Text("c")]
+  > COMMIT
+ok    split insert
+# one row shape: one statement, no transaction
+  > INSERT INTO "notes" AS "t1" ("tag", "text") VALUES (?1, ?2)  [Text("y"), Text("d")]
+ok    one statement
+# no rows: nothing is sent
+ok    no rows
+# a split insert sequenced with a read: each keeps its own result
+  > BEGIN IMMEDIATE
+  > INSERT INTO "notes" AS "t1" ("text") VALUES (?1) RETURNING "id" AS "id"  [Text("e")]
+  > INSERT INTO "notes" AS "t1" ("tag", "text") VALUES (?1, ?2) RETURNING "id" AS "id"  [Text("z"), Text("f")]
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+  > COMMIT
+ok    split then
+# the second statement of a split insert fails: ROLLBACK, and its error
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > INSERT INTO "notes" AS "t1" ("text") VALUES (?1) RETURNING "id" AS "id"  [Text("g")]
+  > INSERT INTO "notes" AS "t1" ("tag", "text") VALUES (?1, ?2) RETURNING "id" AS "id"  [Text("q"), Text("h")]
+  > ROLLBACK
+ok    split failure
+# transaction: BEGIN IMMEDIATE, a read, a write, COMMIT
+  > BEGIN IMMEDIATE
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(2)]
+  > COMMIT
+ok    commit
+# a failed statement ends the body: ROLLBACK, and the server's error
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(2)]
+  > ROLLBACK
+ok    rollback on a server error
+# the application's error: ROLLBACK, and that error
+  > BEGIN IMMEDIATE
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > ROLLBACK
+ok    rollback on the application's error
+# PostgreSQL: a COMMIT answered with the tag ROLLBACK is Db(RolledBack), and is not retried
+  > BEGIN
+  > SELECT "t1"."name" AS "name" FROM "people" AS "t1" WHERE ($1::BIGINT < "t1"."id")  [Int(1)]
+  > COMMIT
+ok    rollback tag
+# PostgreSQL: a serialisation failure on the first attempt; the second commits
+  > SET TimeZone = 'UTC'
+  > BEGIN ISOLATION LEVEL SERIALIZABLE
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = $1::BIGINT)  [Int(1)]
+  > ROLLBACK
+  > BEGIN ISOLATION LEVEL SERIALIZABLE
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = $1::BIGINT)  [Int(2)]
+  > COMMIT
+ok    retry then success
+# SQLite stays busy at BEGIN: three attempts with retries 2, then TooManyRetries
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > BEGIN IMMEDIATE
+  > BEGIN IMMEDIATE
+ok    retries exhausted at BEGIN
+# SQLite stays busy at BEGIN, with a driver that can wait: 10, 20, 40 ms between the attempts (03 R44)
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > (sleep 10 ms)
+  > BEGIN IMMEDIATE
+  > (sleep 20 ms)
+  > BEGIN IMMEDIATE
+  > (sleep 40 ms)
+  > BEGIN IMMEDIATE
+ok    a wait between the attempts
+# PostgreSQL: a deadlock at every COMMIT; ROLLBACK after each; retries 1
+  > SET TimeZone = 'UTC'
+  > BEGIN ISOLATION LEVEL REPEATABLE READ
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = $1::BIGINT)  [Int(7)]
+  > COMMIT
+  > ROLLBACK
+  > BEGIN ISOLATION LEVEL REPEATABLE READ
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = $1::BIGINT)  [Int(7)]
+  > COMMIT
+  > ROLLBACK
+ok    retries exhausted at COMMIT
+# a savepoint released
+  > BEGIN IMMEDIATE
+  > SAVEPOINT sp_1
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(3)]
+  > RELEASE SAVEPOINT sp_1
+  > COMMIT
+ok    savepoint release
+# a savepoint rolled back: its error is the savepoint's result, and the transaction commits
+  > BEGIN IMMEDIATE
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(1)]
+  > SAVEPOINT sp_1
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(2)]
+  > ROLLBACK TO SAVEPOINT sp_1
+  > RELEASE SAVEPOINT sp_1
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(3)]
+  > COMMIT
+ok    savepoint rollback
+# nested savepoints: the inner one rolls back, the outer one is released
+  > BEGIN IMMEDIATE
+  > SAVEPOINT sp_1
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(1)]
+  > SAVEPOINT sp_2
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(2)]
+  > ROLLBACK TO SAVEPOINT sp_2
+  > RELEASE SAVEPOINT sp_2
+  > SAVEPOINT sp_2
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(3)]
+  > RELEASE SAVEPOINT sp_2
+  > RELEASE SAVEPOINT sp_1
+  > COMMIT
+ok    nested savepoints
+# the application's error inside a savepoint ends the transaction too, when the body passes it on
+  > BEGIN IMMEDIATE
+  > SAVEPOINT sp_1
+  > ROLLBACK TO SAVEPOINT sp_1
+  > RELEASE SAVEPOINT sp_1
+  > ROLLBACK
+ok    savepoint, application error
+# the busy guard: the body uses the Conn it captured; the driver refuses it, and nothing is retried
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > (refused, the connection is in a transaction) SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")
+  > ROLLBACK
+ok    busy guard
+# atomic() inside a transaction: a savepoint, not a second BEGIN
+  > BEGIN IMMEDIATE
+  > SAVEPOINT sp_1
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(7)]
+  > RELEASE SAVEPOINT sp_1
+  > COMMIT
+ok    atomic inside a transaction
+# a split write inside a transaction fails in its second statement: undone to its savepoint; the body goes on and commits
+  > BEGIN IMMEDIATE
+  > SAVEPOINT sp_1
+  > INSERT INTO "notes" AS "t1" ("text") VALUES (?1) RETURNING "id" AS "id"  [Text("g")]
+  > INSERT INTO "notes" AS "t1" ("tag", "text") VALUES (?1, ?2) RETURNING "id" AS "id"  [Text("q"), Text("h")]
+  > ROLLBACK TO SAVEPOINT sp_1
+  > RELEASE SAVEPOINT sp_1
+  > INSERT INTO "notes" AS "t1" ("text") VALUES (?1)  [Text("i")]
+  > COMMIT
+ok    split write inside a transaction
+# options on BEGIN: PostgreSQL's isolation level and READ ONLY
+  > BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY
+  > SELECT "t1"."name" AS "name" FROM "people" AS "t1" WHERE ($1::BIGINT < "t1"."id")  [Int(1)]
+  > COMMIT
+ok    PostgreSQL options (COMMIT answered with ROLLBACK by this script)
+# options on BEGIN: SQLite's read-only transaction and its modes
+  > BEGIN DEFERRED
+  > PRAGMA query_only = ON
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+  > PRAGMA query_only = OFF
+  > COMMIT
+  > BEGIN EXCLUSIVE
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+  > COMMIT
+  > BEGIN DEFERRED
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+  > COMMIT
+ok    SQLite options
+# a non-retryable failure at BEGIN is the result
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+ok    BEGIN fails
+# a read-only transaction whose enter fails: query_only OFF, then ROLLBACK
+  > PRAGMA foreign_keys = ON
+  > BEGIN DEFERRED
+  > PRAGMA query_only = ON
+  > PRAGMA query_only = OFF
+  > ROLLBACK
+ok    read-only, enter fails
+# a read-only transaction whose body fails: query_only OFF, then ROLLBACK
+  > BEGIN DEFERRED
+  > PRAGMA query_only = ON
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+  > PRAGMA query_only = OFF
+  > ROLLBACK
+ok    read-only, body fails
+# a read-only transaction whose leave fails: ROLLBACK, then query_only OFF once more
+  > PRAGMA foreign_keys = ON
+  > BEGIN DEFERRED
+  > PRAGMA query_only = ON
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+  > PRAGMA query_only = OFF
+  > ROLLBACK
+  > PRAGMA query_only = OFF
+ok    read-only, leave fails
+# a read-only transaction whose COMMIT fails: query_only OFF before it
+  > PRAGMA foreign_keys = ON
+  > BEGIN DEFERRED
+  > PRAGMA query_only = ON
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+  > PRAGMA query_only = OFF
+  > COMMIT
+  > ROLLBACK
+ok    read-only, COMMIT fails
+# migrate! on PostgreSQL: the history in one transaction, then each section in one, under the advisory lock
+  > SET TimeZone = 'UTC'
+  > SELECT pg_try_advisory_lock(7239431266073416525) AS "locked"
+  > BEGIN
+  > SELECT pg_advisory_xact_lock(7239431266073416525)
+  > CREATE TABLE IF NOT EXISTS "_reify_sql_migration" ("name" TEXT PRIMARY KEY, "checksum" TEXT NOT NULL, "sections" INTEGER NOT NULL, "done" INTEGER NOT NULL, "kind" TEXT NOT NULL, "applied_at" TEXT)
+  > SELECT "name", "checksum", "sections", "done" FROM "_reify_sql_migration"
+  > COMMIT
+  > SELECT pg_advisory_unlock(7239431266073416525)
+  > SELECT pg_try_advisory_lock(7239431266073416525) AS "locked"
+  > BEGIN
+  > SELECT pg_advisory_xact_lock(7239431266073416525)
+  > SELECT "done" FROM "_reify_sql_migration" WHERE "name" = '0001_a'
+  > INSERT INTO "_reify_sql_migration" ("name", "checksum", "sections", "done", "kind", "applied_at") VALUES ('0001_a', 'ec7b2ae634b40383fc4b77c240204215ac06f90e86b2f960520f87804e6ab574', 1, 1, 'run', CURRENT_TIMESTAMP)
+  > CREATE TABLE "a" ("x" BIGINT)
+  > ALTER TABLE "a" ADD COLUMN "y" TEXT
+  > COMMIT
+  > SELECT pg_advisory_unlock(7239431266073416525)
+ok    migrate! runs the file
+# migrate! where another runner applied the section: it reads the history again and skips it
+  > SET TimeZone = 'UTC'
+  > SELECT pg_try_advisory_lock(7239431266073416525) AS "locked"
+  > BEGIN
+  > SELECT pg_advisory_xact_lock(7239431266073416525)
+  > CREATE TABLE IF NOT EXISTS "_reify_sql_migration" ("name" TEXT PRIMARY KEY, "checksum" TEXT NOT NULL, "sections" INTEGER NOT NULL, "done" INTEGER NOT NULL, "kind" TEXT NOT NULL, "applied_at" TEXT)
+  > SELECT "name", "checksum", "sections", "done" FROM "_reify_sql_migration"
+  > COMMIT
+  > SELECT pg_advisory_unlock(7239431266073416525)
+  > SELECT pg_try_advisory_lock(7239431266073416525) AS "locked"
+  > BEGIN
+  > SELECT pg_advisory_xact_lock(7239431266073416525)
+  > SELECT "done" FROM "_reify_sql_migration" WHERE "name" = '0001_a'
+  > COMMIT
+  > SELECT pg_advisory_unlock(7239431266073416525)
+ok    another runner did it
+# migrate! of a file whose text changed: refused, nothing runs
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > CREATE TABLE IF NOT EXISTS "_reify_sql_migration" ("name" TEXT PRIMARY KEY, "checksum" TEXT NOT NULL, "sections" INTEGER NOT NULL, "done" INTEGER NOT NULL, "kind" TEXT NOT NULL, "applied_at" TEXT)
+  > SELECT "name", "checksum", "sections", "done" FROM "_reify_sql_migration"
+  > COMMIT
+ok    changed
+# migrate! of a file of another dialect: refused
+  > BEGIN IMMEDIATE
+  > CREATE TABLE IF NOT EXISTS "_reify_sql_migration" ("name" TEXT PRIMARY KEY, "checksum" TEXT NOT NULL, "sections" INTEGER NOT NULL, "done" INTEGER NOT NULL, "kind" TEXT NOT NULL, "applied_at" TEXT)
+  > SELECT "name", "checksum", "sections", "done" FROM "_reify_sql_migration"
+  > COMMIT
+ok    dialect
+# a SQLite rebuild: foreign keys off around its transaction, indexes and triggers saved and made again, the key check
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > CREATE TABLE IF NOT EXISTS "_reify_sql_migration" ("name" TEXT PRIMARY KEY, "checksum" TEXT NOT NULL, "sections" INTEGER NOT NULL, "done" INTEGER NOT NULL, "kind" TEXT NOT NULL, "applied_at" TEXT)
+  > SELECT "name", "checksum", "sections", "done" FROM "_reify_sql_migration"
+  > COMMIT
+  > BEGIN IMMEDIATE
+  > SELECT "done" FROM "_reify_sql_migration" WHERE "name" = '0001_a'
+  > INSERT INTO "_reify_sql_migration" ("name", "checksum", "sections", "done", "kind", "applied_at") VALUES ('0001_a', 'ae3aa5926b3e01469215b72cf1e3f76cce785ade1eb320c0f4ab81c07bfbff08', 1, 1, 'run', CURRENT_TIMESTAMP)
+  > CREATE TABLE "a" ("x" INTEGER) STRICT
+  > COMMIT
+  > PRAGMA foreign_keys = OFF
+  > PRAGMA legacy_alter_table = ON
+  > BEGIN IMMEDIATE
+  > SELECT "done" FROM "_reify_sql_migration" WHERE "name" = '0002_b'
+  > INSERT INTO "_reify_sql_migration" ("name", "checksum", "sections", "done", "kind", "applied_at") VALUES ('0002_b', '651e307278da3c8d591421fefce3513b37134c33211e36ffe39954607ed4fe31', 1, 1, 'run', CURRENT_TIMESTAMP)
+  > PRAGMA foreign_keys
+  > SELECT "sql" FROM sqlite_schema WHERE "tbl_name" = 'posts' AND "type" IN ('index', 'trigger') AND "sql" IS NOT NULL ORDER BY "type", "name"
+  > CREATE TABLE "posts_reify_new" ("id" INTEGER PRIMARY KEY) STRICT
+  > INSERT INTO "posts_reify_new" ("id") SELECT "id" FROM "posts"
+  > DROP TABLE "posts"
+  > ALTER TABLE "posts_reify_new" RENAME TO "posts"
+  > CREATE INDEX "posts_author_index" ON "posts" ("author")
+  > PRAGMA foreign_key_check
+  > COMMIT
+  > PRAGMA legacy_alter_table = OFF
+  > PRAGMA foreign_keys = ON
+ok    rebuild
+# a SQLite rebuild that breaks a key: ROLLBACK, then foreign keys on again
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > CREATE TABLE IF NOT EXISTS "_reify_sql_migration" ("name" TEXT PRIMARY KEY, "checksum" TEXT NOT NULL, "sections" INTEGER NOT NULL, "done" INTEGER NOT NULL, "kind" TEXT NOT NULL, "applied_at" TEXT)
+  > SELECT "name", "checksum", "sections", "done" FROM "_reify_sql_migration"
+  > COMMIT
+  > PRAGMA foreign_keys = OFF
+  > PRAGMA legacy_alter_table = ON
+  > BEGIN IMMEDIATE
+  > SELECT "done" FROM "_reify_sql_migration" WHERE "name" = '0002_b'
+  > INSERT INTO "_reify_sql_migration" ("name", "checksum", "sections", "done", "kind", "applied_at") VALUES ('0002_b', '651e307278da3c8d591421fefce3513b37134c33211e36ffe39954607ed4fe31', 1, 1, 'run', CURRENT_TIMESTAMP)
+  > PRAGMA foreign_keys
+  > SELECT "sql" FROM sqlite_schema WHERE "tbl_name" = 'posts' AND "type" IN ('index', 'trigger') AND "sql" IS NOT NULL ORDER BY "type", "name"
+  > CREATE TABLE "posts_reify_new" ("id" INTEGER PRIMARY KEY) STRICT
+  > INSERT INTO "posts_reify_new" ("id") SELECT "id" FROM "posts"
+  > DROP TABLE "posts"
+  > ALTER TABLE "posts_reify_new" RENAME TO "posts"
+  > CREATE INDEX "posts_author_index" ON "posts" ("author")
+  > PRAGMA foreign_key_check
+  > ROLLBACK
+  > PRAGMA legacy_alter_table = OFF
+  > PRAGMA foreign_keys = ON
+ok    broken key
+# a SQLite rebuild on a connection whose foreign keys are still on: refused before it changes anything
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > CREATE TABLE IF NOT EXISTS "_reify_sql_migration" ("name" TEXT PRIMARY KEY, "checksum" TEXT NOT NULL, "sections" INTEGER NOT NULL, "done" INTEGER NOT NULL, "kind" TEXT NOT NULL, "applied_at" TEXT)
+  > SELECT "name", "checksum", "sections", "done" FROM "_reify_sql_migration"
+  > COMMIT
+  > PRAGMA foreign_keys = OFF
+  > PRAGMA legacy_alter_table = ON
+  > BEGIN IMMEDIATE
+  > SELECT "done" FROM "_reify_sql_migration" WHERE "name" = '0002_b'
+  > INSERT INTO "_reify_sql_migration" ("name", "checksum", "sections", "done", "kind", "applied_at") VALUES ('0002_b', '651e307278da3c8d591421fefce3513b37134c33211e36ffe39954607ed4fe31', 1, 1, 'run', CURRENT_TIMESTAMP)
+  > PRAGMA foreign_keys
+  > ROLLBACK
+  > PRAGMA legacy_alter_table = OFF
+  > PRAGMA foreign_keys = ON
+ok    keys on
+# close! gives the connection back
+  > (release)
+all runner cases passed

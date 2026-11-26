@@ -1,0 +1,3 @@
+schema_fk_not_unique.roc:24:1
+compile time crash
+schema refused: the table `posts` references `name` of `users`, which is not its primary key or a unique key; add `unique` to `users`'s definition

@@ -1,0 +1,4 @@
+forgotten_null.roc:17:14
+missing method
+The value's type, which does not have a method named parser_for, is:
+{ nick: Try(Str, [MissingField]) }

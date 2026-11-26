@@ -1,0 +1,307 @@
+name: Tests
+# The same steps run locally with scripts/ci_local.sh.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, with the build-time budget.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      budget:
+        description: Also run the build-time budget (scripts/build_budget.sh)
+        type: boolean
+        default: false
+  workflow_call:
+permissions: {}
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # scripts/capped.sh: on a runner the runner is the memory cap; only time limits apply.
+  CI: "true"
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-roc
+      # Check, expects, examples, the migration plans against their golden file, the
+      # must-not-compile harness and the snapshot check (03 Q4: every app's
+      # `expect Sql.check(..)`, and a schema change with no file must fail it).
+      # The external plugins run in their own job below.
+      - run: scripts/all_tests.sh
+        env:
+          SKIP_EXTERNAL: "1"
+
+  # The plugins and the toy dialect of Phase 9 (external/), as a separate
+  # repository's CI runs them (05 §15): a package that imports this one by
+  # path through its public API only, its golden files, its must-not-compile
+  # cases, and its engine cases on PostgreSQL 15, SQLite 3.37.2 without JSON1
+  # and the runner's SQLite.
+  external:
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    # 03 R69: PostgreSQL 15 with the extension `vector`, for the pgvector cases.
+    services:
+      pgvector:
+        image: pgvector/pgvector:pg15
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-roc
+      - run: external/scripts/test.sh
+      - name: Cache the SQLite 3.37.2 download
+        uses: actions/cache@v6.1.0
+        with:
+          path: .cache/sqlite
+          key: sqlite-amalgamation-3370200
+      - name: Build SQLite 3.37.2
+        run: scripts/sqlite_3372.sh .tmp/sqlite-3.37.2
+      - name: Engine cases on SQLite 3.37.2 and the runner's SQLite
+        run: |
+          external/scripts/engines.sh sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0
+          external/scripts/engines.sh sqlite system
+      - name: Start PostgreSQL 15
+        run: |
+          docker run --rm -d --name pg15 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:15
+          for _ in $(seq 150); do
+            docker exec pg15 pg_isready -U postgres -q && exit 0
+            sleep 0.2
+          done
+          docker logs pg15
+          exit 1
+      - name: Engine cases on PostgreSQL 15
+        env:
+          PSQL: docker exec -i pg15 psql -U postgres
+        run: external/scripts/engines.sh postgres
+      - name: The pgvector cases on PostgreSQL 15 with the extension
+        timeout-minutes: 5
+        env:
+          PSQL: psql -h 127.0.0.1 -p 5433 -U postgres
+        run: external/scripts/engines.sh pgvector
+
+  # The engines of 05 §13: PostgreSQL 15 (the floor of 03 U2), SQLite 3.37.2
+  # without JSON1 (the floor of 03 U1 and P1) and the runner's current SQLite.
+  # Each runs the smoke queries and the differential suite: the rendered cases of
+  # tests/expected/differential.jsonl, which the test job checks against
+  # tests/differential/main.roc, so these jobs need no compiler.
+  engines:
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [postgres-15, sqlite-3.37.2, sqlite-system, duckdb-2.0.1, mysql-8.4]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start PostgreSQL 15
+        if: matrix.engine == 'postgres-15'
+        run: |
+          docker run --rm -d --name pg15 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:15
+          for _ in $(seq 150); do
+            docker exec pg15 pg_isready -U postgres -q && exit 0
+            sleep 0.2
+          done
+          docker logs pg15
+          exit 1
+      - name: Smoke queries on PostgreSQL 15
+        if: matrix.engine == 'postgres-15'
+        env:
+          PSQL: docker exec -i pg15 psql -U postgres
+        run: python3 -I tests/smoke.py postgres 15
+      - name: Differential suite on PostgreSQL 15
+        if: matrix.engine == 'postgres-15'
+        env:
+          PSQL: docker exec -i pg15 psql -U postgres
+        run: python3 -I tests/differential.py tests/expected/differential.jsonl postgres
+      - name: DDL cases on PostgreSQL 15
+        if: matrix.engine == 'postgres-15'
+        env:
+          PSQL: docker exec -i pg15 psql -U postgres
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=examples/db/postgres/schema.sql
+      - name: Write cases on PostgreSQL 15
+        if: matrix.engine == 'postgres-15'
+        env:
+          PSQL: docker exec -i pg15 psql -U postgres
+        run: python3 -I tests/writes.py tests/expected/writes.jsonl postgres
+      - name: Cache the SQLite 3.37.2 download
+        if: matrix.engine == 'sqlite-3.37.2'
+        uses: actions/cache@v6.1.0
+        with:
+          path: .cache/sqlite
+          key: sqlite-amalgamation-3370200
+      - name: Build SQLite 3.37.2
+        if: matrix.engine == 'sqlite-3.37.2'
+        run: scripts/sqlite_3372.sh .tmp/sqlite-3.37.2
+      - name: Smoke queries on SQLite 3.37.2
+        if: matrix.engine == 'sqlite-3.37.2'
+        run: python3 -I tests/smoke.py sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0 3.37.2
+      - name: Differential suite on SQLite 3.37.2
+        if: matrix.engine == 'sqlite-3.37.2'
+        run: python3 -I tests/differential.py tests/expected/differential.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0
+      - name: DDL cases on SQLite 3.37.2
+        if: matrix.engine == 'sqlite-3.37.2'
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0 --snapshot=examples/db/sqlite/schema.sql
+      - name: Write cases on SQLite 3.37.2
+        if: matrix.engine == 'sqlite-3.37.2'
+        run: python3 -I tests/writes.py tests/expected/writes.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0
+      - name: Smoke queries on the runner's SQLite
+        if: matrix.engine == 'sqlite-system'
+        run: python3 -I tests/smoke.py sqlite system
+      - name: Differential suite on the runner's SQLite
+        if: matrix.engine == 'sqlite-system'
+        run: python3 -I tests/differential.py tests/expected/differential.jsonl sqlite system
+      - name: DDL cases on the runner's SQLite
+        if: matrix.engine == 'sqlite-system'
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=examples/db/sqlite/schema.sql
+      - name: Write cases on the runner's SQLite
+        if: matrix.engine == 'sqlite-system'
+        run: python3 -I tests/writes.py tests/expected/writes.jsonl sqlite system
+      # DuckDB 2.0.1 (12.2): the pinned release, checked against its sha256
+      # (scripts/env.sh), through the relay's libduckdb mode (03 R138).
+      - name: Fetch DuckDB 2.0.1
+        if: matrix.engine == 'duckdb-2.0.1'
+        run: scripts/duckdb_201.sh
+      - name: Relay smoke test on DuckDB 2.0.1
+        if: matrix.engine == 'duckdb-2.0.1'
+        run: |
+          python3 -I tests/relay_smoke.py duckdb
+          python3 -I tests/relay_smoke.py duckdb-lib
+      - name: Differential suite on DuckDB 2.0.1
+        if: matrix.engine == 'duckdb-2.0.1'
+        run: python3 -I tests/differential.py tests/expected/differential.jsonl duckdb
+      - name: DDL cases on DuckDB 2.0.1
+        if: matrix.engine == 'duckdb-2.0.1'
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl duckdb
+      - name: Write cases on DuckDB 2.0.1
+        if: matrix.engine == 'duckdb-2.0.1'
+        run: python3 -I tests/writes.py tests/expected/writes.jsonl duckdb
+      # MySQL 8.4 (12.3): a mysql:8.4 container that mounts tests/relay/ (the
+      # relay's side runs in its shell), so it starts after the checkout and is
+      # not a `services:` entry.
+      - name: Start MySQL 8.4
+        if: matrix.engine == 'mysql-8.4'
+        run: scripts/mysql_local.sh start
+      - name: Relay smoke test on MySQL 8.4
+        if: matrix.engine == 'mysql-8.4'
+        run: python3 -I tests/relay_smoke.py mysql
+      - name: Differential suite on MySQL 8.4
+        if: matrix.engine == 'mysql-8.4'
+        run: python3 -I tests/differential.py tests/expected/differential.jsonl mysql
+      - name: DDL cases on MySQL 8.4
+        if: matrix.engine == 'mysql-8.4'
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl mysql
+      - name: Write cases on MySQL 8.4
+        if: matrix.engine == 'mysql-8.4'
+        run: python3 -I tests/writes.py tests/expected/writes.jsonl mysql
+
+  # The end-to-end reads of Phase 4, writes of Phase 5, transactions of Phase 7 and
+  # migrations of Phase 8 (examples/e2e/): the apps of basic-cli 0.28.1
+  # and basic-webserver 0.22.0 on the SQLite each bundles, then basic-cli's app in
+  # pipe mode against SQLite 3.37.2 without JSON1 and the runner's SQLite
+  # (tests/e2e.py). The test job also runs the first part (scripts/all_tests.sh).
+  e2e:
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-roc
+      - name: Cache the SQLite 3.37.2 download
+        uses: actions/cache@v6.1.0
+        with:
+          path: .cache/sqlite
+          key: sqlite-amalgamation-3370200
+      - name: Build SQLite 3.37.2
+        run: scripts/sqlite_3372.sh .tmp/sqlite-3.37.2
+      - name: End-to-end reads, transactions and migrations on the platforms' SQLite
+        run: scripts/e2e.sh
+      - name: End-to-end reads, transactions and migrations on SQLite 3.37.2 and the runner's SQLite
+        run: scripts/e2e.sh .tmp/sqlite-3.37.2/libsqlite3.so.0 system
+      # 12.2: the DuckDB transactions (a real write-write conflict with a second
+      # session, 03 R135) and migrations, through libduckdb (03 R138).
+      - name: Transactions and migrations on DuckDB 2.0.1
+        run: |
+          scripts/duckdb_201.sh
+          scripts/e2e.sh duckdb
+      # 12.3: the MySQL transactions (a real deadlock with a second session,
+      # 03 R135), migrations with non-transactional sections, and two runners
+      # that share GET_LOCK, through tests/relay_mysql.py.
+      - name: Transactions, migrations and two runners on MySQL 8.4
+        run: |
+          scripts/mysql_local.sh start
+          scripts/e2e.sh mysql
+      # The transactions of Phase 7, a deadlock and the migrations of Phase 8 on
+      # PostgreSQL 15 through the Roc driver of Phase 10 (postgres-wire/, `cli pg`),
+      # the same checks through the basic-webserver driver (Phase 10b,
+      # examples/e2e/server_pg.roc), a running basic-webserver app over HTTP (Phase 11,
+      # 03 R101: examples/e2e/serve_pg.roc, tests/http_pg.py), two migration runners at once and two that
+      # interleave sections (scripts/race.sh), then the driver's own
+      # checks and the differential suite through it. The pg_hba.conf lines make
+      # three roles log in with scram-sha-256, md5 and password.
+      - name: Start PostgreSQL 15
+        run: |
+          docker run --rm -d --name pg15 -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:15
+          for _ in $(seq 150); do
+            docker exec pg15 pg_isready -U postgres -q && exit 0
+            sleep 0.2
+          done
+          docker logs pg15
+          exit 1
+      - name: Transactions and migrations on PostgreSQL 15
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+        run: scripts/e2e.sh postgres
+      - name: Authentication methods for the driver's checks
+        run: |
+          docker exec pg15 bash -c 'f=$PGDATA/pg_hba.conf; { echo "host all sqlb_scram all scram-sha-256"; echo "host all sqlb_md5 all md5"; echo "host all sqlb_clear all password"; echo "host all wire_scram all scram-sha-256"; echo "host all wire_md5 all md5"; echo "host all wire_clear all password"; cat $f; } > $f.new && mv $f.new $f'
+          docker exec pg15 psql -U postgres -c "SELECT pg_reload_conf()"
+      - name: The checks of postgres-wire/ on its own
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+        run: postgres-wire/scripts/engines.sh
+      - name: The driver's checks and the differential suite through it
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+        run: scripts/pg_driver.sh
+      # 05 §15.1 B2: the release bundles served on 127.0.0.1, and external/,
+      # postgres-wire/tests and the PgCli, SqliteCli and PgServer apps built
+      # against their URLs.
+      - name: The local bundle test
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+        run: scripts/bundle_test.sh
+
+  # The build-time budget of 05 §14.3: weekly, or on request. Its limits were set on
+  # the development machine (24 cores); a smaller runner is slower, so a failure here
+  # is a signal to rerun scripts/build_budget.sh locally, where the phase gate is.
+  budget:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.budget)
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-roc
+      - run: scripts/build_budget.sh
+      - name: Keep the measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-budget
+          path: |
+            .tmp/budget/results.txt
+            .tmp/budget/*/build.log

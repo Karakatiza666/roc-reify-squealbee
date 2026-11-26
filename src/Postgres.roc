@@ -1,0 +1,422 @@
+## The PostgreSQL dialect (15 and newer). Built only from the public `Sql` and
+## `Dialect` surface, as a third-party dialect would be.
+import Sql
+import Dialect
+import Ast
+import Clock
+
+Postgres :: {}.{
+
+	## The capabilities of PostgreSQL. `extra` adds a plugin's: `Postgres.Caps({ pgvector : {} })`.
+	Caps(extra) : { postgres : {}, returning : {}, row_locks : {}, distinct_on : {}, right_join : {}, on_conflict : {}, savepoints : {}, ..extra }
+
+	## The database type of an application with no plugins: `Pg : Postgres.Db({})`.
+	Db(extra) : Sql.Db(Postgres.Plain, Postgres.Caps(extra))
+
+	spec : Dialect.Spec
+	spec = {
+		name: "postgres",
+		quote_ident: Postgres.quote_ident,
+		placeholder: |k| "$${(k + 1).to_str()}",
+		typed_placeholder: Bool.True,
+		literal: Postgres.literal,
+		null_safe_eq: { same: "IS NOT DISTINCT FROM", not_same: "IS DISTINCT FROM" },
+		compiler: Postgres.compiler,
+		adapter: {
+			begin_atomic: "BEGIN",
+			begin: |m| Ok(Postgres.begin(m)),
+			list_param: ArrayLiteral,
+			default_in_values: Bool.True,
+			max_params: 65535,
+		},
+		migrations: {
+			transactional_ddl: Bool.True,
+			alter: InPlace,
+			rebuild_outside: { before: [], after: [] },
+			drop_dependents: Bool.False,
+			identity: Inline,
+			lock: Postgres.migration_lock,
+			catalog: Postgres.catalog,
+		},
+		capabilities: ["postgres", "returning", "row_locks", "distinct_on", "right_join", "on_conflict", "savepoints"],
+		types: [{ type: Code.type_id(timestamptz_proxy), name: "Postgres.Timestamptz", sql_type: TimestampTz }],
+		functions: [
+			{ prim: Code.prim(Postgres.Timestamptz.is_eq), name: "Postgres.Timestamptz.is_eq", lower: same_instant },
+			{ prim: Code.prim(Postgres.Timestamptz.is_lt), name: "Postgres.Timestamptz.is_lt", lower: ordered(Lt, Bool.False) },
+			{ prim: Code.prim(Postgres.Timestamptz.is_lte), name: "Postgres.Timestamptz.is_lte", lower: ordered(Le, Bool.False) },
+			{ prim: Code.prim(Postgres.Timestamptz.is_gt), name: "Postgres.Timestamptz.is_gt", lower: ordered(Lt, Bool.True) },
+			{ prim: Code.prim(Postgres.Timestamptz.is_gte), name: "Postgres.Timestamptz.is_gte", lower: ordered(Le, Bool.True) },
+		],
+		# Timestamps are read and written in UTC (05 §8.1).
+		on_connect: ["SET TimeZone = 'UTC'"],
+		classify: Dialect.postgres_classify,
+	}
+
+	## The `BEGIN` of `conn.transaction!` (05 §6.3): the isolation level and
+	## `READ ONLY` go on `BEGIN` itself (`SET TRANSACTION` must come first, so
+	## it is never sent). `sqlite_mode` does not apply.
+	##
+	## `{ isolation: Serializable, read_only: Bool.True, .. }` gives
+	## `BEGIN ISOLATION LEVEL SERIALIZABLE, READ ONLY`.
+	begin : Dialect.TxMode -> Dialect.TxStart
+	begin = |m| {
+		level = match m.isolation {
+			Default => []
+			ReadCommitted => ["ISOLATION LEVEL READ COMMITTED"]
+			RepeatableRead => ["ISOLATION LEVEL REPEATABLE READ"]
+			Serializable => ["ISOLATION LEVEL SERIALIZABLE"]
+		}
+		modes = if (m.read_only) level.append("READ ONLY") else level
+		text = if (modes.is_empty()) "BEGIN" else "BEGIN ${Str.join_with(modes, ", ")}"
+		{ begin: text, enter: [], leave: [] }
+	}
+
+	## The migration runners' lock (05 §9.4, 03 R82): the session advisory
+	## lock `pg_try_advisory_lock(k)`, polled before each transaction of the
+	## runner, and `pg_advisory_xact_lock(k)` at the start of each section's
+	## transaction, on the same key.
+	migration_lock : Dialect.MigrationLock
+	migration_lock = {
+		poll: Ok(
+			Dialect.LockPoll.from({
+				take: { sql: "SELECT pg_try_advisory_lock(${lock_key}) AS \"locked\"", params: [], columns: ["locked"], returns_rows: Bool.True },
+				granted: |reply| reply.rows.any(|r| Dialect.cell_bool(r, "locked")),
+				give: "SELECT pg_advisory_unlock(${lock_key})",
+			}),
+		),
+		in_tx: ["SELECT pg_advisory_xact_lock(${lock_key})"],
+	}
+
+	## The catalog that `verify!` reads (05 §9.6): `pg_class`, `pg_attribute`,
+	## `pg_constraint` and `pg_index` of the current schema. Column types are
+	## `format_type`'s text, so a snapshot's type is compared in that form.
+	catalog : Dialect.Catalog
+	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: pg_type, reports: { identity: Bool.True, strict: Bool.False } })
+
+	## A point in time with an offset: `TIMESTAMPTZ` (05 §8.3, 03 R24). SQLite
+	## has no such type. PostgreSQL stores the instant only, and the session is
+	## in UTC (`SET TimeZone = 'UTC'`), so a value read back has offset 0. Two
+	## values are equal, and ordered, by their instant, as in PostgreSQL.
+	Timestamptz :: { micros : I64, offset_minutes : I16 }.{
+
+		## `==` of the instants, also in a lambda.
+		is_eq : Postgres.Timestamptz, Postgres.Timestamptz -> Bool
+		is_eq = |Timestamptz.(a), Timestamptz.(b)| a.micros == b.micros
+
+		## The instant that many microseconds after 1970-01-01T00:00:00Z, in UTC.
+		from_micros : I64 -> Postgres.Timestamptz
+		from_micros = |m| Timestamptz.({ micros: m, offset_minutes: 0 })
+
+		## The instant of a `Sql.Timestamp` (which is in UTC), in UTC.
+		from_timestamp : Sql.Timestamp -> Postgres.Timestamptz
+		from_timestamp = |t| Timestamptz.({ micros: t.micros(), offset_minutes: 0 })
+
+		## From a date and a time joined by `T` or a space, then `Z` or an
+		## offset (`+HH`, `+HH:MM`, `+HHMM`), as PostgreSQL writes it. A text
+		## with no offset is refused: it names no instant.
+		from_str : Str -> Try(Postgres.Timestamptz, [InvalidDate])
+		from_str = |text| Clock.parse_timestamptz(text).map_ok(|p| Timestamptz.({ micros: p.micros, offset_minutes: p.offset.to_i16_wrap() }))
+
+		## The same instant shown at another offset (minutes east of UTC), or
+		## `Err(InvalidOffset)` beyond 15:59.
+		at_offset : Postgres.Timestamptz, I64 -> Try(Postgres.Timestamptz, [InvalidOffset])
+		at_offset = |Timestamptz.(t), minutes| if (minutes < -959 or minutes > 959) Err(InvalidOffset) else Ok(Timestamptz.({ micros: t.micros, offset_minutes: minutes.to_i16_wrap() }))
+
+		## Microseconds since 1970-01-01T00:00:00Z of the instant.
+		micros : Postgres.Timestamptz -> I64
+		micros = |Timestamptz.(t)| t.micros
+
+		## The offset in minutes east of UTC.
+		offset_minutes : Postgres.Timestamptz -> I64
+		offset_minutes = |Timestamptz.(t)| t.offset_minutes.to_i64()
+
+		## The instant as a `Sql.Timestamp` (in UTC).
+		to_timestamp : Postgres.Timestamptz -> Sql.Timestamp
+		to_timestamp = |Timestamptz.(t)| Sql.Timestamp.from_micros(t.micros)
+
+		## `YYYY-MM-DDTHH:MM:SS.ffffff+HH:MM`, the local time at the offset.
+		to_str : Postgres.Timestamptz -> Str
+		to_str = |Timestamptz.(t)| Clock.timestamptz_text(t.micros, t.offset_minutes.to_i64())
+
+		to_inspect : Postgres.Timestamptz -> Str
+		to_inspect = |t| t.to_str()
+
+		is_lt : Postgres.Timestamptz, Postgres.Timestamptz -> Bool
+		is_lt = |Timestamptz.(a), Timestamptz.(b)| a.micros < b.micros
+
+		is_lte : Postgres.Timestamptz, Postgres.Timestamptz -> Bool
+		is_lte = |Timestamptz.(a), Timestamptz.(b)| a.micros <= b.micros
+
+		is_gt : Postgres.Timestamptz, Postgres.Timestamptz -> Bool
+		is_gt = |Timestamptz.(a), Timestamptz.(b)| a.micros > b.micros
+
+		is_gte : Postgres.Timestamptz, Postgres.Timestamptz -> Bool
+		is_gte = |Timestamptz.(a), Timestamptz.(b)| a.micros >= b.micros
+
+		## A captured value binds as its text with its offset, `$1::TIMESTAMPTZ`.
+		encoder_for : Sql.BindFormat -> (Postgres.Timestamptz, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)
+
+		parser_for : encoding -> (state -> Try({ value : Postgres.Timestamptz, rest : state }, err))
+			where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+		parser_for = |encoding| {
+			Encoding : encoding
+			|state| {
+				parsed = Encoding.parse_str(encoding, state)?
+				match Postgres.Timestamptz.from_str(parsed.value) {
+					Ok(v) => Ok({ value: v, rest: parsed.rest })
+					Err(_) => Err(Encoding.invalid_value(encoding, state))
+				}
+			}
+		}
+	}
+
+	## The standard renderer, with a list parameter as `= ANY($1::T[])`.
+	compiler : Dialect.Compiler
+	compiler = {
+		..Dialect.standard,
+		expr: |r, e| match e {
+			InSlot(i) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("("), r.expr(i.value)?, Dialect.Pieces.text(" = ANY("), r.expr(Slot({ at: i.at, ty: ArrayOf(i.item) }))?, Dialect.Pieces.text("))")]))
+			_ => (Dialect.standard.expr)(r, e)
+		},
+	}
+
+	## A quoted identifier. PostgreSQL truncates a name longer than 63 bytes, so two
+	## long aliases could collide: refused (05 §5.5).
+	quote_ident : Str -> Try(Str, Dialect.RenderError)
+	quote_ident = |name| {
+		n = name.count_utf8_bytes()
+		if n > 63 {
+			Err(Invalid("the identifier ${name} is ${n.to_str()} bytes; PostgreSQL truncates names longer than 63 bytes"))
+		} else {
+			Dialect.sql_ident(name)
+		}
+	}
+
+	## A literal: booleans as `TRUE` and `FALSE`, bytes as a `BYTEA` hex string.
+	literal : Ast.Literal -> Try(Dialect.Pieces, Dialect.RenderError)
+	literal = |l| {
+		text = match l {
+			Null => "NULL"
+			Bool(b) => if (b) "TRUE" else "FALSE"
+			Int(n) => Dialect.int_text(n)?
+			Dec(d) => d.to_str()
+			Float(f) => Dialect.float_text(f)?
+			Text(s) => Dialect.sql_string(s)?
+			Bytes(b) => "'\\x${Dialect.hex(b)}'::BYTEA"
+		}
+		Ok(Dialect.Pieces.text(text))
+	}
+
+	## The config of PostgreSQL with these plugins. Call it in a top-level
+	## constant, so that a plugin conflict stops the build.
+	config : List(Dialect.Plugin) -> Sql.Config
+	config = |plugins| Sql.config(Postgres.spec, plugins)
+
+	## As `config`, with the table shapes that plugin transforms see (`Sql.shape`).
+	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
+	config_with = |plugins, tables| Sql.config_with(Postgres.spec, plugins, tables)
+
+	## PostgreSQL with no plugins.
+	Plain :: {}.{
+		sql_config : {} -> Sql.Config
+		sql_config = |{}| Postgres.plain_config
+	}
+
+	plain_config : Sql.Config
+	plain_config = Postgres.config([])
+}
+
+lock_key : Str
+lock_key = "7239431266073416525"
+
+rows_request : Str, List(Str) -> Dialect.Request
+rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
+
+catalog_requests : List(Dialect.Request)
+catalog_requests = [
+	rows_request("SELECT c.relname::text AS \"table\", FALSE AS \"strict\" FROM pg_class c WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace ORDER BY 1", ["table", "strict"]),
+	rows_request("SELECT t.relname::text AS \"table\", a.attname::text AS \"column\", format_type(a.atttypid, a.atttypmod) AS \"type\", a.attnotnull AS \"not_null\", a.attidentity IN ('a', 'd') AS \"identity\" FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid WHERE t.relkind = 'r' AND t.relnamespace = current_schema()::regnamespace AND a.attnum > 0 AND NOT a.attisdropped ORDER BY t.relname, a.attnum", ["table", "column", "type", "not_null", "identity"]),
+	rows_request("SELECT t.relname::text AS \"table\", c.contype::text AS \"kind\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"columns\", COALESCE(f.relname::text, '') AS \"ref_table\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"ref_columns\", c.confdeltype::text AS \"on_delete\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid LEFT JOIN pg_class f ON f.oid = c.confrelid WHERE t.relnamespace = current_schema()::regnamespace AND c.contype IN ('p', 'u', 'f') ORDER BY 1, c.conname", ["table", "kind", "columns", "ref_table", "ref_columns", "on_delete"]),
+	rows_request("SELECT t.relname::text AS \"table\", i.relname::text AS \"name\" FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid WHERE t.relnamespace = current_schema()::regnamespace AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid AND c.contype IN ('p', 'u')) ORDER BY 1, 2", ["table", "name"]),
+]
+
+## The live tables of the replies of `catalog_requests`.
+live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
+live_tables = |replies| {
+	rows = |k| replies.get(k).map_ok(|r| r.rows) ?? []
+	columns = rows(1)
+	keys = rows(2)
+	indexes = rows(3)
+	split = |s| if (s == "") [] else s.split_on(",")
+	rows(0).map(
+		|tr| {
+			name = Dialect.cell_text(tr, "table")
+			mine = |list| list.keep_if(|r| Dialect.cell_text(r, "table") == name)
+			{
+				name,
+				strict: Bool.False,
+				columns: mine(columns).map(|r| { name: Dialect.cell_text(r, "column"), ty: Dialect.cell_text(r, "type"), not_null: Dialect.cell_bool(r, "not_null"), identity: Dialect.cell_bool(r, "identity") }),
+				keys: mine(keys).map(
+					|r| {
+						kind = match Dialect.cell_text(r, "kind") {
+							"p" => PrimaryKey
+							"u" => Unique
+							_ => ForeignKey
+						}
+						on_delete = match kind {
+							ForeignKey =>
+								match Dialect.cell_text(r, "on_delete") {
+									"r" => "RESTRICT"
+									"c" => "CASCADE"
+									"n" => "SET NULL"
+									"d" => "SET DEFAULT"
+									_ => "NO ACTION"
+								}
+							_ => ""
+						}
+						{ kind, columns: split(Dialect.cell_text(r, "columns")), ref_table: Dialect.cell_text(r, "ref_table"), ref_columns: split(Dialect.cell_text(r, "ref_columns")), on_delete }
+					},
+				),
+				indexes: mine(indexes).map(|r| Dialect.cell_text(r, "name")),
+			}
+		},
+	)
+}
+
+## A snapshot type as PostgreSQL's `format_type` writes it.
+pg_type : Str -> Str
+pg_type = |ty|
+	if ty.ends_with("[]") {
+		"${pg_type(ty.drop_suffix("[]"))}[]"
+	} else {
+		match ty {
+			"TIMESTAMP" => "timestamp without time zone"
+			"TIMESTAMPTZ" => "timestamp with time zone"
+			"TIME" => "time without time zone"
+			_ =>
+				if ty.starts_with("NUMERIC(") {
+					ty.with_ascii_lowercased().replace_each(", ", ",")
+				} else if ty.starts_with("VARCHAR(") {
+					ty.with_ascii_lowercased().replace_first("varchar", "character varying")
+				} else {
+					ty.with_ascii_lowercased()
+				}
+		}
+	}
+
+timestamptz_proxy : Code.Proxy(Postgres.Timestamptz)
+timestamptz_proxy = Code.proxy()
+
+## `==` of two instants: as `==` of the builtins (03 U7), by which sides may be absent.
+same_instant : Dialect.Lowering -> Try(Ast.Expr, Str)
+same_instant = |l| match (l.args, l.nullable) {
+	([a, b], [Bool.True, Bool.True]) => Ok(Compare({ op: Same, left: a, right: b }))
+	([a, b], [Bool.False, Bool.False]) => Ok(Compare({ op: Eq, left: a, right: b }))
+	([a, b], _) => Ok(Compare({ op: MaybeEq, left: a, right: b }))
+	_ => Err("`==` takes two values")
+}
+
+## `<` or `<=`, its operands swapped for `>` and `>=`; an absent operand is refused.
+ordered : [Lt, Le], Bool -> (Dialect.Lowering -> Try(Ast.Expr, Str))
+ordered = |op, swap| |l| match (l.args, l.nullable) {
+	([a, b], [Bool.False, Bool.False]) => {
+		(left, right) = if (swap) (b, a) else (a, b)
+		Ok(
+			match op {
+				Lt => Compare({ op: Lt, left, right })
+				Le => Compare({ op: Le, left, right })
+			},
+		)
+	}
+	([_, _], _) => Err("this operand may be absent here; unwrap it with `??` or a `match` first")
+	_ => Err("a comparison takes two values")
+}
+
+Pg : Postgres.Db({})
+
+users : Sql.Table(Pg, { id : I64 }, { id : I64 })
+users = Sql.table("users")
+
+## The finished text of one statement, or the error's message.
+sql : Ast.Stmt -> Str
+sql = |s| match prepared(s).to_sql() {
+	Ok([step]) => step.sql
+	Ok(steps) => Str.join_with(steps.map(|x| x.sql), "; ")
+	Err(Unsupported(why)) => "ERROR: ${why}"
+	Err(_) => "ERROR"
+}
+
+prepared : Ast.Stmt -> Sql.Prepared(Pg, {})
+prepared = |s| Sql.from_ast(s, |_| Err(NotFound))
+
+col : Str -> Ast.Expr
+col = |name| Column({ source: "t1", name })
+
+read : List({ alias : Str, value : Ast.Expr }), Ast.Expr -> Ast.Stmt
+read = |outputs, filter| Select({ ..Ast.select, outputs, source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(filter) })
+
+expect (Postgres.spec.placeholder)(0) == "$1"
+expect (Postgres.spec.placeholder)(9) == "$10"
+expect Postgres.Plain.sql_config({}).spec().name == "postgres"
+expect Sql.config_of(users).spec().name == "postgres"
+expect Sql.config_of(users).capabilities() == ["postgres", "returning", "row_locks", "distinct_on", "right_join", "on_conflict", "savepoints"]
+
+# Placeholders: typed, numbered densely by first use; one input read twice is one placeholder.
+expect sql(read([{ alias: "id", value: col("id") }], And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Gt, left: Slot({ at: 0, ty: Text }), right: col("b") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) })]))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (($1::BIGINT < \"t1\".\"a\") AND ($2::TEXT > \"t1\".\"b\") AND (\"t1\".\"c\" = $1::BIGINT))"
+expect {
+	plan = prepared(read([{ alias: "id", value: col("id") }], And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Eq, left: Extra({ name: "tenant", ty: BigInt }), right: col("b") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) })]))).to_sql()
+	plan == Ok([{ sql: "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (($1::BIGINT < \"t1\".\"a\") AND ($2::BIGINT = \"t1\".\"b\") AND (\"t1\".\"c\" = $1::BIGINT))", plan: [{ from: Input(1), ty: BigInt }, { from: Extra("tenant"), ty: BigInt }], columns: ["id"] }])
+}
+
+# Null lowering in the pipeline: MaybeEq is `=` in a filter, null-safe under NOT.
+expect sql(read([{ alias: "id", value: col("id") }], Not(Compare({ op: MaybeEq, left: col("a"), right: col("c") })))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (NOT (\"t1\".\"a\" IS NOT DISTINCT FROM \"t1\".\"c\"))"
+
+# Identifiers: quotes doubled; longer than 63 bytes refused.
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "we\"ird", value: Column({ source: "t1", name: "a\"b" }) }], source: Ok(Table({ name: "t", alias: "t1" })) })) == "SELECT \"t1\".\"a\"\"b\" AS \"we\"\"ird\" FROM \"t\" AS \"t1\""
+expect sql(Select({ ..Ast.select, outputs: [{ alias: Str.repeat("x", 64), value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })) })) == "ERROR: the identifier ${Str.repeat("x", 64)} is 64 bytes; PostgreSQL truncates names longer than 63 bytes"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: Str.repeat("x", 63), value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })) })).starts_with("SELECT")
+
+# Literals.
+expect {
+	lit = |l| sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Literal(l) }] }))
+	lit(Null) == "SELECT NULL AS \"v\""
+		and lit(Bool(Bool.True)) == "SELECT TRUE AS \"v\""
+		and lit(Text("it's")) == "SELECT 'it''s' AS \"v\""
+		and lit(Bytes([0, 255, 16])) == "SELECT '\\x00ff10'::BYTEA AS \"v\""
+		and lit(Float(1.5)) == "SELECT 1.5 AS \"v\""
+		and lit(Int(170141183460469231731687303715884105727)) == "ERROR: the integer literal 170141183460469231731687303715884105727 does not fit 64 bits"
+		and lit(Float(F64.nan)) == "ERROR: the float literal nan has no SQL form"
+		and lit(Text("a\u(0)b")) == "ERROR: a text literal contains the byte 0"
+}
+
+# An integer literal in an output position is typed (05 §5.5).
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "n", value: Literal(Int(0)) }] })) == "SELECT CAST(0 AS BIGINT) AS \"n\""
+
+# A list parameter is one typed array parameter.
+expect sql(read([{ alias: "id", value: col("id") }], InSlot({ value: col("a"), at: 0, item: BigInt }))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (\"t1\".\"a\" = ANY($1::BIGINT[]))"
+
+# `jsonb_exists`, never the `?` operator.
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Call({ name: "jsonb_exists", args: [Literal(Text("{}")), Literal(Text("k"))], distinct: Bool.False }) }] })) == "SELECT jsonb_exists('{}', 'k') AS \"v\""
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Call({ name: "?", args: [], distinct: Bool.False }) }] })) == "ERROR: `?` is not a function name; operators are nodes, and `?` is written `jsonb_exists`"
+
+# An identity column.
+expect sql(Ddl(CreateTable({ name: "items", if_absent: Bool.False, columns: [{ name: "id", ty: BigInt, nullable: Bool.False, default: Err(None), generated: Identity, checks: [], keyed: Bool.True }, { name: "name", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [PrimaryKey(["id"])] }))) == "CREATE TABLE \"items\" (\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL, \"name\" TEXT NOT NULL, PRIMARY KEY (\"id\"))"
+
+# Column checks (05 §8.2): a range the column type has exactly is left out.
+expect {
+	c = |name, ty, checks| { name, ty, nullable: Bool.False, default: Err(None), generated: No, checks, keyed: Bool.False }
+	stmt = Ddl(CreateTable({ name: "k", if_absent: Bool.False, columns: [c("b", Boolean, [Range({ min: 0, max: 1 })]), c("m", SmallInt, [Range({ min: -32768, max: 32767 })]), c("n", SmallInt, [Range({ min: 0, max: 255 })]), c("u", BigInt, [Range({ min: 0, max: 4294967295 })]), c("t", Text, [OneOf(["A", "it's"])])], constraints: [] }))
+	sql(stmt) == "CREATE TABLE \"k\" (\"b\" BOOLEAN NOT NULL, \"m\" SMALLINT NOT NULL, \"n\" SMALLINT NOT NULL CHECK (\"n\" BETWEEN 0 AND 255), \"u\" BIGINT NOT NULL CHECK (\"u\" BETWEEN 0 AND 4294967295), \"t\" TEXT NOT NULL CHECK (\"t\" IN ('A', 'it''s')))"
+}
+
+# Row locks and DISTINCT ON are PostgreSQL capabilities.
+expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), locks: [{ strength: Update, of: ["t1"], wait: SkipLocked }] })) == "SELECT DISTINCT ON (\"t1\".\"a\") \"t1\".\"a\" AS \"a\" FROM \"t\" AS \"t1\" FOR UPDATE OF \"t1\" SKIP LOCKED"
+
+expect Postgres.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.False }) == { begin: "BEGIN", enter: [], leave: [] }
+expect Postgres.begin({ isolation: Serializable, sqlite_mode: Deferred, read_only: Bool.True }).begin == "BEGIN ISOLATION LEVEL SERIALIZABLE, READ ONLY"
+expect Postgres.begin({ isolation: ReadCommitted, sqlite_mode: Exclusive, read_only: Bool.False }).begin == "BEGIN ISOLATION LEVEL READ COMMITTED"
+expect Postgres.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.True }).begin == "BEGIN READ ONLY"
+
+# Two captured rows of one upsert with one key: 21000 is `Other` (03 R147).
+expect (Postgres.spec.classify)({ code: "21000", message: "ON CONFLICT DO UPDATE command cannot affect row a second time" }) == Other({ code: "21000", message: "ON CONFLICT DO UPDATE command cannot affect row a second time" })

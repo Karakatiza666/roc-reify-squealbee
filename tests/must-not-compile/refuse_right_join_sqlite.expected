@@ -1,0 +1,4 @@
+refuse_right_join_sqlite.roc:25:10
+type mismatch
+right_join: {}
+Sql.Prepared(Lite, List({ id: I64 }))

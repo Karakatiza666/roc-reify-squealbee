@@ -1,0 +1,3 @@
+core_override.roc:17:1
+compile time crash
+plugin conflict: the plugin negate lowers Bool.not, which the package already translates

@@ -1,0 +1,3 @@
+case_collision_column.roc:18:1
+compile time crash
+the columns `userName` and `username` differ only in the case of their letters; MySQL, SQL Server and DuckDB read them as one name, so rename one (03 R126)

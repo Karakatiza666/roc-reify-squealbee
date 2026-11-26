@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# The end-to-end reads of Phase 4 (examples/e2e/, 05 §15), the transactions of
+# Phase 7, the migrations of Phase 8 (examples/e2e/Migrations.roc) and the
+# search example of Phase 6 (examples/search/) through the real platforms.
+# Usage: ROC=/path/to/roc scripts/e2e.sh [LIBRARY...]
+#
+# Without LIBRARY: builds examples/e2e/cli.roc and examples/search/cli.roc
+# (basic-cli 0.28.1) and examples/e2e/server.roc (basic-webserver 0.22.0) and
+# runs each on the SQLite that its platform bundles (3.49).
+# With LIBRARY (a libsqlite3 shared library, or `system`): builds both cli.roc
+# apps and runs each in pipe mode against each LIBRARY (tests/e2e.py), such as
+# SQLite 3.37.2 without JSON1, which neither platform can load. The LIBRARY
+# `postgres` instead runs the transaction checks of Phase 7 and the migrations
+# of Phase 8 on the PostgreSQL server at PGHOST:PGPORT through the PostgreSQL
+# driver of Phase 10 (`cli pg`), then through the basic-webserver driver
+# (examples/e2e/server_pg.roc, Phase 10b), a running basic-webserver app over
+# HTTP (examples/e2e/serve_pg.roc, tests/http_pg.py, Phase 11), and two migration runners at once
+# (scripts/race.sh postgres, then postgres-interleave). Without LIBRARY, the
+# race also runs on SQLite. The LIBRARY `duckdb` runs the DuckDB transactions
+# and migrations of Phase 12.2 (`cli duck`) through tests/relay_duckdb.py
+# --lib (LIBDUCKDB) with the second session of tests/relay/duckdb_contend.sql.
+# The LIBRARY `mysql` runs the MySQL transactions and migrations of Phase 12.3
+# (`cli my`) through tests/relay_mysql.py with the second session of
+# tests/relay/mysql_contend.sql (a real deadlock), then two migration runners
+# at once (scripts/race.sh mysql), and two that interleave sections
+# (scripts/race.sh mysql-interleave, 03 R165). It needs the container of
+# scripts/mysql_local.sh.
+# The LIBRARY `mssql` runs the SQL Server transactions and migrations of
+# Phase 12.4 (`cli ms`) through tests/relay_mssql.py with the second session
+# of tests/relay/mssql_contend.sql (a real deadlock, 1205), then two
+# migration runners at once (scripts/race.sh mssql). It needs the container
+# of scripts/mssql_local.sh.
+#
+# Each build and run is capped (scripts/capped.sh); the binaries and the
+# server's database file stay under .tmp/e2e/.
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+cd "$REPO"
+out="$REPO/.tmp/e2e"
+mkdir -p "$out"
+
+roc_capped build examples/e2e/cli.roc --output="$out/cli" >"$out/cli.build.log" 2>&1 || {
+	cat "$out/cli.build.log"
+	exit 1
+}
+roc_capped build examples/search/cli.roc --output="$out/search" >"$out/search.build.log" 2>&1 || {
+	cat "$out/search.build.log"
+	exit 1
+}
+if [ "$#" = 0 ]; then
+	echo "# basic-cli 0.28.1"
+	# Its transaction checks make a database file in the current directory.
+	(cd "$out" && "$CAPPED" 4G 120 ./cli)
+	echo "# search, basic-cli 0.28.1"
+	"$CAPPED" 4G 120 "$out/search"
+	roc_capped build examples/e2e/server.roc --output="$out/server" >"$out/server.build.log" 2>&1 || {
+		cat "$out/server.build.log"
+		exit 1
+	}
+	echo "# basic-webserver 0.22.0"
+	(cd "$out" && "$CAPPED" 4G 120 ./server)
+	echo "# two migration runners at once, basic-cli's SQLite"
+	scripts/race.sh sqlite
+else
+	for lib in "$@"; do
+		if [ "$lib" = postgres ]; then
+			# The transactions of Phase 7 (examples/e2e/BankPg.roc), a deadlock,
+			# and the migrations of Phase 8 (examples/e2e/Migrations.roc) on
+			# PostgreSQL through the driver of Phase 10, then two runners at once.
+			"$CAPPED" 4G 120 "$out/cli" pg
+			# The same checks through the basic-webserver driver (PgServer,
+			# Phase 10b), and its limit of 64 streams.
+			roc_capped build examples/e2e/server_pg.roc --output="$out/server_pg" >"$out/server_pg.build.log" 2>&1 || {
+				cat "$out/server_pg.build.log"
+				exit 1
+			}
+			echo "# basic-webserver 0.22.0, PostgreSQL"
+			"$CAPPED" 4G 180 "$out/server_pg"
+			# 03 R101, R96: a running PgServer app under HTTP requests
+			# (examples/e2e/serve_pg.roc, tests/http_pg.py); the server stops
+			# at the last request, a crash, or its time limit.
+			roc_capped build examples/e2e/serve_pg.roc --output="$out/serve_pg" >"$out/serve_pg.build.log" 2>&1 || {
+				cat "$out/serve_pg.build.log"
+				exit 1
+			}
+			echo "# basic-webserver 0.22.0, PostgreSQL, over HTTP"
+			http_port="${HTTP_PORT:-55443}"
+			HTTP_PORT="$http_port" "$CAPPED" 4G 120 "$out/serve_pg" >"$out/serve_pg.log" 2>&1 &
+			server=$!
+			status=0
+			"$CAPPED" 1G 120 python3 -I tests/http_pg.py "$http_port" || status=$?
+			kill "$server" 2>/dev/null || true
+			wait "$server" 2>/dev/null || true
+			if [ "$status" != 0 ]; then
+				cat "$out/serve_pg.log"
+				exit "$status"
+			fi
+			echo "# two migration runners at once, PostgreSQL"
+			scripts/race.sh postgres
+			echo "# two migration runners that interleave sections, PostgreSQL"
+			scripts/race.sh postgres-interleave
+			continue
+		fi
+		if [ "$lib" = duckdb ]; then
+			# 03 R138, R135: libduckdb (memory_limit 1GB, 2 threads) and a
+			# second session that makes a real write-write conflict.
+			echo "# DuckDB, transactions and migrations"
+			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib --contend tests/relay/duckdb_contend.sql "$out/cli" duck
+			continue
+		fi
+		if [ "$lib" = mysql ]; then
+			# 03 R135: a second session that makes a real deadlock (1213).
+			echo "# MySQL, transactions and migrations"
+			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py --contend tests/relay/mysql_contend.sql "$out/cli" my
+			echo "# two migration runners at once, MySQL"
+			scripts/race.sh mysql
+			echo "# two migration runners that interleave sections, MySQL (03 R165)"
+			scripts/race.sh mysql-interleave
+			continue
+		fi
+		if [ "$lib" = mssql ]; then
+			# 03 R135: a second session with DEADLOCK_PRIORITY HIGH makes a real deadlock (1205).
+			echo "# SQL Server, transactions and migrations"
+			"$CAPPED" 4G 600 python3 -I tests/relay_mssql.py --contend tests/relay/mssql_contend.sql "$out/cli" ms
+			echo "# two concurrent MERGE upserts, SQL Server (and the mutant without HOLDLOCK)"
+			"$CAPPED" 2G 400 python3 -I tests/mssql_merge_race.py
+			"$CAPPED" 2G 400 python3 -I tests/mssql_merge_race.py --mutant
+			echo "# two migration runners at once, SQL Server"
+			scripts/race.sh mssql
+			continue
+		fi
+		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/cli" "$lib"
+		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/search" "$lib"
+	done
+fi

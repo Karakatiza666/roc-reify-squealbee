@@ -1,0 +1,543 @@
+# Migrations with no server (05 §13 "Migration logic", ported from
+# roc-reify-surrealdb's tests/MigrateTest.roc): what a plan writes for each
+# dialect across a sequence of schema versions (the golden file
+# tests/expected/migrate_plans.txt holds every file and snapshot), the snapshot
+# check, the file format, and what the runner decides from a history.
+#
+# The versions are the ones that examples/e2e/Migrations.roc applies to
+# PostgreSQL 15 and SQLite: v1 two tables; v2 a new table, a column with a
+# default and a nullable column; v3 a dropped column and a renamed one; v4 a
+# type change (a SQLite rebuild); v5 an index added and one dropped; v6
+# foreign keys changed; v7 a NOT NULL column with no default (an edit); v8 a
+# dropped table; v9 two tables renamed, a parent and its child (03 R46); v10 a
+# NOT NULL column with no default dropped from the schema and kept (03 R47).
+# DuckDB (12.2) plans the same versions with `NO ACTION` for the foreign key
+# actions it does not have: most of its changes copy a table (03 R132), and a
+# referenced table's copy asks for the section by hand. Its own versions, which
+# it applies, are those of `Migrations.run_duck!`.
+# MySQL (12.3) plans the same versions: one statement per section (03 R117),
+# one MODIFY COLUMN per changed column (03 R141), backtick identifiers (03 R140).
+# SQL Server (12.4) plans the same versions in place: ALTER COLUMN, sp_rename,
+# named defaults, identity as a sequence (19 G36, G49).
+# Run: roc tests/migrate/main.roc
+app [] { sql: "../../src/internal.roc" }
+
+import sql.Sql
+import sql.Postgres
+import sql.Sqlite
+import sql.Duckdb
+import sql.Mysql
+import sql.Mssql
+import sql.Migrate
+import sql.Schema
+
+Pg : Postgres.Db({})
+
+Lite : Sqlite.Db({})
+
+Duck : Duckdb.Db({})
+
+My : Mysql.Db({})
+
+Ms : Mssql.Db({})
+
+User1 : { id : I64, name : Str, email : Str }
+
+NewUser1 : { name : Str, email : Str }
+
+User2 : { id : I64, name : Str, email : Str, active : Bool }
+
+NewUser2 : { name : Str, email : Str, active ?: Bool }
+
+User7 : { id : I64, name : Str, email : Str, active : Bool, rank : I64 }
+
+NewUser7 : { name : Str, email : Str, active ?: Bool, rank : I64 }
+
+Post1 : { id : I64, author : I64, title : Str, score : I32 }
+
+NewPost1 : { author : I64, title : Str, score : I32 }
+
+Post2 : { id : I64, author : I64, title : Str, score : I32, note ?: Str }
+
+NewPost2 : { author : I64, title : Str, score : I32, note ?: Str }
+
+Post3 : { id : I64, author : I64, headline : Str, score : I32 }
+
+NewPost3 : { author : I64, headline : Str, score : I32 }
+
+Post4 : { id : I64, author : I64, headline : Str, score : I64 }
+
+NewPost4 : { author : I64, headline : Str, score : I64 }
+
+Post6 : { id : I64, author : I64, headline : Str, score : I64, reviewer ?: I64 }
+
+NewPost6 : { author : I64, headline : Str, score : I64, reviewer ?: I64 }
+
+Tag : { post : I64, label : Str }
+
+users1 : {} -> Sql.Table(db, User1, NewUser1)
+users1 = |{}| Sql.table("users")
+
+users2 : {} -> Sql.Table(db, User2, NewUser2)
+users2 = |{}| Sql.table("users")
+
+users7 : {} -> Sql.Table(db, User7, NewUser7)
+users7 = |{}| Sql.table("users")
+
+posts1 : {} -> Sql.Table(db, Post1, NewPost1)
+posts1 = |{}| Sql.table("posts")
+
+posts2 : {} -> Sql.Table(db, Post2, NewPost2)
+posts2 = |{}| Sql.table("posts")
+
+posts3 : {} -> Sql.Table(db, Post3, NewPost3)
+posts3 = |{}| Sql.table("posts")
+
+posts4 : {} -> Sql.Table(db, Post4, NewPost4)
+posts4 = |{}| Sql.table("posts")
+
+posts6 : {} -> Sql.Table(db, Post6, NewPost6)
+posts6 = |{}| Sql.table("posts")
+
+tags : {} -> Sql.Table(db, Tag, Tag)
+tags = |{}| Sql.table("tags")
+
+members9 : {} -> Sql.Table(db, User7, NewUser7)
+members9 = |{}| Sql.table("members")
+
+members10 : {} -> Sql.Table(db, User2, NewUser2)
+members10 = |{}| Sql.table("members")
+
+articles9 : {} -> Sql.Table(db, Post6, NewPost6)
+articles9 = |{}| Sql.table("articles")
+
+## The foreign key actions of the versions. DuckDB has only `NO ACTION` and
+## `RESTRICT` (19 G38), so its versions write `NoAction` for the others.
+Fk : { cascade : [NoAction, Restrict, Cascade, SetNull, SetDefault], set_null : [NoAction, Restrict, Cascade, SetNull, SetDefault], restrict : [NoAction, Restrict, Cascade, SetNull, SetDefault] }
+
+full_fk : Fk
+full_fk = { cascade: Cascade, set_null: SetNull, restrict: Restrict }
+
+duck_fk : Fk
+duck_fk = { cascade: NoAction, set_null: NoAction, restrict: Restrict }
+
+user1_def = |{}| users1({}).define().identity(|u| u.id).unique(|u| u.email).done()
+
+user2_def = |{}| users2({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).done()
+
+user5_def = |{}| users2({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).done()
+
+user7_def = |{}| users7({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).done()
+
+post1_def = |fk| posts1({}).define().identity(|p| p.id).references(|p| p.author, users1({}), |u| u.id, fk.cascade).check("posts_score_positive", |p| p.score >= 0).index(|p| p.author).done()
+
+post2_def = |fk| posts2({}).define().identity(|p| p.id).references(|p| p.author, users2({}), |u| u.id, fk.cascade).check("posts_score_positive", |p| p.score >= 0).index(|p| p.author).done()
+
+post3_def = |fk| posts3({}).define().identity(|p| p.id).references(|p| p.author, users2({}), |u| u.id, fk.cascade).check("posts_score_positive", |p| p.score >= 0).index(|p| p.author).done()
+
+post4_def = |fk| posts4({}).define().identity(|p| p.id).references(|p| p.author, users2({}), |u| u.id, fk.cascade).check("posts_score_positive", |p| p.score >= 0).index(|p| p.author).done()
+
+post5_def = |fk| posts4({}).define().identity(|p| p.id).references(|p| p.author, users2({}), |u| u.id, fk.cascade).check("posts_score_positive", |p| p.score >= 0).done()
+
+post6_def = |fk| posts6({}).define().identity(|p| p.id).references(|p| p.author, users2({}), |u| u.id, fk.restrict).references(|p| p.?reviewer, users2({}), |u| u.id, fk.set_null).check("posts_score_positive", |p| p.score >= 0).done()
+
+post7_def = |fk| posts6({}).define().identity(|p| p.id).references(|p| p.author, users7({}), |u| u.id, fk.restrict).references(|p| p.?reviewer, users7({}), |u| u.id, fk.set_null).check("posts_score_positive", |p| p.score >= 0).done()
+
+member9_def = |{}| members9({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).done()
+
+member10_def = |{}| members10({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).done()
+
+article9_def = |fk| articles9({}).define().identity(|p| p.id).references(|p| p.author, members9({}), |u| u.id, fk.restrict).references(|p| p.?reviewer, members9({}), |u| u.id, fk.set_null).check("articles_score_positive", |p| p.score >= 0).done()
+
+article10_def = |fk| articles9({}).define().identity(|p| p.id).references(|p| p.author, members10({}), |u| u.id, fk.restrict).references(|p| p.?reviewer, members10({}), |u| u.id, fk.set_null).check("articles_score_positive", |p| p.score >= 0).done()
+
+tag_def = |fk| tags({}).define().primary_key(|t| (t.post, t.label)).references(|t| t.post, posts2({}), |p| p.id, fk.cascade).done()
+
+pg_versions : List(List(Sql.Defined(Pg)))
+pg_versions = [
+	[user1_def({}), post1_def(full_fk)],
+	[user2_def({}), post2_def(full_fk), tag_def(full_fk)],
+	[user2_def({}), post3_def(full_fk), tag_def(full_fk)],
+	[user2_def({}), post4_def(full_fk), tag_def(full_fk)],
+	[user5_def({}), post5_def(full_fk), tag_def(full_fk)],
+	[user5_def({}), post6_def(full_fk), tag_def(full_fk)],
+	[user7_def({}), post7_def(full_fk), tag_def(full_fk)],
+	[user7_def({}), post7_def(full_fk)],
+	[member9_def({}), article9_def(full_fk)],
+	[member10_def({}), article10_def(full_fk)],
+]
+
+lite_versions : List(List(Sql.Defined(Lite)))
+lite_versions = [
+	[user1_def({}), post1_def(full_fk)],
+	[user2_def({}), post2_def(full_fk), tag_def(full_fk)],
+	[user2_def({}), post3_def(full_fk), tag_def(full_fk)],
+	[user2_def({}), post4_def(full_fk), tag_def(full_fk)],
+	[user5_def({}), post5_def(full_fk), tag_def(full_fk)],
+	[user5_def({}), post6_def(full_fk), tag_def(full_fk)],
+	[user7_def({}), post7_def(full_fk), tag_def(full_fk)],
+	[user7_def({}), post7_def(full_fk)],
+	[member9_def({}), article9_def(full_fk)],
+	[member10_def({}), article10_def(full_fk)],
+]
+
+duck_versions : List(List(Sql.Defined(Duck)))
+duck_versions = [
+	[user1_def({}), post1_def(duck_fk)],
+	[user2_def({}), post2_def(duck_fk), tag_def(duck_fk)],
+	[user2_def({}), post3_def(duck_fk), tag_def(duck_fk)],
+	[user2_def({}), post4_def(duck_fk), tag_def(duck_fk)],
+	[user5_def({}), post5_def(duck_fk), tag_def(duck_fk)],
+	[user5_def({}), post6_def(duck_fk), tag_def(duck_fk)],
+	[user7_def({}), post7_def(duck_fk), tag_def(duck_fk)],
+	[user7_def({}), post7_def(duck_fk)],
+	[member9_def({}), article9_def(duck_fk)],
+	[member10_def({}), article10_def(duck_fk)],
+]
+
+my_versions : List(List(Sql.Defined(My)))
+my_versions = [
+	[user1_def({}), post1_def(full_fk)],
+	[user2_def({}), post2_def(full_fk), tag_def(full_fk)],
+	[user2_def({}), post3_def(full_fk), tag_def(full_fk)],
+	[user2_def({}), post4_def(full_fk), tag_def(full_fk)],
+	[user5_def({}), post5_def(full_fk), tag_def(full_fk)],
+	[user5_def({}), post6_def(full_fk), tag_def(full_fk)],
+	[user7_def({}), post7_def(full_fk), tag_def(full_fk)],
+	[user7_def({}), post7_def(full_fk)],
+	[member9_def({}), article9_def(full_fk)],
+	[member10_def({}), article10_def(full_fk)],
+]
+
+ms_versions : List(List(Sql.Defined(Ms)))
+ms_versions = [
+	[user1_def({}), post1_def(full_fk)],
+	[user2_def({}), post2_def(full_fk), tag_def(full_fk)],
+	[user2_def({}), post3_def(full_fk), tag_def(full_fk)],
+	[user2_def({}), post4_def(full_fk), tag_def(full_fk)],
+	[user5_def({}), post5_def(full_fk), tag_def(full_fk)],
+	[user5_def({}), post6_def(full_fk), tag_def(full_fk)],
+	[user7_def({}), post7_def(full_fk), tag_def(full_fk)],
+	[user7_def({}), post7_def(full_fk)],
+	[member9_def({}), article9_def(full_fk)],
+	[member10_def({}), article10_def(full_fk)],
+]
+
+## The mode and the renames of the plan to each version.
+Step : { name : Str, mode : [KeepData, DropData], renames : List((Str, Str, Str)), tables : List((Str, Str)) }
+
+steps : List(Step)
+steps = [
+	{ name: "0001_init", mode: KeepData, renames: [], tables: [] },
+	{ name: "0002_tags_active_note", mode: KeepData, renames: [], tables: [] },
+	{ name: "0003_drop_note_rename_title", mode: DropData, renames: [("posts", "title", "headline")], tables: [] },
+	{ name: "0004_score_i64", mode: KeepData, renames: [], tables: [] },
+	{ name: "0005_indexes", mode: KeepData, renames: [], tables: [] },
+	{ name: "0006_foreign_keys", mode: KeepData, renames: [], tables: [] },
+	{ name: "0007_rank", mode: KeepData, renames: [], tables: [] },
+	{ name: "0008_drop_tags", mode: DropData, renames: [], tables: [] },
+	{ name: "0009_rename_tables", mode: KeepData, renames: [], tables: [("users", "members"), ("posts", "articles")] },
+	{ name: "0010_keep_rank", mode: KeepData, renames: [], tables: [] },
+]
+
+## Each file and snapshot of the sequence, as text.
+sequence : Str, List(List(Sql.Defined(Sql.Db(d, c)))) -> Try(Str, Str) where [d.Sql.Dialect]
+sequence = |title, versions| {
+	var $snapshot = ""
+	var $out = "######## ${title}\n"
+	for (schema, i) in versions.map_with_index(|v, i| (v, i)) {
+		step = steps.get(i) ?? { name: "?", mode: KeepData, renames: [], tables: [] }
+		planned = Sql.plan($snapshot, schema).map_err(Str.inspect)?
+		first = step.tables.fold_try(planned, |acc, (a, b)| acc.renaming_table(a, b)).map_err(Str.inspect)?
+		p = step.renames.fold_try(first, |acc, (t, a, b)| acc.renaming(t, a, b)).map_err(Str.inspect)?
+		text = p.to_file(step.name, step.mode)
+		$snapshot = p.snapshot(step.mode)
+		checked = match Sql.check($snapshot, schema) {
+			Ok(r) => "ok, kept: ${Str.join_with(r.pending_drops, ", ")}"
+			Err(e) => "FAIL ${Str.inspect(e)}"
+		}
+		parsed = match Sql.migration(step.name, text) {
+			Ok(m) => "parsed, ${m.sections().to_str()} sections"
+			Err(Migration({ problem: Edit, .. })) => "refused until edited"
+			Err(e) => "FAIL ${Str.inspect(e)}"
+		}
+		$out = $out.concat("# ${step.name} (${Str.inspect(step.mode)}): ${parsed}; check after: ${checked}\n${text}# snapshot\n${$snapshot}")
+	}
+	Ok($out)
+}
+
+main! = |_args| {
+	pg = sequence("postgres", pg_versions)
+	lite = sequence("sqlite", lite_versions)
+	duck = sequence("duckdb", duck_versions)
+	my = sequence("mysql", my_versions)
+	ms = sequence("mssql", ms_versions)
+	match (pg, lite, duck, my, ms) {
+		(Ok(a), Ok(b), Ok(c), Ok(d), Ok(f)) => {
+			echo!(a)
+			echo!(b)
+			echo!(c)
+			echo!(d)
+			echo!(f)
+			Ok({})
+		}
+		(Err(e), _, _, _, _) | (_, Err(e), _, _, _) | (_, _, Err(e), _, _) | (_, _, _, Err(e), _) | (_, _, _, _, Err(e)) => {
+			echo!("FAIL ${e}\n")
+			Err(Exit(1))
+		}
+	}
+}
+
+# ------------------------------------------------------------- the check
+
+snap : List(Sql.Defined(Pg)) -> Str
+snap = |schema| Sql.schema_text(schema)
+
+pg_v : U64 -> List(Sql.Defined(Pg))
+pg_v = |i| pg_versions.get(i) ?? []
+
+# The snapshot check fails when the schema has a change that no file has,
+# and names the statements a new file needs.
+expect Sql.check(snap(pg_v(0)), pg_v(0)) == Ok({ pending_drops: [] })
+expect
+	match Sql.check(snap(pg_v(0)), pg_v(1)) {
+		Err(Migration({ name: "", problem: Unplanned(lines) })) => lines.contains("ALTER TABLE \"posts\" ADD COLUMN \"note\" TEXT")
+		_ => Bool.False
+	}
+
+# A rename that a plan was not told about is a drop and an add: the check
+# fails, and the plan warns that it may be a rename.
+expect Sql.check(snap(pg_v(1)), pg_v(2)).is_err()
+expect
+	match Sql.plan(snap(pg_v(1)), pg_v(2)) {
+		Ok(p) => p.warnings(KeepData).contains(MaybeRenamed({ table: "posts", from: "title", to: "headline" }))
+		Err(_) => Bool.False
+	}
+
+# KeepData: the dropped column stays in the snapshot, nullable when it was
+# NOT NULL with no default (03 R47), and the check passes with it pending.
+expect
+	match Sql.plan(snap(pg_v(1)), pg_v(2)) {
+		Ok(p) => {
+			after = p.snapshot(KeepData)
+			after.contains("\"note\" TEXT") and after.contains("\"title\" TEXT, ") and !after.contains("\"title\" TEXT NOT NULL") and Sql.check(after, pg_v(2)) == Ok({ pending_drops: ["posts.note", "posts.title"] })
+		}
+		Err(_) => Bool.False
+	}
+
+# A rename of a column that is not there is an error.
+expect
+	match Sql.plan(snap(pg_v(1)), pg_v(2)) {
+		Ok(p) => p.renaming("posts", "nope", "headline").is_err() and p.renaming("posts", "title", "nope").is_err()
+		Err(_) => Bool.False
+	}
+
+renames_of : Sql.Plan, List((Str, Str)) -> Try(Sql.Plan, Sql.Error)
+renames_of = |p, pairs| pairs.fold_try(p, |acc, (a, b)| acc.renaming_table(a, b))
+
+# A table rename that a plan was not told about is a drop and a create: the
+# plan warns that it may be a rename (03 R46).
+expect
+	match Sql.plan(snap(pg_v(7)), pg_v(8)) {
+		Ok(p) => {
+			w = p.warnings(KeepData)
+			w.contains(MaybeRenamedTable({ from: "users", to: "members" })) and w.contains(MaybeRenamedTable({ from: "posts", to: "articles" }))
+		}
+		Err(_) => Bool.False
+	}
+
+# With the renames: no drop, no create, no warning, and the check passes.
+expect
+	match Sql.plan(snap(pg_v(7)), pg_v(8)) {
+		Ok(first) =>
+			match renames_of(first, [("users", "members"), ("posts", "articles")]) {
+				Ok(p) => {
+					lines = p.statements(KeepData).join()
+					lines.contains("ALTER TABLE \"users\" RENAME TO \"members\"") and !lines.any(|l| l.starts_with("CREATE TABLE") or l.starts_with("DROP TABLE")) and p.warnings(KeepData).is_empty() and Sql.check(p.snapshot(KeepData), pg_v(8)).is_ok()
+				}
+				Err(_) => Bool.False
+			}
+		Err(_) => Bool.False
+	}
+
+# A table rename of a table that is not there, or that the schema keeps, is an error.
+expect
+	match Sql.plan(snap(pg_v(7)), pg_v(8)) {
+		Ok(p) => p.renaming_table("nope", "members").is_err() and p.renaming_table("users", "nope").is_err() and p.renaming_table("users", "articles").is_ok() and renames_of(p, [("users", "members"), ("users", "articles")]).is_err()
+		Err(_) => Bool.False
+	}
+
+One : { id : I64, n : I8 }
+
+Two : { id : I64, m : I8 }
+
+ones : {} -> Sql.Table(db, One, { n : I8 })
+ones = |{}| Sql.table("ones")
+
+twos : {} -> Sql.Table(db, Two, { m : I8 })
+twos = |{}| Sql.table("twos")
+
+# PostgreSQL: a table rename renames the column checks after the table
+# (`<t>_<c>_check`), and a column rename in the same plan then renames the
+# check with the table's new name.
+expect {
+	one : List(Sql.Defined(Pg))
+	one = [ones({}).define().identity(|o| o.id).done()]
+	two : List(Sql.Defined(Pg))
+	two = [twos({}).define().identity(|o| o.id).done()]
+	match Sql.plan(snap(one), two) {
+		Ok(first) =>
+			match renames_of(first, [("ones", "twos")]).map_ok(|p| p.renaming("twos", "n", "m")) {
+				Ok(Ok(p)) =>
+					p.statements(KeepData)
+						== [
+							[
+								"ALTER TABLE \"ones\" RENAME TO \"twos\"",
+								"ALTER TABLE \"twos\" RENAME CONSTRAINT \"ones_pkey\" TO \"twos_pkey\"",
+								"ALTER TABLE \"twos\" RENAME CONSTRAINT \"ones_n_check\" TO \"twos_n_check\"",
+								"ALTER TABLE \"twos\" RENAME COLUMN \"n\" TO \"m\"",
+								"ALTER TABLE \"twos\" RENAME CONSTRAINT \"twos_n_check\" TO \"twos_m_check\"",
+							],
+						]
+				_ => Bool.False
+			}
+		Err(_) => Bool.False
+	}
+}
+
+# KeepData makes a kept NOT NULL column with no default nullable, in the file
+# and in the snapshot; DropData drops it (03 R47).
+expect
+	match Sql.plan(snap(pg_v(8)), pg_v(9)) {
+		Ok(p) => {
+			kept = p.snapshot(KeepData)
+			p.statements(KeepData) == [["ALTER TABLE \"members\" ALTER COLUMN \"rank\" DROP NOT NULL"]] and kept.contains("\"rank\" BIGINT, ") and !kept.contains("\"rank\" BIGINT NOT NULL") and Sql.check(kept, pg_v(9)) == Ok({ pending_drops: ["members.rank"] }) and p.statements(DropData) == [["ALTER TABLE \"members\" DROP COLUMN \"rank\""]]
+		}
+		Err(_) => Bool.False
+	}
+
+# A kept column that is nullable or has a default stays as it is: no statement.
+expect
+	match Sql.plan(snap(pg_v(1)), pg_v(2)) {
+		Ok(p) => !p.statements(KeepData).join().any(|l| l.contains("\"note\""))
+		Err(_) => Bool.False
+	}
+
+# A snapshot line the plan cannot read is an error that names it.
+expect
+	match Sql.check("CREATE VIEW \"v\" AS SELECT 1;\n", pg_v(0)) {
+		Err(Migration({ problem: Text(why), .. })) => why.contains("CREATE VIEW")
+		_ => Bool.False
+	}
+
+# ------------------------------------------------------------- files
+
+header : Str -> Str
+header = |name| "-- reify-sql migration ${name} dialect sqlite from abc\n"
+
+expect
+	match Migrate.parse("0001_a", "${header("0001_a")}CREATE TABLE \"a\" (\"x\" INTEGER);\nINSERT INTO \"a\" (\"x\")\nVALUES (1);\n-- reify: commit\n-- reify: sqlite-rebuild \"a\"\nCREATE TABLE \"a_reify_new\" (\"x\" INTEGER);\nINSERT INTO \"a_reify_new\" SELECT * FROM \"a\"\n") {
+		Ok(f) => f.dialect == "sqlite" and f.sections == [{ rebuild: "", statements: ["CREATE TABLE \"a\" (\"x\" INTEGER)", "INSERT INTO \"a\" (\"x\")\nVALUES (1)"], outside: Bool.False }, { rebuild: "a", statements: ["CREATE TABLE \"a_reify_new\" (\"x\" INTEGER)", "INSERT INTO \"a_reify_new\" SELECT * FROM \"a\""], outside: Bool.False }]
+		Err(_) => Bool.False
+	}
+
+# A `;` inside a string does not end a statement.
+expect
+	match Migrate.parse("0001_a", "${header("0001_a")}INSERT INTO \"a\" VALUES ('x;\ny');\n") {
+		Ok(f) => f.sections == [{ rebuild: "", statements: ["INSERT INTO \"a\" VALUES ('x;\ny')"], outside: Bool.False }]
+		Err(_) => Bool.False
+	}
+
+expect Migrate.parse("0001_a", "${header("0001_a")}-- reify: edit write it; then remove this line\nSELECT 1;\n").map_err(|e| e.problem) == Err(Edit)
+
+# A `-- reify: no-transaction` section (05 §9.4): its statements run with no transaction.
+expect
+	match Migrate.parse("0001_a", "${header("0001_a")}CREATE TABLE \"a\" (\"x\" INTEGER);\n-- reify: commit\n-- reify: no-transaction\nDROP INDEX CONCURRENTLY IF EXISTS \"a_x\";\nCREATE INDEX CONCURRENTLY \"a_x\" ON \"a\" (\"x\");\n") {
+		Ok(f) => f.sections == [{ rebuild: "", statements: ["CREATE TABLE \"a\" (\"x\" INTEGER)"], outside: Bool.False }, { rebuild: "", statements: ["DROP INDEX CONCURRENTLY IF EXISTS \"a_x\"", "CREATE INDEX CONCURRENTLY \"a_x\" ON \"a\" (\"x\")"], outside: Bool.True }]
+		Err(_) => Bool.False
+	}
+
+# A rebuild needs its transaction.
+expect Migrate.parse("0001_a", "${header("0001_a")}-- reify: no-transaction\n-- reify: sqlite-rebuild \"a\"\nCREATE TABLE \"a_reify_new\" (\"x\" INTEGER);\n").is_err()
+
+# The runners' locks (03 R110): PostgreSQL polls its session advisory lock and
+# takes the transaction lock on the same key; SQLite has neither.
+expect Postgres.migration_lock.poll.map_ok(|l| (l.take().sql, l.give())) == Ok(("SELECT pg_try_advisory_lock(7239431266073416525) AS \"locked\"", "SELECT pg_advisory_unlock(7239431266073416525)"))
+expect Postgres.migration_lock.in_tx == ["SELECT pg_advisory_xact_lock(7239431266073416525)"]
+expect Postgres.migration_lock.poll.map_ok(|l| (l.granted({ rows: [[{ name: "locked", cell: Bool(Bool.True) }]], affected: 0, tag: "" }), l.granted({ rows: [[{ name: "locked", cell: Bool(Bool.False) }]], affected: 0, tag: "" }))) == Ok((Bool.True, Bool.False))
+expect Sqlite.spec.migrations.lock.poll.is_err() and Sqlite.spec.migrations.lock.in_tx.is_empty()
+expect Migrate.parse("0001_a", "${header("0001_a")}BEGIN;\nSELECT 1;\nCOMMIT;\n").is_err()
+expect Migrate.parse("0001_a", "${header("0002_b")}SELECT 1;\n").is_err()
+expect Migrate.parse("0001 a", "${header("0001 a")}SELECT 1;\n").is_err()
+expect Migrate.parse("0001_a", "-- reify-sql migration 0001_a from abc\nSELECT 1;\n").is_err()
+
+# ------------------------------------------------------------- decide
+
+file : Str, U64, List(Str) -> Migrate.File
+file = |name, n, replaces| { name, dialect: "sqlite", replaces, sections: List.repeat({ rebuild: "", statements: ["SELECT 1"], outside: Bool.False }, n), checksum: "c_${name}" }
+
+row : Str, U64, U64 -> Migrate.Row
+row = |name, sections, done| { name, checksum: "c_${name}", sections, done }
+
+decide = |rows, files| Migrate.decide(rows, files, "sqlite", Bool.True)
+
+# An empty database runs every file; a database with history only the rest.
+expect decide([], [file("a", 1, []), file("b", 2, [])]) == Ok({ actions: [Run({ name: "a", from: 1 }), Run({ name: "b", from: 1 })], ahead: [] })
+expect decide([row("a", 1, 1)], [file("a", 1, []), file("b", 2, [])]) == Ok({ actions: [Run({ name: "b", from: 1 })], ahead: [] })
+
+# A partly applied file goes on at its next section.
+expect decide([row("a", 1, 1), row("b", 2, 1)], [file("a", 1, []), file("b", 2, [])]) == Ok({ actions: [Run({ name: "b", from: 2 })], ahead: [] })
+
+# Idempotent: nothing runs twice.
+expect decide([row("a", 1, 1), row("b", 2, 2)], [file("a", 1, []), file("b", 2, [])]) == Ok({ actions: [], ahead: [] })
+
+# An applied file whose text changed is refused.
+expect decide([{ ..row("a", 1, 1), checksum: "other" }], [file("a", 1, [])]).map_err(|e| e.problem) == Err(Changed)
+
+# A file before an applied one is out of order.
+expect decide([row("b", 1, 1)], [file("a", 1, []), file("b", 1, [])]).map_err(|e| e.problem) == Err(OutOfOrder)
+
+# A file with no section has no history row; a later applied file does not
+# make it out of order.
+expect decide([row("b", 1, 1)], [file("a", 0, []), file("b", 1, [])]) == Ok({ actions: [], ahead: [] })
+
+# History rows that no file has are ahead, not an error.
+expect decide([row("a", 1, 1), row("z", 1, 1)], [file("a", 1, [])]) == Ok({ actions: [], ahead: ["z"] })
+
+# A squashed file over applied files is recorded; over a part of them, refused.
+expect decide([row("a", 1, 1), row("b", 1, 1)], [file("s", 1, ["a", "b"])]) == Ok({ actions: [Adopt("s")], ahead: [] })
+expect decide([row("a", 1, 1)], [file("s", 1, ["a", "b"])]).is_err()
+expect decide([row("a", 1, 1), row("b", 2, 1)], [file("s", 1, ["a", "b"])]).is_err()
+
+# A file of another dialect, and a rebuild on a dialect that does not rebuild, are refused.
+expect Migrate.decide([], [file("a", 1, [])], "postgres", Bool.False).is_err()
+expect Migrate.decide([], [{ ..file("a", 1, []), dialect: "postgres", sections: [{ rebuild: "t", statements: [], outside: Bool.False }] }], "postgres", Bool.False).is_err()
+
+# The history statement of each section.
+expect Migrate.mark(file("a", 2, []), 1, Err(None)) == Write("INSERT INTO \"_reify_sql_migration\" (\"name\", \"checksum\", \"sections\", \"done\", \"kind\", \"applied_at\") VALUES ('a', 'c_a', 2, 1, 'run', NULL)")
+expect Migrate.mark(file("a", 2, []), 2, Ok(1)) == Write("UPDATE \"_reify_sql_migration\" SET \"done\" = 2, \"applied_at\" = CURRENT_TIMESTAMP WHERE \"name\" = 'a'")
+expect Migrate.mark(file("a", 2, []), 1, Ok(1)) == Skip
+expect Migrate.mark(file("a", 3, []), 3, Ok(1)) != Skip
+
+# ------------------------------------------------------------- keyed columns
+
+# `ColumnDef.keyed` (03 R112): a column of the primary key, a unique key, a
+# foreign key or an index is keyed; the others are not.
+KeyedRow : { id : I64, email : Str, team : I64, note : Str }
+
+NewKeyedRow : { email : Str, team : I64, note : Str }
+
+keyed_row : Code.Proxy(KeyedRow)
+keyed_row = Code.proxy()
+
+new_keyed_row : Code.Proxy(NewKeyedRow)
+new_keyed_row = Code.proxy()
+
+expect {
+	draft = { ..Schema.draft("k", Code.ty_of(keyed_row), Code.ty_of(new_keyed_row)), identity: ["id"], uniques: [["email"]], indexes: [[Column({ source: "", name: "team" })]] }
+	keyed = match Schema.table(draft, [], Postgres.spec, []) {
+		Ok({ create: CreateTable(x), .. }) => x.columns.keep_if(|c| c.keyed).map(|c| c.name)
+		_ => []
+	}
+	keyed.len() == 3 and ["id", "email", "team"].all(|n| keyed.contains(n))
+}

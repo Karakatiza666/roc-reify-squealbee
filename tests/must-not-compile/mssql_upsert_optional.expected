@@ -1,0 +1,3 @@
+mssql_upsert_optional.roc:18:10
+compile time crash
+MERGE has no DEFAULT in its source rows) has no form on mssql

@@ -1,0 +1,3 @@
+fts5_on_postgres.roc:25:60
+type mismatch
+This record is missing the field: sqlite

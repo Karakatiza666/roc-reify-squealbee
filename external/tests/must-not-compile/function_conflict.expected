@@ -1,0 +1,3 @@
+function_conflict.roc:17:1
+compile time crash
+plugin conflict: the plugins pgvector and pgvector_copy both lower the function Pgvector.cosine_distance

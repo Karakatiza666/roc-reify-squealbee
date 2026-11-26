@@ -1,0 +1,3 @@
+refuse_order_by_constant.roc:24:9
+compile time crash
+translation refused: ORDER BY a parameter or a literal sorts by a constant

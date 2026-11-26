@@ -1,0 +1,3 @@
+users: postgres, first placeholder $1, capabilities postgres, returning, row_locks, distinct_on, right_join, on_conflict, savepoints
+users: sqlite, first placeholder ?1, capabilities sqlite, returning, on_conflict, savepoints
+users: postgres, first placeholder $1, capabilities postgres, returning, row_locks, distinct_on, right_join, on_conflict, savepoints, tenancy

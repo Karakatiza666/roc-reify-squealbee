@@ -1,0 +1,3 @@
+capture_unmapped_opaque.roc:27:47
+translation refused
+this captured value cannot be bound: the type Cents has no column form: neither the package, the dialect nor a plugin of this database maps it

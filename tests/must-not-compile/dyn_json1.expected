@@ -1,0 +1,3 @@
+dyn_json1.roc:35:18
+compile time crash
+needs the capability `json1`

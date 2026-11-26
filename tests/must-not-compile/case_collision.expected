@@ -1,0 +1,3 @@
+case_collision.roc:21:1
+compile time crash
+schema refused: the tables `users` and `Users` differ only in the case of their letters; MySQL, SQL Server and DuckDB read them as one name, so rename one (03 R126)

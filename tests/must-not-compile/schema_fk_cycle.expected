@@ -1,0 +1,3 @@
+schema_fk_cycle.roc:24:1
+compile time crash
+schema refused: the tables `users`, `posts` reference each other in a cycle (`users` → `posts` → `users`)

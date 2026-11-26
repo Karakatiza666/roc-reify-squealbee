@@ -1,0 +1,449 @@
+## Inputs to parameters (05 §11, binding): the value of each placeholder of a
+## step, taken from its slot plan, converted to a `Dialect.Param`.
+##
+## A plan entry says where a value comes from: `Input(k)`, the `k`th captured
+## input of the bound chain (`Code.Value`, in slot order); `Pre(k)`, an input
+## that sequencing (`then`, `all`) fixed earlier; `Extra(name)`, a value that a
+## plugin's transform asked for and the connection holds (05 §7.5). Its SQL type
+## says what the value must become.
+##
+## A `Code.Value` follows the Roc type of the captured value: an integer is an
+## `Int` (`I128`), a nominal value a `Wrap` of its backing, a `Try(a, [Null])`
+## a `Tag` (`Ok` with the value, or `Err`, which binds SQL `NULL`).
+##
+## This is run-time code (08 §7): matches only, no function arguments in a walk.
+## Internal: `Sql`'s runner calls it.
+import Ast
+import Dialect
+
+Bind :: {}.{
+
+	## The parameters of one step: its plan's values in order, or the first
+	## slot (counted from 0) that cannot be bound, with the reason.
+	plan : List({ from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }), { inputs : List(Code.Value), pre : List(Code.Value), extras : List({ name : Str, value : Dialect.Param }), lists : [JsonArray, ArrayLiteral] } -> Try(List(Dialect.Param), { slot : U64, message : Str })
+	plan = |slots, from| {
+		var $out = []
+		var $k = 0
+		for s in slots {
+			value = match s.from {
+				Input(i) =>
+					match from.inputs.get(i) {
+						Ok(v) => Bind.param(v, s.ty, from.lists)
+						Err(_) => Err("the statement has no captured input ${i.to_str()}")
+					}
+				Pre(i) =>
+					match from.pre.get(i) {
+						Ok(v) => Bind.param(v, s.ty, from.lists)
+						Err(_) => Err("the sequence has no input ${i.to_str()}")
+					}
+				Extra(name) =>
+					match from.extras.find_first(|x| x.name == name) {
+						Ok(x) => Ok(x.value)
+						Err(_) => Err("the value `${name}` that a transform asked for was not supplied; add it to the connection with `with_extra`")
+					}
+			}
+			match value {
+				Ok(p) => {
+					$out = $out.append(p)
+				}
+				Err(message) => return Err({ slot: $k, message })
+			}
+			$k = $k + 1
+		}
+		Ok($out)
+	}
+
+	## One value as a parameter of SQL type `ty`.
+	param : Code.Value, Ast.SqlType, [JsonArray, ArrayLiteral] -> Try(Dialect.Param, Str)
+	param = |value, ty, lists| match value {
+		# A nullable value (`Try(a, [Null])`): `Err` is SQL NULL.
+		Tag("Ok", [inner]) => Bind.param(inner, ty, lists)
+		Tag("Err", _) => Ok(Null)
+		Wrap(inner) => Bind.param(inner, ty, lists)
+		Int(n) =>
+			if n < -9223372036854775808 or n > 9223372036854775807 {
+				Err("the value ${n.to_str()} does not fit a signed 64-bit integer, the largest the engines store")
+			} else {
+				Ok(Int(n.to_i64_wrap()))
+			}
+		U128(n) => Err("the value ${n.to_str()} does not fit a signed 64-bit integer, the largest the engines store")
+		Frac(f) =>
+			if f.is_nan() or f.is_infinite() {
+				Err("the float ${f.to_str()} has no SQL value (SQLite stores NaN as NULL)")
+			} else {
+				Ok(Real(f))
+			}
+		Dec(d) => Ok(Text(d.to_str()))
+		Bool(b) => Ok(Bool(b))
+		Str(s) => Ok(Text(s))
+		List(items) =>
+			match ty {
+				Bytes => items.map_try(byte).map_ok(|bs| Bytes(bs))
+				ArrayOf(_) =>
+					match lists {
+						JsonArray => items.map_try(json_item).map_ok(|xs| Text("[${Str.join_with(xs, ",")}]"))
+						ArrayLiteral => items.map_try(array_item).map_ok(|xs| Text("{${Str.join_with(xs, ",")}}"))
+					}
+				_ => Err("a list is bound only as bytes or as a list parameter")
+			}
+		Absent => Ok(Null)
+		# A tag of a union without payloads is stored as its name (05 §8.3).
+		Tag(name, []) =>
+			match ty {
+				Text => Ok(Text(name))
+				_ => Err("this value has no SQL parameter form")
+			}
+		# A value whose type holds a column type of this package, which the
+		# compiler encoded in `Bind.Format` (`Code.Binds`).
+		Encoded(bytes) =>
+			match Bind.decoded(bytes, []) {
+				Ok(v) => Bind.param(v, ty, lists)
+				Err(why) => Err(why)
+			}
+		Record(_) | Tuple(_) | Tag(_, _) => Err("this value has no SQL parameter form")
+	}
+
+	## The format a captured value is bound in at a `Code.Binds` place, where
+	## its type holds an opaque type: this package's column types (`Sql.Date`,
+	## `Sql.Time`, `Sql.Timestamp`, `Sql.Uuid`, `Sql.JsonOf`), or a record or
+	## list of them, such as a row of an insert. The compiler runs the value's
+	## own `encoder_for` while the program runs and hands the bytes to the
+	## statement (`Code.Value` `Encoded`), and `decoded` reads them back when
+	## the statement is bound. A column type writes its text form, the form
+	## its column stores on SQLite and reads on PostgreSQL (`$1::DATE`).
+	##
+	## Each value is a kind byte and its contents: `1` a text (its byte count
+	## in 8 bytes, big-endian, then its bytes), `2` a `Bool` (one byte), `3` an
+	## integer (16 bytes, two's complement), `4` a `U128` (16 bytes), `5` a
+	## float (its `F64` bits in 8 bytes), `6` a `Dec` (its attos in 16 bytes),
+	## `7` a record (each field a `1`, its name as a text, its value; then a
+	## `0`), `8` a list and `10` a tuple (their items, then a `0`), `9` a tag
+	## (its name as a text, its payloads, then a `0`), `11` a value that has
+	## no parameter (a text that says why), and `12` the `Err(Null)` of a
+	## `Try(a, [Null])` (whose `Ok(a)` is the `a`).
+	Format := [Default].{
+		default : () -> Bind.Format
+		default = || Default
+
+		rename_field : Bind.Format, Str -> Str
+		rename_field = |_, name| name
+
+		encode_str : Str, List(U8) -> Try(List(U8), [])
+		encode_str = |s, out| Ok(put_text(out.append(1), s))
+
+		## `Err(Null)` of a `Try(a, [Null])`; its `Ok(a)` is the `a`.
+		encode_null : List(U8) -> Try(List(U8), [])
+		encode_null = |out| Ok(out.append(12))
+
+		encode_bool : Bool, List(U8) -> Try(List(U8), [])
+		encode_bool = |b, out| Ok(out.concat([2, if (b) 1 else 0]))
+
+		encode_i8 : I8, List(U8) -> Try(List(U8), [])
+		encode_i8 = |n, out| Ok(put_int(out, n.to_i128()))
+
+		encode_i16 : I16, List(U8) -> Try(List(U8), [])
+		encode_i16 = |n, out| Ok(put_int(out, n.to_i128()))
+
+		encode_i32 : I32, List(U8) -> Try(List(U8), [])
+		encode_i32 = |n, out| Ok(put_int(out, n.to_i128()))
+
+		encode_i64 : I64, List(U8) -> Try(List(U8), [])
+		encode_i64 = |n, out| Ok(put_int(out, n.to_i128()))
+
+		encode_i128 : I128, List(U8) -> Try(List(U8), [])
+		encode_i128 = |n, out| Ok(put_int(out, n))
+
+		encode_u8 : U8, List(U8) -> Try(List(U8), [])
+		encode_u8 = |n, out| Ok(put_int(out, n.to_i128()))
+
+		encode_u16 : U16, List(U8) -> Try(List(U8), [])
+		encode_u16 = |n, out| Ok(put_int(out, n.to_i128()))
+
+		encode_u32 : U32, List(U8) -> Try(List(U8), [])
+		encode_u32 = |n, out| Ok(put_int(out, n.to_i128()))
+
+		encode_u64 : U64, List(U8) -> Try(List(U8), [])
+		encode_u64 = |n, out| Ok(put_int(out, n.to_i128()))
+
+		encode_u128 : U128, List(U8) -> Try(List(U8), [])
+		encode_u128 = |n, out| Ok(put_bits(out.append(4), n, 16))
+
+		encode_f32 : F32, List(U8) -> Try(List(U8), [])
+		encode_f32 = |f, out| Ok(put_bits(out.append(5), f.to_f64().to_bits().to_u128(), 8))
+
+		encode_f64 : F64, List(U8) -> Try(List(U8), [])
+		encode_f64 = |f, out| Ok(put_bits(out.append(5), f.to_bits().to_u128(), 8))
+
+		encode_dec : Dec, List(U8) -> Try(List(U8), [])
+		encode_dec = |d, out| Ok(put_bits(out.append(6), d.to_attos().to_u128_wrap(), 16))
+
+		## Each field present is a `1`, its name, then its value. A `?:` field
+		## the record leaves out writes nothing.
+		encode_record : List(U8), U64, (List(U8), (List(U8), Str, (List(U8) -> Try(List(U8), [])) -> Try(List(U8), [])) -> Try(List(U8), [])) -> Try(List(U8), [])
+		encode_record = |out, _, write_fields| Ok(write_fields(out.append(7), |acc, name, write_value| write_value(put_text(acc.append(1), name)))?.append(0))
+
+		encode_list : List(U8), U64, (List(U8), (List(U8), (List(U8) -> Try(List(U8), [])) -> Try(List(U8), [])) -> Try(List(U8), [])) -> Try(List(U8), [])
+		encode_list = |out, _, write_items| Ok(write_items(out.append(8), |acc, write_item| write_item(acc))?.append(0))
+
+		encode_tuple : List(U8), U64, (List(U8), (List(U8), (List(U8) -> Try(List(U8), [])) -> Try(List(U8), [])) -> Try(List(U8), [])) -> Try(List(U8), [])
+		encode_tuple = |out, _, write_items| Ok(write_items(out.append(10), |acc, write_item| write_item(acc))?.append(0))
+
+		encode_tag : List(U8), Str, U64, (List(U8), (List(U8), (List(U8) -> Try(List(U8), [])) -> Try(List(U8), [])) -> Try(List(U8), [])) -> Try(List(U8), [])
+		encode_tag = |out, tag, _, write_payloads| Ok(write_payloads(put_text(out.append(9), tag), |acc, write_item| write_item(acc))?.append(0))
+
+		## A value that has no parameter, with the reason; binding it is a
+		## `Bind` error that names the reason.
+		encode_refused : Str, List(U8) -> List(U8)
+		encode_refused = |why, out| put_text(out.append(11), why)
+	}
+
+	## The value of the bytes `Format` wrote: a text is `Str`, every integer
+	## but a `U128` is `Int`, a list `List`, a tag `Tag`. A record is `Record`
+	## with one value per name of `names`, in that order, `Absent` for a name
+	## the record does not hold (the field order of the record's `Code.Ty`,
+	## as the `Code.Value` of a record has it). With no names, the fields in
+	## the order they were written.
+	decoded : List(U8), List(Str) -> Try(Code.Value, Str)
+	decoded = |bytes, names| match read_value(bytes, 0, names) {
+		Ok((v, next)) if next == bytes.len() => Ok(v)
+		Ok(_) => Err(bad_bytes)
+		Err(why) => Err(why)
+	}
+
+	## A run-time `LIMIT` or `OFFSET`. Both engines fail on a value above the
+	## `I64` maximum, so it is refused here with a message naming the value.
+	limit : U64 -> Try(Dialect.Param, Str)
+	limit = |n| match n.to_i64_try() {
+		Ok(i) => Ok(Int(i))
+		Err(_) => Err("the limit ${n.to_str()} is above the largest the engines accept, ${I64.highest.to_str()}")
+	}
+}
+
+bad_bytes : Str
+bad_bytes = "a captured value whose bytes `Bind.Format` did not write"
+
+put_text : List(U8), Str -> List(U8)
+put_text = |out, text| {
+	bytes = text.to_utf8()
+	put_bits(out, bytes.len().to_u128(), 8).concat(bytes)
+}
+
+put_int : List(U8), I128 -> List(U8)
+put_int = |out, n| put_bits(out.append(3), n.to_u128_wrap(), 16)
+
+## The low `width` bytes of `bits`, the most significant first.
+put_bits : List(U8), U128, U64 -> List(U8)
+put_bits = |out, bits, width| {
+	var $out = out
+	var $k = width
+	while $k > 0 {
+		$k = $k - 1
+		$out = $out.append(bits.shr_zf_wrap(($k * 8).to_u8_wrap()).to_u8_wrap())
+	}
+	$out
+}
+
+## The `width` bytes at `at`, big-endian.
+read_bits : List(U8), U64, U64 -> Try(U128, Str)
+read_bits = |bytes, at, width| {
+	part = bytes.sublist({ start: at, len: width })
+	if part.len() == width {
+		var $bits = 0
+		for b in part {
+			$bits = $bits.shl_wrap(8).bitwise_or(b.to_u128())
+		}
+		Ok($bits)
+	} else {
+		Err(bad_bytes)
+	}
+}
+
+read_text : List(U8), U64 -> Try((Str, U64), Str)
+read_text = |bytes, at| {
+	count = read_bits(bytes, at, 8)?.to_u64_wrap()
+	part = bytes.sublist({ start: at + 8, len: count })
+	if part.len() != count {
+		return Err(bad_bytes)
+	}
+	match Str.from_utf8(part) {
+		Ok(text) => Ok((text, at + 8 + count))
+		Err(_) => Err(bad_bytes)
+	}
+}
+
+## The value that starts at `at`, and where the next one starts.
+read_value : List(U8), U64, List(Str) -> Try((Code.Value, U64), Str)
+read_value = |bytes, at, names| match bytes.get(at) {
+	Ok(1) => {
+		(text, next) = read_text(bytes, at + 1)?
+		Ok((Str(text), next))
+	}
+	Ok(2) =>
+		match bytes.get(at + 1) {
+			Ok(b) => Ok((Bool(b == 1), at + 2))
+			Err(_) => Err(bad_bytes)
+		}
+	Ok(3) => Ok((Int(read_bits(bytes, at + 1, 16)?.to_i128_wrap()), at + 17))
+	Ok(4) => Ok((U128(read_bits(bytes, at + 1, 16)?), at + 17))
+	Ok(5) => Ok((Frac(F64.from_bits(read_bits(bytes, at + 1, 8)?.to_u64_wrap())), at + 9))
+	Ok(6) => Ok((Dec(Dec.from_attos(read_bits(bytes, at + 1, 16)?.to_i128_wrap())), at + 17))
+	Ok(7) => {
+		var $fields = []
+		var $at = at + 1
+		while bytes.get($at) == Ok(1) {
+			(name, start) = read_text(bytes, $at + 1)?
+			(v, next) = read_value(bytes, start, [])?
+			$fields = $fields.append({ name, v })
+			$at = next
+		}
+		if bytes.get($at) != Ok(0) {
+			return Err(bad_bytes)
+		}
+		values = if names.is_empty() {
+			$fields.map(|f| f.v)
+		} else {
+			names.map(
+				|n| match $fields.find_first(|f| f.name == n) {
+					Ok(f) => f.v
+					Err(_) => Absent
+				},
+			)
+		}
+		Ok((Record(values), $at + 1))
+	}
+	Ok(8) => {
+		(items, next) = read_items(bytes, at + 1, names)?
+		Ok((List(items), next))
+	}
+	Ok(10) => {
+		(items, next) = read_items(bytes, at + 1, [])?
+		Ok((Tuple(items), next))
+	}
+	Ok(9) => {
+		(tag, start) = read_text(bytes, at + 1)?
+		(items, next) = read_items(bytes, start, [])?
+		Ok((Tag(tag, items), next))
+	}
+	Ok(11) => {
+		(why, _) = read_text(bytes, at + 1)?
+		Err(why)
+	}
+	Ok(12) => Ok((Tag("Err", [Tag("Null", [])]), at + 1))
+	_ => Err(bad_bytes)
+}
+
+## The items from `at` up to a `0`, and where the next value starts. The
+## items of a list of records (`insert_many`) are records of `names`.
+read_items : List(U8), U64, List(Str) -> Try((List(Code.Value), U64), Str)
+read_items = |bytes, at, names| {
+	var $items = []
+	var $at = at
+	while bytes.get($at) != Ok(0) {
+		(v, next) = read_value(bytes, $at, names)?
+		$items = $items.append(v)
+		$at = next
+	}
+	Ok(($items, $at + 1))
+}
+
+byte : Code.Value -> Try(U8, Str)
+byte = |v| match v {
+	Int(n) if n >= 0 and n <= 255 => Ok(n.to_u8_wrap())
+	_ => Err("a byte list holds a value that is not a byte")
+}
+
+## An item of a list bound as a JSON array: an integer, or a string.
+json_item : Code.Value -> Try(Str, Str)
+json_item = |v| match v {
+	Int(n) => Ok(n.to_str())
+	Str(s) => Ok(json_string(s))
+	Wrap(inner) => json_item(inner)
+	_ => Err("a list parameter holds integers or strings")
+}
+
+## An item of a PostgreSQL array literal: an integer, or a double-quoted string.
+array_item : Code.Value -> Try(Str, Str)
+array_item = |v| match v {
+	Int(n) => Ok(n.to_str())
+	Str(s) => Ok("\"${s.replace_each("\\", "\\\\").replace_each("\"", "\\\"")}\"")
+	Wrap(inner) => array_item(inner)
+	_ => Err("a list parameter holds integers or strings")
+}
+
+## A JSON string: quotes, backslashes and control characters escaped.
+json_string : Str -> Str
+json_string = |s| {
+	var $out = []
+	for b in s.to_utf8() {
+		$out = match b {
+			34 => $out.concat([92, 34])
+			92 => $out.concat([92, 92])
+			10 => $out.concat([92, 110])
+			13 => $out.concat([92, 114])
+			9 => $out.concat([92, 116])
+			_ if b < 32 => $out.concat("\\u00".to_utf8()).concat(hex2(b))
+			_ => $out.append(b)
+		}
+	}
+	"\"${Str.from_utf8($out) ?? ""}\""
+}
+
+hex2 : U8 -> List(U8)
+hex2 = |b| {
+	digits = "0123456789abcdef".to_utf8()
+	[digits.get((b // 16).to_u64()) ?? 48, digits.get((b % 16).to_u64()) ?? 48]
+}
+
+expect Bind.limit(10) == Ok(Int(10))
+expect Bind.limit(9223372036854775807) == Ok(Int(9223372036854775807))
+expect Bind.limit(9223372036854775808) == Err("the limit 9223372036854775808 is above the largest the engines accept, 9223372036854775807")
+
+# Scalars, a nullable value either way, a nominal value, bytes.
+expect Bind.param(Int(5), BigInt, JsonArray) == Ok(Int(5))
+expect Bind.param(Int(9223372036854775808), BigInt, JsonArray) == Err("the value 9223372036854775808 does not fit a signed 64-bit integer, the largest the engines store")
+expect Bind.param(Tag("Ok", [Str("x")]), Text, JsonArray) == Ok(Text("x"))
+expect Bind.param(Tag("Err", [Tag("Null", [])]), Text, JsonArray) == Ok(Null)
+expect Bind.param(Wrap(Int(3)), BigInt, JsonArray) == Ok(Int(3))
+expect Bind.param(List([Int(1), Int(255)]), Bytes, JsonArray) == Ok(Bytes([1, 255]))
+expect Bind.param(Frac(1.5), Double, JsonArray) == Ok(Real(1.5))
+expect Bind.param(Tag("Admin", []), Text, JsonArray) == Ok(Text("Admin"))
+
+# A list parameter: a JSON array on SQLite, an array literal on PostgreSQL.
+expect Bind.param(List([Int(1), Int(2)]), ArrayOf(BigInt), JsonArray) == Ok(Text("[1,2]"))
+expect Bind.param(List([Str("a\"b"), Str("c")]), ArrayOf(Text), JsonArray) == Ok(Text("[\"a\\\"b\",\"c\"]"))
+expect Bind.param(List([Str("a\"b"), Str("c")]), ArrayOf(Text), ArrayLiteral) == Ok(Text("{\"a\\\"b\",\"c\"}"))
+
+# A plan: inputs, earlier inputs, an extra; a missing extra names its slot.
+expect {
+	from = { inputs: [Int(1), Str("a")], pre: [Int(9)], extras: [{ name: "tenant", value: Int(7) }], lists: JsonArray }
+	Bind.plan([{ from: Input(1), ty: Text }, { from: Pre(0), ty: BigInt }, { from: Extra("tenant"), ty: BigInt }], from) == Ok([Text("a"), Int(9), Int(7)])
+}
+
+expect {
+	from = { inputs: [], pre: [], extras: [], lists: JsonArray }
+	Bind.plan([{ from: Extra("tenant"), ty: BigInt }], from) == Err({ slot: 0, message: "the value `tenant` that a transform asked for was not supplied; add it to the connection with `with_extra`" })
+}
+
+# `Format` and `decoded`: a value encoded as the compiler encodes a capture at
+# a `Code.Binds` place reads back as the `Code.Value` of its type; a record
+# reads as the fields of `names`, `Absent` for a `?:` field it leaves out.
+encoded : a -> List(U8) where [a.encoder_for : Bind.Format -> (a, List(U8) -> Try(List(U8), []))]
+encoded = |value| {
+	Shape : a
+	encode = Shape.encoder_for(Bind.Format.default())
+	match encode(value, []) {
+		Ok(bytes) => bytes
+	}
+}
+
+Sample : { name : Str, n : I64, big : U64, f : F64, ok : Bool, lead : Try(I64, [Null]), kind : [Admin, Member], team ?: I64, tags : List(Str) }
+
+sample : Sample
+sample = { name: "a\"b", n: -3, big: 18446744073709551615, f: 1.5, ok: Bool.True, lead: Err(Null), kind: Admin, tags: ["x"] }
+
+expect Bind.decoded(encoded(sample), ["big", "f", "kind", "lead", "n", "name", "ok", "tags", "team"]) == Ok(Record([Int(18446744073709551615), Frac(1.5), Tag("Admin", []), Tag("Err", [Tag("Null", [])]), Int(-3), Str("a\"b"), Bool(Bool.True), List([Str("x")]), Absent]))
+expect Bind.decoded(encoded([{ a: 1.I64 }, { a: 2 }]), ["a"]) == Ok(List([Record([Int(1)]), Record([Int(2)])]))
+expect Bind.decoded(encoded(0.25.Dec), []) == Ok(Dec(0.25))
+expect Bind.decoded(encoded("x"), []).is_ok() and Bind.decoded([1, 0], []).is_err()
+expect Bind.param(Encoded(encoded(Ok(7.I64))), BigInt, JsonArray) == Ok(Int(7))
+expect Bind.param(Encoded(Bind.Format.encode_refused("no JSON", [])), Jsonb, JsonArray) == Err("no JSON")

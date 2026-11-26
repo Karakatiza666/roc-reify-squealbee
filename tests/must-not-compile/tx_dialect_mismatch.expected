@@ -1,0 +1,4 @@
+tx_dialect_mismatch.roc:29:15
+type mismatch
+Sql.Tx(Lite)
+Sql.Prepared(Sql.Db(Postgres.Plain, Postgres.Caps({})), Sql.Written)

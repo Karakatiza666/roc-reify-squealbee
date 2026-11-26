@@ -1,0 +1,131 @@
+# Errors
+
+The package finds most mistakes while the compiler runs. A mistake that the types cannot show stops the build with a report. The rest come back from `run!` as a value of `Sql.Error`.
+
+| Phase | What reports it | Section |
+| --- | --- | --- |
+| Build | The type checker: a type mismatch or a missing method | [Type errors](#type-errors) |
+| Build | The translator: `translation refused`, with a reason | [Refused translations](#refused-translations) |
+| Build | A check of the schema or the config: `compile time crash`, with a reason | [Schema and config checks](#schema-and-config-checks) |
+| Run | `Sql.Error` from `run!`, `connect!`, `transaction!`, `migrate!` | [Run-time errors](#run-time-errors) |
+
+Each row of the build tables has a program in `tests/must-not-compile/` (or `external/tests/must-not-compile/` for plugins). The test harness checks that the program fails with the text in the "Message" column, and that the same program without the mistake (in `tests/must-compile/`) compiles. So the messages here are the messages of the compiler that the tests run.
+
+## Type errors
+
+| Mistake | Message (parts) | Fix | Case |
+| --- | --- | --- | --- |
+| A misspelled column | `This record does not have a field named emial.` and `So maybe emial should be email?` | Use the field name of the row type | `tests/must-not-compile/misspelled_column.roc` |
+| A nullable column read as a required one; a result type that is not the annotation | `This expression is used in an unexpected way.`, then the two types: `List(Try(Str, [Null]))` against `Sql.Prepared(Pg, List(Str))` | Annotate the result as `Try(a, [Null])`, or give a value for the absent case in the lambda (`u.bio ?? ""`) | `tests/must-not-compile/nullable_as_required.roc` |
+| An insert without a required field | `This record is missing these fields:` | Give the field, or make it `?:` in the insert type and give its column a default | `tests/must-not-compile/write_insert_missing_field.roc` |
+| A clause in the wrong state, such as `filter` after `group_by` | `The value's type, which does not have a method named filter, is:` and `Sql.Grouped(` | Put `filter` before `group_by` (the `WHERE`), or filter the aggregate's result | `tests/must-not-compile/clause_state.roc` |
+| A `?:` field in a result without `Sql.null` | `The value's type, which does not have a method named parser_for, is:` and `{ nick: Try(Str, [MissingField]) }` | Write `Sql.null(u.?nick)`: its type is `Try(Str, [Null])`, which a row decodes | `tests/must-not-compile/forgotten_null.roc` |
+| A statement of one database run on a connection of another | `Sql.Conn(Lite)` against `Sql.Prepared(Pg, Sql.Written)` | Use one database type for the connection and the statement | `tests/must-not-compile/dialect_mismatch.roc` |
+| A feature that the database type does not have (a method gate, such as `right_join` on SQLite before 3.39) | `type mismatch`; the type of the expression has the capability as a field, `right_join: {}`, which the database type does not have | Add the capability to the type when the engine has it (`Sqlite.right_join`), or write the query another way. The report has no hint | `tests/must-not-compile/refuse_right_join_sqlite.roc` |
+| `returning` on a database type without the capability `returning` | `type mismatch` with `Sql.Prepared(NoReturning, List({ id: I64 }))` | Use a database type with `returning`. `Postgres.Db` and `Sqlite.Db` have it; a dialect of your own declares it | `tests/must-not-compile/write_returning_capability.roc` |
+| An upsert (`on_conflict`, `on_conflict_ignore`) on a database type without the capability `on_conflict` | `type mismatch` with `on_conflict: {}` | Use a database type with `on_conflict`. `Postgres.Db` and `Sqlite.Db` have it; a dialect of your own declares it | `tests/must-not-compile/no_on_conflict.roc` |
+| `returning` on MySQL | `type mismatch` with `returning: {}` and `Mysql.Caps({})` | Read the rows after the write ([MySQL](mysql.md)) | `tests/must-not-compile/mysql_returning.roc` |
+| `on_conflict` on MySQL | `type mismatch` with `on_conflict: {}` and `Mysql.Caps({})` | Use `on_duplicate_key`, which fires on any unique key ([MySQL](mysql.md)) | `tests/must-not-compile/mysql_on_conflict.roc` |
+| `right_join` on MySQL (no `FULL JOIN`) | `type mismatch` with `right_join: {}` and `Mysql.Caps({})` | Write a `LEFT JOIN` the other way round | `tests/must-not-compile/mysql_full_join.roc` |
+| A row lock (`for_update`) on DuckDB | `type mismatch` with `row_locks: {}` and `Duckdb.Caps({})` | DuckDB has no row locks; it finds a write-write conflict at the statement or at `COMMIT`, which `transaction!` retries ([DuckDB](duckdb.md)) | `tests/must-not-compile/duckdb_row_lock.roc` |
+| `tx.savepoint!` on DuckDB | `type mismatch` with `savepoints: {}` and `Sql.Tx(Duck)` | DuckDB has no savepoints: any error ends the transaction ([DuckDB](duckdb.md)) | `tests/must-not-compile/duckdb_savepoint.roc` |
+| `tx.savepoint!` on a database type without the capability `savepoints` | `type mismatch` with `savepoints: {}` and `Sql.Tx(NoSp)` | Use a database type with `savepoints`. `Postgres.Db` and `Sqlite.Db` have it; a dialect of your own declares it | `tests/must-not-compile/no_savepoints.roc` |
+| A plugin's function on a database type without the plugin's capability | `This record is missing the field: pgvector` | Add the capability to the type and the plugin to the config | `external/tests/must-not-compile/capability_missing.roc` |
+| A subquery on a table of another database | `Sql.Scope(Sql.Db(Postgres.Plain, Postgres.Caps({})))` | Read only tables of the outer query's database | `tests/must-not-compile/refuse_subquery_other_db.roc` |
+| A dynamic clause of another table | `Sql.Clause(Sql.Db(Postgres.Plain, Postgres.Caps({})), Post)` | Make the clause from the same table or query | `tests/must-not-compile/dyn_clause_other_table.roc` |
+| `migrate!` on a transaction | `The value's type, which does not have a method named migrate!, is: Sql.Tx(Lite)` | Call `migrate!` on the `Conn`, outside a transaction | `tests/must-not-compile/migrate_on_tx.roc` |
+| A transaction inside a transaction | `does not have a method named transaction!, is: Sql.Tx(Lite)` | Use `tx.savepoint!` | `tests/must-not-compile/tx_nested_transaction.roc` |
+| A transaction body that returns its own error with no tag | `Sql.Tx(Lite) => Try(Sql.Written, [App(e), Db(Sql.Error)])` | Return `Err(App(..))` for your error and `Err(Db(..))` for a database error | `tests/must-not-compile/tx_body_bare_error.roc` |
+| A dialect type with no config | `does not have a method named sql_config` | Give the type `sql_config : {} -> Sql.Config` | `tests/must-not-compile/not_a_dialect.roc` |
+
+## Refused translations
+
+The report has the title `translation refused`, a caret under the code that has no SQL form, and the translator's reason.
+
+| Mistake | Message (parts) | Fix | Case |
+| --- | --- | --- | --- |
+| A function with no SQL form in a lambda | `translation refused` and `` `Num.I64.div_trunc_by` has no SQL form ``` | Compute it in Roc before or after the statement, or use a function that has a SQL form | `tests/must-not-compile/refuse_unmapped_builtin.roc` |
+| The same inside a generic query (no database type in its annotation) | `translation refused` and `` `Num.I64.div_trunc_by` has no SQL form ``, with the caret inside the generic function, when a use fixes the dialect | As above. A use that the compiler evaluates as a constant (`pg_halves(1)`) reports a `compile time crash` at the use instead, with the same reason | `tests/must-not-compile/refuse_generic.roc` |
+| `Dec` on SQLite | `Dec (SQLite has no exact decimal type; until the Dec storage choices of 05 §8 exist, store an I64 in fixed units or an F64) has no form on sqlite` | Store an `I64` in fixed units (cents), or an `F64` | `tests/must-not-compile/refuse_dec_column_sqlite.roc` |
+| A captured value of a type with no column form | `this captured value cannot be bound: the type Cents has no column form` | Capture the backing value, or map the type in a plugin | `tests/must-not-compile/capture_unmapped_opaque.roc` |
+| A captured list of `F64` (for `IN`) | `` a captured list of F64 cannot be bound as one parameter; lists of integers and of `Str` can `` | Filter with integers or text | `tests/must-not-compile/refuse_float_list.roc` |
+| A conflict target that is not columns | `a conflict target must be columns of the table` | Name the key columns: `.on_conflict(|r| r.email, ..)` | `tests/must-not-compile/write_conflict_target.roc` |
+| A `DO UPDATE` of literal rows that become more than one statement (on SQLite, rows that leave out different `?:` fields) | `an upsert whose rows become more than one statement; give the rows as a list has no form on sqlite` | Give the rows as a list that the program captures (`insert_many(t, rows)`, checked for a repeated key when it runs), or give every row the same fields | `tests/must-not-compile/sqlite_upsert_shapes.roc` |
+| The same on SQL Server: a `DO UPDATE` of literal rows with `returning` (`OUTPUT` of several rows has no order, so the rows go one to a statement) | `an upsert whose rows become more than one statement; give the rows as a list has no form on mssql` | Give the rows as a list that the program captures, or upsert one row at a time ([SQL Server](mssql.md)) | `tests/must-not-compile/mssql_upsert_rendered_returning.roc` |
+| On DuckDB, a `DO UPDATE` of literal rows where a row leaves out a `?:` field (the guard's CTE has no `DEFAULT`) | `an upsert (ON CONFLICT DO UPDATE) of several rows with an absent field has no form on duckdb` | Give every row every field, or give the rows as a list that the program captures | `tests/must-not-compile/duckdb_upsert_absent_field.roc` |
+| On SQL Server, an insert of captured rows whose `returning` reads a captured value | `a RETURNING that reads a captured value, in an insert of captured rows has no form on mssql` | Return columns of the row, and add the value in Roc after the statement ([SQL Server](mssql.md)) | `tests/must-not-compile/mssql_returning_capture.roc` |
+| A plugin's function without the plugin in the config | `` `Pgvector.cosine_distance` has no SQL form ``` | Add the plugin to the config of the database type | `external/tests/must-not-compile/plugin_absent.roc` |
+| A plugin's lowering that refuses | `` `Pgvector.cosine_distance`: this build has no cosine distance ``` | The plugin's reason says what to change | `external/tests/must-not-compile/lowering_refused.roc` |
+
+## Schema and config checks
+
+These checks run where a definition, a schema list or a config is evaluated. Write the schema list and the config as top-level constants: then a problem stops the build (`compile time crash`) and names the table, the column or the plugins.
+
+| Mistake | Message (parts) | Fix | Case |
+| --- | --- | --- | --- |
+| A capability in the database type with no plugin of that name in the config | `` the database type names the capability `tenancy`, but its config has no plugin `tenancy` `` | Add the plugin to the config, or take the capability out of the type | `tests/must-not-compile/capability_lie.roc` |
+| A plugin with transforms, and a table with no shape in the config | `` the table `posts`: the config has plugins with transforms (audit) but no shape of this table `` | Add `Sql.shape(posts)` to the shapes of `config_with` | `tests/must-not-compile/missing_shape.roc` |
+| Two plugins that declare the same thing | `plugin conflict: the plugins vector_a and vector_b both declare the` | Keep one of them | `tests/must-not-compile/plugin_conflict.roc` |
+| A plugin that lowers a function the package translates | `plugin conflict: the plugin negate lowers Bool.not, which the package already translates` | Remove that function from the plugin | `external/tests/must-not-compile/core_override.roc` |
+| A plugin that renders one node twice on a dialect | `plugin conflict: the plugin twice renders the node x twice on postgres` | Keep one rendering of the node | `external/tests/must-not-compile/node_twice.roc` |
+| A plugin transform that crashes | `the broken transform ran` (the transform's own message) | Fix the plugin | `external/tests/must-not-compile/transform_crash.roc` |
+| A `GROUPS` window frame on MySQL | `a GROUPS window frame has no form on mysql` | Use `ROWS` or `RANGE` | `tests/must-not-compile/mysql_groups_frame.roc` |
+| An identifier longer than 64 characters on MySQL | `(65 characters; MySQL allows 64) has no form on mysql` | Use a shorter name; the package never cuts one | `tests/must-not-compile/mysql_long_name.roc` |
+| `ON DELETE SET DEFAULT` on MySQL | `` schema refused: the table `posts`: ON DELETE SET DEFAULT has no form on mysql `` | Use `SetNull`, `Cascade`, `Restrict` or `NoAction` | `tests/must-not-compile/mysql_fk_set_default.roc` |
+| A `Postgres.Timestamptz` column on MySQL | `the type Postgres.Timestamptz has no column type` | Store a `Sql.Timestamp` in UTC | `tests/must-not-compile/mysql_timestamptz.roc` |
+| `ON DELETE CASCADE` (or `SetNull`, `SetDefault`) on DuckDB | `` schema refused: the table `posts`: ON DELETE CASCADE has no form on duckdb `` | Use `Restrict` or `NoAction`, and delete the child rows first ([DuckDB](duckdb.md)) | `tests/must-not-compile/duckdb_fk_cascade.roc` |
+| A row lock (`for_update`) on SQL Server | `type mismatch` with `row_locks: {}` and `Mssql.Caps({})` | Use a `Serializable` transaction ([SQL Server](mssql.md)) | `tests/must-not-compile/mssql_row_lock.roc` |
+| A `GROUPS` window frame on SQL Server | `a GROUPS window frame has no form on mssql` | Use `ROWS` | `tests/must-not-compile/mssql_groups_frame.roc` |
+| A `Postgres.Timestamptz` column on SQL Server | `the type Postgres.Timestamptz has no column type` | Store a `Sql.Timestamp` in UTC | `tests/must-not-compile/mssql_timestamptz.roc` |
+| An upsert of captured rows with a `?:` field on SQL Server | `MERGE has no DEFAULT in its source rows) has no form on mssql` | Give the upsert a row type with no `?:` fields ([SQL Server](mssql.md)) | `tests/must-not-compile/mssql_upsert_optional.roc` |
+| An insert type field that is not a column | `` schema refused: the table `items`: the insert type has the field `nick`, which is not a column of the row type `` | Add the column to the row type, or remove the field | `tests/must-not-compile/schema_new_not_in_row.roc` |
+| A NOT NULL column with no default that the insert type leaves out | `` the column `active` is NOT NULL with no default, and the insert type has no field `active`: every insert would fail `` | Add the field, a default, or make the column nullable | `tests/must-not-compile/schema_missing_column.roc` |
+| The identity column in the insert type | `` the field `id` is the identity column, which the database generates; leave it out of the insert type, or make it `?:` there `` | As the message says | `tests/must-not-compile/schema_identity_in_new.roc` |
+| A foreign key to a column that is not a key | `` which is not its primary key or a unique key; add `unique` to `users`'s definition `` | As the message says | `tests/must-not-compile/schema_fk_not_unique.roc` |
+| Two tables, or two columns of one table, whose names differ only in case | `` the tables `users` and `Users` differ only in the case of their letters `` | Rename one: MySQL, SQL Server and DuckDB read the two names as one, so every dialect refuses them | `tests/must-not-compile/case_collision.roc` |
+| Two tables that reference each other | `` schema refused: the tables `users`, `posts` reference each other in a cycle `` | Make one of the references nullable and add it in a later migration, or remove it | `tests/must-not-compile/schema_fk_cycle.roc` |
+| A column type with no form (`U64`, a record, a union with payloads) | `a U64 has no column type: it does not fit a signed 64-bit integer; use I64` | Use the type that the message names | `tests/must-not-compile/schema_type_u64.roc` |
+| `Sql.JsonOf` on SQLite without `json1` | `` needs the capability `json1`, which this sqlite database type does not declare `` | Add `json1` to the SQLite type when your SQLite has it | `tests/must-not-compile/schema_json_no_json1.roc` |
+| A patch that changes nothing | `translation refused: this patch changes no field, so it would write nothing` | Change a field, or remove the update | `tests/must-not-compile/write_patch_no_change.roc` |
+| `ORDER BY` a constant | `translation refused: ORDER BY a parameter or a literal sorts by a constant` | Sort by a column | `tests/must-not-compile/refuse_order_by_constant.roc` |
+| An outer join of a table with no required column | `a table whose row has no required column cannot be outer-joined: nothing tells an absent row from a row of NULLs` | Give the table a required column (a key) | `tests/must-not-compile/refuse_outer_join_no_required.roc` |
+| A filter on a window function's result | `` a filter over a window function's result has no SQL form in the same query; read the query with `Sql.from_query` and filter that `` | As the message says | `tests/must-not-compile/refuse_window_filter.roc` |
+
+A check of a definition (`check(name, |r| ..)`) that reads a value from around it is refused too (`reified function captures a value`): a definition is stored in the database, so it cannot hold a value of the program (`tests/must-not-compile/schema_capture.roc`).
+
+A dynamic clause that captures a name bound by a `match` pattern is refused (`cannot bind this captured value`). Write the clause in a helper function that takes the value as an argument (`tests/must-not-compile/dyn_match_bound_capture.roc`, fork change F3).
+
+You can run the config checks from a test or a tool, with no schema list: `Sql.config_problems(config, table, capabilities)` and `Sql.conflicts(spec, plugins)` give the same sentences as a list (see [plugins](plugins.md#check-a-config-from-a-test)).
+
+## Run-time errors
+
+`run!`, `connect!`, `transaction!` and `migrate!` give `Err(e)` with `e : Sql.Error`. A transaction gives `Db(e)`, `App(e)` (your error) or `TooManyRetries(e)`.
+
+| Error | When it comes | What to do |
+| --- | --- | --- |
+| `Server(Unique({ constraint }))`, `ForeignKey`, `Check`, `NotNull` | The database refused a write | Show the user a message; the statement did nothing |
+| `Server(Serialization)`, `Deadlock`, `Busy`, `BusySnapshot` | A conflict with another session (SQL Server: 3960 and 1205). Inside `transaction!` these are retried | Outside a transaction, try again or use `transaction!` |
+| `Server(LockNotAvailable)` | PostgreSQL `55P03`: a lock with `NOWAIT` or a `lock_timeout`. MySQL 1205 (a lock wait timeout) and 3572 (`NOWAIT`); SQL Server 1222 (a lock timeout). None of them is retried | Try again later |
+| `Server(Other({ code, message }))` | Any other server error, with its SQLSTATE or SQLite code | Read `code`. `57014` is a statement that `statement_timeout` cancelled |
+| `Decode({ column, expected, found })` | A value does not fit the Roc type: a number out of range, a NULL for a required field, a text that is not a date | Make the row type agree with the table; check the migrations ran (`verify!`) |
+| `Bind({ slot, message })` | A parameter cannot be sent; also a plugin's extra that the connection does not have | Give the extra with `conn.with_extra(name, value)` |
+| `Connection(text)` | The connection failed: no server, a refused login, a lost stream. On basic-webserver, `CapacityExhausted` in the text: the process has 64 open streams | Let this `Conn` go and connect again. Answer `CapacityExhausted` with HTTP 503 |
+| `Timeout(text)`, `Protocol(text)` | The driver's stream timed out, or the server sent a message the driver did not expect | Let this `Conn` go |
+| `Busy(InTransaction)` | A statement on a `Conn` while that `Conn`'s session is in a transaction: the body of `transaction!` used the outer `Conn` (PostgreSQL drivers) | Use `tx.run!` in the body |
+| `Busy(Pool)` | A driver reports that its pool is full (no driver of this package does yet) | Try again later |
+| `RolledBack` | The server answered `COMMIT` with `ROLLBACK`: on PostgreSQL, a statement in the transaction failed and the body went on | Let the error end the body, or put the statement that may fail in `tx.savepoint!` |
+| `Migration({ name, problem })` | `migrate!` refused a file before it ran anything: `Changed` (an applied file changed), `OutOfOrder`, `Edit` (a `-- reify: edit` line is left), `Text`, `ForeignKeyCheck`, `Unplanned` | Restore the applied file, or fix the new one, then deploy again |
+| `Migration({ name, problem: Text(..) })` with `DDL is not transactional` | MySQL: a section failed after the sections before it committed, and it may be applied in part (03 R130) | Check the table, make the database agree with the start of the section, then run `migrate!` again ([MySQL](mysql.md#after-a-failed-section)) |
+| A literal multi-row upsert (`on_conflict`) with a repeated key, by engine | PostgreSQL: `Server(Other({ code: "21000", .. }))` (`cannot affect row a second time`). SQLite: `Server(Other({ code: "1", message: "integer overflow" }))`, from the package's guard ([SQLite](sqlite.md)). DuckDB: `Server(Other(..))` whose message has `reify: ON CONFLICT DO UPDATE would change one row twice`, from the package's guard. SQL Server: 8672 or 2627 (next rows). In each case the statement fails and keeps nothing | Send each key once, or give the rows as a captured list: then the package refuses a repeat before it sends anything (`Unsupported`, below) |
+| SQL Server `Server(Unique({ constraint }))` (2627, 2601) | A repeated key, and also: a second `NULL` in a unique key (SQL Server allows one; an upsert with two `NULL` keys inserts both and fails); `on_conflict_ignore` with a key repeated inside one statement (PostgreSQL keeps the first row). Nothing is kept ([SQL Server](mssql.md)) | Give a nullable unique column a value; remove repeated keys before an `on_conflict_ignore` |
+| SQL Server `Server(Other({ code: "8672", .. }))` | A `MERGE` (an upsert) whose source rows have one key twice: it would update one row twice. Nothing is kept | Send each key once |
+| SQL Server `Server(Other({ code: "1785", .. }))` | `Sql.create` or a migration section: a foreign key with `CASCADE` or `SET NULL` that makes a second path of actions to a table, or a cycle (a self-reference with an action). The `CREATE TABLE` or the section fails as a whole | Use `Restrict` (`NO ACTION`) on one of the keys, and do that action in the app ([SQL Server](mssql.md)) |
+| SQL Server `Server(Other({ code: "10744", .. }))` | A limit of 0 (`FETCH NEXT 0 ROWS`), literal or bound | Check that a page size is at least 1 before the call |
+| SQL Server `Server(Other({ code: "334", .. }))` | `returning` on a table with an enabled trigger: SQL Server refuses `OUTPUT` without `INTO` there, and the statement changes nothing | Leave out `returning` on that table, and read the row after the write, in the same transaction |
+| SQL Server `Server(Other({ code: "2628", .. }))` | A text longer than its key column (`NVARCHAR(450)`): it is never cut | Keep key texts to 450 characters |
+| SQL Server `Server(Other({ code: "10738", .. }))` | An insert of more than 1,000 literal rows in the program's text. Captured rows go 1,000 to a statement, so they never meet it | Give the rows as a list that the program captures |
+| `Unsupported("a read-only transaction has no form on mssql")` | `transaction!` with `read_only` on SQL Server, before `BEGIN` ([SQL Server](mssql.md)) | Leave out `read_only` |
+| `Unsupported(text)` | A dynamic statement that renders at run time, such as a plugin node on a dialect without it. Also `reify: ON CONFLICT DO UPDATE would change one row twice`: an `insert_many(..).on_conflict(..)` whose captured rows repeat a key, or whose key cannot be compared, on DuckDB and SQLite, and on every dialect when the rows are sent as more than one statement; nothing was sent ([DuckDB](duckdb.md#what-is-different), [Writes](writes.md)) | Change the statement; the text names the problem. Send each key once |
+| `NotFound` | A read function of your own (`Sql.from_ast(stmt, read)`) found no value | Handle it in that function |
+
+`TooManyRetries(e)` is the last conflict after `retries` more runs of the body (default 3).

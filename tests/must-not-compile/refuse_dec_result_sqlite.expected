@@ -1,0 +1,3 @@
+refuse_dec_result_sqlite.roc:27:8
+compile time crash
+translation refused: a result with a Dec column: Dec (SQLite has no exact decimal type; until the Dec storage choices of 05 §8 exist, store an I64 in fixed units or an F64) has no form on sqlite

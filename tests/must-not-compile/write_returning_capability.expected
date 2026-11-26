@@ -1,0 +1,4 @@
+write_returning_capability.roc:23:10
+type mismatch
+Sql.Prepared(Sql.Db(Sqlite.Plain, { returning: {}, sqlite: {}, .. }),
+Sql.Prepared(NoReturning, List({ id: I64 }))

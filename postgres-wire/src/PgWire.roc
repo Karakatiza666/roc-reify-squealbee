@@ -1,0 +1,434 @@
+import Md5
+import Scram
+
+## PostgreSQL's frontend/backend protocol, version 3.0, over a byte stream
+## that the caller gives. Text format for every parameter and result.
+##
+## | Step | Messages |
+## | --- | --- |
+## | `startup!` | StartupMessage; cleartext, `md5` or SCRAM-SHA-256 authentication; until ReadyForQuery |
+## | `execute!` | Parse, Bind, Describe, Execute, Sync (the extended protocol, unnamed statement and portal); until ReadyForQuery |
+## | `simple!` | Query (the simple protocol, several statements in one text); until ReadyForQuery |
+## | `status!` | Sync alone: the session's transaction status, from ReadyForQuery |
+## | `terminate!` | Terminate |
+##
+## `send_execute!` and `receive!` are the two halves of `execute!`, so that a
+## caller can leave a statement waiting on one session and use another.
+PgWire :: [].{
+
+	## Reads exactly the given number of bytes, or fails; writes all bytes, or fails.
+	Transport : { read! : U64 => Try(List(U8), Str), write! : List(U8) => Try({}, Str) }
+
+	## A parameter or a result cell, in text format.
+	Value : [Null, Text(Str)]
+
+	## The transaction status of ReadyForQuery: `I`, `T` or `E`.
+	Status : [Idle, InTransaction, Failed]
+
+	## An ErrorResponse: SQLSTATE (`C`), message (`M`), detail (`D`), constraint (`n`).
+	ServerError : { code : Str, message : Str, detail : Str, constraint : Str }
+
+	Error : [Server(PgWire.ServerError), Io(Str), Protocol(Str), Auth(Str)]
+
+	Column : { name : Str, oid : U32 }
+
+	## One statement's result. `status` is the status after it.
+	Reply : { columns : List(PgWire.Column), rows : List(List(PgWire.Value)), tag : Str, status : PgWire.Status }
+
+	## A password method the server may ask for.
+	Method : [Scram, Md5, Cleartext]
+
+	## The startup parameters. `password` is used only when the server asks.
+	## `nonce` is the SCRAM client nonce: printable ASCII without `,`, from a
+	## source of randomness of the platform. `allow` lists the password methods
+	## the client answers; absent, only SCRAM-SHA-256 (03 R92). With no TLS, a
+	## false server can ask for `md5` or cleartext to read the password.
+	Login : { user : Str, database : Str, password : Str, nonce : Str, allow ?: List(PgWire.Method) }
+
+	## Opens the session: startup, authentication, until the first ReadyForQuery.
+	## `client_encoding` is UTF8 and `DateStyle` is ISO.
+	startup! : PgWire.Transport, PgWire.Login => Try(PgWire.Status, PgWire.Error)
+	startup! = |stream, login| {
+		allow = login.?allow ?? [Scram]
+		send!(stream, PgWire.startup_message(login.user, login.database))?
+		var $scram = Err(NotStarted)
+		var $budget = 1000
+		while $budget > 0 {
+			$budget = $budget - 1
+			(kind, body) = read_message!(stream)?
+			match PgWire.decode(kind, body)? {
+				AuthOk => {}
+				AuthCleartext => {
+					allowed(allow, Cleartext, "cleartext password")?
+					send!(stream, PgWire.password_message(login.password))?
+				}
+				AuthMd5(salt) => {
+					allowed(allow, Md5, "md5")?
+					send!(stream, PgWire.password_message(Md5.password(login.user, login.password, salt)))?
+				}
+				AuthSasl(mechanisms) => {
+					allowed(allow, Scram, "SCRAM-SHA-256")?
+					if !mechanisms.contains("SCRAM-SHA-256") {
+						return Err(Auth("the server offers no SASL mechanism this client has: ${Str.join_with(mechanisms, ", ")}"))
+					}
+					(first, client) = Scram.first("", login.password, login.nonce)
+					send!(stream, PgWire.sasl_initial(first))?
+					$scram = Ok(Client(client))
+				}
+				AuthSaslContinue(data) =>
+					match $scram {
+						Ok(Client(client)) => {
+							f = Scram.final(client, Str.from_utf8_lossy(data))?
+							send!(stream, PgWire.message('p', f.message.to_utf8()))?
+							$scram = Ok(Signature(f.server_signature))
+						}
+						_ => return Err(Protocol("SASLContinue before SASL"))
+					}
+				AuthSaslFinal(data) =>
+					match $scram {
+						Ok(Signature(sig)) => Scram.verify(Str.from_utf8_lossy(data), sig)?
+						_ => return Err(Protocol("SASLFinal before SASLContinue"))
+					}
+				AuthOther(code) => return Err(Auth("the server asks for authentication method ${code.to_str()}, which this client does not support"))
+				Failure(e) => {
+					scram = match $scram {
+						Ok(_) => Bool.True
+						Err(_) => Bool.False
+					}
+					return Err(Server(sasl_hint(e, scram, login.password)))
+				}
+				Ready(status) => return Ok(status)
+				_ => {}
+			}
+		}
+		Err(Protocol("no ReadyForQuery after 1000 startup messages"))
+	}
+
+	## Runs one statement with the extended protocol and waits for its result.
+	execute! : PgWire.Transport, Str, List(PgWire.Value) => Try(PgWire.Reply, PgWire.Error)
+	execute! = |stream, sql, params| {
+		PgWire.send_execute!(stream, sql, params)?
+		PgWire.receive!(stream)
+	}
+
+	## Sends one statement (Parse, Bind, Describe, Execute, Sync) and does not wait.
+	send_execute! : PgWire.Transport, Str, List(PgWire.Value) => Try({}, PgWire.Error)
+	send_execute! = |stream, sql, params| send!(stream, PgWire.extended(sql, params))
+
+	## Reads the messages of one statement until ReadyForQuery. A server
+	## error is returned after its ReadyForQuery, so the session stays usable.
+	receive! : PgWire.Transport => Try(PgWire.Reply, PgWire.Error)
+	receive! = |stream| {
+		var $columns = []
+		var $rows = []
+		var $tag = ""
+		var $failure = Ok({})
+		# A reply has at most one message per row plus a few; the loop ends at ReadyForQuery.
+		while Bool.True {
+			(kind, body) = read_message!(stream)?
+			match PgWire.decode(kind, body)? {
+				Columns(c) => {
+					$columns = c
+				}
+				DataRow(r) => {
+					$rows = $rows.append(r)
+				}
+				Complete(t) => {
+					$tag = t
+				}
+				Failure(e) => {
+					$failure = Err(e)
+				}
+				Ready(status) =>
+					return match $failure {
+						Ok({}) => Ok({ columns: $columns, rows: $rows, tag: $tag, status })
+						Err(e) => Err(Server(e))
+					}
+				_ => {}
+			}
+		}
+	}
+
+	## Runs a text of one or more statements with the simple protocol. The
+	## result is the last statement's; the first error stops the text.
+	simple! : PgWire.Transport, Str => Try(PgWire.Reply, PgWire.Error)
+	simple! = |stream, text| {
+		send!(stream, PgWire.message('Q', cstr(text)))?
+		PgWire.receive!(stream)
+	}
+
+	## The session's transaction status: a Sync alone, answered by ReadyForQuery.
+	status! : PgWire.Transport => Try(PgWire.Status, PgWire.Error)
+	status! = |stream| {
+		send!(stream, PgWire.message('S', []))?
+		PgWire.receive!(stream).map_ok(|r| r.status)
+	}
+
+	## Ends the session.
+	terminate! : PgWire.Transport => {}
+	terminate! = |stream| {
+		_ = (stream.write!)(PgWire.message('X', []))
+		{}
+	}
+
+	## A frontend message: its type byte, its length, its body.
+	message : U8, List(U8) -> List(U8)
+	message = |kind, body| [kind].concat(be32((body.len() + 4).to_u32_wrap())).concat(body)
+
+	startup_message : Str, Str -> List(U8)
+	startup_message = |user, database| {
+		body = be32(196608)
+			.concat(cstr("user"))
+			.concat(cstr(user))
+			.concat(cstr("database"))
+			.concat(cstr(database))
+			.concat(cstr("client_encoding"))
+			.concat(cstr("UTF8"))
+			.concat(cstr("DateStyle"))
+			.concat(cstr("ISO"))
+			.append(0)
+		be32((body.len() + 4).to_u32_wrap()).concat(body)
+	}
+
+	password_message : Str -> List(U8)
+	password_message = |text| PgWire.message('p', cstr(text))
+
+	sasl_initial : Str -> List(U8)
+	sasl_initial = |first| {
+		data = first.to_utf8()
+		PgWire.message('p', cstr("SCRAM-SHA-256").concat(be32(data.len().to_u32_wrap())).concat(data))
+	}
+
+	## Parse, Bind, Describe (portal), Execute (no row limit), Sync, in one write.
+	extended : Str, List(PgWire.Value) -> List(U8)
+	extended = |sql, params| {
+		values = params.fold(
+			[],
+			|acc, p| match p {
+				Null => acc.concat(be32(0xFFFFFFFF))
+				Text(t) => {
+					bytes = t.to_utf8()
+					acc.concat(be32(bytes.len().to_u32_wrap())).concat(bytes)
+				}
+			},
+		)
+		parse = PgWire.message('P', cstr("").concat(cstr(sql)).concat(be16(0)))
+		bind = PgWire.message('B', cstr("").concat(cstr("")).concat(be16(0)).concat(be16(params.len().to_u16_wrap())).concat(values).concat(be16(0)))
+		describe = PgWire.message('D', ['P'].concat(cstr("")))
+		execute = PgWire.message('E', cstr("").concat(be32(0)))
+		parse.concat(bind).concat(describe).concat(execute).concat(PgWire.message('S', []))
+	}
+
+	## One backend message, by its type byte.
+	decode : U8,
+	List(U8) -> Try(
+		[
+			AuthOk,
+			AuthCleartext,
+			AuthMd5(List(U8)),
+			AuthSasl(List(Str)),
+			AuthSaslContinue(List(U8)),
+			AuthSaslFinal(List(U8)),
+			AuthOther(U32),
+			Columns(List(PgWire.Column)),
+			DataRow(List(PgWire.Value)),
+			Complete(Str),
+			Failure(PgWire.ServerError),
+			Ready(PgWire.Status),
+			Ignored,
+		],
+		PgWire.Error,
+	)
+	decode = |kind, body|
+		match kind {
+			'R' =>
+				match u32_at(body, 0) {
+					Ok(0) => Ok(AuthOk)
+					Ok(3) => Ok(AuthCleartext)
+					Ok(5) => Ok(AuthMd5(body.sublist({ start: 4, len: 4 })))
+					Ok(10) => Ok(AuthSasl(cstrings(body.drop_first(4))))
+					Ok(11) => Ok(AuthSaslContinue(body.drop_first(4)))
+					Ok(12) => Ok(AuthSaslFinal(body.drop_first(4)))
+					Ok(code) => Ok(AuthOther(code))
+					Err(_) => Err(Protocol("a short Authentication message"))
+				}
+			'T' => row_description(body).map_ok(|c| Columns(c))
+			'D' => data_row(body).map_ok(|r| DataRow(r))
+			'C' => Ok(Complete(Str.from_utf8_lossy(body.take_first(body.len() - 1))))
+			'E' => Ok(Failure(server_error(body)))
+			'Z' =>
+				match body.first() {
+					Ok('I') => Ok(Ready(Idle))
+					Ok('T') => Ok(Ready(InTransaction))
+					Ok('E') => Ok(Ready(Failed))
+					_ => Err(Protocol("a ReadyForQuery with an unknown status"))
+				}
+			# ParameterStatus, BackendKeyData, NoticeResponse, ParseComplete,
+			# BindComplete, NoData, EmptyQueryResponse, ParameterDescription,
+			# NotificationResponse, PortalSuspended.
+			'S' | 'K' | 'N' | '1' | '2' | 'n' | 'I' | 't' | 'A' | 's' => Ok(Ignored)
+			_ => Err(Protocol("an unexpected backend message `${Str.from_utf8_lossy([kind])}`"))
+		}
+}
+
+send! : PgWire.Transport, List(U8) => Try({}, PgWire.Error)
+send! = |stream, bytes| (stream.write!)(bytes).map_err(|e| Io(e))
+
+# The largest message this client accepts: 1 GiB, PostgreSQL's own limit for a field.
+max_message : U64
+max_message = 1_073_741_824
+
+read_message! : PgWire.Transport => Try((U8, List(U8)), PgWire.Error)
+read_message! = |stream| {
+	head = (stream.read!)(5).map_err(|e| Io(e))?
+	kind = head.first() ?? 0
+	size = (u32_at(head, 1) ?? 0).to_u64()
+	if size < 4 or size - 4 > max_message {
+		return Err(Protocol("a message of length ${size.to_str()}"))
+	}
+	body = if (size == 4) [] else (stream.read!)(size - 4).map_err(|e| Io(e))?
+	Ok((kind, body))
+}
+
+cstr : Str -> List(U8)
+cstr = |s| s.to_utf8().append(0)
+
+be16 : U16 -> List(U8)
+be16 = |n| [n.shr_zf_wrap(8).to_u8_wrap(), n.to_u8_wrap()]
+
+be32 : U32 -> List(U8)
+be32 = |n| [n.shr_zf_wrap(24).to_u8_wrap(), n.shr_zf_wrap(16).to_u8_wrap(), n.shr_zf_wrap(8).to_u8_wrap(), n.to_u8_wrap()]
+
+u16_at : List(U8), U64 -> Try(U16, [OutOfBounds])
+u16_at = |bytes, at| {
+	hi = bytes.get(at)?
+	lo = bytes.get(at + 1)?
+	Ok(hi.to_u16().shl_wrap(8).bitwise_or(lo.to_u16()))
+}
+
+u32_at : List(U8), U64 -> Try(U32, [OutOfBounds])
+u32_at = |bytes, at| {
+	hi = u16_at(bytes, at)?
+	lo = u16_at(bytes, at + 2)?
+	Ok(hi.to_u32().shl_wrap(16).bitwise_or(lo.to_u32()))
+}
+
+# The zero-terminated strings of a body, until an empty one.
+cstrings : List(U8) -> List(Str)
+cstrings = |bytes| bytes.split_on(0).keep_if(|s| !s.is_empty()).map(Str.from_utf8_lossy)
+
+# The string that starts at `at`, and the offset after its terminator.
+cstr_at : List(U8), U64 -> Try((Str, U64), PgWire.Error)
+cstr_at = |bytes, at| {
+	rest = bytes.drop_first(at)
+	match rest.find_first_index(|b| b == 0) {
+		Ok(end) => Ok((Str.from_utf8_lossy(rest.take_first(end)), at + end + 1))
+		Err(_) => Err(Protocol("a string with no terminator"))
+	}
+}
+
+row_description : List(U8) -> Try(List(PgWire.Column), PgWire.Error)
+row_description = |body| {
+	n = u16_at(body, 0) ? |_| Protocol("a short RowDescription")
+	var $at = 2
+	var $out = []
+	var $k = 0
+	while $k < n {
+		(name, after) = cstr_at(body, $at)?
+		oid = u32_at(body, after + 6) ? |_| Protocol("a short RowDescription")
+		$out = $out.append({ name, oid })
+		$at = after + 18
+		$k = $k + 1
+	}
+	Ok($out)
+}
+
+data_row : List(U8) -> Try(List(PgWire.Value), PgWire.Error)
+data_row = |body| {
+	n = u16_at(body, 0) ? |_| Protocol("a short DataRow")
+	var $at = 2
+	var $out = List.with_capacity(n.to_u64())
+	var $k = 0
+	while $k < n {
+		size = u32_at(body, $at) ? |_| Protocol("a short DataRow")
+		$at = $at + 4
+		if size == 0xFFFFFFFF {
+			$out = $out.append(Null)
+		} else {
+			len = size.to_u64()
+			if $at + len > body.len() {
+				return Err(Protocol("a DataRow value past the end of its message"))
+			}
+			bytes = body.sublist({ start: $at, len })
+			text = Str.from_utf8(bytes) ? |_| Protocol("a result value is not UTF-8")
+			$out = $out.append(Text(text))
+			$at = $at + len
+		}
+		$k = $k + 1
+	}
+	Ok($out)
+}
+
+server_error : List(U8) -> PgWire.ServerError
+server_error = |body| {
+	fields = body.split_on(0).keep_if(|f| !f.is_empty())
+	field = |code| match fields.find_first(|f| f.first() == Ok(code)) {
+		Ok(f) => Str.from_utf8_lossy(f.drop_first(1))
+		Err(_) => ""
+	}
+	{ code: field('C'), message: field('M'), detail: field('D'), constraint: field('n') }
+}
+
+# A Sync is five bytes.
+expect PgWire.message('S', []) == ['S', 0, 0, 0, 4]
+expect be32(196608) == [0, 3, 0, 0]
+expect PgWire.startup_message("u", "d").take_first(8) == [0, 0, 0, 62, 0, 3, 0, 0]
+# A Bind with a NULL and a text value.
+expect {
+	bytes = PgWire.extended("SELECT $1, $2", [Null, Text("ab")])
+	bind_at = 1 + 4 + 1 + 14 + 2
+	bytes.get(bind_at) == Ok('B') and bytes.ends_with(['S', 0, 0, 0, 4])
+}
+expect PgWire.decode('Z', ['T']) == Ok(Ready(InTransaction))
+expect PgWire.decode('R', [0, 0, 0, 5, 1, 2, 3, 4]) == Ok(AuthMd5([1, 2, 3, 4]))
+expect PgWire.decode('R', [0, 0, 0, 10].concat(cstr("SCRAM-SHA-256")).append(0)) == Ok(AuthSasl(["SCRAM-SHA-256"]))
+expect PgWire.decode('C', cstr("INSERT 0 3")) == Ok(Complete("INSERT 0 3"))
+expect PgWire.decode('D', [0, 2, 255, 255, 255, 255, 0, 0, 0, 2, 'h', 'i']) == Ok(DataRow([Null, Text("hi")]))
+expect PgWire.decode('D', [0, 1, 0, 0, 0, 9, 'h']).is_err()
+expect {
+	body = cstr("SERROR").concat(cstr("C23505")).concat(cstr("Mduplicate key")).concat(cstr("nusers_pkey")).append(0)
+	PgWire.decode('E', body) == Ok(Failure({ code: "23505", message: "duplicate key", detail: "", constraint: "users_pkey" }))
+}
+expect {
+	field = |name, oid| cstr(name).concat([0, 0, 0, 0, 0, 0]).concat(be32(oid)).concat([0, 8, 255, 255, 255, 255, 0, 0])
+	body = [0, 2].concat(field("id", 20)).concat(field("name", 25))
+	PgWire.decode('T', body) == Ok(Columns([{ name: "id", oid: 20 }, { name: "name", oid: 25 }]))
+}
+expect PgWire.decode('?', []).is_err()
+
+## Refuses a password method that the login does not allow (03 R92).
+allowed : List(PgWire.Method), PgWire.Method, Str -> Try({}, PgWire.Error)
+allowed = |allow, method, name| {
+	known = allow.any(
+		|m| match (m, method) {
+			(Scram, Scram) | (Md5, Md5) | (Cleartext, Cleartext) => Bool.True
+			_ => Bool.False
+		},
+	)
+	if (known) Ok({}) else Err(Auth("the server asks for ${name} authentication, which this login does not allow (the option `allow`; the default is SCRAM-SHA-256 only)"))
+}
+
+## A failed SCRAM login with a password that is not ASCII: the client does not
+## apply SASLprep, so say so (03 R85).
+sasl_hint : PgWire.ServerError, Bool, Str -> PgWire.ServerError
+sasl_hint = |e, scram, password|
+	if scram and password.to_utf8().any(|b| b > 127) {
+		{ ..e, message: "${e.message} (the password is not ASCII, and this client does not apply SASLprep: use an ASCII password, or text that SASLprep does not change)" }
+	} else {
+		e
+	}
+
+expect allowed([Scram], Md5, "md5").is_err()
+expect allowed([Scram, Md5], Md5, "md5") == Ok({})
+expect sasl_hint({ code: "28P01", message: "m", detail: "", constraint: "" }, Bool.True, "pässword").message.contains("SASLprep")
+expect sasl_hint({ code: "28P01", message: "m", detail: "", constraint: "" }, Bool.True, "password").message == "m"

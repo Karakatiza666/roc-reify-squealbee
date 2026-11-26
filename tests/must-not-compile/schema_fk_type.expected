@@ -1,0 +1,3 @@
+schema_fk_type.roc:24:1
+compile time crash
+schema refused: the table `posts`: the foreign key column `author` has the type I32, and the column `id` of `users` it references has the type I64

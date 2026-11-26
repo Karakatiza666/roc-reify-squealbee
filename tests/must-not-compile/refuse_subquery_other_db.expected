@@ -1,0 +1,5 @@
+refuse_subquery_other_db.roc:24:45
+type mismatch
+Sql.Table(Lite, Person, Person)
+Sql.Scope(Sql.Db(Postgres.Plain, Postgres.Caps({})))
+Sql.Table(db, row, new), Sql.Scope(db) -> List(row)

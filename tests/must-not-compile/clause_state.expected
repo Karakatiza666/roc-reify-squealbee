@@ -1,0 +1,5 @@
+clause_state.roc:18:53
+errors: 2
+missing method
+The value's type, which does not have a method named filter, is:
+Sql.Grouped(

@@ -1,0 +1,3 @@
+mssql_upsert_rendered_returning.roc:18:10
+compile time crash
+an upsert whose rows become more than one statement; give the rows as a list has no form on mssql

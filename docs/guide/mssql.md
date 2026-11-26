@@ -1,0 +1,53 @@
+# SQL Server
+
+The dialect `Mssql` (Phase 12.4) writes SQL for SQL Server 2022 (T-SQL). Its database type is `Mssql.Db({})`. The package has no SQL Server driver: an app gives `Sql.connect!` its own `Dialect.Driver` (03 R128). The tests run SQL Server through `tests/relay_mssql.py` and the container of `scripts/mssql_local.sh`.
+
+Placeholders are `@p1`, `@p2`, ..; one value used twice is one placeholder. The driver declares each parameter from its `Param` (`Int` is `BIGINT`, `Real` is `FLOAT`, `Text` is `NVARCHAR(MAX)`, `Bool` is `BIT`, `Bytes` is `VARBINARY(MAX)`); the SQL casts a value whose type that does not give (a date, a time, a timestamp, a decimal, bytes). A session needs `QUOTED_IDENTIFIER ON` and `ANSI_NULLS ON`, the default of every current client.
+
+## What is different
+
+| Item | On SQL Server | What to do |
+| --- | --- | --- |
+| Text and trailing spaces | Text columns and literals are `Latin1_General_100_BIN2`: `'a' = 'A'` is false, as in Roc. But SQL Server ignores trailing spaces when it compares text, in every collation: `'a ' = 'a'` is true, also in `GROUP BY`, `DISTINCT`, `UNION` and unique keys (03 R129). This is the one place where a query can give another answer than Roc | Do not store text whose meaning is in its trailing spaces, or trim it before the write |
+| Text order | By UTF-16 code unit: a character above U+FFFF sorts before U+E000 to U+FFFF | Nothing, unless you sort such text |
+| `NULL` in a unique key | A unique key (a nullable `unique` column, or a unique key with a nullable column) holds one `NULL` only; other engines allow many. A second `NULL` is error 2627. An upsert with two `NULL` keys inserts both rows (`NULL` never matches) and fails with 2627, with nothing kept (03 R180) | Give a nullable unique column a value, or no unique key |
+| Make tables | `Sql.schema_text` is the snapshot text of the migrations, not T-SQL (03 R151) | Use `Sql.create` (or a migration file) to make tables |
+| Identity columns | A sequence `<table>_<column>_seq` and a default `NEXT VALUE FOR ..` (19 G36). An explicit value does not move the sequence | Do not write ids by hand into an identity column |
+| A text in a key | A `Str` that is a key or has an index is `NVARCHAR(450)`. A longer value is an error (2628), never cut | Keep key texts to 450 characters |
+| `RETURNING` | `OUTPUT INSERTED..` (or `DELETED..`). An insert of several rows with `returning` runs one row per statement, in one transaction, so the rows come back in input order (03 R145) | Nothing |
+| `RETURNING` on a table with a trigger | SQL Server refuses `OUTPUT` without `INTO` on a table that has an enabled trigger: error 334, and the statement changes nothing (19 G27, 03 R121) | Leave out `returning` on that table, and read the row with a query after the write, in the same transaction |
+| `RETURNING` of captured rows that reads a captured value | No form: the build stops (`a RETURNING that reads a captured value, in an insert of captured rows`, 03 R179) | Return columns of the row, and add the value in Roc after the statement |
+| Many captured rows | Captured rows (`insert_many` of a list value, an insert or an upsert) go at most 1,000 to a statement, and at most 2,098 placeholders: SQL Server takes no more rows in one `VALUES` (03 R184). The statements of one write run in one transaction, and an upsert whose rows become more than one statement is checked for a repeated key before any is sent | Nothing |
+| Many literal rows | An insert of more than 1,000 rows written in the program's text is one statement, and SQL Server refuses it: error 10738 | Give the rows as a list that the program captures |
+| A limit of 0 | `FETCH NEXT 0 ROWS` is error 10744, for a literal limit and a bound one (03 R183) | Check that a page size is at least 1 before the call |
+| Upsert | `MERGE INTO t WITH (HOLDLOCK) AS t1 USING (VALUES ..) AS reify_src (..) ON .. WHEN MATCHED THEN UPDATE .. WHEN NOT MATCHED THEN INSERT ..;`. `HOLDLOCK` stops two concurrent upserts from both inserting | Nothing |
+| Upsert of captured rows with a `?:` field | No form: `MERGE` has no `DEFAULT` in its source rows, so a `?:` field (or a transform's default cell) stops the build (03 R179) | Give the upsert a row type with no `?:` fields: give every field a value |
+| Upsert of several rendered rows with `returning` | No form: the rows run one per statement (03 R176) | Upsert captured rows (`insert_many` of a list value), or one row at a time |
+| Upsert with a repeated key | The engine refuses it (8672 or 2627) and keeps nothing; captured rows that the package splits into several statements are refused before they are sent | Send each key once |
+| `on_conflict_ignore` with a repeated key | A key repeated inside one statement is error 2627 with nothing kept; PostgreSQL keeps the first row (03 R185). Across the statements of a split, the later row is skipped, as on PostgreSQL | Remove repeated keys first |
+| Foreign key actions on two paths | SQL Server refuses a foreign key with `CASCADE` or `SET NULL` that makes a second path of actions to a table, or a cycle (a self-reference with an action): error 1785 when the DDL runs, and the `CREATE TABLE` or the migration section fails as a whole (03 R181) | Use `Restrict` (`NO ACTION`) on one of the keys, and do that action in the app |
+| Window frames | `GROUPS`, `EXCLUDE` and `RANGE` with an offset have no form: the build stops | Use `ROWS` |
+| Row locks, `DISTINCT ON` | No `row_locks` and no `distinct_on` in `Mssql.Caps`: `for_update()` does not compile | Use a transaction with `Serializable` |
+| `Postgres.Timestamptz` | `DATETIMEOFFSET` keeps the offset, so the type has no column type and the build stops (03 R123) | Store a `Sql.Timestamp` in UTC |
+| `CURRENT_TIMESTAMP` (`Ast.Keyword`, a default) | `SYSUTCDATETIME()`: UTC, not the server's time zone | Nothing |
+| Identifiers | `[name]`, at most 128 characters. A longer name stops the build; the package never cuts it | Use shorter names |
+| `ON DELETE RESTRICT` | `NO ACTION`: the same, as SQL Server has no deferred checks | Nothing |
+| Read-only transaction | No form: `transaction!({ read_only: Bool.True }, ..)` gives `Db(Unsupported("a read-only transaction has no form on mssql"))` before `BEGIN` | Leave out `read_only` |
+| Isolation level | `SET TRANSACTION ISOLATION LEVEL ..` before `BEGIN TRANSACTION`, and `READ COMMITTED` again after the transaction | Nothing |
+| Savepoints | `tx.savepoint!` and `atomic()` inside a transaction use `SAVE TRANSACTION` and `ROLLBACK TRANSACTION`; there is no release | Nothing |
+| An error in a transaction | A failed statement (such as 2627) does not end the transaction: a body that catches the error and goes on commits the other writes. A deadlock (1205) ends it | Return the error from the body to roll back |
+| Errors | 2627 and 2601 are `Unique` (with the key name), 547 `ForeignKey` or `Check`, 515 `NotNull`, 1205 `Deadlock` and 3960 `Serialization` (`transaction!` retries both), 1222 `LockNotAvailable` (not retried) | Nothing |
+
+## Migrations
+
+SQL Server DDL is transactional: each section runs in a transaction, and a failed section keeps nothing. The runners' lock is the application lock `sp_getapplock` on `reify_sql_migration`, owned by the session, which the runner tries every 50 ms.
+
+| Change | Plan on SQL Server |
+| --- | --- |
+| A column's type | The column's default is dropped, `ALTER TABLE .. ALTER COLUMN` with the new type and the old nullability, then the default again. Indexes on the column are dropped first and made again after |
+| `NOT NULL` | `ALTER COLUMN` with the column's type |
+| A default | Each default is a named constraint `<table>_<column>_default`, found in `sys.default_constraints` when it is dropped |
+| A dropped column | Its default and checks first (found in the catalog), then `DROP COLUMN` |
+| A renamed table, column, index or constraint | `EXEC sp_rename` |
+| The primary key | Named `<table>_pkey`, so a plan can drop it |
+| An identity added to or dropped from a column | No form: write the section by hand |

@@ -1,0 +1,3 @@
+mysql_fk_set_default.roc:21:1
+compile time crash
+schema refused: the table `posts`: ON DELETE SET DEFAULT has no form on mysql

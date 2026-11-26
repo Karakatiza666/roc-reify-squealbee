@@ -1,0 +1,4 @@
+capture_opaque_no_encoder.roc:25:50
+cannot bind captured value
+This translator cannot bind a captured value of type Secret: its format, Bind.Format, cannot encode it.
+errors: 2

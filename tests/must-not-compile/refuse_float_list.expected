@@ -1,0 +1,3 @@
+refuse_float_list.roc:25:50
+translation refused
+a captured list of F64 cannot be bound as one parameter; lists of integers and of `Str` can

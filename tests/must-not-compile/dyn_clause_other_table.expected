@@ -1,0 +1,3 @@
+dyn_clause_other_table.roc:36:14
+type mismatch
+Sql.Clause(Sql.Db(Postgres.Plain, Postgres.Caps({})), Post)

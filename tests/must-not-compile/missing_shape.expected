@@ -1,0 +1,3 @@
+missing_shape.roc:33:1
+compile time crash
+the table `posts`: the config has plugins with transforms (audit) but no shape of this table

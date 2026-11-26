@@ -1,0 +1,3 @@
+refuse_dec_column_sqlite.roc:24:39
+translation refused
+Dec (SQLite has no exact decimal type; until the Dec storage choices of 05 §8 exist, store an I64 in fixed units or an F64) has no form on sqlite

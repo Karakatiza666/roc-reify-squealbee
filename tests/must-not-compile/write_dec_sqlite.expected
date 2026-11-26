@@ -1,0 +1,3 @@
+write_dec_sqlite.roc:28:9
+compile time crash
+translation refused: the field `price` cannot be written: Dec (SQLite has no exact decimal type

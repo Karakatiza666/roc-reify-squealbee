@@ -1,0 +1,3 @@
+migrate_on_tx.roc:12:55
+missing method
+The value's type, which does not have a method named migrate!, is: Sql.Tx(Lite)

@@ -1,0 +1,3 @@
+g1_fragment_capture.roc:15:26
+reified function captures a value
+It reads, from around itself: n

@@ -1,0 +1,4 @@
+tx_body_bare_error.roc:30:42
+type mismatch
+Sql.Tx(Lite) => Try(Sql.Written, [Db(Sql.Error), Negative])
+Sql.Tx(Lite) => Try(Sql.Written, [App(e), Db(Sql.Error)])

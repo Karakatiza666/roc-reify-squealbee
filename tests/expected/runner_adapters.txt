@@ -1,0 +1,57 @@
+# SaveTransaction: SAVE TRANSACTION, no release; an error rolls back to it
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > SAVE TRANSACTION sp_1
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = 1)
+  > SAVE TRANSACTION sp_1
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = 2)
+  > ROLLBACK TRANSACTION sp_1
+  > COMMIT
+ok    SaveTransaction
+# NoSavepoints: a split write inside a transaction runs inline, with no savepoint
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > INSERT INTO "notes" AS "t1" ("text") VALUES (?1) RETURNING "id" AS "id"
+  > INSERT INTO "notes" AS "t1" ("tag", "text") VALUES (?1, ?2) RETURNING "id" AS "id"
+  > COMMIT
+ok    NoSavepoints
+# error_aborts: the body goes on after a failed statement; the engine aborted the transaction, so ROLLBACK and RolledBack
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = 2)
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = 3)
+  > SELECT 1 AS "alive"
+  > ROLLBACK
+ok    error_aborts, aborted
+# error_aborts: a transaction with no error commits
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = 3)
+  > SELECT 1 AS "alive"
+  > COMMIT
+ok    error_aborts, alive
+# error_aborts: the probe fails with no Server error: ROLLBACK and that error, never COMMIT (03 R142)
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = 3)
+  > SELECT 1 AS "alive"
+  > ROLLBACK
+ok    error_aborts, probe lost
+# begin refuses a read-only transaction: Unsupported, and no BEGIN is sent
+  > PRAGMA foreign_keys = ON
+ok    begin refuses
+# returning_in_order: false: a multi-row insert with RETURNING is one row per step
+ok    one row per step
+# returning_in_order: false: captured rows with RETURNING are one row per step (03 R145)
+ok    captured, one row per step
+ok    captured, no RETURNING, one statement
+# returning_in_order: false: the transaction of the captured rows
+  > PRAGMA foreign_keys = ON
+  > BEGIN IMMEDIATE
+  > INSERT INTO "people" AS "t1" ("id") VALUES (?1) RETURNING "id" AS "id"
+  > INSERT INTO "people" AS "t1" ("id") VALUES (?1) RETURNING "id" AS "id"
+  > COMMIT
+ok    captured, one transaction
+# positional_placeholders: an input read twice is two placeholders and two plan entries
+ok    positional
+all adapter cases passed
