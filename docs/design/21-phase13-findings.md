@@ -1,4 +1,6 @@
-# Phase 13a findings: `DISTINCT ON` and the filtered unique index
+# Phase 13 findings: `DISTINCT ON`, the filtered unique index, and the examples
+
+Sections 1 to 5 are Phase 13a; sections 6 to 8 are Phase 13b, the overhaul of `examples/`.
 
 Phase 13a builds the two features that the user asked for after the 0.0.1 preparation: the typed `DISTINCT ON` builder (03 R191) and an opt-in unique index that SQL Server writes as a filtered index (03 R192), with the change to `Sql.create` that the second needed (03 R193). This file gives what was built, what was measured, and the facts each decision rests on.
 
@@ -133,3 +135,69 @@ Run 1 met other projects' builds (the load rose to 37 in pairs 3 and 4), so it i
 | N-13a.4 | A general `where:` filter for `index` (a partial index on PostgreSQL and SQLite) is not built: no form on MySQL and DuckDB, and no need yet | Later, on a user's need |
 
 New work for 05 §15: none beyond the 13a row.
+
+## 6. Phase 13b: the examples
+
+The user asked for an overhaul of `examples/` with at least two apps on different dialects, each with migrations (03 R194 to R198). `src/` is unchanged, so the bundle hashes and the budget of §4 stand.
+
+| Part | Where |
+| --- | --- |
+| The shop: a JSON API on PostgreSQL and basic-webserver. `Shop.roc` (schema, statements), `server.roc` (routes, a transaction that takes stock), `migrate.roc` (PgCli), `Migrations.roc`, `db/` (`0001_init`, `0002_stock_and_barcodes`) | `examples/shop/` |
+| The tasks app: a command-line to-do list on SQLite and basic-cli. `Tasks.roc`, `cli.roc` (with a `check` command), `migrate.roc` (SqliteCli), `Migrations.roc`, `db/` (`0001_init`, `0002_tags_and_refs`) | `examples/tasks/` |
+| The tour: one schema's statements on all five dialects | `examples/main.roc`, `tests/expected/main.txt` |
+| The guide to the examples | `examples/README.md` |
+| The runs against the engines; the shop's HTTP checks | `scripts/examples.sh`, `tests/shop_http.py` |
+| The moves | `tests/e2e/`, `tests/search/`, `tests/snapshot/`, `tests/types/` |
+
+Where each feature is shown:
+
+| Feature | Shop (PostgreSQL) | Tasks (SQLite) | Tour |
+| --- | --- | --- | --- |
+| `distinct_on` | `latest_orders`: the latest order of each customer | (a type error; `next_per_project` uses `row_number` instead) | PostgreSQL, DuckDB; the window form on all five |
+| `unique_index` on a nullable column | `products.barcode` (lookup, 409 on a taken one) | `tasks.ref` (an upsert target) | all five (SQL Server's filter) |
+| Upsert | `stock_product`: `on_conflict` on `sku`, the stock grows | `import_task`: `on_conflict` on `?ref`; `tag`: `on_conflict_ignore` | `on_conflict` on four, `on_duplicate_key` on MySQL |
+| `returning` | upsert, insert, the `UPDATE` that takes stock | insert, upsert, `finish` | four (`OUTPUT` on SQL Server) |
+| Paging | `product_page` (`ready_paged`) | `list` (a dynamic statement, `ready_paged`) | all five |
+| Window functions | `best_sellers`: `rank` over an aggregate read with `from_query` | `next_per_project`: `row_number`, keep 1 | all five |
+| Transactions | `place!`: a short line rolls back the stock already taken; a foreign key failure too | `add!`: project, task and labels; a failed check rolls back the new project | |
+| Migrations | two files; `migrate!` in `init!` and the tool's `up` | two files; `migrate!` at open and the tool's `up` | |
+
+## 7. Facts
+
+F-13b.1. basic-cli 0.28.1: `roc app.roc -- up x` gives `main!` the arguments `["--", "up", "x"]`, and the built binary run as `app up x` gives `["up", "x"]`: neither has the program's name. The two-dialect tool's `args.drop_first(1)` drops `--` under `roc` and the command in a binary (its `up` in a binary answered with the usage text). The example apps drop a leading `--` instead (R198).
+
+F-13b.2. In this Roc, `{ id }` with one name is a block whose value is `id`, not a record: `Json.to_str({ id })` is `5`, `Json.to_str({ id: id })` is `{"id":5}` (`roc fmt` keeps the second). Records of two or more punned fields are records.
+
+F-13b.3. On PostgreSQL a unique violation is `Unique({ constraint: "" })` (R137), so the shop cannot say which key was taken (email or barcode); it answers 409 with one message. SQLite gives `tasks.ref` (its column list). A Later item (03, after R198).
+
+F-13b.4. `Str.contains` has no SQL form (`translation refused`); the tasks app filters titles with `starts_with` (`substr(..) = ?`).
+
+F-13b.5. A conflict target over a nullable field, `on_conflict(|t| t.?ref, ..)`, translates to `ON CONFLICT ("ref")` on SQLite, and a row with no `ref` is a plain insert (`NULL` never conflicts). The `unique_index` is the arbiter (no `WHERE`, R192 (3)).
+
+F-13b.6. On PostgreSQL a failed insert still takes a value of the identity sequence (as F-13a.11): the shop's checks put every insert that fails after the inserts whose ids they read. A failed order whose `INSERT` is not reached (a short line) takes none.
+
+F-13b.7. The tour first used `Cascade`: DuckDB refuses it (`ON DELETE CASCADE has no form on duckdb`), and an upsert of `NewProduct` (a `?:` field) on SQL Server (`MERGE has no DEFAULT in its source rows`, R188). Both are build-time refusals with a clear text; the tour uses `NoAction` and an upsert on a table with no `?:` field (R197).
+
+F-13b.8. `Sql.schema_text` of DuckDB and SQL Server is the canonical snapshot (R143), which those engines do not run; the tour prints `Sql.create` on every dialect (R197). A MERGE statement already ends with `;`; the tour adds none after it.
+
+F-13b.9. The plan of the shop's `0002` writes a `-- warning:` line for the new check `products_stock_positive` (it holds: the new column defaults to 0). The line stays in the file as the reviewed note; `Sql.migration` accepts it.
+
+F-13b.10. The disk of the machine was full during the phase (20 KB free): the repository's compile cache `.cache/roc/files-v2` had grown to 14 GB over the phases. It was cleared (it is rebuilt on demand); the first builds after it were cold.
+
+## 8. Exit tests and new work
+
+| Exit test | Result |
+| --- | --- |
+| `scripts/capped.sh 16G 2400 bash scripts/all_tests.sh` | Passed: the apps and tools checked and tested, `main.roc` equal to `tests/expected/main.txt`, the snapshot checks of `examples/shop/migrate.roc`, `examples/tasks/migrate.roc` and `tests/snapshot/migrate.roc` (with its teeth), every golden unchanged |
+| `scripts/ci_local.sh` | Passed, every step: postgres-15 (with `scripts/examples.sh postgres`: 27 of 27 shop checks, the server's `init!` ran no file after `up`; the shop snapshot on PostgreSQL 15.18), pgvector, sqlite-3.37.2 (the tasks snapshot), sqlite-system (the tasks snapshot; `scripts/examples.sh sqlite`: 17 of 17 checks, the second `up` ran no file), duckdb-2.0.1, mysql-8.4, mssql-2022 |
+| `scripts/bundle_test.sh` | Passed, in the postgres-15 step of `ci_local.sh` (with PGHOST): the apps and tools of `examples/tasks/` and `examples/shop/` check against the bundles |
+| Budget (R173, R178) | Not run: `src/` is unchanged |
+
+| # | Note | Where |
+| --- | --- | --- |
+| N-13b.1 | N-13a.3 is closed: `tests/e2e/Migrations.roc` keeps v11, v12 and `ms_unique_index!` unchanged | None |
+| N-13b.2 | The constraint name of a PostgreSQL unique error (F-13b.3) | Later (03 note after R198) |
+| N-13b.3 | `tests/snapshot/migrate.roc` keeps `drop_first(1)` (F-13b.1); it only runs through `roc .. --` | None |
+
+New work for 05 §15: the 13b row, and the PostgreSQL constraint name in the Later row.
+
