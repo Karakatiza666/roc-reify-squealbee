@@ -120,6 +120,8 @@ route! = |conn, method, path, arg, body| match (method, path) {
 		match parse(body) {
 			Ok(customer) =>
 				match conn.run!(Shop.add_customer(customer)) {
+					# `{ id: id }`, not `{ id }`: braces around one name are a block,
+					# whose value is `id`.
 					Ok([id]) => (201, Json.to_str({ id: id }))
 					Ok(_) => (500, problem("no id came back"))
 					Err(e) => failed(e)
