@@ -78,10 +78,10 @@ Inside this repository the packages import each other by relative path (`"../../
 | `adapters/` | The drivers: `basic-cli/` (`SqliteCli`, `PgCli`), `basic-webserver/` (`SqliteServer`, `PgServer`), `postgres/` (`PgSession`, and the driver's tests) |
 | `postgres-wire/` | roc-postgres-wire, the PostgreSQL protocol, a package of its own with its own README, tests and scripts |
 | `external/` | Plugins and a dialect outside the package, with their own tests: what a third party writes |
-| `examples/` | Apps: `migrate.roc` (the migration tool), `search/` (a dynamic search), `e2e/` (the end-to-end checks on both platforms) |
+| `examples/` | `main.roc` (the query API, printed as the SQL of all five dialects), `shop/` (a JSON API on PostgreSQL and basic-webserver), `tasks/` (a command-line app on SQLite and basic-cli); each app with its migration tool and files. See [examples/README.md](examples/README.md) |
 | `docs/guide/` | The user guide and its snippets |
 | `docs/design/` | The design (`05-design.md`), the user's decisions (`03-decisions.md`), and the findings of each phase |
-| `tests/` | The test harness and its cases: differential, DDL, writes, runner, migrations, must-not-compile |
+| `tests/` | The test harness and its cases: differential, DDL, writes, runner, migrations, must-not-compile; the end-to-end apps of both platforms (`e2e/`, `search/`) |
 | `scripts/` | Tests, budget, CI, bundles, a private PostgreSQL 15 and SQLite 3.37.2 for local runs. Each heavy job runs in a memory-capped scope (`scripts/capped.sh`) |
 | `proto/` | A frozen copy of the design prototype, used by the budget programs |
 

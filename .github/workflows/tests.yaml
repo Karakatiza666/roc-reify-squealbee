@@ -129,7 +129,7 @@ jobs:
         if: matrix.engine == 'postgres-15'
         env:
           PSQL: docker exec -i pg15 psql -U postgres
-        run: python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=tests/snapshot/db/postgres/schema.sql
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=tests/snapshot/db/postgres/schema.sql --snapshot=examples/shop/db/schema.sql
       - name: Write cases on PostgreSQL 15
         if: matrix.engine == 'postgres-15'
         env:
@@ -152,7 +152,7 @@ jobs:
         run: python3 -I tests/differential.py tests/expected/differential.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0
       - name: DDL cases on SQLite 3.37.2
         if: matrix.engine == 'sqlite-3.37.2'
-        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0 --snapshot=tests/snapshot/db/sqlite/schema.sql
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0 --snapshot=tests/snapshot/db/sqlite/schema.sql --snapshot=examples/tasks/db/schema.sql
       - name: Write cases on SQLite 3.37.2
         if: matrix.engine == 'sqlite-3.37.2'
         run: python3 -I tests/writes.py tests/expected/writes.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0
@@ -164,7 +164,7 @@ jobs:
         run: python3 -I tests/differential.py tests/expected/differential.jsonl sqlite system
       - name: DDL cases on the runner's SQLite
         if: matrix.engine == 'sqlite-system'
-        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=tests/snapshot/db/sqlite/schema.sql
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=tests/snapshot/db/sqlite/schema.sql --snapshot=examples/tasks/db/schema.sql
       - name: Write cases on the runner's SQLite
         if: matrix.engine == 'sqlite-system'
         run: python3 -I tests/writes.py tests/expected/writes.jsonl sqlite system
@@ -228,6 +228,9 @@ jobs:
         run: scripts/e2e.sh
       - name: End-to-end reads, transactions and migrations on SQLite 3.37.2 and the runner's SQLite
         run: scripts/e2e.sh .tmp/sqlite-3.37.2/libsqlite3.so.0 system
+      # 13b: the SQLite example app (examples/tasks/): its migrations, then its checks.
+      - name: The example app on SQLite
+        run: scripts/examples.sh sqlite
       # 12.2: the DuckDB transactions (a real write-write conflict with a second
       # session, 03 R135) and migrations, through libduckdb (03 R138).
       - name: Transactions and migrations on DuckDB 2.0.1
@@ -263,6 +266,14 @@ jobs:
           PGHOST: 127.0.0.1
           PGPORT: "5432"
         run: scripts/e2e.sh postgres
+      # 13b: the PostgreSQL example app (examples/shop/): its migrations, then
+      # the checks of tests/shop_http.py against the running server.
+      - name: The example app on PostgreSQL 15
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          PSQL: docker exec -i pg15 psql -U postgres
+        run: scripts/examples.sh postgres
       - name: Authentication methods for the driver's checks
         run: |
           docker exec pg15 bash -c 'f=$PGDATA/pg_hba.conf; { echo "host all sqlb_scram all scram-sha-256"; echo "host all sqlb_md5 all md5"; echo "host all sqlb_clear all password"; echo "host all wire_scram all scram-sha-256"; echo "host all wire_md5 all md5"; echo "host all wire_clear all password"; cat $f; } > $f.new && mv $f.new $f'

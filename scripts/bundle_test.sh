@@ -18,6 +18,8 @@
 #      tests/e2e/cli.roc (SqliteCli, PgCli) on SQLite, and on PGHOST
 #        `cli pg`; tests/e2e/server_pg.roc (PgServer): check, and on
 #        PGHOST also run;
+#      examples/tasks/ and examples/shop/ (the apps and their migration
+#        tools): check;
 #      the docs' app: the header of docs/guide/snippets/bundle_header.txt
 #        (the release URLs, here replaced by the local ones) with the body
 #        of docs/guide/snippets/bundle_app.roc, built and run;
@@ -145,6 +147,17 @@ if [ -n "${PGHOST:-}" ]; then
 else
 	echo "skip  the PostgreSQL apps (no PGHOST)"
 fi
+
+echo "# the example apps against the bundles"
+lite_dep=(
+	--replace-dep "$REPO/src/main.roc" "$SQL"
+	--replace-dep "$REPO/adapters/basic-cli/main.roc" "$CLI"
+)
+roc_capped check examples/tasks/cli.roc "${lite_dep[@]}"
+roc_capped check examples/tasks/migrate.roc "${lite_dep[@]}"
+roc_capped check examples/shop/migrate.roc "${lite_dep[@]}"
+roc_capped check examples/shop/server.roc --replace-dep "$REPO/src/main.roc" "$SQL" --replace-dep "$REPO/adapters/basic-webserver/main.roc" "$WEB"
+echo "ok    examples/tasks/, examples/shop/"
 
 echo "# the docs' app (DOC29): the release header with the local URLs, and its body"
 app="$base/app"

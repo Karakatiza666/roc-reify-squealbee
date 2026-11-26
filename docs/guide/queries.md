@@ -89,7 +89,7 @@ titles_by_author = |id| Sql.from(posts).filter(|p| p.author == id and p.score > 
 
 ## Dynamic statements
 
-When the program decides at run time which filters a statement has (a search form), make each condition a value with `table.clause(|r| ..)` and each sort key with `table.order(|r| ..)`. The compiler translates each one; the program puts them together with `table.dynamic().filter(clause).order(key, Desc).limit(n).ready()`. `examples/search/Search.roc` is a complete example.
+When the program decides at run time which filters a statement has (a search form), make each condition a value with `table.clause(|r| ..)` and each sort key with `table.order(|r| ..)`. The compiler translates each one; the program puts them together with `table.dynamic().filter(clause).order(key, Desc).limit(n).ready()`. `examples/tasks/Tasks.roc` (`list`) is a complete example.
 
 A clause that captures a name bound by a `match` pattern is refused: write the clause in a helper function that takes the value as an argument.
 

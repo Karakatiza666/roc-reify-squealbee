@@ -23,7 +23,9 @@
 #            (scripts/pg_driver.sh), and the local bundle test (B2,
 #            scripts/bundle_test.sh); on each, the external
 #            plugins' and the toy dialect's cases (external/scripts/engines.sh,
-#            Phase 9); the pgvector cases on a container of
+#            Phase 9); the example apps (scripts/examples.sh: examples/shop/
+#            on PostgreSQL, examples/tasks/ in the sqlite-system job; and the
+#            DDL of their migration files, tests/schema.py --snapshot); the pgvector cases on a container of
 #            pgvector/pgvector:pg15 when docker has the image (03 R69,
 #            external/scripts/pgvector_local.sh)
 #            DuckDB 2.0.1 (12.2: the pinned release in .tmp/duckdb/v2.0.1,
@@ -77,10 +79,11 @@ pg_smoke() {
 	scripts/pg15_local.sh start || return 1
 	PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/smoke.py postgres 15 &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/differential.py tests/expected/differential.jsonl postgres &&
-		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=tests/snapshot/db/postgres/schema.sql &&
+		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=tests/snapshot/db/postgres/schema.sql --snapshot=examples/shop/db/schema.sql &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/writes.py tests/expected/writes.jsonl postgres &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" external/scripts/engines.sh postgres &&
 		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/e2e.sh postgres &&
+		PSQL="$REPO/scripts/pg15_local.sh psql" PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/examples.sh postgres &&
 		scripts/pg15_local.sh auth &&
 		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" postgres-wire/scripts/engines.sh &&
 		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/pg_driver.sh &&
@@ -108,7 +111,7 @@ lite_smoke() {
 	scripts/sqlite_3372.sh "$REPO/.tmp/sqlite-3.37.2" >/dev/null || return 1
 	python3 -I tests/smoke.py sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" 3.37.2 &&
 		python3 -I tests/differential.py tests/expected/differential.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
-		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" --snapshot=tests/snapshot/db/sqlite/schema.sql &&
+		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" --snapshot=tests/snapshot/db/sqlite/schema.sql --snapshot=examples/tasks/db/schema.sql &&
 		python3 -I tests/writes.py tests/expected/writes.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
 		external/scripts/engines.sh sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
 		scripts/e2e.sh "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0"
@@ -119,10 +122,11 @@ step "engines: sqlite-3.37.2" lite_smoke
 system_smoke() {
 	python3 -I tests/smoke.py sqlite system &&
 		python3 -I tests/differential.py tests/expected/differential.jsonl sqlite system &&
-		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=tests/snapshot/db/sqlite/schema.sql &&
+		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=tests/snapshot/db/sqlite/schema.sql --snapshot=examples/tasks/db/schema.sql &&
 		python3 -I tests/writes.py tests/expected/writes.jsonl sqlite system &&
 		external/scripts/engines.sh sqlite system &&
-		scripts/e2e.sh system
+		scripts/e2e.sh system &&
+		scripts/examples.sh sqlite
 }
 step "engines: sqlite-system" system_smoke
 

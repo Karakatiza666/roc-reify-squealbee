@@ -112,6 +112,14 @@ roc_capped test adapters/basic-cli/main.roc
 roc_capped check adapters/basic-webserver/main.roc
 roc_capped check adapters/postgres/tests/driver.roc
 roc_capped check adapters/postgres/tests/differential.roc
+# The example apps (examples/README.md): each app and its migration tool check
+# and pass their expects (the tools' expects are the snapshot checks, which
+# scripts/snapshot_check.sh runs too). scripts/examples.sh runs them against
+# their engines (scripts/ci_local.sh, CI).
+for f in examples/tasks/cli.roc examples/tasks/migrate.roc examples/shop/server.roc examples/shop/migrate.roc; do
+	roc_capped check "$f"
+	roc_capped test "$f"
+done
 # The end-to-end reads, writes and transactions on basic-cli and basic-webserver (tests/e2e/),
 # the migrations of Phase 8 on basic-cli (tests/e2e/Migrations.roc), and the search
 # checks of Phase 6 (tests/search/).

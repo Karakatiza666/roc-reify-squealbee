@@ -1,6 +1,6 @@
 # Migrations
 
-The Roc schema is the source of truth. Each dialect has a folder, `db/postgres/` and `db/sqlite/`, with its snapshot (`schema.sql`: the DDL text of the schema that its migration files make) and its migration files. A person reads and commits each file. `examples/migrate.roc` is the tool: copy it, and put your schema in the place of `examples/Blog.roc`.
+The Roc schema is the source of truth. Each dialect of an app has a folder (`db/` for an app on one dialect; `db/postgres/` and `db/sqlite/` for one on both) with its snapshot (`schema.sql`: the DDL text of the schema that its migration files make) and its migration files. A person reads and commits each file. Each example app has the tool: `examples/shop/migrate.roc` (PostgreSQL) and `examples/tasks/migrate.roc` (SQLite). Copy one with its `db/` folder and `Migrations.roc`, and put your schema module in the place of `Shop.roc` or `Tasks.roc` ([examples](../../examples/README.md#migrations)).
 
 | Step | What you do | What runs |
 | --- | --- | --- |

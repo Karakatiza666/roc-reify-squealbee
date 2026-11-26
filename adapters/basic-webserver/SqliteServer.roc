@@ -23,8 +23,9 @@ import sql.Dialect
 ##   ran it, so a plugin's `on_connect` cannot be relied on with a pool;
 ## - so `conn.migrate!` refuses each file that rebuilds a table here (foreign
 ##   keys are on in its transaction). Apply the SQLite migrations with the
-##   `up` command of `examples/migrate.roc` (basic-cli, one connection)
-##   before the server starts (03 R50); `conn.verify!` works here.
+##   `up` command of a basic-cli tool such as `examples/tasks/migrate.roc`
+##   (one connection) before the server starts (03 R50); `conn.verify!`
+##   works here.
 ##
 ## Parameters bind by name: the platform binds `?1` as the parameter named
 ## `?1`. Each query is bounded by `Sqlite.default_query_limits` (10,000 rows,

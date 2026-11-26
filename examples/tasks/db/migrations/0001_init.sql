@@ -1,0 +1,3 @@
+-- reify-sql migration 0001_init dialect sqlite from e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+CREATE TABLE "projects" ("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL, CONSTRAINT "projects_name_unique" UNIQUE ("name")) STRICT;
+CREATE TABLE "tasks" ("id" INTEGER PRIMARY KEY, "done" INTEGER NOT NULL DEFAULT (0) CHECK ("done" IN (0, 1)), "due" TEXT, "priority" INTEGER NOT NULL DEFAULT (0) CHECK ("priority" BETWEEN -2147483648 AND 2147483647), "project" INTEGER NOT NULL, "title" TEXT NOT NULL, CONSTRAINT "tasks_project_fkey" FOREIGN KEY ("project") REFERENCES "projects" ("id") ON DELETE CASCADE ON UPDATE NO ACTION, CONSTRAINT "tasks_priority_range" CHECK (((0 <= "priority") AND ("priority" <= 3)))) STRICT;

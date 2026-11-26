@@ -6,3 +6,5 @@ __pycache__/
 /dist/
 /generated-docs/
 /.release/
+# The database of examples/tasks/cli.roc, run from the repository root.
+/tasks.sqlite
