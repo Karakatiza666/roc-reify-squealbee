@@ -179,6 +179,13 @@ Dialect :: {}.{
 		## PostgreSQL's text. The runner's other history statements quote
 		## their names with the dialect's `quote_ident`.
 		history_table ?: Str,
+
+		## Optional, default `Many`: a unique key lets many rows hold NULL in
+		## its nullable columns. `One` (SQL Server, 03 R180, R192): a unique
+		## key lets one row hold NULL, so `unique_index` writes a filtered
+		## index, `WHERE c IS NOT NULL` for each nullable column of its key,
+		## and lets many rows leave the key absent, as the other engines do.
+		unique_nulls ?: [Many, One],
 	}
 
 	## The runner's lock (05 §9.4). `poll`: a session lock taken before each

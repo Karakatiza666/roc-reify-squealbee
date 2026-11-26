@@ -22,6 +22,10 @@ Schema :: {}.{
 		identity : List(Str),
 		primary : List(List(Str)),
 		uniques : List(List(Str)),
+
+		## The keys of `unique_index` (03 R192): unique indexes, which no
+		## foreign key may reference.
+		unique_indexes : List(List(Str)),
 		defaults : List({ column : Str, value : Ast.Expr }),
 		checks : List({ name : Str, test : Ast.Expr }),
 		refs : List(Schema.Ref),
@@ -55,6 +59,9 @@ Schema :: {}.{
 
 		## The column lists a foreign key may reference: the primary key and each unique key.
 		keys : List(List(Str)),
+
+		## The keys of `unique_index`, which a foreign key may not reference (03 R192).
+		index_keys : List(List(Str)),
 		refs : List(Schema.Ref),
 
 		## The names of the indexes this table adds to the database's namespace.
@@ -63,7 +70,7 @@ Schema :: {}.{
 
 	## The start of a definition.
 	draft : Str, Code.Ty, Code.Ty -> Schema.Draft
-	draft = |name, row, new| { table: name, row, new, identity: [], primary: [], uniques: [], defaults: [], checks: [], refs: [], indexes: [], problems: [] }
+	draft = |name, row, new| { table: name, row, new, identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], problems: [] }
 
 	## The columns a key names: one column, or a record or tuple of columns.
 	columns_of : Translate.Ev, Str -> Try(List(Str), Str)
@@ -280,8 +287,9 @@ Schema :: {}.{
 			}
 		}
 		unique_names = d.uniques.map(|cols| "${d.table}_${joined(cols)}_unique")
+		unique_index_names = d.unique_indexes.map(|cols| "${d.table}_${joined(cols)}_unique")
 		index_names = d.indexes.map_with_index(|keys, i| "${d.table}_${joined(key_names(keys, i))}_index")
-		all_index_names = unique_names.concat(index_names)
+		all_index_names = unique_names.concat(unique_index_names).concat(index_names)
 		for n in all_index_names {
 			if all_index_names.keep_if(|m| m == n).len() > 1 {
 				return Err("two indexes or unique keys of the table have the name `${n}`: they cover the same columns")
@@ -300,7 +308,7 @@ Schema :: {}.{
 				},
 			),
 		)
-		key_columns = primary.concat(d.uniques.join()).concat(d.refs.join_map(|r| r.columns)).concat(index_columns)
+		key_columns = primary.concat(d.uniques.join()).concat(d.unique_indexes.join()).concat(d.refs.join_map(|r| r.columns)).concat(index_columns)
 		columns_done = key_first.map(
 			|c| {
 				generated = if (identity == Ok(c.name)) Identity else No
@@ -318,7 +326,26 @@ Schema :: {}.{
 			.concat(d.refs.map(|r| ForeignKey({ name: "${d.table}_${joined(r.columns)}_fkey", columns: r.columns, table: r.table, ref_columns: r.ref_columns, on_delete: r.on_delete, on_update: NoAction })))
 			.concat(d.checks.map(|c| Check({ name: c.name, test: c.test })))
 		create = CreateTable({ name: d.table, if_absent: Bool.False, columns: columns_done, constraints })
-		indexes = d.indexes.map_with_index(|keys, i| CreateIndex({ name: index_names.get(i) ?? "", table: d.table, unique: Bool.False, keys, filter: Err(None) }))
+		# A `unique_index` (03 R192): a unique index over its columns. Where a
+		# unique key holds one NULL (SQL Server), it is filtered to the rows
+		# whose key columns are all present, so many rows may leave it absent.
+		one_null = match spec.migrations.?unique_nulls ?? Many {
+			One => Bool.True
+			Many => Bool.False
+		}
+		unique_indexes = d.unique_indexes.map_with_index(
+			|cols, i| {
+				present = cols.keep_if(|c| columns.any(|x| x.name == c and x.nullable)).map(|c| Not(IsNull(Column({ source: "", name: c }))))
+				filter = match present {
+					[] => Err(None)
+					[one] if one_null => Ok(one)
+					_ if one_null => Ok(And(present))
+					_ => Err(None)
+				}
+				CreateIndex({ name: unique_index_names.get(i) ?? "", table: d.table, unique: Bool.True, keys: cols.map(|c| Column({ source: "", name: c })), filter })
+			},
+		)
+		indexes = unique_indexes.concat(d.indexes.map_with_index(|keys, i| CreateIndex({ name: index_names.get(i) ?? "", table: d.table, unique: Bool.False, keys, filter: Err(None) })))
 
 		# Rule 5: each column type has a form on this dialect, and the
 		# statements render.
@@ -344,7 +371,7 @@ Schema :: {}.{
 		create_text = rendered(spec, plugins, executed)?
 		index_texts = indexes.map_try(|x| rendered(spec, plugins, x))?
 		snap_index_texts = indexes.map_try(|x| rendered({ ..spec, quote_ident: Dialect.sql_ident }, plugins, x))?
-		Ok({ name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), refs: d.refs, index_names: all_index_names })
+		Ok({ name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names })
 	}
 
 	## The checks of a whole schema list, and its snapshot text (05 §9.1): the
@@ -369,6 +396,9 @@ Schema :: {}.{
 					Ok(s) => s
 					Err(_) => return Err("the table `${t.name}` references `${r.table}`, which the list does not define")
 				}
+				if target.index_keys.any(|k| same_set(k, r.ref_columns)) and !target.keys.any(|k| same_set(k, r.ref_columns)) {
+					return Err("the table `${t.name}` references ${names(r.ref_columns)} of `${r.table}`, which is a `unique_index`: a foreign key cannot reference it, because SQL Server does not let a foreign key reference a filtered index (03 R192); make it `unique` on `${r.table}`")
+				}
 				if !target.keys.any(|k| same_set(k, r.ref_columns)) {
 					return Err("the table `${t.name}` references ${names(r.ref_columns)} of `${r.table}`, which is not its primary key or a unique key; add `unique` to `${r.table}`'s definition")
 				}
@@ -385,9 +415,11 @@ Schema :: {}.{
 		Ok(lines.map(|l| "${l};\n").fold("", Str.concat))
 	}
 
-	## The statements of `text`, in its order, each without `;`.
+	## The statements of `text`, in its order, each without `;`. The checks of
+	## `text` run first, so `Sql.create` refuses what `schema_text` refuses.
 	statements : List(Schema.Table) -> Try(List(Str), Str)
 	statements = |tables| {
+		_ = Schema.text(tables)?
 		ordered = by_references(tables)?
 		Ok(ordered.join_map(|t| t.pre_texts.append(t.create_text)).concat(ordered.join_map(|t| t.index_texts)))
 	}

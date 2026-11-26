@@ -53,6 +53,11 @@ User7 : { id : I64, name : Str, email : Str, active : Bool, rank : I64 }
 
 NewUser7 : { name : Str, email : Str, active ?: Bool, rank : I64 }
 
+## v11 and v12: a nullable column with a `unique_index` (03 R192).
+Member11 : { id : I64, name : Str, email : Str, active : Bool, phone ?: Str }
+
+NewMember11 : { name : Str, email : Str, active ?: Bool, phone ?: Str }
+
 Post1 : { id : I64, author : I64, title : Str, score : I32 }
 
 NewPost1 : { author : I64, title : Str, score : I32 }
@@ -108,6 +113,9 @@ members9 = |{}| Sql.table("members")
 members10 : {} -> Sql.Table(db, User2, NewUser2)
 members10 = |{}| Sql.table("members")
 
+members11 : {} -> Sql.Table(db, Member11, NewMember11)
+members11 = |{}| Sql.table("members")
+
 articles9 : {} -> Sql.Table(db, Post6, NewPost6)
 articles9 = |{}| Sql.table("articles")
 
@@ -151,6 +159,17 @@ article9_def = |fk| articles9({}).define().identity(|p| p.id).references(|p| p.a
 
 article10_def = |fk| articles9({}).define().identity(|p| p.id).references(|p| p.author, members10({}), |u| u.id, fk.restrict).references(|p| p.?reviewer, members10({}), |u| u.id, fk.set_null).check("articles_score_positive", |p| p.score >= 0).done()
 
+## v11: a new nullable column with a `unique_index` (03 R192): on SQL Server
+## a filtered index.
+member11_def = |{}| members11({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).unique_index(|u| u.?phone).done()
+
+## v12: the `unique_index` of `phone` becomes a plain index, and the unique
+## key `email` a `unique_index` of the same name: the constraint is dropped
+## before the index is made.
+member12_def = |{}| members11({}).define().identity(|u| u.id).unique_index(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).index(|u| u.?phone).done()
+
+article11_def = |fk| articles9({}).define().identity(|p| p.id).references(|p| p.author, members11({}), |u| u.id, fk.restrict).references(|p| p.?reviewer, members11({}), |u| u.id, fk.set_null).check("articles_score_positive", |p| p.score >= 0).done()
+
 tag_def = |fk| tags({}).define().primary_key(|t| (t.post, t.label)).references(|t| t.post, posts2({}), |p| p.id, fk.cascade).done()
 
 pg_versions : List(List(Sql.Defined(Pg)))
@@ -165,6 +184,8 @@ pg_versions = [
 	[user7_def({}), post7_def(full_fk)],
 	[member9_def({}), article9_def(full_fk)],
 	[member10_def({}), article10_def(full_fk)],
+	[member11_def({}), article11_def(full_fk)],
+	[member12_def({}), article11_def(full_fk)],
 ]
 
 lite_versions : List(List(Sql.Defined(Lite)))
@@ -179,6 +200,8 @@ lite_versions = [
 	[user7_def({}), post7_def(full_fk)],
 	[member9_def({}), article9_def(full_fk)],
 	[member10_def({}), article10_def(full_fk)],
+	[member11_def({}), article11_def(full_fk)],
+	[member12_def({}), article11_def(full_fk)],
 ]
 
 duck_versions : List(List(Sql.Defined(Duck)))
@@ -193,6 +216,8 @@ duck_versions = [
 	[user7_def({}), post7_def(duck_fk)],
 	[member9_def({}), article9_def(duck_fk)],
 	[member10_def({}), article10_def(duck_fk)],
+	[member11_def({}), article11_def(duck_fk)],
+	[member12_def({}), article11_def(duck_fk)],
 ]
 
 my_versions : List(List(Sql.Defined(My)))
@@ -207,6 +232,8 @@ my_versions = [
 	[user7_def({}), post7_def(full_fk)],
 	[member9_def({}), article9_def(full_fk)],
 	[member10_def({}), article10_def(full_fk)],
+	[member11_def({}), article11_def(full_fk)],
+	[member12_def({}), article11_def(full_fk)],
 ]
 
 ms_versions : List(List(Sql.Defined(Ms)))
@@ -221,6 +248,8 @@ ms_versions = [
 	[user7_def({}), post7_def(full_fk)],
 	[member9_def({}), article9_def(full_fk)],
 	[member10_def({}), article10_def(full_fk)],
+	[member11_def({}), article11_def(full_fk)],
+	[member12_def({}), article11_def(full_fk)],
 ]
 
 ## The mode and the renames of the plan to each version.
@@ -238,6 +267,8 @@ steps = [
 	{ name: "0008_drop_tags", mode: DropData, renames: [], tables: [] },
 	{ name: "0009_rename_tables", mode: KeepData, renames: [], tables: [("users", "members"), ("posts", "articles")] },
 	{ name: "0010_keep_rank", mode: KeepData, renames: [], tables: [] },
+	{ name: "0011_unique_index", mode: KeepData, renames: [], tables: [] },
+	{ name: "0012_unique_to_index", mode: KeepData, renames: [], tables: [] },
 ]
 
 ## Each file and snapshot of the sequence, as text.
@@ -289,6 +320,36 @@ main! = |_args| {
 }
 
 # ------------------------------------------------------------- the check
+
+# 03 R192: a foreign key cannot reference the key of a `unique_index`, on any
+# dialect; `Sql.create` runs the checks of `schema_text`, so it refuses too.
+Handle : { id : I64, phone : Str }
+
+handles : {} -> Sql.Table(db, Handle, { phone : Str })
+handles = |{}| Sql.table("handles")
+
+handle_def = |{}| handles({}).define().identity(|h| h.id).references(|h| h.phone, members11({}), |u| u.?phone, Restrict).done()
+
+fk_to_index_ms : List(Sql.Defined(Ms))
+fk_to_index_ms = [member11_def({}), handle_def({})]
+
+fk_to_index_pg : List(Sql.Defined(Pg))
+fk_to_index_pg = [member11_def({}), handle_def({})]
+
+refuses_fk_to_index : Try(List(Sql.Step), Sql.Error) -> Bool
+refuses_fk_to_index = |t| match t {
+	Err(Unsupported(why)) => why.contains("references `phone` of `members`, which is a `unique_index`")
+	_ => Bool.False
+}
+
+expect refuses_fk_to_index(Sql.create(fk_to_index_ms).to_sql())
+expect refuses_fk_to_index(Sql.create(fk_to_index_pg).to_sql())
+
+# On SQL Server the `unique_index` of a nullable column is filtered; elsewhere not.
+ms_v11 : List(Sql.Defined(Ms))
+ms_v11 = [member11_def({})]
+
+expect Sql.schema_text(ms_v11).contains("CREATE UNIQUE INDEX \"members_phone_unique\" ON \"members\" (\"phone\") WHERE \"phone\" IS NOT NULL;")
 
 snap : List(Sql.Defined(Pg)) -> Str
 snap = |schema| Sql.schema_text(schema)

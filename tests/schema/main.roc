@@ -61,6 +61,12 @@ NewMoney : { amount : Dec, tags : List(Str), at : Postgres.Timestamptz, due : Tr
 
 Doc : { id : I64, body : Sql.JsonOf(List(I64)) }
 
+## A table of its own schema (`keys_setup`): two `unique_index` keys over
+## nullable columns (03 R192).
+Contact : { id : I64, name : Str, phone ?: Str, area ?: I64, ext ?: I64 }
+
+NewContact : { name : Str, phone ?: Str, area ?: I64, ext ?: I64 }
+
 NewDoc : { body : Sql.JsonOf(List(I64)) }
 
 teams : {} -> Sql.Table(db, Team, NewTeam)
@@ -83,6 +89,9 @@ money = Sql.table("money")
 
 docs : {} -> Sql.Table(db, Doc, NewDoc)
 docs = |{}| Sql.table("docs")
+
+contacts : {} -> Sql.Table(db, Contact, NewContact)
+contacts = |{}| Sql.table("contacts")
 
 team_def = |{}|
 	teams({}).define()
@@ -175,6 +184,38 @@ ms_schema = [team_def({}), member_def({}), ms_post_def({}), kinds_def({}), dates
 ## SQL Server's statements are those of `Sql.create`, as MySQL's (03 R151).
 ms_create : Sql.Prepared(Ms, {})
 ms_create = Sql.create(ms_schema)
+
+## `unique_index` (03 R192): unique among the rows whose key columns are all
+## present; on SQL Server a filtered index.
+contact_def = |{}| contacts({}).define().identity(|c| c.id).unique_index(|c| c.?phone).unique_index(|c| (c.?area, c.?ext)).done()
+
+pg_keys : List(Sql.Defined(Pg))
+pg_keys = [contact_def({})]
+
+lite_keys : List(Sql.Defined(Lite))
+lite_keys = [contact_def({})]
+
+duck_keys_create : Sql.Prepared(Duck, {})
+duck_keys_create = Sql.create([contact_def({})])
+
+my_keys_create : Sql.Prepared(My, {})
+my_keys_create = Sql.create([contact_def({})])
+
+ms_keys_create : Sql.Prepared(Ms, {})
+ms_keys_create = Sql.create([contact_def({})])
+
+## The statements of the schema `contacts` for a target, one per line.
+keys_setup : Str -> List(Str)
+keys_setup = |target| {
+	text = match target {
+		"duckdb" => Str.join_with((duck_keys_create.to_sql() ?? []).map(|x| x.sql), "\n")
+		"mysql" => Str.join_with((my_keys_create.to_sql() ?? []).map(|x| x.sql), "\n")
+		"mssql" => Str.join_with((ms_keys_create.to_sql() ?? []).map(|x| x.sql), "\n")
+		"postgres" => Sql.schema_text(pg_keys)
+		_ => Sql.schema_text(lite_keys)
+	}
+	text.split_on("\n").keep_if(|l| !l.is_empty())
+}
 
 ## The schema of a target, one statement per line.
 setup : Str -> List(Str)
@@ -286,6 +327,29 @@ q_date_ids = |{}| Sql.from(dates({})).select(|d| { id: d.id }).ready()
 
 q_doc_ids = |{}| Sql.from(docs({})).select(|d| { id: d.id }).ready()
 
+q_contacts = |{}| Sql.from(contacts({})).select(|c| { id: c.id, phone: Sql.null(c.?phone), area: Sql.null(c.?area), ext: Sql.null(c.?ext) }).ready()
+
+contacts_read : Read
+contacts_read = { pg: pg(q_contacts({})), lite: lite(q_contacts({})), lite_json: [], duck: duck(q_contacts({})), my: my(q_contacts({})), ms: ms(q_contacts({})) }
+
+## The names and phones: an upsert that skips its row may still take an id
+## (PostgreSQL's identity), so the read leaves the id out.
+q_phones = |{}| Sql.from(contacts({})).select(|c| { name: c.name, phone: Sql.null(c.?phone) }).ready()
+
+phones_read : Read
+phones_read = { pg: pg(q_phones({})), lite: lite(q_phones({})), lite_json: [], duck: duck(q_phones({})), my: my(q_phones({})), ms: ms(q_phones({})) }
+
+named_phone : Str, Try(Str, [Null]) -> Str
+named_phone = |name, p| {
+	row : { name : Str, phone : Try(Str, [Null]) }
+	row = { name, phone: p }
+	json(row)
+}
+
+## An upsert on the `unique_index` key `phone`: a taken phone keeps its row.
+upsert_phone : Str, Str -> Ast.Stmt
+upsert_phone = |name, phone| Insert({ ctes: [], table: "contacts", alias: "t1", columns: ["name", "phone"], rows: Values([[Value(Literal(Text(name))), Value(Literal(Text(phone)))]]), conflict: Ok({ target: ["phone"], action: Nothing, filter: Err(None) }), returning: [] })
+
 q_money = |{}| Sql.from(money).select(|m| { id: m.id, amount: m.amount }).ready()
 
 ## Two `TIMESTAMPTZ` values of a row compared by instant: the read does not
@@ -381,6 +445,9 @@ C : {
 	writes : List(Ast.Stmt),
 	read : Try(Read, [None]),
 
+	## The schema: the main one (`setup`), or `contacts` (`keys_setup`).
+	schema : [Main, Keys],
+
 	## The reason the engine must refuse the last write for: `not_null`, `unique`,
 	## `fk`, `check`, `range` (a CHECK, or a type's own range), `type`, `json`,
 	## `long` (a text longer than its column, MySQL).
@@ -389,10 +456,26 @@ C : {
 }
 
 ok : Str, List(Str), List(Ast.Stmt), Read, List(Str) -> C
-ok = |name, on, writes, r, want| { name, on, writes, read: Ok(r), refused: "", want }
+ok = |name, on, writes, r, want| { name, on, writes, read: Ok(r), refused: "", want, schema: Main }
 
 refused : Str, List(Str), List(Ast.Stmt), Str -> C
-refused = |name, on, writes, why| { name, on, writes, read: Err(None), refused: why, want: [] }
+refused = |name, on, writes, why| { name, on, writes, read: Err(None), refused: why, want: [], schema: Main }
+
+## A case on the schema `contacts`.
+on_keys : C -> C
+on_keys = |c| { ..c, schema: Keys }
+
+ContactRow : { id : I64, phone : Try(Str, [Null]), area : Try(I64, [Null]), ext : Try(I64, [Null]) }
+
+contact : I64, Try(Str, [Null]), Try(I64, [Null]), Try(I64, [Null]) -> Str
+contact = |id, phone, area, ext| {
+	row : ContactRow
+	row = { id, phone, area, ext }
+	json(row)
+}
+
+on_conflict_targets : List(Str)
+on_conflict_targets = ["postgres", "sqlite", "duckdb", "mssql"]
 
 cases : List(C)
 cases = [
@@ -446,6 +529,14 @@ cases = [
 	refused("long_key_text_mssql", ["mssql"], base.append(ins("teams", ["name"], [[Text(Str.repeat("x", 500))]])), "long"),
 	refused("money_check", ["postgres"], [ins("money", ["amount", "tags", "at"], [[Dec(0.0), Text("{}"), Text("2024-01-01 10:00:00+00")]])], "check"),
 	refused("json_invalid", ["postgres", "sqlite+json1", "duckdb", "mysql", "mssql"], [ins("docs", ["body"], [[Text("not json")]])], "json"),
+	# `unique_index` (03 R192): many rows leave the key absent, wholly or in
+	# part, on every engine (SQL Server's unique key alone holds one NULL,
+	# 03 R180); a repeated present key is refused.
+	on_keys(ok("unique_index_absent", ["postgres", "sqlite", "duckdb", "mysql", "mssql"], [ins("contacts", ["name"], [[Text("a")], [Text("b")]]), ins("contacts", ["name", "area"], [[Text("c"), int(1)], [Text("d"), int(1)]])], contacts_read, [contact(1, Err(Null), Err(Null), Err(Null)), contact(2, Err(Null), Err(Null), Err(Null)), contact(3, Err(Null), Ok(1), Err(Null)), contact(4, Err(Null), Ok(1), Err(Null))])),
+	on_keys(refused("unique_index_repeat", ["postgres", "sqlite", "duckdb", "mysql", "mssql"], [ins("contacts", ["name"], [[Text("a")], [Text("b")]]), ins("contacts", ["name", "phone"], [[Text("c"), Text("555")]]), ins("contacts", ["name", "phone"], [[Text("d"), Text("555")]])], "unique")),
+	on_keys(refused("unique_index_repeat_pair", ["postgres", "sqlite", "duckdb", "mysql", "mssql"], [ins("contacts", ["name", "area", "ext"], [[Text("a"), int(1), int(2)]]), ins("contacts", ["name", "area", "ext"], [[Text("b"), int(1), int(2)]])], "unique")),
+	# The key is a conflict target: a taken phone keeps its row.
+	on_keys(ok("unique_index_upsert", on_conflict_targets, [ins("contacts", ["name"], [[Text("a")]]), ins("contacts", ["name", "phone"], [[Text("b"), Text("555")]]), upsert_phone("c", "555"), upsert_phone("d", "556")], phones_read, [named_phone("a", Err(Null)), named_phone("b", Ok("555")), named_phone("d", Ok("556"))])),
 ]
 
 line : C, Str -> Str
@@ -460,7 +551,7 @@ line = |c, target| {
 	fields = [
 		"\"case\":${js(c.name)}",
 		"\"target\":${js(target)}",
-		"\"setup\":${json_list(setup(target).map(js))}",
+		"\"setup\":${json_list((if (c.schema == Keys) keys_setup(target) else setup(target)).map(js))}",
 		"\"steps\":${json_list(steps.map(step_json))}",
 		"\"refused\":${if (c.refused == "") "null" else js(c.refused)}",
 		"\"expect_objects\":${json_list(c.want)}",

@@ -2462,6 +2462,17 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	unique : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
 	unique = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `unique`", |dr, cols| { ..dr, uniques: dr.uniques.append(cols) }))
 
+	## A unique index: `CREATE UNIQUE INDEX "<table>_<columns>_unique"`, a field
+	## or a record or tuple of fields (03 R192). Many rows may leave a nullable
+	## column of the key absent, on every engine: on SQL Server, where a unique
+	## key holds one NULL (03 R180), the index is filtered to the rows whose
+	## key columns are all present (`WHERE c IS NOT NULL`). A foreign key
+	## cannot reference it (SQL Server refuses a filtered index there), so the
+	## checks of a schema list refuse one; use `unique` for such a key. An
+	## upsert may name it as its conflict target.
+	unique_index : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
+	unique_index = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `unique_index`", |dr, cols| { ..dr, unique_indexes: dr.unique_indexes.append(cols) }))
+
 	## An index: `CREATE INDEX "<table>_<columns>_index"`. Its key is columns or
 	## expressions the translator maps; a tuple keeps its order, a record is in
 	## field-name order.

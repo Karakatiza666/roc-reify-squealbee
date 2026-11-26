@@ -58,6 +58,8 @@ Mssql :: {}.{
 			lock: Mssql.migration_lock,
 			catalog: Mssql.catalog,
 			# T-SQL has no `CREATE TABLE IF NOT EXISTS` (19 G53, 03 R155).
+			# A unique key holds one NULL (03 R180): `unique_index` is filtered (03 R192).
+			unique_nulls: One,
 			history_table: "IF OBJECT_ID(N'_reify_sql_migration', N'U') IS NULL CREATE TABLE [_reify_sql_migration] ([name] NVARCHAR(450) COLLATE ${Mssql.collation} NOT NULL, [checksum] NVARCHAR(64) COLLATE ${Mssql.collation} NOT NULL, [sections] INT NOT NULL, [done] INT NOT NULL, [kind] NVARCHAR(16) COLLATE ${Mssql.collation} NOT NULL, [applied_at] DATETIME2(6), CONSTRAINT [_reify_sql_migration_pkey] PRIMARY KEY ([name]))",
 		},
 		capabilities: ["mssql", "returning", "right_join", "on_conflict", "savepoints"],
@@ -707,6 +709,29 @@ filter_text = |r, filter| match filter {
 	Err(_) => Ok(t(""))
 }
 
+## The filter of an index. A filtered index takes only simple comparisons
+## joined by `AND`, with no `NOT` (error 156), so the test that a column is
+## present, `NOT (c IS NULL)`, is written `c IS NOT NULL` (03 R192). Any other
+## filter is written as a `WHERE`.
+index_filter : Dialect.Renderer, Try(Ast.Expr, [None]) -> Try(Dialect.Pieces, Dialect.RenderError)
+index_filter = |r, filter| match filter {
+	Ok(And(xs)) => {
+		var $parts = []
+		for x in xs {
+			$parts = $parts.append(index_test(r, x)?)
+		}
+		Ok(cat([t(" WHERE "), Dialect.Pieces.join($parts, " AND ")]))
+	}
+	Ok(e) => Ok(cat([t(" WHERE "), index_test(r, e)?]))
+	Err(_) => Ok(t(""))
+}
+
+index_test : Dialect.Renderer, Ast.Expr -> Try(Dialect.Pieces, Dialect.RenderError)
+index_test = |r, e| match e {
+	Not(IsNull(x)) => Ok(cat([r.expr(x)?, t(" IS NOT NULL")]))
+	other => r.expr(other)
+}
+
 ## The CTEs of an insert and of its query: T-SQL has `WITH` only at the start.
 insert_ctes : Ast.Insert -> { ctes : List(Ast.Cte), rows : [Values(List(List(Ast.Cell))), Query(Ast.Stmt), DefaultValues] }
 insert_ctes = |x| match x.rows {
@@ -1046,7 +1071,7 @@ ddl = |r, d| match d {
 	RenameColumn(x) => Ok(t("EXEC sp_rename ${member_text(r, x.table, x.from)?}, ${nstring(x.to)}, N'COLUMN'"))
 	CreateIndex(x) => {
 		keys = x.keys.map_try(|k| index_key(r, k))?
-		Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.ident(x.table)?, t(" ("), Dialect.Pieces.join(keys, ", "), t(")"), filter_text(r, x.filter)?]))
+		Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.ident(x.table)?, t(" ("), Dialect.Pieces.join(keys, ", "), t(")"), index_filter(r, x.filter)?]))
 	}
 	DropIndex(x) => Ok(cat([t("DROP INDEX "), r.ident(x.name)?, t(" ON "), r.ident(x.table)?]))
 	CreateSnapTable(x) => {

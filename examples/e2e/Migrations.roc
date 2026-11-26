@@ -73,6 +73,8 @@ import sql.Mssql
 ## | Check | SQL Server |
 ## | --- | --- |
 ## | v4 changes the type of a column that a CHECK reads (03 R153) | `ALTER COLUMN`; the CHECK holds after |
+## | v11 adds a nullable column with a `unique_index` (03 R192) | a filtered index: many rows without the key; a repeated key is `Unique` with the index's name (2601) |
+## | v12 makes the `unique` key `email` a `unique_index` of the same name, and the `unique_index` a plain index | the constraint is dropped before the index is made; a repeated email is `Unique` with its name |
 ## | a file whose second statement fails | the whole section rolls back: no table, no history row |
 Migrations :: [].{
 
@@ -219,6 +221,8 @@ Migrations :: [].{
 		[user7_def({}), post7_def({})],
 		[member9_def({}), article9_def({})],
 		[member10_def({}), article10_def({})],
+		[member11_def({}), article11_def({})],
+		[member12_def({}), article11_def({})],
 	]
 
 	ms_queries : Migrations.Queries(Migrations.Ms)
@@ -255,7 +259,8 @@ Migrations :: [].{
 			more = after_step!(conn, q, i, Bool.False, $state.files)?
 			# 03 R153: the CHECK on the column whose type changed still holds.
 			checked = if (i == 3) [equal("v4: the CHECK on the changed column holds", conn.run!(add_headline(1, "neg", -1)).map_ok(|_| {}), Err(Server(Check)))] else []
-			for o in x.outcomes.concat(more).concat(checked) {
+			keyed = ms_unique_index!(conn, i)
+			for o in x.outcomes.concat(more).concat(checked).concat(keyed) {
 				report!(o)
 				if o.problem.is_err() {
 					$failed = $failed + 1
@@ -543,9 +548,40 @@ my_steps : List(Step)
 my_steps = steps.take_first(8).map(|s| if (s.name == "0005_indexes") { ..s, edit: Bool.True } else s)
 
 # The SQL Server steps (`run_ms!`): v5 changes `NVARCHAR(MAX)` to `NVARCHAR(450)`
-# for an index, which the file asks to check by hand.
+# for an index, which the file asks to check by hand. v11 and v12: a
+# `unique_index` (03 R192).
 ms_steps : List(Step)
-ms_steps = steps.map(|s| if (s.name == "0005_indexes") { ..s, edit: Bool.True } else s)
+ms_steps = steps.map(|s| if (s.name == "0005_indexes") { ..s, edit: Bool.True } else s).concat([
+	{ name: "0011_unique_index", mode: KeepData, renames: [], tables: [], edit: Bool.False },
+	{ name: "0012_unique_to_index", mode: KeepData, renames: [], tables: [], edit: Bool.False },
+])
+
+## The checks of v11 and v12 on SQL Server (03 R192): the filtered index lets
+## many rows leave the key absent, refuses a repeated key with the index's
+## name (2601), and the `unique` key made a `unique_index` keeps its name.
+ms_unique_index! : Sql.Conn(Migrations.Ms), U64 => List(Migrations.Outcome)
+ms_unique_index! = |conn, i| match i {
+	10 => {
+		dee = conn.run!(add_member("dee", "dee@x")).map_ok(|_| {})
+		eve = conn.run!(add_member("eve", "eve@x")).map_ok(|_| {})
+		first = conn.run!(add_member_phone("fay", "fay@x", "555")).map_ok(|_| {})
+		again = conn.run!(add_member_phone("gus", "gus@x", "555")).map_ok(|_| {})
+		[
+			equal("v11: two rows without the unique_index key", (dee, eve), (Ok({}), Ok({}))),
+			equal("v11: a row with the key", first, Ok({})),
+			equal("v11: a repeated key is refused with the index's name", again, Err(Server(Unique({ constraint: "members_phone_unique" })))),
+		]
+	}
+	11 => {
+		email = conn.run!(add_member("ann2", "ann@x")).map_ok(|_| {})
+		phone = conn.run!(add_member_phone("hal", "hal@x", "555")).map_ok(|_| {})
+		[
+			equal("v12: a repeated email is refused with the key's name", email, Err(Server(Unique({ constraint: "members_email_unique" })))),
+			equal("v12: the plain index of phone takes a repeated phone", phone, Ok({})),
+		]
+	}
+	_ => []
+}
 
 named : Str, Bool, a -> Migrations.Outcome
 named = |name, ok, got| { name, problem: if (ok) Ok({}) else Err("got ${Str.inspect(got)}") }
@@ -781,6 +817,10 @@ NewUser2 : { name : Str, email : Str, active ?: Bool }
 
 User7 : { id : I64, name : Str, email : Str, active : Bool, rank : I64 }
 
+Member11 : { id : I64, name : Str, email : Str, active : Bool, phone ?: Str }
+
+NewMember11 : { name : Str, email : Str, active ?: Bool, phone ?: Str }
+
 NewUser7 : { name : Str, email : Str, active ?: Bool, rank : I64 }
 
 Post1 : { id : I64, author : I64, title : Str, score : I32 }
@@ -840,6 +880,9 @@ members9 = |{}| Sql.table("members")
 members10 : {} -> Sql.Table(db, User2, NewUser2)
 members10 = |{}| Sql.table("members")
 
+members11 : {} -> Sql.Table(db, Member11, NewMember11)
+members11 = |{}| Sql.table("members")
+
 articles9 : {} -> Sql.Table(db, Post6, NewPost6)
 articles9 = |{}| Sql.table("articles")
 
@@ -878,6 +921,15 @@ member10_def = |{}| members10({}).define().identity(|u| u.id).unique(|u| u.email
 article9_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members9({}), |u| u.id, Restrict).references(|p| p.?reviewer, members9({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
 
 article10_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members10({}), |u| u.id, Restrict).references(|p| p.?reviewer, members10({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
+
+## v11 (SQL Server): a nullable column with a `unique_index` (03 R192).
+member11_def = |{}| members11({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).unique_index(|u| u.?phone).done()
+
+## v12 (SQL Server): `email` a `unique_index` of the name of its `unique` key,
+## and `phone` a plain index.
+member12_def = |{}| members11({}).define().identity(|u| u.id).unique_index(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).index(|u| u.?phone).done()
+
+article11_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members11({}), |u| u.id, Restrict).references(|p| p.?reviewer, members11({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
 
 tag_def = |{}| tags({}).define().primary_key(|t| (t.post, t.label)).references(|t| t.post, posts2({}), |p| p.id, Cascade).done()
 
@@ -925,6 +977,9 @@ history_rows = |{}| Sql.from(history_table({})).select(|h| { name: h.name, check
 
 add_member : Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
 add_member = |name, email| Sql.insert(members10({}), { name, email }).ready()
+
+add_member_phone : Str, Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
+add_member_phone = |name, email, phone| Sql.insert(members11({}), { name, email, phone }).ready()
 
 delete_member : Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
 delete_member = |name| Sql.delete(members10({}), |u| u.name == name).ready()

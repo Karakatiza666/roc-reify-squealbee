@@ -1,0 +1,3 @@
+schema_fk_unique_index.roc:25:1
+compile time crash
+schema refused: the table `posts` references `name` of `users`, which is a `unique_index`: a foreign key cannot reference it, because SQL Server does not let a foreign key reference a filtered index (03 R192); make it `unique` on `users`
