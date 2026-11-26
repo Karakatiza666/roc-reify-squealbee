@@ -4,14 +4,14 @@
 # db/sqlite/, with its snapshot (`schema.sql`, the text of the schema that its
 # migrations make) and its migration files, which you review and commit.
 #
-#   roc examples/migrate.roc -- plan 0002_name                    one file per dialect (KeepData)
-#   roc examples/migrate.roc -- plan 0002_name --drop             the same, and drop removed data
-#   roc examples/migrate.roc -- plan 0002_name --rename posts.title=headline
-#   roc examples/migrate.roc -- plan 0002_name --rename-table posts=articles
-#   roc examples/migrate.roc -- check                             exit 1 when the schema has changes that no file has
-#   roc examples/migrate.roc -- up app.sqlite                     apply the SQLite files (what an app does at start), then
+#   roc tests/snapshot/migrate.roc -- plan 0002_name                    one file per dialect (KeepData)
+#   roc tests/snapshot/migrate.roc -- plan 0002_name --drop             the same, and drop removed data
+#   roc tests/snapshot/migrate.roc -- plan 0002_name --rename posts.title=headline
+#   roc tests/snapshot/migrate.roc -- plan 0002_name --rename-table posts=articles
+#   roc tests/snapshot/migrate.roc -- check                             exit 1 when the schema has changes that no file has
+#   roc tests/snapshot/migrate.roc -- up app.sqlite                     apply the SQLite files (what an app does at start), then
 #                                                                 `verify!`: what KeepData kept is printed as kept, other drift exits 1 (03 R76)
-#   roc test examples/migrate.roc                                 the snapshot check: CI runs it (scripts/snapshot_check.sh)
+#   roc test tests/snapshot/migrate.roc                                 the snapshot check: CI runs it (scripts/snapshot_check.sh)
 #
 # After `plan`, read the warnings, write each value that a `-- reify: edit`
 # line asks for and remove the line, then add the `import` lines that `plan`
@@ -25,16 +25,16 @@
 # An app on basic-webserver with SQLite: run `up` with this tool (basic-cli,
 # one connection) before the server starts, for example as a deploy step:
 #
-#   roc examples/migrate.roc -- up app.sqlite && ./server
+#   roc tests/snapshot/migrate.roc -- up app.sqlite && ./server
 #
 # Do not call `conn.migrate!` in the server's `init!`: its pool sets
 # `PRAGMA foreign_keys = ON` on every connection, so the runner refuses each
 # file that rebuilds a table (03 R50). The server may call `conn.verify!` at
 # start, which only reads.
 app [main!] {
-	cli_sql: "../adapters/basic-cli/main.roc",
+	cli_sql: "../../adapters/basic-cli/main.roc",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	sql: "../src/main.roc",
+	sql: "../../src/main.roc",
 }
 
 import pf.Path
@@ -53,7 +53,7 @@ import "db/sqlite/migrations/0001_init.sql" as lite_0001_init : Str
 
 ## The folder of the snapshots and the files, from where `roc` runs.
 folder : Str
-folder = "examples/db"
+folder = "tests/snapshot/db"
 
 ## The files of each dialect, in order. Add each new one here and as an `import`.
 pg_files : List((Str, Str))

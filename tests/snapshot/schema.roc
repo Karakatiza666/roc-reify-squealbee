@@ -1,10 +1,10 @@
 # The example schema's snapshots (05 §3.1, §9.1): the DDL text of each
-# dialect, committed in its own folder (03 Q8): examples/db/postgres/schema.sql
-# and examples/db/sqlite/schema.sql. The schema is examples/Blog.roc; the
+# dialect, committed in its own folder (03 Q8): tests/snapshot/db/postgres/schema.sql
+# and tests/snapshot/db/sqlite/schema.sql. The schema is tests/snapshot/Blog.roc; the
 # migration files and the snapshot check (`Sql.check`) are in
-# examples/migrate.roc, the tool that writes them.
-# Run: roc examples/schema.roc   (prints both snapshots)
-app [] { sql: "../src/main.roc" }
+# tests/snapshot/migrate.roc, the tool that writes them.
+# Run: roc tests/snapshot/schema.roc   (prints both snapshots)
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import Blog

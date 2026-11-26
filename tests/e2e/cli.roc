@@ -6,8 +6,8 @@
 # migrations of Phase 8 (`Migrations.run_all!`) on a fresh in-memory database
 # (connection 3 in pipe mode).
 #
-#   roc examples/e2e/cli.roc          the platform's SQLite (3.49)
-#   roc examples/e2e/cli.roc -- pipe  each request as one JSON line on stdout,
+#   roc tests/e2e/cli.roc          the platform's SQLite (3.49)
+#   roc tests/e2e/cli.roc -- pipe  each request as one JSON line on stdout,
 #                                     each reply read as one JSON line from
 #                                     stdin: tests/e2e.py answers them from
 #                                     another SQLite, such as 3.37.2 without
@@ -16,7 +16,7 @@
 #                                     connection (0 for Club, 1 and 2 for
 #                                     Bank) and whether the request came
 #                                     through a transaction's `Pinned`
-#   roc examples/e2e/cli.roc -- pg    only the transactions of Phase 7 on
+#   roc tests/e2e/cli.roc -- pg    only the transactions of Phase 7 on
 #                                     PostgreSQL (`BankPg.run_all!`), a deadlock
 #                                     with a second session, and the migrations
 #                                     of Phase 8, through the PostgreSQL driver
@@ -24,17 +24,17 @@
 #                                     the server of PGHOST, PGPORT, PGUSER and
 #                                     PGPASSWORD; it makes the databases
 #                                     sqlb_tx and sqlb_mig again
-#   roc examples/e2e/cli.roc -- duck  only the DuckDB checks of Phase 12.2 in
+#   roc tests/e2e/cli.roc -- duck  only the DuckDB checks of Phase 12.2 in
 #                                     pipe mode (tests/relay_duckdb.py --lib):
 #                                     the transactions (`DuckTx.run_all!`,
 #                                     connection 1) and the migrations
 #                                     (`Migrations.run_duck!`, connection 3)
-#   roc examples/e2e/cli.roc -- my    only the MySQL checks of Phase 12.3 in
+#   roc tests/e2e/cli.roc -- my    only the MySQL checks of Phase 12.3 in
 #                                     pipe mode (tests/relay_mysql.py): the
 #                                     transactions (`MyTx.run_all!`,
 #                                     connection 1) and the migrations
 #                                     (`Migrations.run_my!`, connection 3)
-#   roc examples/e2e/cli.roc -- ms    only the SQL Server checks of Phase 12.4 in
+#   roc tests/e2e/cli.roc -- ms    only the SQL Server checks of Phase 12.4 in
 #                                     pipe mode (tests/relay_mssql.py): the
 #                                     transactions (`MsTx.run_all!`,
 #                                     connection 1) and the migrations

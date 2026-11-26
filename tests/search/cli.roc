@@ -2,8 +2,8 @@
 # through the SQLite driver of adapters/basic-cli (`SqliteCli`), on a fresh
 # in-memory database of the SQLite that basic-cli bundles.
 #
-#   roc examples/search/cli.roc          the platform's SQLite (3.49)
-#   roc examples/search/cli.roc -- pipe  each request as one JSON line on stdout,
+#   roc tests/search/cli.roc          the platform's SQLite (3.49)
+#   roc tests/search/cli.roc -- pipe  each request as one JSON line on stdout,
 #                                     each reply read as one JSON line from
 #                                     stdin: tests/e2e.py answers them from
 #                                     another SQLite, such as 3.37.2 without

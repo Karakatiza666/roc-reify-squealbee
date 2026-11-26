@@ -65,14 +65,17 @@ diff "$TMPDIR/runner_adapters.txt" tests/expected/runner_adapters.txt
 # The migrations of Phase 8 with no server (05 §13 "Migration logic"): the
 # expects of the file format, the snapshot check and `decide`, and every file
 # and snapshot that a plan writes for each dialect across the schema versions
-# of examples/e2e/Migrations.roc, against the golden file.
+# of tests/e2e/Migrations.roc, against the golden file.
 roc_capped check tests/migrate/main.roc
 roc_capped test tests/migrate/main.roc
 roc_capped tests/migrate/main.roc >"$TMPDIR/migrate_plans.txt"
 diff "$TMPDIR/migrate_plans.txt" tests/expected/migrate_plans.txt
-# Every example app must check, pass its expects and print its golden output
-# (a file with no `app` header, such as examples/Blog.roc, is a module of them).
-for f in examples/*.roc; do
+# Every example app at the top of examples/, and the programs of the tests that
+# print a golden output (the two-dialect migration tool of tests/snapshot/, and
+# tests/types/), must check, pass its expects and print its golden output (a
+# file with no `app` header, such as tests/snapshot/Blog.roc, is a module of
+# them).
+for f in examples/*.roc tests/snapshot/*.roc tests/types/*.roc; do
 	grep -q '^app ' "$f" || continue
 	roc_capped check "$f"
 	roc_capped test "$f"
@@ -109,15 +112,15 @@ roc_capped test adapters/basic-cli/main.roc
 roc_capped check adapters/basic-webserver/main.roc
 roc_capped check adapters/postgres/tests/driver.roc
 roc_capped check adapters/postgres/tests/differential.roc
-# The end-to-end reads, writes and transactions on basic-cli and basic-webserver (examples/e2e/),
-# the migrations of Phase 8 on basic-cli (examples/e2e/Migrations.roc), and the search
-# example of Phase 6 (examples/search/).
-roc_capped check examples/e2e/cli.roc
-roc_capped check examples/e2e/server.roc
-roc_capped check examples/e2e/server_pg.roc
-roc_capped check examples/e2e/serve_pg.roc
-roc_capped check examples/e2e/race.roc
-roc_capped check examples/search/cli.roc
+# The end-to-end reads, writes and transactions on basic-cli and basic-webserver (tests/e2e/),
+# the migrations of Phase 8 on basic-cli (tests/e2e/Migrations.roc), and the search
+# checks of Phase 6 (tests/search/).
+roc_capped check tests/e2e/cli.roc
+roc_capped check tests/e2e/server.roc
+roc_capped check tests/e2e/server_pg.roc
+roc_capped check tests/e2e/serve_pg.roc
+roc_capped check tests/e2e/race.roc
+roc_capped check tests/search/cli.roc
 scripts/e2e.sh
 # The user docs (05 §15.1, the snippet rule): each Roc block of README.md and
 # docs/guide/ is a file under docs/guide/snippets/ or a cut of one, and the

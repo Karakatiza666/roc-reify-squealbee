@@ -15,7 +15,7 @@
 #
 # A connect error is 503 when it names `CapacityExhausted` (03 R96), else 500.
 #
-#   PGHOST=127.0.0.1 PGPORT=55441 HTTP_PORT=55443 roc examples/e2e/serve_pg.roc
+#   PGHOST=127.0.0.1 PGPORT=55441 HTTP_PORT=55443 roc tests/e2e/serve_pg.roc
 app [Context, program] {
 	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst",

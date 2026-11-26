@@ -77,7 +77,7 @@ pg_smoke() {
 	scripts/pg15_local.sh start || return 1
 	PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/smoke.py postgres 15 &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/differential.py tests/expected/differential.jsonl postgres &&
-		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=examples/db/postgres/schema.sql &&
+		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=tests/snapshot/db/postgres/schema.sql &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/writes.py tests/expected/writes.jsonl postgres &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" external/scripts/engines.sh postgres &&
 		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/e2e.sh postgres &&
@@ -108,7 +108,7 @@ lite_smoke() {
 	scripts/sqlite_3372.sh "$REPO/.tmp/sqlite-3.37.2" >/dev/null || return 1
 	python3 -I tests/smoke.py sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" 3.37.2 &&
 		python3 -I tests/differential.py tests/expected/differential.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
-		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" --snapshot=examples/db/sqlite/schema.sql &&
+		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" --snapshot=tests/snapshot/db/sqlite/schema.sql &&
 		python3 -I tests/writes.py tests/expected/writes.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
 		external/scripts/engines.sh sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
 		scripts/e2e.sh "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0"
@@ -119,7 +119,7 @@ step "engines: sqlite-3.37.2" lite_smoke
 system_smoke() {
 	python3 -I tests/smoke.py sqlite system &&
 		python3 -I tests/differential.py tests/expected/differential.jsonl sqlite system &&
-		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=examples/db/sqlite/schema.sql &&
+		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=tests/snapshot/db/sqlite/schema.sql &&
 		python3 -I tests/writes.py tests/expected/writes.jsonl sqlite system &&
 		external/scripts/engines.sh sqlite system &&
 		scripts/e2e.sh system

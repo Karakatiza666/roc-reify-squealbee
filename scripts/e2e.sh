@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The end-to-end reads of Phase 4 (examples/e2e/, 05 §15), the transactions of
-# Phase 7, the migrations of Phase 8 (examples/e2e/Migrations.roc) and the
-# search example of Phase 6 (examples/search/) through the real platforms.
+# The end-to-end reads of Phase 4 (tests/e2e/, 05 §15), the transactions of
+# Phase 7, the migrations of Phase 8 (tests/e2e/Migrations.roc) and the
+# search example of Phase 6 (tests/search/) through the real platforms.
 # Usage: ROC=/path/to/roc scripts/e2e.sh [LIBRARY...]
 #
-# Without LIBRARY: builds examples/e2e/cli.roc and examples/search/cli.roc
-# (basic-cli 0.28.1) and examples/e2e/server.roc (basic-webserver 0.22.0) and
+# Without LIBRARY: builds tests/e2e/cli.roc and tests/search/cli.roc
+# (basic-cli 0.28.1) and tests/e2e/server.roc (basic-webserver 0.22.0) and
 # runs each on the SQLite that its platform bundles (3.49).
 # With LIBRARY (a libsqlite3 shared library, or `system`): builds both cli.roc
 # apps and runs each in pipe mode against each LIBRARY (tests/e2e.py), such as
@@ -13,8 +13,8 @@
 # `postgres` instead runs the transaction checks of Phase 7 and the migrations
 # of Phase 8 on the PostgreSQL server at PGHOST:PGPORT through the PostgreSQL
 # driver of Phase 10 (`cli pg`), then through the basic-webserver driver
-# (examples/e2e/server_pg.roc, Phase 10b), a running basic-webserver app over
-# HTTP (examples/e2e/serve_pg.roc, tests/http_pg.py, Phase 11), and two migration runners at once
+# (tests/e2e/server_pg.roc, Phase 10b), a running basic-webserver app over
+# HTTP (tests/e2e/serve_pg.roc, tests/http_pg.py, Phase 11), and two migration runners at once
 # (scripts/race.sh postgres, then postgres-interleave). Without LIBRARY, the
 # race also runs on SQLite. The LIBRARY `duckdb` runs the DuckDB transactions
 # and migrations of Phase 12.2 (`cli duck`) through tests/relay_duckdb.py
@@ -39,11 +39,11 @@ cd "$REPO"
 out="$REPO/.tmp/e2e"
 mkdir -p "$out"
 
-roc_capped build examples/e2e/cli.roc --output="$out/cli" >"$out/cli.build.log" 2>&1 || {
+roc_capped build tests/e2e/cli.roc --output="$out/cli" >"$out/cli.build.log" 2>&1 || {
 	cat "$out/cli.build.log"
 	exit 1
 }
-roc_capped build examples/search/cli.roc --output="$out/search" >"$out/search.build.log" 2>&1 || {
+roc_capped build tests/search/cli.roc --output="$out/search" >"$out/search.build.log" 2>&1 || {
 	cat "$out/search.build.log"
 	exit 1
 }
@@ -53,7 +53,7 @@ if [ "$#" = 0 ]; then
 	(cd "$out" && "$CAPPED" 4G 120 ./cli)
 	echo "# search, basic-cli 0.28.1"
 	"$CAPPED" 4G 120 "$out/search"
-	roc_capped build examples/e2e/server.roc --output="$out/server" >"$out/server.build.log" 2>&1 || {
+	roc_capped build tests/e2e/server.roc --output="$out/server" >"$out/server.build.log" 2>&1 || {
 		cat "$out/server.build.log"
 		exit 1
 	}
@@ -64,22 +64,22 @@ if [ "$#" = 0 ]; then
 else
 	for lib in "$@"; do
 		if [ "$lib" = postgres ]; then
-			# The transactions of Phase 7 (examples/e2e/BankPg.roc), a deadlock,
-			# and the migrations of Phase 8 (examples/e2e/Migrations.roc) on
+			# The transactions of Phase 7 (tests/e2e/BankPg.roc), a deadlock,
+			# and the migrations of Phase 8 (tests/e2e/Migrations.roc) on
 			# PostgreSQL through the driver of Phase 10, then two runners at once.
 			"$CAPPED" 4G 120 "$out/cli" pg
 			# The same checks through the basic-webserver driver (PgServer,
 			# Phase 10b), and its limit of 64 streams.
-			roc_capped build examples/e2e/server_pg.roc --output="$out/server_pg" >"$out/server_pg.build.log" 2>&1 || {
+			roc_capped build tests/e2e/server_pg.roc --output="$out/server_pg" >"$out/server_pg.build.log" 2>&1 || {
 				cat "$out/server_pg.build.log"
 				exit 1
 			}
 			echo "# basic-webserver 0.22.0, PostgreSQL"
 			"$CAPPED" 4G 180 "$out/server_pg"
 			# 03 R101, R96: a running PgServer app under HTTP requests
-			# (examples/e2e/serve_pg.roc, tests/http_pg.py); the server stops
+			# (tests/e2e/serve_pg.roc, tests/http_pg.py); the server stops
 			# at the last request, a crash, or its time limit.
-			roc_capped build examples/e2e/serve_pg.roc --output="$out/serve_pg" >"$out/serve_pg.build.log" 2>&1 || {
+			roc_capped build tests/e2e/serve_pg.roc --output="$out/serve_pg" >"$out/serve_pg.build.log" 2>&1 || {
 				cat "$out/serve_pg.build.log"
 				exit 1
 			}

@@ -2,7 +2,7 @@
 
 Usage: python3 -I tests/http_pg.py PORT
 
-The app is examples/e2e/serve_pg.roc on 127.0.0.1:PORT. A fixed number of
+The app is tests/e2e/serve_pg.roc on 127.0.0.1:PORT. A fixed number of
 requests (about 140), each with a time limit:
 
 | Step | Requests | Pass |

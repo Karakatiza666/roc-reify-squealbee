@@ -29,7 +29,7 @@ targets (`postgres`, or `sqlite` and `sqlite+json1`), on a fresh database:
     `json_valid`: that confirms the capability is needed.
 
 With `--snapshot=FILE` (repeatable), each snapshot file (05 §9.1: one
-statement per line, such as examples/db/postgres/schema.sql) must also create
+statement per line, such as tests/snapshot/db/postgres/schema.sql) must also create
 its tables on a fresh database of this engine.
 
 Every PostgreSQL call has a time limit (differential.py); SQLite reads at most

@@ -34,7 +34,7 @@ DuckTx :: [].{
 	Outcome : { name : Str, problem : Try({}, Str) }
 
 	## The marker of the statement that the test driver sends with one
-	## parameter that it does not have (examples/e2e/cli.roc, `extra_param_driver`).
+	## parameter that it does not have (tests/e2e/cli.roc, `extra_param_driver`).
 	extra_marker : Str
 	extra_marker = "reify_extra_param"
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Two migration runners in two processes at once (03 R56, 05 §15 Phase 10):
-# builds examples/e2e/race.roc, starts it twice at the same time on one
+# builds tests/e2e/race.roc, starts it twice at the same time on one
 # database, and then checks that each section ran once and the history is
 # complete (the app's `check` modes).
 # Usage: ROC=/path/to/roc scripts/race.sh postgres | postgres-interleave | sqlite | mysql | mysql-interleave | mssql
@@ -23,7 +23,7 @@ set -euo pipefail
 cd "$REPO"
 out="$REPO/.tmp/race"
 mkdir -p "$out"
-roc_capped build examples/e2e/race.roc --output="$out/race" >"$out/build.log" 2>&1 || {
+roc_capped build tests/e2e/race.roc --output="$out/race" >"$out/build.log" 2>&1 || {
 	cat "$out/build.log"
 	exit 1
 }

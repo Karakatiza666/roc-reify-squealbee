@@ -2,13 +2,13 @@ import sql.Sql
 import sql.Postgres
 import sql.Sqlite
 
-## The example schema (05 §3.1), shared by examples/schema.roc (which prints
-## each dialect's snapshot) and examples/migrate.roc (the migration tool).
+## The example schema (05 §3.1), shared by tests/snapshot/schema.roc (which prints
+## each dialect's snapshot) and tests/snapshot/migrate.roc (the migration tool).
 ## Row types are the columns, and each table's definition adds its keys,
 ## defaults, checks, foreign keys and indexes as lambdas over the row. The
 ## same definitions serve PostgreSQL and SQLite; each dialect has its own
-## snapshot and migration files in its own folder (03 Q8): examples/db/postgres/
-## and examples/db/sqlite/.
+## snapshot and migration files in its own folder (03 Q8): tests/snapshot/db/postgres/
+## and tests/snapshot/db/sqlite/.
 Blog :: [].{
 
 	Pg : Postgres.Db({})

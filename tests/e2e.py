@@ -2,7 +2,7 @@
 """The end-to-end reads of Phase 4 on another SQLite (05 §13, §15).
 
 Usage: e2e.py BINARY LIBRARY
-  BINARY   the built app examples/e2e/cli.roc
+  BINARY   the built app tests/e2e/cli.roc
   LIBRARY  a libsqlite3 shared library, or `system`
 
 The app runs in pipe mode (`BINARY pipe`): it writes each request of its
@@ -16,7 +16,7 @@ failure of SQLite is answered as `Server`, with the extended result code and
 the message, as the platform's driver reports it. Exits with the app's code.
 
 A line is either a request (connection 0) or `{conn, pinned, request}`
-(examples/e2e/cli.roc, Phase 7). Connection 0 is a fresh in-memory database;
+(tests/e2e/cli.roc, Phase 7). Connection 0 is a fresh in-memory database;
 connections 1 and 2 open one database file in a temporary directory, and
 connections 3 and 4 another (the migrations of Phase 8), each with a 100 ms
 busy timeout, so the app's transactions can meet a

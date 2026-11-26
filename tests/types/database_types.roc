@@ -1,8 +1,8 @@
 # The database types of Phase 0: a PostgreSQL and a SQLite database, and an
 # application dialect type with a plugin. Each table handle names its
 # database, and each dialect's config is found through the type alone.
-# Run: roc examples/database_types.roc
-app [] { sql: "../src/main.roc" }
+# Run: roc tests/types/database_types.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres

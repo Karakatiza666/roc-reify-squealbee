@@ -15,8 +15,8 @@
 #      external/ (the plugins and the toy dialect): check, the engine cases
 #        and the runner against their golden files;
 #      postgres-wire/tests/wire.roc (check; on PGHOST also run);
-#      examples/e2e/cli.roc (SqliteCli, PgCli) on SQLite, and on PGHOST
-#        `cli pg`; examples/e2e/server_pg.roc (PgServer): check, and on
+#      tests/e2e/cli.roc (SqliteCli, PgCli) on SQLite, and on PGHOST
+#        `cli pg`; tests/e2e/server_pg.roc (PgServer): check, and on
 #        PGHOST also run;
 #      the docs' app: the header of docs/guide/snippets/bundle_header.txt
 #        (the release URLs, here replaced by the local ones) with the body
@@ -124,24 +124,24 @@ echo "# postgres-wire/tests against the bundle of roc-postgres-wire"
 echo "ok    postgres-wire/tests"
 
 echo "# apps with SqliteCli, PgCli and PgServer against the bundles"
-roc_capped build examples/e2e/cli.roc "${cli_dep[@]}" --output="$bin/cli" >"$base/cli.build.log" 2>&1 || {
+roc_capped build tests/e2e/cli.roc "${cli_dep[@]}" --output="$bin/cli" >"$base/cli.build.log" 2>&1 || {
 	cat "$base/cli.build.log"
 	exit 1
 }
 mkdir -p "$base/run"
 find "$base/run" -mindepth 1 -maxdepth 1 -name '*.sqlite*' -delete
 (cd "$base/run" && "$CAPPED" 4G 120 "$bin/cli" >"$base/cli.txt")
-echo "ok    examples/e2e/cli.roc, SqliteCli"
-roc_capped check examples/e2e/server_pg.roc "${web_dep[@]}"
+echo "ok    tests/e2e/cli.roc, SqliteCli"
+roc_capped check tests/e2e/server_pg.roc "${web_dep[@]}"
 if [ -n "${PGHOST:-}" ]; then
 	"$CAPPED" 4G 120 "$bin/cli" pg >"$base/cli_pg.txt"
-	echo "ok    examples/e2e/cli.roc pg, PgCli"
-	roc_capped build examples/e2e/server_pg.roc "${web_dep[@]}" --output="$bin/server_pg" >"$base/server_pg.build.log" 2>&1 || {
+	echo "ok    tests/e2e/cli.roc pg, PgCli"
+	roc_capped build tests/e2e/server_pg.roc "${web_dep[@]}" --output="$bin/server_pg" >"$base/server_pg.build.log" 2>&1 || {
 		cat "$base/server_pg.build.log"
 		exit 1
 	}
 	"$CAPPED" 4G 180 "$bin/server_pg" >"$base/server_pg.txt"
-	echo "ok    examples/e2e/server_pg.roc, PgServer"
+	echo "ok    tests/e2e/server_pg.roc, PgServer"
 else
 	echo "skip  the PostgreSQL apps (no PGHOST)"
 fi

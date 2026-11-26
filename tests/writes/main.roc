@@ -38,7 +38,7 @@ Ms : Mssql.Db({})
 
 ## The two dialects with a limit of 7 placeholders a statement, so that the
 ## splitting of 05 §11 shows on small rows: 3 rows of 2 values fit, 4 do not.
-## SQLite's own limit, 32,766, is tested end to end (examples/e2e/).
+## SQLite's own limit, 32,766, is tested end to end (tests/e2e/).
 TinyPg :: {}.{
 	sql_config : {} -> Sql.Config
 	sql_config = |{}| tiny_pg_config

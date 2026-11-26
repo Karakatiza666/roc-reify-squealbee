@@ -4,7 +4,7 @@
 # tests/expected/migrate_plans.txt holds every file and snapshot), the snapshot
 # check, the file format, and what the runner decides from a history.
 #
-# The versions are the ones that examples/e2e/Migrations.roc applies to
+# The versions are the ones that tests/e2e/Migrations.roc applies to
 # PostgreSQL 15 and SQLite: v1 two tables; v2 a new table, a column with a
 # default and a nullable column; v3 a dropped column and a renamed one; v4 a
 # type change (a SQLite rebuild); v5 an index added and one dropped; v6

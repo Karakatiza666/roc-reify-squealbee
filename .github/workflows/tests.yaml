@@ -129,7 +129,7 @@ jobs:
         if: matrix.engine == 'postgres-15'
         env:
           PSQL: docker exec -i pg15 psql -U postgres
-        run: python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=examples/db/postgres/schema.sql
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=tests/snapshot/db/postgres/schema.sql
       - name: Write cases on PostgreSQL 15
         if: matrix.engine == 'postgres-15'
         env:
@@ -152,7 +152,7 @@ jobs:
         run: python3 -I tests/differential.py tests/expected/differential.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0
       - name: DDL cases on SQLite 3.37.2
         if: matrix.engine == 'sqlite-3.37.2'
-        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0 --snapshot=examples/db/sqlite/schema.sql
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0 --snapshot=tests/snapshot/db/sqlite/schema.sql
       - name: Write cases on SQLite 3.37.2
         if: matrix.engine == 'sqlite-3.37.2'
         run: python3 -I tests/writes.py tests/expected/writes.jsonl sqlite .tmp/sqlite-3.37.2/libsqlite3.so.0
@@ -164,7 +164,7 @@ jobs:
         run: python3 -I tests/differential.py tests/expected/differential.jsonl sqlite system
       - name: DDL cases on the runner's SQLite
         if: matrix.engine == 'sqlite-system'
-        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=examples/db/sqlite/schema.sql
+        run: python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=tests/snapshot/db/sqlite/schema.sql
       - name: Write cases on the runner's SQLite
         if: matrix.engine == 'sqlite-system'
         run: python3 -I tests/writes.py tests/expected/writes.jsonl sqlite system
@@ -207,7 +207,7 @@ jobs:
         run: python3 -I tests/writes.py tests/expected/writes.jsonl mysql
 
   # The end-to-end reads of Phase 4, writes of Phase 5, transactions of Phase 7 and
-  # migrations of Phase 8 (examples/e2e/): the apps of basic-cli 0.28.1
+  # migrations of Phase 8 (tests/e2e/): the apps of basic-cli 0.28.1
   # and basic-webserver 0.22.0 on the SQLite each bundles, then basic-cli's app in
   # pipe mode against SQLite 3.37.2 without JSON1 and the runner's SQLite
   # (tests/e2e.py). The test job also runs the first part (scripts/all_tests.sh).
@@ -244,8 +244,8 @@ jobs:
       # The transactions of Phase 7, a deadlock and the migrations of Phase 8 on
       # PostgreSQL 15 through the Roc driver of Phase 10 (postgres-wire/, `cli pg`),
       # the same checks through the basic-webserver driver (Phase 10b,
-      # examples/e2e/server_pg.roc), a running basic-webserver app over HTTP (Phase 11,
-      # 03 R101: examples/e2e/serve_pg.roc, tests/http_pg.py), two migration runners at once and two that
+      # tests/e2e/server_pg.roc), a running basic-webserver app over HTTP (Phase 11,
+      # 03 R101: tests/e2e/serve_pg.roc, tests/http_pg.py), two migration runners at once and two that
       # interleave sections (scripts/race.sh), then the driver's own
       # checks and the differential suite through it. The pg_hba.conf lines make
       # three roles log in with scram-sha-256, md5 and password.
