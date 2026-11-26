@@ -18,6 +18,7 @@ Each session starts with `SET time_zone = '+00:00'` and `SET NAMES utf8mb4 COLLA
 | Other text | `LONGTEXT`. A column of a tag union is `VARCHAR(n)` with a `CHECK` | Nothing |
 | `Postgres.Timestamptz` | MySQL has no type that keeps an instant: the type has no column type, and the build stops | Store a `Sql.Timestamp` in UTC |
 | `FULL JOIN`, `RIGHT JOIN` | `right_join` does not compile (`Mysql.Caps` has no `right_join`) | Write a `LEFT JOIN` the other way round |
+| `DISTINCT ON` | `distinct_on` does not compile (`Mysql.Caps` has no `distinct_on`) | Number the rows of each key with `Sql.row_number` and keep the first ([queries](queries.md)) |
 | Window frames | `GROUPS` and `EXCLUDE` have no form: the build stops | Use `ROWS` or `RANGE` |
 | Identifiers | 64 characters at most. A longer name stops the build; the package never cuts it | Use shorter table, column and constraint names |
 | Foreign key actions | `ON DELETE SET DEFAULT` has no form: the build stops | Use `SetNull`, `Cascade`, `Restrict` or `NoAction` |

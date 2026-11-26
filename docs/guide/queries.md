@@ -28,11 +28,39 @@ top_posts = |min, n|
 | `select(\|r\| { .. })` | The result type: a record, a tuple or one value |
 | `group_by(\|r\| key).aggregate(\|key, rows\| { .. })`, `totals(\|rows\| ..)` | Aggregates: `rows.len()`, `rows.map(..).sum()`, `Sql.max_of`, `min_of`, `avg_of`, `count_distinct`, `keep_if`, `any` |
 | `filter_with(\|s, r\| other.rows(s).any(..))` | Subqueries. `rows` needs the scope `s`, so a table of another database is a type error |
+| `distinct()`, `distinct_on(\|r\| key, Asc)` | `SELECT DISTINCT`; `DISTINCT ON (key)`, one row for each key (see below) |
 | `union`, `union_all`, `intersect`, `except` | Set operations |
 | `ready()` | The finished statement: `Sql.Prepared(db, List(row))` |
 | `ready_paged()` | The page and the number of all rows, `{ rows, total }`, as two statements |
 
 `conn.run!(prepared)` sends it and decodes the rows into the Roc type.
+
+## One row for each key: `distinct_on`
+
+`distinct_on(|r| key, direction)` after `select` keeps one row for each value of `key` (a field of the result, or a record or tuple of fields). Absent values are one key. It needs the capability `distinct_on`, which PostgreSQL and DuckDB have; on SQLite, MySQL and SQL Server it is a type error.
+
+PostgreSQL requires the `ORDER BY` to start with the `DISTINCT ON` expressions, so `distinct_on` writes `key` in `direction` at the front of the `ORDER BY`, before every sort key of the chain, also one given before it. An `order_by` after it decides which row each key keeps; without one, the engine keeps any row of the key.
+
+<!-- snippet: docs/guide/snippets/queries.roc#distinct_on -->
+```roc
+## The latest post of each author: `DISTINCT ON (author)`, then the highest
+## id first within each author. Needs `distinct_on` (PostgreSQL, DuckDB).
+latest_per_author : Sql.Prepared(Pg, List(Post))
+latest_per_author =
+	Sql.from(posts)
+		.select(|p| p)
+		.distinct_on(|p| p.author, Asc)
+		.order_by(|p| p.id, Desc)
+		.ready()
+
+# The `ORDER BY` starts with the key, as PostgreSQL requires.
+expect match latest_per_author.to_sql() {
+	Ok([step]) => step.sql.ends_with(" ORDER BY \"t1\".\"author\" ASC, \"t1\".\"id\" DESC")
+	_ => Bool.False
+}
+```
+
+On the other engines, the same rows come from a window function: number the rows of each key with `Sql.row_number` over a window partitioned by the key, read the query with `Sql.from_query`, and keep the rows numbered 1.
 
 ## Run-time values
 

@@ -1486,7 +1486,8 @@ Sql :: {}.{
 	}
 
 	## A projected read. Offers `filter` (`HAVING` after an aggregate),
-	## `order_by`, `limit`, `offset`, `distinct`, set operations and `ready`.
+	## `order_by`, `limit`, `offset`, `distinct`, `distinct_on`, set operations
+	## and `ready`.
 	Selected(db, out) :: Sql.Build.{
 		code_primitives = Sql.cut
 
@@ -1513,6 +1514,16 @@ Sql :: {}.{
 		## `SELECT DISTINCT`.
 		distinct : Sql.Selected(db, out) -> Sql.Selected(db, out)
 		distinct = |Selected.(b)| Selected.({ ..b, sel: { ..b.sel, distinct: Distinct } })
+
+		## `SELECT DISTINCT ON (key)`: one row for each value of `key`, a field
+		## of the result or a record or tuple of them; absent values are one
+		## key. Needs `distinct_on` (PostgreSQL, DuckDB; 03 R191). The `ORDER
+		## BY` starts with `key` in `direction`, before every other sort key, as
+		## PostgreSQL requires; an `order_by` after it picks the row each key
+		## keeps: `.distinct_on(|r| r.author, Asc).order_by(|r| r.at, Desc)`
+		## keeps each author's latest row.
+		distinct_on : Sql.Selected(Sql.Db(d, { distinct_on : {}, ..c }), out), Code(out -> k), [Asc, Desc] -> Sql.Selected(Sql.Db(d, { distinct_on : {}, ..c }), out)
+		distinct_on = |Selected.(b), code, direction| Selected.(set_distinct_on(b, Translate.lowered(code, env_for(b.cfg), [b.ev]), direction))
 
 		union : Sql.Selected(db, out), Sql.Selected(db, out) -> Sql.Compound(db, out)
 		union = |Selected.(a), Selected.(b)| {
@@ -2714,6 +2725,20 @@ add_order = |b, t, direction, placement| match t {
 		match Translate.orderings(v, direction, placement) {
 			Ok(os) => { ..b, sel: { ..b.sel, order_by: b.sel.order_by.concat(os) } }
 			Err(why) => note(b, why)
+		}
+}
+
+## `DISTINCT ON (key)`, and `key` in `direction` at the front of the `ORDER
+## BY` (03 R191): PostgreSQL requires the `ORDER BY` to start with the `DISTINCT
+## ON` expressions, so the builder writes them there. A second `distinct_on`
+## replaces the keys and goes in front again, so the rule still holds.
+set_distinct_on : Sql.Build, Try(Translate.Ev, Str), [Asc, Desc] -> Sql.Build
+set_distinct_on = |b, t, direction| match t {
+	Err(why) => note(b, why)
+	Ok(v) =>
+		match (Translate.keys(v), Translate.orderings(v, direction, ByDirection)) {
+			(Ok(keys), Ok(os)) => { ..b, sel: { ..b.sel, distinct: DistinctOn(keys), order_by: os.concat(b.sel.order_by) } }
+			_ => note(b, "the key of `distinct_on` must be fields of the result or expressions, or a record or tuple of them")
 		}
 }
 

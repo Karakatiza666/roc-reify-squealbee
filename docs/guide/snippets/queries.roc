@@ -50,6 +50,24 @@ titles_by_author = |id| Sql.from(posts).filter(|p| p.author == id and p.score > 
 #   titles = |id| visible.filter(|p| p.author == id).select(|p| p.title).ready()
 # snippet end: bases
 
+# snippet: distinct_on
+## The latest post of each author: `DISTINCT ON (author)`, then the highest
+## id first within each author. Needs `distinct_on` (PostgreSQL, DuckDB).
+latest_per_author : Sql.Prepared(Pg, List(Post))
+latest_per_author =
+	Sql.from(posts)
+		.select(|p| p)
+		.distinct_on(|p| p.author, Asc)
+		.order_by(|p| p.id, Desc)
+		.ready()
+
+# The `ORDER BY` starts with the key, as PostgreSQL requires.
+expect match latest_per_author.to_sql() {
+	Ok([step]) => step.sql.ends_with(" ORDER BY \"t1\".\"author\" ASC, \"t1\".\"id\" DESC")
+	_ => Bool.False
+}
+# snippet end: distinct_on
+
 main! = |_args| {
 	echo!(Str.inspect(top_posts(10, 5).to_sql()))
 	echo!(Str.inspect(by_author(1).to_sql()))

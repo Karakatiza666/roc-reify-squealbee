@@ -1,0 +1,5 @@
+mysql_distinct_on.roc:17:10
+errors: 2
+type mismatch
+distinct_on: {}
+Mysql.Caps({})

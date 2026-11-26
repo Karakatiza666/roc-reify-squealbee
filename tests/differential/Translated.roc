@@ -180,6 +180,10 @@ Translated :: {}.{
 		ordered("nulls_compound", "order_nulls", [pg(q_nulls_compound({})), duck(q_nulls_compound({})), my(q_nulls_compound({})), ms(q_nulls_compound({})), lite(q_nulls_compound({}))], compound_nulls_rows),
 		both("nulls_window", "order_nulls", [pg(q_nulls_window({})), duck(q_nulls_window({})), my(q_nulls_window({})), ms(q_nulls_window({})), lite(q_nulls_window({}))], nulls_window_rows),
 		both("distinct", "order_limit", [pg(q_distinct({})), duck(q_distinct({})), my(q_distinct({})), ms(q_distinct({})), lite(q_distinct({}))], distinct_names),
+		# `DISTINCT ON` (03 R191): PostgreSQL and DuckDB only (`distinct_on`).
+		ordered("distinct_on_best", "distinct_on", [pg(q_distinct_on_best({})), duck(q_distinct_on_best({}))], distinct_on_best_rows),
+		ordered("distinct_on_after_order", "distinct_on", [pg(q_distinct_on_after_order(2)), duck(q_distinct_on_after_order(2))], distinct_on_after_order_rows(2)),
+		paged_case("distinct_on_paged", [pg(q_distinct_on_paged({})), duck(q_distinct_on_paged({}))], page_of(distinct_on_lowest_id(Asc), 0, 2)),
 	]
 
 	# -------------------------------------------------------------------
@@ -931,6 +935,49 @@ q_distinct = |{}| Sql.from(people({})).select(|p| { name: p.name }).distinct().r
 distinct_names : List({ name : Str })
 distinct_names = dedup(people_rows.map(|p| { name: p.name }))
 
+## `DISTINCT ON` (03 R191): each team's best score, ties by id. The `ORDER BY`
+## starts with the team, absent teams first ascending (03 R3).
+q_distinct_on_best = |{}| Sql.from(people({})).select(card).distinct_on(|c| c.team, Asc).order_by(|c| c.score, Desc).order_by(|c| c.id, Asc).ready()
+
+## The first card of each team in `cmp`'s order: what `DISTINCT ON (team)` keeps.
+first_per_team : (Card, Card -> [Before, Same, After]) -> List(Card)
+first_per_team = |cmp| card_rows.sort_with(cmp).fold([], |kept, c| if (kept.any(|k| k.team == c.team)) kept else kept.append(c))
+
+## By team in `direction` (absent first ascending, last descending), then `rest`.
+team_then : Card, Card, [Asc, Desc], [Before, Same, After] -> [Before, Same, After]
+team_then = |a, b, direction, rest| match (a.team, b.team) {
+	(Err(_), Ok(_)) => if (direction == Asc) Before else After
+	(Ok(_), Err(_)) => if (direction == Asc) After else Before
+	(Ok(x), Ok(y)) if x != y => if (direction == Asc) cmp_i64(x, y) else cmp_i64(y, x)
+	_ => rest
+}
+
+distinct_on_best_rows : List(Card)
+distinct_on_best_rows = first_per_team(
+	|a, b| team_then(
+		a,
+		b,
+		Asc,
+		match cmp_i64(b.score, a.score) {
+			Same => cmp_i64(a.id, b.id)
+			other => other
+		},
+	),
+)
+
+## An `order_by` before `distinct_on`: the key still goes first. Each team's
+## lowest id, teams descending (absent last), the first `n`.
+q_distinct_on_after_order = |n| Sql.from(people({})).select(card).order_by(|c| c.id, Asc).distinct_on(|c| c.team, Desc).limit(n).ready()
+
+distinct_on_lowest_id : [Asc, Desc] -> List(Card)
+distinct_on_lowest_id = |direction| first_per_team(|a, b| team_then(a, b, direction, cmp_i64(a.id, b.id)))
+
+distinct_on_after_order_rows : U64 -> List(Card)
+distinct_on_after_order_rows = |n| distinct_on_lowest_id(Desc).take_first(n)
+
+## A page and its total: the total counts the keys (the count drops the `ORDER BY`).
+q_distinct_on_paged = |{}| Sql.from(people({})).select(card).distinct_on(|c| c.team, Asc).order_by(|c| c.id, Asc).limit(2).ready_paged()
+
 dedup : List(a) -> List(a) where [a.is_eq : a, a -> Bool]
 dedup = |xs| xs.fold([], |seen, x| if (seen.contains(x)) seen else seen.append(x))
 
@@ -1503,6 +1550,11 @@ expect same(pg(r_required_plain({})), pg(r_required_placed({}))) and same(lite(r
 expect sql_text(pg(q_nulls_last_asc({}))).ends_with(" ORDER BY \"t1\".\"team\" ASC NULLS LAST, \"t1\".\"id\" ASC")
 expect sql_text(lite(q_nulls_first_desc({}))).ends_with(" ORDER BY \"t1\".\"team\" DESC NULLS FIRST, \"t1\".\"id\" ASC")
 expect sql_text(lite(q_nulls_window({}))).contains("OVER (ORDER BY \"t1\".\"team\" ASC NULLS LAST, \"t1\".\"id\" ASC)")
+
+# `DISTINCT ON` (03 R191): the key opens the `ORDER BY`, in its direction and
+# with its absent values placed (03 R3), even after an earlier `order_by`.
+expect sql_text(pg(q_distinct_on_best({}))) == "SELECT DISTINCT ON (\"t1\".\"team\") \"t1\".\"id\" AS \"id\", \"t1\".\"name\" AS \"name\", \"t1\".\"score\" AS \"score\", \"t1\".\"team\" AS \"team\" FROM \"people\" AS \"t1\" ORDER BY \"t1\".\"team\" ASC NULLS FIRST, \"t1\".\"score\" DESC, \"t1\".\"id\" ASC"
+expect sql_text(duck(q_distinct_on_after_order(2))).ends_with(" ORDER BY \"t1\".\"team\" DESC NULLS LAST, \"t1\".\"id\" ASC LIMIT $1::BIGINT")
 
 # Dynamic statements (Phase 6): the SQL of a dynamic statement is the SQL of
 # the static chain with the same conditions and keys, on both dialects.

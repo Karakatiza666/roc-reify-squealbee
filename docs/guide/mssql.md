@@ -27,7 +27,7 @@ Placeholders are `@p1`, `@p2`, ..; one value used twice is one placeholder. The 
 | `on_conflict_ignore` with a repeated key | A key repeated inside one statement is error 2627 with nothing kept; PostgreSQL keeps the first row (03 R185). Across the statements of a split, the later row is skipped, as on PostgreSQL | Remove repeated keys first |
 | Foreign key actions on two paths | SQL Server refuses a foreign key with `CASCADE` or `SET NULL` that makes a second path of actions to a table, or a cycle (a self-reference with an action): error 1785 when the DDL runs, and the `CREATE TABLE` or the migration section fails as a whole (03 R181) | Use `Restrict` (`NO ACTION`) on one of the keys, and do that action in the app |
 | Window frames | `GROUPS`, `EXCLUDE` and `RANGE` with an offset have no form: the build stops | Use `ROWS` |
-| Row locks, `DISTINCT ON` | No `row_locks` and no `distinct_on` in `Mssql.Caps`: `for_update()` does not compile | Use a transaction with `Serializable` |
+| Row locks, `DISTINCT ON` | No `row_locks` and no `distinct_on` in `Mssql.Caps`: `for_update()` and `distinct_on` do not compile | Use a transaction with `Serializable`; for `DISTINCT ON`, number the rows of each key with `Sql.row_number` and keep the first ([queries](queries.md)) |
 | `Postgres.Timestamptz` | `DATETIMEOFFSET` keeps the offset, so the type has no column type and the build stops (03 R123) | Store a `Sql.Timestamp` in UTC |
 | `CURRENT_TIMESTAMP` (`Ast.Keyword`, a default) | `SYSUTCDATETIME()`: UTC, not the server's time zone | Nothing |
 | Identifiers | `[name]`, at most 128 characters. A longer name stops the build; the package never cuts it | Use shorter names |
