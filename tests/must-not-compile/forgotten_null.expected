@@ -1,4 +1,5 @@
-forgotten_null.roc:17:14
-missing method
-The value's type, which does not have a method named parser_for, is:
-{ nick: Try(Str, [MissingField]) }
+forgotten_null.roc:18:14
+type mismatch
+This expression is used in an unexpected way.
+List({ nick: Try(Str, [MissingField]) })
+List({ nick: Try(Str, [Null]) })
