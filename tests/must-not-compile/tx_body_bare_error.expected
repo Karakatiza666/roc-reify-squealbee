@@ -1,4 +1,5 @@
-tx_body_bare_error.roc:30:42
+tx_body_bare_error.roc:30:77
 type mismatch
-Sql.Tx(Lite) => Try(Sql.Written, [Db(Sql.Error), Negative])
-Sql.Tx(Lite) => Try(Sql.Written, [App(e), Db(Sql.Error)])
+The second branch of this if does not match the previous branch.
+Try(Sql.Written, [App(_e), Db(Sql.Error)])
+[Err([Negative]), Ok(Sql.Written)]

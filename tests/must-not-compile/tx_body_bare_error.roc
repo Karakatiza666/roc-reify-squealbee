@@ -30,3 +30,8 @@ guard! : Sql.Conn(Lite), I64 => Try(Sql.Written, _)
 guard! = |conn, n| conn.transaction!({}, |tx| if (n < 0) Err(Negative) else tx.run!(remove(n)).map_err(|e| Db(e)))
 
 main! = |_args| Ok({})
+
+# TODO(https://github.com/roc-lang/roc/issues/13584): the compiler marks the
+# else branch, which fits the expected type. The error is Err(Negative) in the
+# first branch. When that issue is fixed, change tx_body_bare_error.expected
+# back to the region of the first branch (or of the lambda) and its types.
