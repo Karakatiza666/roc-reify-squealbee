@@ -1,4 +1,4 @@
-write_insert_from_type.roc:21:26
+write_insert_from_type.roc:21:58
 type mismatch
-Sql.Selected(Sql.Db(Postgres.Plain, Postgres.Caps({})), { name: Str })
-Sql.Table(db, row, new), Sql.Selected(db, new) -> Sql.Insert(db, row)
+Person -> { name: Str }
+Person -> NewPerson
