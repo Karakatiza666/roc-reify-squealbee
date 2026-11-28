@@ -66,7 +66,7 @@ Translate :: {}.{
 
 	## Translates one lambda. Its parameters mean `params`, in order. A clause
 	## with no SQL form stops the build at the node that has none (05 §10.2),
-	## with the reason; `Err` only when the description has no node to point at.
+	## with the reason. When the program runs the translator, it is an `Err`.
 	lowered : Code(f), Translate.Env, List(Translate.Ev) -> Try(Translate.Ev, Str)
 	lowered = |code, env, params| {
 		g = code.graph()
@@ -76,20 +76,20 @@ Translate :: {}.{
 			Ok(v) => Ok(v)
 			Err(f) =>
 				match locate(g, f.at) {
-					Ok(at) => code.refuse_at(at, f.why)
-					Err(_) => if (root.nodes.is_empty()) Err(f.why) else code.refuse_at({ row: root.id, node: 0 }, f.why)
+					Ok(at) => code.refuse_or(at, f.why, |_| Err(f.why))
+					Err(_) => if (root.nodes.is_empty()) Err(f.why) else code.refuse_or({ row: root.id, node: 0 }, f.why, |_| Err(f.why))
 				}
 		}
 	}
 
 	## A refusal of a whole lambda, for a reason no one node of it has (a patch
 	## that changes nothing, a conflict key that is not columns): the build
-	## stops at the lambda's first node, as `lowered` refuses (05 §10.2).
+	## stops at the lambda's first node, as `lowered` refuses. At run time: `Err`.
 	refuse : Code(f), Str -> Try(a, Str)
 	refuse = |code, why| {
 		g = code.graph()
 		root = g.root_row()
-		if (root.nodes.is_empty()) Err(why) else code.refuse_at({ row: root.id, node: 0 }, why)
+		if (root.nodes.is_empty()) Err(why) else code.refuse_or({ row: root.id, node: 0 }, why, |_| Err(why))
 	}
 
 	## The value of a table's row read under `alias`.

@@ -2921,8 +2921,8 @@ compound_limit = |c, n, which| match (c.body, n.map_ok(Translate.expr)) {
 ## renderer and the slot plan, run while the compiler runs (05 §5.1). A
 ## statement with no SQL form, and one the dialect cannot render (such as a
 ## list parameter without `json1`), stops the build with the reason (07
-## F-1.4). Today that is a compile-time crash; fork change F1 (`refuse_or`)
-## would make it a refusal with a run-time fallback.
+## F-1.4). It is a crash, not `Code.refuse_or`: `ready_of` has no `Code` of
+## the chain to refuse at. A clause refusal comes here as an `Err` at run time.
 ready_of : Sql.Config, Try(Ast.Stmt, Str), (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
 ready_of = |cfg, body, read| {
 	stmt = match body {

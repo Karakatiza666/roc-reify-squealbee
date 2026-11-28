@@ -1,6 +1,6 @@
 # F1: `Code.refuse_or`, a refusal that is a compile error or a value
 
-Status: filed as https://github.com/Karakatiza666/roc/issues/9 on 2026-11-19 (the public issue omits local paths and references to the design documents). Written in Phase 0 of roc-reify-sql-builder (05 §15, §16 F1), as the user decided in 03 U4 and P3.
+Status: implemented in the fork at 087c3cb249 (2026-11-28), and the package uses it. Filed as https://github.com/Karakatiza666/roc/issues/9 on 2026-11-19 (the public issue omits local paths and references to the design documents). Written in Phase 0 of roc-reify-sql-builder (05 §15, §16 F1), as the user decided in 03 U4 and P3.
 Compiler: the `reify` fork at `ee91030491d78fa5367d82222cb4c2fe0781c5cb` (`nightly-reify-2026-11-15-ee91030`). Source references below are `path:line` at that commit (read with `git show ee91030:<path>` in a local checkout of `Karakatiza666/roc` that is at a later commit).
 
 ## 1. The problem

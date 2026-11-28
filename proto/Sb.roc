@@ -673,7 +673,7 @@ Sb :: {}.{
 		root = g.root_row()
 		match Sb.tr(cx, g.to_tree(root.id)) {
 			Ok(v) => Ok(v)
-			Err(why) => if root.nodes.is_empty() Err(why) else code.refuse_at({ row: root.id, node: 0 }, why)
+			Err(why) => if root.nodes.is_empty() Err(why) else code.refuse_or({ row: root.id, node: 0 }, why, |_| Err(why))
 		}
 	}
 
