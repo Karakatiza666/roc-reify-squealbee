@@ -37,7 +37,7 @@ Each row of the build tables has a program in `tests/must-not-compile/` (or `ext
 | A dynamic clause of another table | `Sql.Clause(Sql.Db(Postgres.Plain, Postgres.Caps({})), Post)` | Make the clause from the same table or query | `tests/must-not-compile/dyn_clause_other_table.roc` |
 | `migrate!` on a transaction | `The value's type, which does not have a method named migrate!, is: Sql.Tx(Lite)` | Call `migrate!` on the `Conn`, outside a transaction | `tests/must-not-compile/migrate_on_tx.roc` |
 | A transaction inside a transaction | `does not have a method named transaction!, is: Sql.Tx(Lite)` | Use `tx.savepoint!` | `tests/must-not-compile/tx_nested_transaction.roc` |
-| A transaction body that returns its own error with no tag | `Sql.Tx(Lite) => Try(Sql.Written, [App(e), Db(Sql.Error)])` | Return `Err(App(..))` for your error and `Err(Db(..))` for a database error | `tests/must-not-compile/tx_body_bare_error.roc` |
+| A transaction body that returns its own error with no tag | `Try(Sql.Written, [App(_e), Db(Sql.Error)])` | Return `Err(App(..))` for your error and `Err(Db(..))` for a database error | `tests/must-not-compile/tx_body_bare_error.roc` |
 | A dialect type with no config | `does not have a method named sql_config` | Give the type `sql_config : {} -> Sql.Config` | `tests/must-not-compile/not_a_dialect.roc` |
 
 ## Refused translations
