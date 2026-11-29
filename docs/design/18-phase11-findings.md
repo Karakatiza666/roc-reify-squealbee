@@ -405,9 +405,9 @@ No `/tmp/claude` path, e-mail address, host name or name of another private proj
 | # | Step |
 | --- | --- |
 | 1 | Decide Q-11b.4 (license line) and Q-11b.5 (author e-mail) |
-| 2 | `scripts/bundle.sh` (default URL bases: `https://github.com/Karakatiza666/roc-postgres-wire/releases/download/0.0.1` and `https://github.com/Karakatiza666/roc-reify-sql-builder/releases/download/0.0.1`). Output: `.tmp/bundles/urls.txt` and the five files. Bundle hashes do not depend on the docs, so the docs can change after this step |
-| 3 | Put the `sql-` and `basic-cli-` file names of `urls.txt` in place of `sql-<hash>` and `basic-cli-<hash>` in `docs/guide/snippets/bundle_header.txt` and in the same block of `docs/guide/setup.md`; run `scripts/all_tests.sh`; commit |
+| 2 | `scripts/bundle.sh` (default URL bases: `https://github.com/Karakatiza666/roc-postgres-wire/releases/download/0.0.1` and `https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.1`). Output: `.tmp/bundles/urls.txt` and the five files. Bundle hashes do not depend on the docs, so the docs can change after this step |
+| 3 | Put the `squealbee-` and `basic-cli-` file names of `urls.txt` in place of `squealbee-<hash>` and `basic-cli-<hash>` in `docs/guide/snippets/bundle_header.txt` and in the same block of `docs/guide/setup.md`; run `scripts/all_tests.sh`; commit |
 | 4 | Create `Karakatiza666/roc-postgres-wire` from `postgres-wire/` (as its root; `git subtree split --prefix=postgres-wire` keeps its history); add a CI workflow (Q-11b.9); push; tag `0.0.1` |
 | 5 | Release `0.0.1` of roc-postgres-wire with the asset `.tmp/bundles/roc-postgres-wire/<hash>.tar.zst`, file name unchanged |
-| 6 | Push this repository; tag `0.0.1`; release `0.0.1` with the four assets of `.tmp/bundles/roc-reify-sql-builder/` (`sql-`, `pg-session-`, `basic-cli-`, `basic-webserver-`), file names unchanged |
+| 6 | Push this repository; tag `0.0.1`; release `0.0.1` with the four assets of `.tmp/bundles/roc-reify-squealbee/` (`squealbee-`, `pg-session-`, `basic-cli-`, `basic-webserver-`), file names unchanged |
 | 7 | Part B's test: `URLS=.tmp/bundles/urls.txt scripts/bundle_test.sh` (with `PGHOST` for the PostgreSQL apps). It downloads the five bundles from GitHub |

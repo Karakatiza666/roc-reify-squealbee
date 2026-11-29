@@ -5,7 +5,7 @@ import pg.PgWire
 import pg_session.PgSession
 import sql.Dialect
 
-## The PostgreSQL driver of roc-reify-sql-builder for basic-webserver 0.22.0
+## The PostgreSQL driver of roc-reify-squealbee for basic-webserver 0.22.0
 ## (05 §11, 03 R82): `roc-postgres-wire` (postgres-wire/) over the platform's
 ## `Tcp`, with the session logic of `PgSession` (adapters/postgres/).
 ##

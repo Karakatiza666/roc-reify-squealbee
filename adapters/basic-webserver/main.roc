@@ -1,4 +1,4 @@
-# The drivers of roc-reify-sql-builder for basic-webserver (05 §11): SQLite over
+# The drivers of roc-reify-squealbee for basic-webserver (05 §11): SQLite over
 # the platform's `Sqlite` module, PostgreSQL over its `Tcp` (postgres-wire/).
 package
 	[

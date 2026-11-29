@@ -1,4 +1,4 @@
-# Detail pass: roc-reify-sql-builder
+# Detail pass: roc-reify-squealbee
 
 Status: stress test of [`01-design-draft.md`](01-design-draft.md). Date: 2026-11-19.
 Compiler: `nightly-reify-2026-11-15-ee91030` (fork commit `ee91030491d78fa5367d82222cb4c2fe0781c5cb`).

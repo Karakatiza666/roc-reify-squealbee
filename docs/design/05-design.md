@@ -1,4 +1,4 @@
-# Design: roc-reify-sql-builder
+# Design: roc-reify-squealbee
 
 Status: consolidated design, the single source of truth. Date: 2026-11-19; revised to the built state of Phase 11 part A, first half (18), on 2026-11-25.
 Compiler: the `reify` fork of Roc, release `nightly-reify-2026-11-15-ee91030` (fork commit `ee91030491d78fa5367d82222cb4c2fe0781c5cb`), in `.tmp/compiler/`.

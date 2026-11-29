@@ -7,7 +7,7 @@
 # | Bundle                               | Source                      | Dependencies (by URL)  |
 # | ------------------------------------ | --------------------------- | ---------------------- |
 # | OUT/roc-postgres-wire/H.tar.zst      | postgres-wire/src           | none                   |
-# | OUT/roc-reify-sql-builder/sql-H...   | src                         | none                   |
+# | OUT/roc-reify-squealbee/squealbee-H  | src                         | none                   |
 # | .../pg-session-H.tar.zst             | adapters/postgres           | wire, sql              |
 # | .../basic-cli-H.tar.zst              | adapters/basic-cli          | wire, pg-session, sql  |
 # | .../basic-webserver-H.tar.zst        | adapters/basic-webserver    | wire, pg-session, sql  |
@@ -16,10 +16,10 @@
 # bundle cannot: the path does not exist after a download. So each adapter
 # is copied to OUT/stage/, and its header gets the URL of each dependency:
 #   WIRE_URL_BASE/<file>  (default https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$VERSION)
-#   SQL_URL_BASE/<file>   (default https://github.com/Karakatiza666/roc-reify-sql-builder/releases/download/$VERSION)
+#   SQL_URL_BASE/<file>   (default https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/$VERSION)
 # VERSION defaults to 0.0.1. The file name holds the bundle's hash, so a
 # dependent bundle is built after its dependencies. The prefix of the file
-# name (`sql-`, `pg-session-`, ..) keeps the packages of one release apart:
+# name (`squealbee-`, `pg-session-`, ..) keeps the packages of one release apart:
 # the compiler groups URLs by the text around the version.
 #
 # The compiler resolves a dependency while it bundles. It finds each one in
@@ -36,10 +36,10 @@ set -euo pipefail
 cd "$REPO"
 VERSION="${VERSION:-0.0.1}"
 WIRE_URL_BASE="${WIRE_URL_BASE:-https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$VERSION}"
-SQL_URL_BASE="${SQL_URL_BASE:-https://github.com/Karakatiza666/roc-reify-sql-builder/releases/download/$VERSION}"
+SQL_URL_BASE="${SQL_URL_BASE:-https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/$VERSION}"
 out="$(mkdir -p "${1:-$REPO/.tmp/bundles}" && cd "${1:-$REPO/.tmp/bundles}" && pwd)"
 wire_dir="$out/roc-postgres-wire"
-sql_dir="$out/roc-reify-sql-builder"
+sql_dir="$out/roc-reify-squealbee"
 stage="$out/stage"
 cache="$out/cache"
 for d in "$wire_dir" "$sql_dir"; do
@@ -127,7 +127,7 @@ stage() {
 bundle roc-postgres-wire postgres-wire/src/main.roc "$wire_dir" "" "$WIRE_URL_BASE"
 wire_file="$file"
 fill "http://127.0.0.1:$port/wire/$VERSION/$wire_file"
-bundle sql src/main.roc "$sql_dir" sql- "$SQL_URL_BASE"
+bundle squealbee src/main.roc "$sql_dir" squealbee- "$SQL_URL_BASE"
 sql_file="$file"
 fill "http://127.0.0.1:$port/sql/$VERSION/$sql_file"
 session_file=unset

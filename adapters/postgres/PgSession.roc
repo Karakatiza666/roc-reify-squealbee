@@ -2,7 +2,7 @@ import pg.PgWire
 import pg.Md5
 import sql.Dialect
 
-## The platform-free half of the PostgreSQL drivers of roc-reify-sql-builder
+## The platform-free half of the PostgreSQL drivers of roc-reify-squealbee
 ## (`PgCli` for basic-cli, `PgServer` for basic-webserver): the login, the
 ## `Dialect.Connection` over one started session with the busy guard, and the
 ## value mapping. A platform adapter gives the byte stream, the SCRAM nonce

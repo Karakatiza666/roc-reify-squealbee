@@ -47,9 +47,9 @@ if [ -n "${URLS:-}" ]; then
 	urls="$(realpath "$URLS")"
 	mkdir -p "$base"
 else
-	mkdir -p "$serve/roc-postgres-wire" "$serve/roc-reify-sql-builder" "$out/roc-postgres-wire" "$out/roc-reify-sql-builder"
+	mkdir -p "$serve/roc-postgres-wire" "$serve/roc-reify-squealbee" "$out/roc-postgres-wire" "$out/roc-reify-squealbee"
 	ln -sfn "$out/roc-postgres-wire" "$serve/roc-postgres-wire/$VERSION"
-	ln -sfn "$out/roc-reify-sql-builder" "$serve/roc-reify-sql-builder/$VERSION"
+	ln -sfn "$out/roc-reify-squealbee" "$serve/roc-reify-squealbee/$VERSION"
 	port="${TEST_PORT:-$((40000 + RANDOM % 20000))}"
 	timeout 1200 python3 -I -m http.server "$port" --bind 127.0.0.1 --directory "$serve" >"$base/http.log" 2>&1 &
 	server=$!
@@ -61,13 +61,13 @@ else
 	local_url="http://127.0.0.1:$port"
 
 	echo "# build the bundles with local URLs"
-	WIRE_URL_BASE="$local_url/roc-postgres-wire/$VERSION" SQL_URL_BASE="$local_url/roc-reify-sql-builder/$VERSION" \
+	WIRE_URL_BASE="$local_url/roc-postgres-wire/$VERSION" SQL_URL_BASE="$local_url/roc-reify-squealbee/$VERSION" \
 		BUNDLE_PORT="$((port + 1))" scripts/bundle.sh "$out"
 	urls="$out/urls.txt"
 fi
 url() { awk -v n="$1" '$1 == n { print $3 }' "$urls"; }
 WIRE="$(url roc-postgres-wire)"
-SQL="$(url sql)"
+SQL="$(url squealbee)"
 CLI="$(url basic-cli)"
 WEB="$(url basic-webserver)"
 
@@ -162,8 +162,8 @@ echo "ok    examples/tasks/, examples/shop/"
 echo "# the docs' app (DOC29): the release header with the local URLs, and its body"
 app="$base/app"
 mkdir -p "$app"
-rel="https://github.com/Karakatiza666/roc-reify-sql-builder/releases/download/$VERSION"
-sed -e "s#$rel/basic-cli-[^\"]*#$CLI#" -e "s#$rel/sql-[^\"]*#$SQL#" docs/guide/snippets/bundle_header.txt >"$app/main.roc"
+rel="https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/$VERSION"
+sed -e "s#$rel/basic-cli-[^\"]*#$CLI#" -e "s#$rel/squealbee-[^\"]*#$SQL#" docs/guide/snippets/bundle_header.txt >"$app/main.roc"
 if grep -q "<hash>" "$app/main.roc" || { [ -z "${URLS:-}" ] && grep -q "releases/download/$VERSION" "$app/main.roc"; }; then
 	echo "bundle_test.sh: docs/guide/snippets/bundle_header.txt names a bundle that this test does not fill in" >&2
 	exit 1
@@ -177,7 +177,7 @@ echo "ok    docs/guide/snippets/bundle_app.roc with the header of the docs"
 echo "# the docs' engines app (DOC34): Duckdb, Mysql and Mssql from the bundle of the package"
 eng="$base/engines"
 mkdir -p "$eng"
-sed -e '/cli_sql:/d' -e "s#$rel/sql-[^\"]*#$SQL#" docs/guide/snippets/bundle_header.txt >"$eng/main.roc"
+sed -e '/cli_sql:/d' -e "s#$rel/squealbee-[^\"]*#$SQL#" docs/guide/snippets/bundle_header.txt >"$eng/main.roc"
 if grep -q "<hash>" "$eng/main.roc" || { [ -z "${URLS:-}" ] && grep -q "releases/download/$VERSION" "$eng/main.roc"; }; then
 	echo "bundle_test.sh: the engines app names a bundle that this test does not fill in" >&2
 	exit 1

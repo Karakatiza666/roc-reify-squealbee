@@ -6,7 +6,7 @@ import pg.PgWire
 import pg_session.PgSession
 import sql.Dialect
 
-## The PostgreSQL driver of roc-reify-sql-builder for basic-cli (05 §11, §15
+## The PostgreSQL driver of roc-reify-squealbee for basic-cli (05 §11, §15
 ## Phase 10): `roc-postgres-wire` (postgres-wire/) over basic-cli's `Tcp`, with
 ## the session logic of `PgSession` (adapters/postgres/).
 ##

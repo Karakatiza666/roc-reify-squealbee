@@ -1,4 +1,4 @@
-# Design draft: roc-reify-sql-builder
+# Design draft: roc-reify-squealbee
 
 Status: first draft, for review by the follow-up agent. Date: 2026-11-19.
 Compiler: the `reify` fork of Roc, release `nightly-reify-2026-11-15-ee91030` (the survey's pin).
@@ -1048,7 +1048,7 @@ The core imports no platform (S§5.3). The app builds a `Driver` from its platfo
 
 | Package | Purpose | Phase |
 | --- | --- | --- |
-| `roc-reify-sql-builder` | Core and the two dialects, with no platform dependency | 1–6 |
+| `roc-reify-squealbee` | Core and the two dialects, with no platform dependency | 1–6 |
 | `roc-sql-driver-basic-cli`, `roc-sql-driver-basic-webserver` | SQLite adapters | 5 |
 | `roc-postgres-wire` | The PostgreSQL protocol in pure Roc over an injected byte stream | 7 |
 

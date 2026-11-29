@@ -1,4 +1,4 @@
-# Build time of optimised builds: roc-reify-sql-builder
+# Build time of optimised builds: roc-reify-squealbee
 
 Status: investigation of risk V3 / M8 / U3 from [`02-detail-pass.md`](02-detail-pass.md). Date: 2026-11-19.
 Compiler: `nightly-reify-2026-11-15-ee91030` (the binary in `.tmp/compiler/`). Fork source: a local checkout of `Karakatiza666/roc`, HEAD `ee91030491d78fa5367d82222cb4c2fe0781c5cb`, which matches the binary's version string. The only local change in that checkout is to `build.zig` (strip flag for release builds), which does not affect the compiler's behaviour.

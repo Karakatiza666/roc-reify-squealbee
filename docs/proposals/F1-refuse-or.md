@@ -1,6 +1,6 @@
 # F1: `Code.refuse_or`, a refusal that is a compile error or a value
 
-Status: implemented in the fork at 087c3cb249 (2026-11-28), and the package uses it. Filed as https://github.com/Karakatiza666/roc/issues/9 on 2026-11-19 (the public issue omits local paths and references to the design documents). Written in Phase 0 of roc-reify-sql-builder (05 §15, §16 F1), as the user decided in 03 U4 and P3.
+Status: implemented in the fork at 087c3cb249 (2026-11-28), and the package uses it. Filed as https://github.com/Karakatiza666/roc/issues/9 on 2026-11-19 (the public issue omits local paths and references to the design documents). Written in Phase 0 of roc-reify-squealbee (05 §15, §16 F1), as the user decided in 03 U4 and P3.
 Compiler: the `reify` fork at `ee91030491d78fa5367d82222cb4c2fe0781c5cb` (`nightly-reify-2026-11-15-ee91030`). Source references below are `path:line` at that commit (read with `git show ee91030:<path>` in a local checkout of `Karakatiza666/roc` that is at a later commit).
 
 ## 1. The problem
@@ -14,7 +14,7 @@ A translator refuses a function it has no form for in one of two ways, and each 
 
 A translator cannot pick per regime, because nothing tells it which regime it is in. `refuse_at`'s own documentation states the split (`src/build/roc/Builtin.roc:23933-23939`): "A translator that runs while the compiler evaluates a top-level value stops there ... A translator that runs when the program runs crashes with `message`."
 
-For a query builder this matters. roc-reify-sql-builder renders every statement at compile time, so almost every refusal is a compile error. But a chain can still run when the program runs: a local builder under a run-time `if`, or a chain whose receiver depends on a run-time value (01 §7.3, probes `f_a`, `f_b`). There, an unsupported clause crashes the application instead of returning `Err(Unsupported)`. 02 §4.2 tried three package-side workarounds; none kept both behaviours:
+For a query builder this matters. roc-reify-squealbee renders every statement at compile time, so almost every refusal is a compile error. But a chain can still run when the program runs: a local builder under a run-time `if`, or a chain whose receiver depends on a run-time value (01 §7.3, probes `f_a`, `f_b`). There, an unsupported clause crashes the application instead of returning `Err(Unsupported)`. 02 §4.2 tried three package-side workarounds; none kept both behaviours:
 
 | Attempt | Result |
 | --- | --- |
@@ -134,7 +134,7 @@ code.refuse_or(at, why, |_| crash why)
 - `docs/langref/reifying.md`, `docs/reifying-overview.md`, and the `examples/reifying/*/README.md` files;
 - outside the fork: 4 call sites in roc-reify-surrealdb, and 1 in this package's frozen prototype (`proto/`).
 
-In roc-reify-sql-builder this is the one change that turns the remaining run-time crash into `Err(Unsupported(..))`: `Prepared` already holds `Try(Payload, Sql.Error)` inside its `Box` for this reason (05 §4.6), and `run!` returns that error.
+In roc-reify-squealbee this is the one change that turns the remaining run-time crash into `Err(Unsupported(..))`: `Prepared` already holds `Try(Payload, Sql.Error)` inside its `Box` for this reason (05 §4.6), and `run!` returns that error.
 
 **Rejected alternative: a public regime query** (`Code.regime : {} -> [CompileTime, RunTime]`, the "equivalent" in 05 §16). It is more general, and that is the problem: any translator could then compute different results in the two regimes, so a value computed at compile time could differ from the same expression computed at run time. `refuse_or` confines the difference to one place: the run-time result is `fallback` exactly where the compile-time result is a compile error, so no program ever observes both.
 

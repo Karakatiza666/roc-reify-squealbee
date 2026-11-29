@@ -655,3 +655,12 @@ The user asked for an overhaul of `examples/`: at least two apps on different di
 | R198 | The arguments of an app on basic-cli | `roc app.roc -- a b` gives `main!` the list `["--", "a", "b"]`; a built binary gives `["a", "b"]` (21 F-13b.1). The example apps drop a leading `--` instead of the first argument. `tests/snapshot/migrate.roc` keeps `drop_first(1)`: it only runs through `roc .. --` | The tools are built in `scripts/examples.sh` and by a user's deploy step; `drop_first(1)` dropped the command there |
 
 Later (05 §15): `PgSession` could read the constraint name of a PostgreSQL error (the `n` field of the error response) into `Unique({ constraint })`, which is `""` today (R137, 21 F-13b.3); the shop then could tell a taken email from a taken barcode. For the user: nothing waits on a decision.
+
+## Rename and compiler 1b4adc3 (2026-11-30)
+
+The user renamed the package before its first push and asked for a re-pin to the fork nightly that has `Code.refuse_or`. Findings: 21-phase13-findings.md §9.
+
+| # | Question | Decision | Reason |
+| --- | --- | --- | --- |
+| R199 | The name of the package | `roc-reify-squealbee`, everywhere this repository names itself: the README title, the docs, the design documents (renamed in place; their sentences keep their meaning), the comments of the adapters, the scripts and the release URL base `https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/<version>`. The import alias in app headers stays `sql`: it is the reader's choice, and the modules are still `Sql`, `Dialect`, .. | The user's decision. Nothing was pushed or released under the old name, so no URL breaks |
+| R200 | The file names of the release assets | The bundle of `src/` has the prefix `squealbee-` (was `sql-`), and `scripts/bundle.sh` names it `squealbee` in `urls.txt`. `pg-session-`, `basic-cli-` and `basic-webserver-` keep their prefixes. roc-postgres-wire keeps its name, its URL and the published 0.0.1 (`postgres-wire/` is not touched) | The prefix only keeps the four packages of one release apart (18 F-11b.1); the package name is the clearer prefix. The hash of `src/` does not change; the adapters' hashes change, because their headers name the new URLs |

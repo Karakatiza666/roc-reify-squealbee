@@ -1,4 +1,4 @@
-# Survey: roc-reify-surrealdb, for the design of roc-reify-sql-builder
+# Survey: roc-reify-surrealdb, for the design of roc-reify-squealbee
 
 Subject: `Karakatiza666/roc-reify-surrealdb` at commit `879a986` (release 0.0.4). Compiler: the `reify` fork of Roc at `ee91030491d78fa5367d82222cb4c2fe0781c5cb`. Survey date: 2026-11-19.
 
@@ -16,7 +16,7 @@ Each claim carries its evidence level:
 
 Paths without a prefix are relative to the surrealdb repository. `fork:` paths are in `Karakatiza666/roc` at the pinned commit. Code blocks headed by a `path:line` range are copied mechanically from that range, with lines over 190 characters cut at ` …`. The surrealdb repository was not modified.
 
-Probe programs are in `roc-reify-sql-builder/.tmp/probe/` (`pNN_*.roc`, with `.out` files). All share this prelude:
+Probe programs are in `roc-reify-squealbee/.tmp/probe/` (`pNN_*.roc`, with `.out` files). All share this prelude:
 
 ```roc
 app [main!] { surreal: "/path/to/roc-reify-surrealdb/src/main.roc" }

@@ -1463,7 +1463,7 @@ The load rose from 3.6 to 8.5 during run 1 (other projects' jobs); the wait for 
 | basic-cli | `basic-cli-3d1bpbFMFXeqxRPRyYNaZBbzS3vGdsD8N91vQSVgDia5.tar.zst` | 3,943 |
 | basic-webserver | `basic-webserver-FyAChEDBYeKQEct36xrpiiKvxpwJu1xYhyTXS9sJcZcf.tar.zst` | 5,148 |
 
-URL bases: `https://github.com/Karakatiza666/roc-postgres-wire/releases/download/0.0.1/` for the first, `https://github.com/Karakatiza666/roc-reify-sql-builder/releases/download/0.0.1/` for the others. A change of `src/` after this commit changes every hash but the first.
+URL bases: `https://github.com/Karakatiza666/roc-postgres-wire/releases/download/0.0.1/` for the first, `https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.1/` for the others. A change of `src/` after this commit changes every hash but the first.
 
 ## 57. Findings
 
