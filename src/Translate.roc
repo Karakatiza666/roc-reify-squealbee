@@ -889,7 +889,10 @@ form = |cx, which, vals, ty| match (which, vals) {
 		}
 	(MapOk, [v, f]) =>
 		match v {
-			N(e) => ex(apply(cx, f, [S(e)])?).map_ok(|x| N(x))
+			# Absent stays absent whatever the function does with its argument: a
+			# constant, or a predicate that SQL Server turns into a `BIT` with
+			# `ELSE 0` (03 R114), would give a value for `NULL` (R211).
+			N(e) => ex(apply(cx, f, [S(e)])?).map_ok(|x| N(Case({ arms: [{ test: Not(IsNull(e)), value: x }], otherwise: Err(None) })))
 			K(e) => ex(apply(cx, f, [S(e)])?).map_ok(|x| K(x))
 			Opt(o) =>
 				match apply(cx, f, [o.v])? {

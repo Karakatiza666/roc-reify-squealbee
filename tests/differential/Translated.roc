@@ -162,6 +162,7 @@ Translated :: {}.{
 		both("is_ok_is_err", "nulls", [pg(q_is_ok({})), duck(q_is_ok({})), my(q_is_ok({})), ms(q_is_ok({})), lite(q_is_ok({}))], people_rows.keep_if(keep_is_ok).map(id_name)),
 		both("default_and_null", "nulls", [pg(q_default({})), duck(q_default({})), my(q_default({})), ms(q_default({})), lite(q_default({}))], people_rows.map(default_out)),
 		both("map_ok", "nulls", [pg(q_map_ok({})), duck(q_map_ok({})), my(q_map_ok({})), ms(q_map_ok({})), lite(q_map_ok({}))], people_rows.map(map_ok_out)),
+		both("map_ok_constant", "nulls", [pg(q_map_ok_constant({})), duck(q_map_ok_constant({})), my(q_map_ok_constant({})), ms(q_map_ok_constant({})), lite(q_map_ok_constant({}))], people_rows.map(map_ok_constant_out)),
 		both("match_try", "nulls", [pg(q_match({})), duck(q_match({})), my(q_match({})), ms(q_match({})), lite(q_match({}))], people_rows.map(match_out)),
 		both("if_value", "nulls", [pg(q_if({})), duck(q_if({})), my(q_if({})), ms(q_if({})), lite(q_if({}))], people_rows.map(if_out)),
 		both("if_negation", "nulls", [pg(q_if_neg({})), duck(q_if_neg({})), my(q_if_neg({})), ms(q_if_neg({})), lite(q_if_neg({}))], people_rows.keep_if(keep_if_neg).map(id_name)),
@@ -819,6 +820,12 @@ default_out : Person -> { id : I64, team : I64, nick : Try(Str, [Null]) }
 default_out = |p| { id: p.id, team: p.?team ?? 0, nick: Sql.null(p.?nick) }
 
 q_default = |{}| Sql.from(people({})).select(default_out).ready()
+
+## A function that does not read its argument: absent stays absent.
+map_ok_constant_out : Person -> { id : I64, t : Try(I64, [Null]) }
+map_ok_constant_out = |p| { id: p.id, t: Sql.null(p.?team).map_ok(|_| 5) }
+
+q_map_ok_constant = |{}| Sql.from(people({})).select(map_ok_constant_out).ready()
 
 map_ok_out : Person -> { id : I64, t : Try(I64, [Null]) }
 map_ok_out = |p| { id: p.id, t: Sql.null(p.?team).map_ok(|x| x * 10) }
