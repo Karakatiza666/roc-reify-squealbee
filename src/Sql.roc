@@ -323,7 +323,7 @@ Sql :: {}.{
 	create : List(Sql.Defined(db)) -> Sql.Prepared(db, {})
 	create = |defs| {
 		payload = match Schema.statements(defs.map(|Defined.(t)| t)) {
-			Ok(texts) => Ok({ steps: texts.map(|text| { sql: text, plan: [], columns: [] }), pre: [], read: |_| Ok({}), atomic: Bool.True, batches: [] })
+			Ok(texts) => Ok({ steps: texts.map(|text| { sql: text, plan: [], columns: [] }), pre: [], read: read_unit, nullable: [], atomic: Bool.True, batches: [] })
 			Err(why) => Err(Unsupported("schema refused: ${why}"))
 		}
 		Prepared.(Code.Bound.of(Box.box(payload)))
@@ -355,7 +355,7 @@ Sql :: {}.{
 			}
 		}
 		payload = match $problem {
-			Ok(_) => Ok({ steps: $steps, pre: [], read: |_| Ok({}), atomic: Bool.True, batches: [] })
+			Ok(_) => Ok({ steps: $steps, pre: [], read: read_unit, nullable: [], atomic: Bool.True, batches: [] })
 			Err(e) => Err(e)
 		}
 		Prepared.(Code.Bound.of(Box.box(payload)))
@@ -867,12 +867,14 @@ Sql :: {}.{
 	Step : { sql : Str, plan : List(Sql.Slot), columns : List(Str) }
 
 	## What a `Prepared` holds: its steps, the inputs that sequencing fixed
-	## (`pre`), the decoder of the replies, whether the steps run in one
+	## (`pre`), the decoder of the replies and the nullable columns it reads
+	## (`nullable`, data: a decoder that `ready()` writes is a top-level
+	## function with no captures, 03 R201), whether the steps run in one
 	## transaction (`atomic()`), and the steps whose text depends on rows that
 	## exist only when the program runs (`batches`: an insert of a captured
 	## record or list, by step index; 12 F-5.2). Such a step becomes one or more
 	## statements when the statement runs, and their replies one reply.
-	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Dialect.Reply) -> Try(out, Sql.Error), atomic : Bool, batches : List({ step : U64, template : Batch.Template }) }
+	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Str), List(Dialect.Reply) -> Try(out, Sql.Error), nullable : List(Str), atomic : Bool, batches : List({ step : U64, template : Batch.Template }) }
 
 	## What a result type provides so that its rows decode (03 R15): the derived
 	## `parser_for` of the row format, which every record, tuple, `Try(a, [Null])`,
@@ -949,7 +951,7 @@ Sql :: {}.{
 						|p| {
 							q = settled(p, x.inputs())
 							read = q.read
-							{ steps: q.steps, pre: q.pre, atomic: q.atomic, batches: q.batches, read: |replies| read(replies).map_ok(f) }
+							{ steps: q.steps, pre: q.pre, atomic: q.atomic, batches: q.batches, read: |nullable, replies| read(nullable, replies).map_ok(f), nullable: q.nullable }
 						},
 					),
 				),
@@ -962,7 +964,7 @@ Sql :: {}.{
 	all : List(Sql.Prepared(db, a)) -> Sql.Prepared(db, List(a))
 	all = |items| {
 		empty : Try(Sql.Payload(List(a)), Sql.Error)
-		empty = Ok({ steps: [], pre: [], read: |_| Ok([]), atomic: Bool.False, batches: [] })
+		empty = Ok({ steps: [], pre: [], read: read_empty, nullable: [], atomic: Bool.False, batches: [] })
 		joined = items.fold(
 			empty,
 			|acc, Prepared.(x)| match (acc, Box.unbox(x.value())) {
@@ -1122,8 +1124,7 @@ Sql :: {}.{
 	read_rows = |replies| {
 		proxy : Code.Proxy(row)
 		proxy = Code.proxy()
-		reader = list_reader(Decode.nullable_columns(Code.ty_of(proxy)))
-		reader(replies)
+		read_list(Decode.nullable_columns(Code.ty_of(proxy)), replies)
 	}
 
 	## The decoder of statements that return no rows: how many rows they
@@ -1145,7 +1146,7 @@ Sql :: {}.{
 		D : d
 		cfg = D.sql_config({})
 		payload = match Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), stmt) {
-			Ok(steps) => Ok({ steps, pre: [], read, atomic: Bool.False, batches: [] })
+			Ok(steps) => Ok({ steps, pre: [], read: |_, replies| read(replies), nullable: [], atomic: Bool.False, batches: [] })
 			Err(e) => Err(Unsupported(e.message()))
 		}
 		Prepared.(Code.Bound.of(Box.box(payload)))
@@ -1416,7 +1417,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			ready_of(b.cfg, body_of(b, ty), list_reader(Decode.nullable_columns(ty)))
+			ready_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_list)
 		}
 
 		## A page and its total (05 §3.10, 03 Q7): two statements rendered while
@@ -1427,7 +1428,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			paged_of(b.cfg, body_of(b, ty), paged_reader(Decode.nullable_columns(ty)))
+			paged_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_paged)
 		}
 
 		## A condition over this query's rows as a value (05 §3.8): the query
@@ -1558,7 +1559,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(out)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			ready_of(b.cfg, body_of(b, ty), list_reader(Decode.nullable_columns(ty)))
+			ready_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_list)
 		}
 
 		## A page and its total (05 §3.10, 03 Q7).
@@ -1567,7 +1568,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(out)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			paged_of(b.cfg, body_of(b, ty), paged_reader(Decode.nullable_columns(ty)))
+			paged_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_paged)
 		}
 
 		## A condition over the result as a value. After `aggregate` or
@@ -1665,7 +1666,7 @@ Sql :: {}.{
 		ready = |Compound.(c)| {
 			proxy : Code.Proxy(out)
 			proxy = Code.proxy()
-			ready_of(c.cfg, c.body.map_ok(|x| Compound(x)), list_reader(Decode.nullable_columns(Code.ty_of(proxy))))
+			ready_of(c.cfg, c.body.map_ok(|x| Compound(x)), Decode.nullable_columns(Code.ty_of(proxy)), read_list)
 		}
 
 		## A page and its total (05 §3.10, 03 Q7).
@@ -1673,7 +1674,7 @@ Sql :: {}.{
 		ready_paged = |Compound.(c)| {
 			proxy : Code.Proxy(out)
 			proxy = Code.proxy()
-			paged_of(c.cfg, c.body.map_ok(|x| Compound(x)), paged_reader(Decode.nullable_columns(Code.ty_of(proxy))))
+			paged_of(c.cfg, c.body.map_ok(|x| Compound(x)), Decode.nullable_columns(Code.ty_of(proxy)), read_paged)
 		}
 	}
 
@@ -1693,7 +1694,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			ready_of(b.cfg, body_of(b, ty), list_reader(Decode.nullable_columns(ty)))
+			ready_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_list)
 		}
 	}
 
@@ -1869,7 +1870,7 @@ Sql :: {}.{
 
 		## The finished statement: how many rows it wrote.
 		ready : Sql.Insert(db, row) -> Sql.Prepared(db, Sql.Written)
-		ready = |Insert.(w)| write_ready(w, Sql.read_written)
+		ready = |Insert.(w)| write_ready(w, [], read_written_of)
 	}
 
 	## An update. Offers `returning` and `ready`.
@@ -1885,7 +1886,7 @@ Sql :: {}.{
 		}
 
 		ready : Sql.Update(db, row) -> Sql.Prepared(db, Sql.Written)
-		ready = |Update.(w)| write_ready(w, Sql.read_written)
+		ready = |Update.(w)| write_ready(w, [], read_written_of)
 	}
 
 	## A delete. Offers `returning` and `ready`.
@@ -1901,7 +1902,7 @@ Sql :: {}.{
 		}
 
 		ready : Sql.Delete(db, row) -> Sql.Prepared(db, Sql.Written)
-		ready = |Delete.(w)| write_ready(w, Sql.read_written)
+		ready = |Delete.(w)| write_ready(w, [], read_written_of)
 	}
 
 	## A write with `RETURNING`. Offers `ready`: the rows, in the order the
@@ -1911,7 +1912,7 @@ Sql :: {}.{
 		ready = |Returning.(w)| {
 			proxy : Code.Proxy(out)
 			proxy = Code.proxy()
-			write_ready(w, rows_reader(Decode.nullable_columns(Code.ty_of(proxy))))
+			write_ready(w, Decode.nullable_columns(Code.ty_of(proxy)), read_returned)
 		}
 	}
 
@@ -2923,14 +2924,14 @@ compound_limit = |c, n, which| match (c.body, n.map_ok(Translate.expr)) {
 ## list parameter without `json1`), stops the build with the reason (07
 ## F-1.4). It is a crash, not `Code.refuse_or`: `ready_of` has no `Code` of
 ## the chain to refuse at. A clause refusal comes here as an `Err` at run time.
-ready_of : Sql.Config, Try(Ast.Stmt, Str), (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
-ready_of = |cfg, body, read| {
+ready_of : Sql.Config, Try(Ast.Stmt, Str), List(Str), (List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+ready_of = |cfg, body, nullable, read| {
 	stmt = match body {
 		Ok(s) => s
 		Err(why) => crash "translation refused: ${why}"
 	}
 	match Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), stmt) {
-		Ok(steps) => Prepared.(Code.Bound.of(Box.box(Ok({ steps, pre: [], read, atomic: Bool.False, batches: [] }))))
+		Ok(steps) => Prepared.(Code.Bound.of(Box.box(Ok({ steps, pre: [], read, nullable, atomic: Bool.False, batches: [] }))))
 		Err(e) => crash "translation refused: ${e.message()}"
 	}
 }
@@ -2938,14 +2939,14 @@ ready_of = |cfg, body, read| {
 ## A page and its total, rendered while the compiler runs (05 §3.10, 03 Q7):
 ## the read, then `counted(read)`, as two steps of one `Prepared` sharing its
 ## inputs. A refusal stops the build, as in `ready_of`.
-paged_of : Sql.Config, Try(Ast.Stmt, Str), (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
-paged_of = |cfg, body, read| {
+paged_of : Sql.Config, Try(Ast.Stmt, Str), List(Str), (List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+paged_of = |cfg, body, nullable, read| {
 	stmt = match body {
 		Ok(s) => s
 		Err(why) => crash "translation refused: ${why}"
 	}
 	match (Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), stmt), Render.finished(cfg.spec(), cfg.plugins(), cfg.tables(), counted(stmt))) {
-		(Ok(page), Ok(count)) => Prepared.(Code.Bound.of(Box.box(Ok({ steps: page.concat(count), pre: [], read, atomic: Bool.False, batches: [] }))))
+		(Ok(page), Ok(count)) => Prepared.(Code.Bound.of(Box.box(Ok({ steps: page.concat(count), pre: [], read, nullable, atomic: Bool.False, batches: [] }))))
 		(Err(e), _) | (_, Err(e)) => crash "translation refused: ${e.message()}"
 	}
 }
@@ -2965,9 +2966,10 @@ counted = |stmt| {
 }
 
 ## The decoder of a page and its total: the rows of the first reply, and the
-## one row of `COUNT(*)` of the second.
-paged_reader : List(Str) -> (List(Dialect.Reply) -> Try(Sql.Page(row), Sql.Error)) where [row.Sql.Readable]
-paged_reader = |nullable| |replies| match replies {
+## one row of `COUNT(*)` of the second. A top-level function with no captures,
+## as every decoder that `ready()` writes into its bound value (03 R201).
+read_paged : List(Str), List(Dialect.Reply) -> Try(Sql.Page(row), Sql.Error) where [row.Sql.Readable]
+read_paged = |nullable, replies| match replies {
 	[page, count] => {
 		rows = Decode.rows(page, nullable).map_err(decode_error)?
 		totals : List({ total : U64 })
@@ -3249,7 +3251,7 @@ dyn_ready = |boxed| {
 	for step in x.steps {
 		$steps = $steps.append(rebased(step, 0, 0))
 	}
-	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: list_reader(x.nullable), atomic: Bool.False, batches: [] })))
+	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: read_list, nullable: x.nullable, atomic: Bool.False, batches: [] })))
 }
 
 dyn_ready_paged : Box(Sql.Dynamic(Sql.Db(d, c), row)) -> Code.Bound(Box(Try(Sql.Payload(Sql.Page(row)), Sql.Error))) where [d.Sql.Dialect, row.Sql.Readable]
@@ -3264,7 +3266,7 @@ dyn_ready_paged = |boxed| {
 	for step in x.steps {
 		$steps = $steps.append(rebased(step, 0, 0))
 	}
-	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: paged_reader(x.nullable), atomic: Bool.False, batches: [] })))
+	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: read_paged, nullable: x.nullable, atomic: Bool.False, batches: [] })))
 }
 
 ## The steps of a dynamic statement, with their slots not yet moved to `pre`.
@@ -3502,8 +3504,8 @@ deleted = |cfg, table, using, test| {
 ## The finished write, rendered while the compiler runs, as `ready_of` does
 ## for a read. An insert of captured rows keeps a template instead of text:
 ## one step that `run!` writes out for its rows (`Batch`).
-write_ready : Sql.Write, (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
-write_ready = |w, read| match w.err {
+write_ready : Sql.Write, List(Str), (List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+write_ready = |w, nullable, read| match w.err {
 	[first, ..] => crash "translation refused: ${first}"
 	[] =>
 		match (w.rows, w.stmt) {
@@ -3511,23 +3513,31 @@ write_ready = |w, read| match w.err {
 				match Render.template(w.cfg.spec(), w.cfg.plugins(), w.cfg.tables(), x, { source: Input(c.source), many: c.many, fields: c.fields }) {
 					Ok(t) => {
 						step = { sql: "", plan: [], columns: t.result_columns }
-						Prepared.(Code.Bound.of(Box.box(Ok({ steps: [step], pre: [], read, atomic: Bool.False, batches: [{ step: 0, template: t }] }))))
+						Prepared.(Code.Bound.of(Box.box(Ok({ steps: [step], pre: [], read, nullable, atomic: Bool.False, batches: [{ step: 0, template: t }] }))))
 					}
 					Err(e) => crash "translation refused: ${e.message()}"
 				}
-			_ => ready_of(w.cfg, Ok(w.stmt), read)
+			_ => ready_of(w.cfg, Ok(w.stmt), nullable, read)
 		}
 }
 
 ## The decoder of a write's `RETURNING`: the rows of every reply, in order
 ## (an insert of several shapes on SQLite has a reply per shape).
-rows_reader : List(Str) -> (List(Dialect.Reply) -> Try(List(row), Sql.Error)) where [row.Sql.Readable]
-rows_reader = |nullable| |replies| replies.map_try(|reply| Decode.rows(reply, nullable).map_err(decode_error)).map_ok(|xs| xs.join_map(|x| x))
+read_returned : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
+read_returned = |nullable, replies| replies.map_try(|reply| Decode.rows(reply, nullable).map_err(decode_error)).map_ok(|xs| xs.join_map(|x| x))
 
-## The decoder of a read: one reply, each row as a `row` (05 §4.6). Built
-## while the compiler runs, from the result type (`nullable`).
-list_reader : List(Str) -> (List(Dialect.Reply) -> Try(List(row), Sql.Error)) where [row.Sql.Readable]
-list_reader = |nullable| |replies| match replies {
+## The decoder of a read: one reply, each row as a `row` (05 §4.6), with the
+## nullable columns of the result type (`nullable`, data that `ready()` keeps
+## in the payload while the compiler runs).
+##
+## Every decoder that a bound value holds is a top-level function with no
+## captures, and its data is a field of the payload (03 R201). A closure that a
+## generic function returns (`|nullable| |replies| ..`) would be a different
+## function at every call site of a chain whose lambda captures a run-time
+## value, and the compiler (since roc-lang/roc#13116) then specialises every
+## user function that takes the `Prepared` once per site (21 §11).
+read_list : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
+read_list = |nullable, replies| match replies {
 	[reply] => Decode.rows(reply, nullable).map_err(decode_error)
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
 }
@@ -3536,6 +3546,18 @@ decode_error : Decode.Problem -> Sql.Error
 decode_error = |p| match p {
 	Decode(x) => Decode(x)
 }
+
+## The decoder of statements that return no rows (`create`, `setup`).
+read_unit : List(Str), List(Dialect.Reply) -> Try({}, Sql.Error)
+read_unit = |_, _| Ok({})
+
+## The decoder of `all([])`: no statements, no results.
+read_empty : List(Str), List(Dialect.Reply) -> Try(List(a), Sql.Error)
+read_empty = |_, _| Ok([])
+
+## `Sql.read_written` as a payload's decoder.
+read_written_of : List(Str), List(Dialect.Reply) -> Try(Sql.Written, Sql.Error)
+read_written_of = |_, replies| Sql.read_written(replies)
 
 ## A payload with its own inputs moved to `pre` (`Input(k)` becomes
 ## `Pre(k)` after the earlier ones), so it can be rebuilt at run time.
@@ -3577,11 +3599,12 @@ sequenced = |p, p_inputs, q, q_inputs, combine| {
 		pre: first.pre.concat(second.pre),
 		atomic: first.atomic or second.atomic,
 		batches: first.batches.concat(second.batches.map(|b| { step: n + b.step, template: Batch.rebased(b.template, offset, 0) })),
-		read: |replies| {
-			a = read_first(replies.take_first(n))?
-			b = read_second(replies.drop_first(n))?
+		read: |_, replies| {
+			a = read_first(first.nullable, replies.take_first(n))?
+			b = read_second(second.nullable, replies.drop_first(n))?
 			Ok(combine(a, b))
 		},
+		nullable: [],
 	}
 }
 
@@ -3696,7 +3719,7 @@ run_payload! = |c, p, inputs| {
 	# transaction (12 F-5.5).
 	split = x.counts.any(|n| n > 1)
 	replies = if (x.payload.atomic or split) run_atomic!(c, requests)? else run_each!(c.connection.execute!, c.facts.classify, requests)?
-	(p.read)(regrouped(rows_transformed(replies, c.facts.rows), x.counts))
+	(p.read)(p.nullable, regrouped(rows_transformed(replies, c.facts.rows), x.counts))
 }
 
 ## A payload inside a transaction (`tx.run!`): the same requests on the
@@ -3708,7 +3731,7 @@ tx_payload! = |t, p, inputs| {
 	requests = requests_of(t.extras, t.facts, x.payload, x.inputs)?
 	split = x.counts.any(|n| n > 1)
 	replies = if (x.payload.atomic or split) sp_run!(t, requests)? else run_each!(t.pinned.execute!, t.facts.classify, requests)?
-	(p.read)(regrouped(rows_transformed(replies, t.facts.rows), x.counts))
+	(p.read)(p.nullable, regrouped(rows_transformed(replies, t.facts.rows), x.counts))
 }
 
 ## The replies of the statements a payload became, as one reply per step of
