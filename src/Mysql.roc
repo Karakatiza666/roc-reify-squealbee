@@ -190,6 +190,8 @@ Mysql :: {}.{
 			# `LENGTH` counts bytes on MySQL (19 G16).
 			Call({ name: "length", args: [x], distinct: Bool.False }) => Ok(cat([t("CHAR_LENGTH("), r.expr(x)?, t(")")]))
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("LENGTH("), r.expr(x)?, t(")")]))
+			# No `strpos`; `INSTR` follows the operands' collation, binary here (03 R115).
+			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => Ok(cat([t("INSTR("), r.expr(x)?, t(", "), r.expr(y)?, t(")")]))
 			Aggregate(a) => aggregate(r, a)
 			Cast(c) => Ok(cat([t("CAST("), r.expr(c.value)?, t(" AS "), cast_type(r, c.to)?, t(")")]))
 			# Not the session time zone (19 §4).
@@ -996,6 +998,7 @@ expect {
 		and out(Call({ name: "||", args: [col("a"), col("b")], distinct: Bool.False })) == "SELECT CONCAT(`t1`.`a`, `t1`.`b`) AS `v` FROM `t` AS `t1`"
 		and out(Call({ name: "length", args: [col("a")], distinct: Bool.False })) == "SELECT CHAR_LENGTH(`t1`.`a`) AS `v` FROM `t` AS `t1`"
 		and out(Call({ name: "octet_length", args: [col("a")], distinct: Bool.False })) == "SELECT LENGTH(`t1`.`a`) AS `v` FROM `t` AS `t1`"
+		and out(Call({ name: "strpos", args: [col("a"), col("b")], distinct: Bool.False })) == "SELECT INSTR(`t1`.`a`, `t1`.`b`) AS `v` FROM `t` AS `t1`"
 		and out(Keyword(CurrentTimestamp)) == "SELECT UTC_TIMESTAMP(6) AS `v` FROM `t` AS `t1`"
 }
 

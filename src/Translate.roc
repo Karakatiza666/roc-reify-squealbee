@@ -866,6 +866,10 @@ form = |cx, which, vals, ty| match (which, vals) {
 		n = Call({ name: "length", args: [y], distinct: Bool.False })
 		Ok(S(Or([Compare({ op: Eq, left: n, right: Literal(Int(0)) }), Compare({ op: Eq, left: Call({ name: "right", args: [x, n], distinct: Bool.False }), right: y })])))
 	}
+	# `strpos(s, p)`, a search, never `LIKE` (05 §8.5): `instr` on SQLite and
+	# MySQL, `CHARINDEX` on SQL Server, which gives 0 for the empty needle where
+	# Roc and the other engines find it (the dialect guards it).
+	(StrContains, [s, p]) => Ok(S(Compare({ op: Lt, left: Literal(Int(0)), right: Call({ name: "strpos", args: [required(s)?, required(p)?], distinct: Bool.False }) })))
 	# `octet_length`; SQLite (before 3.43) writes `length(CAST(s AS BLOB))`.
 	(ByteLen, [s]) => Ok(S(Call({ name: "octet_length", args: [required(s)?], distinct: Bool.False })))
 	(StrIsEmpty, [s]) => Ok(S(Compare({ op: Eq, left: required(s)?, right: Literal(Text("")) })))
@@ -885,7 +889,10 @@ form = |cx, which, vals, ty| match (which, vals) {
 		}
 	(MapOk, [v, f]) =>
 		match v {
-			N(e) => ex(apply(cx, f, [S(e)])?).map_ok(|x| N(x))
+			# Absent stays absent whatever the function does with its argument: a
+			# constant, or a predicate that SQL Server turns into a `BIT` with
+			# `ELSE 0` (03 R114), would give a value for `NULL` (R211).
+			N(e) => ex(apply(cx, f, [S(e)])?).map_ok(|x| N(Case({ arms: [{ test: Not(IsNull(e)), value: x }], otherwise: Err(None) })))
 			K(e) => ex(apply(cx, f, [S(e)])?).map_ok(|x| K(x))
 			Opt(o) =>
 				match apply(cx, f, [o.v])? {
