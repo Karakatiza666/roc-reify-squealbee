@@ -2,21 +2,50 @@
 
 A field of the row type is a column. `?:` and `Try(a, [Null])` are nullable columns.
 
-| Roc | PostgreSQL | SQLite |
-| --- | --- | --- |
-| `Bool` | `BOOLEAN` | `INTEGER` 0 or 1 |
-| `I8` to `I64`, `U8` to `U32` | `SMALLINT`, `INTEGER`, `BIGINT` (a `CHECK` keeps a narrower range) | `INTEGER` with a `CHECK` |
-| `F32`, `F64` | `REAL`, `DOUBLE PRECISION` | `REAL` |
-| `Dec` | `NUMERIC` | Refused: store an `I64` in fixed units, or an `F64` |
-| `Str`, `List(U8)` | `TEXT`, `BYTEA` | `TEXT`, `BLOB` |
-| A tag union with no payloads | `TEXT` with a `CHECK` of the tag names | The same |
-| `Sql.Date`, `Sql.Time`, `Sql.Timestamp` | `DATE`, `TIME`, `TIMESTAMP` | `TEXT` in the package's fixed-width form |
-| `Sql.Uuid`, `Sql.JsonOf(a)` | `UUID`, `JSONB` | `TEXT` (`JsonOf` has `CHECK (json_valid(..))`, which needs `json1`) |
-| `Postgres.Timestamptz` | `TIMESTAMPTZ` | Refused |
+The column type of each Roc type, for each dialect. Where a SQL type holds more than the Roc type, a `CHECK` keeps the column to the Roc type's range or names.
 
-Refused: `U64`, `I128`, `U128`, records, tuples, unions with payloads, nested nullables. The message names the type to use.
+| Roc | PostgreSQL | SQLite | DuckDB | MySQL | SQL Server |
+| --- | --- | --- | --- | --- | --- |
+| `Bool` | `BOOLEAN` | `INTEGER`, `CHECK` 0 or 1 | `BOOLEAN` | `TINYINT`, `CHECK` 0 or 1 | `BIT` |
+| `I8`, `U8`, `I16` | `SMALLINT` (`CHECK` for `I8`, `U8`) | `INTEGER` with a `CHECK` | As PostgreSQL | As PostgreSQL | As PostgreSQL |
+| `U16`, `I32` | `INTEGER` (`CHECK` for `U16`) | `INTEGER` with a `CHECK` | As PostgreSQL | `INT` (`CHECK` for `U16`) | `INT` (`CHECK` for `U16`) |
+| `U32`, `I64` | `BIGINT` (`CHECK` for `U32`) | `INTEGER` (`CHECK` for `U32`) | As PostgreSQL | As PostgreSQL | As PostgreSQL |
+| `F32` | `REAL` | `REAL` | `REAL` (`FLOAT`) | `FLOAT` | `REAL` |
+| `F64` | `DOUBLE PRECISION` | `REAL` | `DOUBLE` | `DOUBLE` | `FLOAT` |
+| `Dec` | `NUMERIC(39, 18)` | Refused: store an `I64` in fixed units, or an `F64` | `DECIMAL(38, 18)` | `DECIMAL(39, 18)` | `DECIMAL(38, 18)` |
+| `Str` | `TEXT` | `TEXT` | `VARCHAR` | `LONGTEXT`; `VARCHAR(255)` in a key or an index | `NVARCHAR(MAX)`; `NVARCHAR(450)` in a key or an index |
+| `List(U8)` | `BYTEA` | `BLOB` | `BLOB` | `LONGBLOB`; `VARBINARY(255)` in a key or an index | `VARBINARY(MAX)`; `VARBINARY(900)` in a key or an index |
+| A tag union with no payloads | `TEXT` with a `CHECK` of the tag names | The same | `VARCHAR` with the same `CHECK` | `VARCHAR(n)` with the same `CHECK`, `n` the longest name | `NVARCHAR(n)` with the same `CHECK`, `n` the longest name |
+| `Sql.Date` | `DATE` | `TEXT` in the package's fixed-width form | `DATE` | `DATE` | `DATE` |
+| `Sql.Time` | `TIME` | The same | `TIME` | `TIME(6)` | `TIME(6)` |
+| `Sql.Timestamp` | `TIMESTAMP` | The same | `TIMESTAMP` | `DATETIME(6)` | `DATETIME2(6)` |
+| `Postgres.Timestamptz` | `TIMESTAMPTZ` | Refused | `TIMESTAMPTZ` | Refused | Refused |
+| `Sql.Uuid` | `UUID` | `TEXT` | `UUID` | `CHAR(36)` | `CHAR(36)` |
+| `Sql.JsonOf(a)` | `JSONB` | `TEXT` with `CHECK (json_valid(..))`, which needs `json1` | `JSON` | `JSON` | `NVARCHAR(MAX)` with `CHECK (ISJSON(..) = 1)` |
+| A list of an item type that needs no `CHECK`: `List(I64)`, `List(Str)`, `List(Bool)`, `List(F64)`, `List(Sql.Date)`, .. | An array: `BIGINT[]`, `TEXT[]`, .. | Refused: use `Sql.JsonOf(List(a))` | An array, as PostgreSQL (`VARCHAR[]`, ..) | Refused, as SQLite | Refused, as SQLite |
 
-DuckDB, MySQL and SQL Server take the Roc types that PostgreSQL takes, and refuse the ones listed above; this table does not list their column types yet. Their pages give what differs: text and key columns, identity columns and `Postgres.Timestamptz`, which has no column type on MySQL and SQL Server ([DuckDB](duckdb.md), [MySQL](mysql.md), [SQL Server](mssql.md)). One range differs: a `Dec` column is `DECIMAL(38, 18)` on SQL Server and DuckDB, so it holds 20 digits before the point, not 21, and a larger value fails when it is written (SQL Server: error 8115).
+On MySQL and SQL Server a text column has a binary collation (`utf8mb4_0900_bin`, `Latin1_General_100_BIN2`), so `'a' = 'A'` is false there, as in Roc.
+
+Refused on every dialect: `U64`, `I128`, `U128`, records, tuples, unions with payloads, nested nullables, and lists of the other types (a list of `I8` to `U32` or of a tag union: its items' range or names would not be checked). The message names the type to use.
+
+## What differs between dialects
+
+| Item | Where | What happens | What to do |
+| --- | --- | --- | --- |
+| `Dec` range | DuckDB, SQL Server | `DECIMAL(38, 18)`: 20 digits before the point, not 21 as on PostgreSQL and MySQL. A larger value fails when it is written (SQL Server: error 8115; DuckDB: `Casting value .. to type DECIMAL(38,18) failed: value is out of range!`) | Keep `Dec` values below 10^20 |
+| `Dec` | SQLite | No column type | Store an `I64` in fixed units (cents), or an `F64` |
+| Text in a key or an index | MySQL, SQL Server | A `Str` key is `VARCHAR(255)` on MySQL and `NVARCHAR(450)` on SQL Server; a `List(U8)` key is `VARBINARY(255)` and `VARBINARY(900)`. A longer value is an error, never cut: 1406 (`Data too long`) on MySQL, 2628 (`String or binary data would be truncated`) on SQL Server | Keep key texts to 255 (MySQL) or 450 (SQL Server) characters, and key bytes to 255 or 900 |
+| Trailing spaces | SQL Server | `'a ' = 'a'` is true, also in keys, `GROUP BY` and `DISTINCT` ([SQL Server](mssql.md)) | Do not store text whose meaning is in its trailing spaces |
+| `Postgres.Timestamptz` | SQLite, MySQL, SQL Server | No column type: the build stops. DuckDB's `TIMESTAMPTZ` is an instant, as on PostgreSQL | Store a `Sql.Timestamp` in UTC |
+| Time zone of a session | PostgreSQL, DuckDB, MySQL | Each connection sets the session's time zone to UTC (`SET TimeZone = 'UTC'`; on MySQL `SET time_zone = '+00:00'`). A `TIMESTAMPTZ` (PostgreSQL, DuckDB) reads back with offset 0 | Nothing |
+| `CURRENT_TIMESTAMP` (a default or `Ast.Keyword`) | DuckDB, MySQL, SQL Server | UTC: `now() AT TIME ZONE 'UTC'`, `UTC_TIMESTAMP(6)`, `SYSUTCDATETIME()`. A `Sql.Timestamp` is UTC, so it compares with them | Nothing |
+| Fractions of a second | MySQL, SQL Server | `Sql.Time` and `Sql.Timestamp` are to the microsecond, and so are the columns: `TIME(6)`, `DATETIME(6)`, `DATETIME2(6)` | Nothing |
+| Date range | DuckDB, MySQL, SQL Server | `Sql.Date` holds the years 1 to 9999. DuckDB 2.0.1, MySQL 8.4 and SQL Server 2022 store `0001-01-01` and `9999-12-31` in a date column, and `0001-01-01 00:00:00.000001` and `9999-12-31 23:59:59.999999` in a timestamp column | Nothing |
+| `Bool` | MySQL, SQL Server | A `TINYINT` with `CHECK (.. IN (0, 1))` on MySQL, a `BIT` on SQL Server. A query reads it as a Roc `Bool`, as on the other dialects | Nothing |
+| `Sql.JsonOf(a)` | SQL Server | Text with an `ISJSON` check; MySQL and DuckDB have a JSON type | Nothing |
+| Lists | SQLite, MySQL, SQL Server | No array type: a list column stops the build | Use `Sql.JsonOf(List(a))` |
+
+The dialect pages give the other differences ([DuckDB](duckdb.md), [MySQL](mysql.md), [SQL Server](mssql.md)).
 
 ## `Postgres.Timestamptz`
 
