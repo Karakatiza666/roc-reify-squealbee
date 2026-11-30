@@ -317,4 +317,56 @@ F-13d.3. Bytes grow linearly with the number of statements on both compilers (6.
 
 F-13d.4. A program whose `show` does not inspect the error builds 400 statements in 32.7 to 37.7 s on `1b4adc3` (at load 8 to 11), still slower than `ee91030` (19 to 24 s): the inlining of `show` itself costs the rest.
 
-F-13d.5. No package-side fix: a hand-written `to_inspect` for `Sql.Error` is also marked `alwaysinline` and made the program bigger. The fix is in the compiler (do not inline a large helper at every call site, or do not mark a large function `alwaysinline` once its caller has been inlined many times); the budget program, as a user program, should not be changed to hide it.
+F-13d.5. (Corrected by §11: the package's decoder closure is what differs per site, and a package change fixes `static_speed`.) No package-side fix: a hand-written `to_inspect` for `Sql.Error` is also marked `alwaysinline` and made the program bigger. The fix is in the compiler (do not inline a large helper at every call site, or do not mark a large function `alwaysinline` once its caller has been inlined many times); the budget program, as a user program, should not be changed to hide it.
+
+## 11. The per-site closure
+
+§10 found that `1b4adc3` inlines the program's `show` at 6 of the 8 `out` types; the compiler session traced it to roc-lang/roc#13116 (commit `02b8f17ae3`): a generic function gets one instance per distinct closure it receives, and `singleUseCandidate` (`postcheck/solved_inline.zig`) inlines every instance that has one call. Upstream issue roc-lang/roc#13627; the fork's fix (count the calls of all instances of one source function) goes into the next reify nightly. The question here: which closure is different at each site, and can the package make it the same. 2026-11-30, 10:20 to 11:30 UTC.
+
+### 11.1 The method
+
+Instances were counted with the Debug build of `1b4adc3` (`ROC_PROC_CENSUS=1`, which lists the procedures of the run-time program): a `show` that stays a procedure is listed once per instance; a per-site instance is inlined and not listed. Programs of 2 to 12 statements from `scripts/gen_budget.py`'s shapes, two sites per shape.
+
+| Program (two sites of each shape) | Package | `show` procedures |
+| --- | --- | ---: |
+| update `RETURNING` (shape 6), filter captures `min` | `main` | 0 (per site) |
+| the same, filter without `min` | `main` | 1 |
+| insert of a captured row (shape 7) | `main` | 1 |
+| update with no `RETURNING` (decoder `Sql.read_written`), filter captures `min` | `main` | 1 |
+| shape 6, `min` captured | `Payload.read` replaced by data (no function in the payload; decoding stubbed) | 1 |
+| shape 6, `min` captured | as above, plus a field holding the top-level function `noop` | 1 |
+| shape 6, `min` captured | `read` boxed: `Box(List(Dialect.Reply) -> ..)` | 0 (per site) |
+| shape 6, `min` captured | `RETURNING`'s decoder a top-level generic function with no captures | 1 |
+| shapes 0, 1, 2, 4, 5, 6, `min` captured | the prototype (§11.3) | 6 (one per `out`) |
+
+### 11.2 What the closure is
+
+`Prepared`'s run-time value is `{ inputs, value }`: the input slots and the restored compile-time value, `Box(Try(Payload(out), Error))`. The user's lambda is not in it. Its one function is the decoder `Payload.read`, which `ready()` built as a closure that a generic factory returns: `list_reader(nullable)`, `paged_reader(nullable)`, `rows_reader(nullable)` (`|nullable| |replies| ..`, capturing the nullable columns). When the chain's lambda captures a run-time value (`|p| p.score > min + i`), the builder calls are instantiated per site (each receives a different closure), and the inner lambda of the factory becomes a different function at each site. A function value whose lambda is not inside a per-site instance stays one function: `Sql.read_written` (shape 7, and an update with no `RETURNING`), and a top-level generic function (`read_list` below). Boxing the closure does not erase it. So the closure is the package's, not the user's: the user's lambda only makes the instances per site, and the factory's inner lambda carries that into the `Prepared` type.
+
+### 11.3 The prototype
+
+Branch `uniform-reader` (one commit on `main`, `src/Sql.roc` only): `Payload.read` takes the nullable columns as an argument (`read : List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)`) and the payload keeps them as data (`nullable : List(Str)`). The decoders are top-level functions with no captures: `read_list`, `read_paged`, `read_returned`, `read_written_of`, `read_unit` (`create`, `setup`), `read_empty` (`all([])`). The run-time combinators (`map`, `then`, `all`, `from_ast`) still build closures; they run when the program runs, so their closures are the same lambda at every site. No public interface changes: `Prepared` is opaque, `from_ast` and `read_rows` keep their types, and `Payload` is named only inside `Sql`.
+
+Budget (`scripts/build_budget.sh`, 400 statements):
+
+| Row | Compiler | `main` s / bytes (load) | prototype s / bytes (load) |
+| --- | --- | --- | --- |
+| `static_speed` | `1b4adc3` | killed at 90 s (21.0); §10.1: 101.6 / 3,214,350 (10.9) | **19.35 / 840,222** (10.0) |
+| `dynamic_speed` | `1b4adc3` | 56.69 / 2,831,950 (10.5) | 86.01 / 2,831,694 (11.7) |
+| `dynamic_dev` | `1b4adc3` | 8.54 / 9,688 (9.6) | 19.39 / 9,688 (18.4) |
+| `runtime_one` | `1b4adc3` | 13.55 / 999,118 (8.7) | 21.02 / 999,646 (21.8) |
+| `static_speed`, no `refuse_or` (§10.1 variant) | `ee91030` | 19.76 / 1,081,966 (7.9) | 16.58 and 17.39 / 1,027,422 (8.5, 7.9) |
+
+The dynamic and one-statement rows ran while the load rose from 10 to 22 (other projects' builds); their bytes moved by -256 and +528, which is the measure of the change there; their times are not comparable to the `main` runs. `static_speed` meets its 30 s limit on `1b4adc3` again, and is 54,544 bytes smaller than `main` on `ee91030` too: there were already 8 decoder closures per program on the old compiler.
+
+Tests: `scripts/capped.sh 16G 2400 bash scripts/all_tests.sh` with the release binary of `1b4adc3`, on `pin-1b4adc3` with the prototype's commit (load 7.5 at the start, 10 at the end): 191 must-compile and must-not-compile cases, 0 failed; `external/` 17 cases; the e2e, search, snippet and example checks passed. The last step, `scripts/snapshot_check.sh`, failed once on the machine (`inotify_init1 failed: EMFILE`: the compiler could not start its file watcher, the user's inotify instances were used up by other processes); run again alone, it passed.
+
+### 11.4 Facts
+
+F-13e.1. The per-site closure is the decoder `Payload.read` that `ready()` writes into the bound value: a closure returned by the generic factories `list_reader`, `paged_reader`, `rows_reader`. With a run-time capture in the chain, the builder calls are instantiated per site, and the factory's inner lambda with them. The user's lambda is never stored in `Prepared`.
+
+F-13e.2. A function value in the bound value is the same at every site when its lambda is top-level (`Sql.read_written`, a top-level generic function, a monomorphic `noop`); `Box` does not erase a closure's identity.
+
+F-13e.3. The package can make the decoder site-independent without changing its interface (R201): `static_speed` on `1b4adc3` from over 90 s and 3,214,350 bytes to 19.35 s and 840,222 bytes; on `ee91030` 1,081,966 to 1,027,422 bytes, time unchanged.
+
+F-13e.4. This is not the compiler fix, and does not replace it: a user helper that receives a closure of its own per site (as in the issue's package-free program) is still inlined at each site until the fork's fix lands. The prototype only stops the package from adding such a closure to every `Prepared`.
