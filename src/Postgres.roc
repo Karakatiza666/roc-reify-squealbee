@@ -420,3 +420,6 @@ expect Postgres.begin({ isolation: Default, sqlite_mode: Immediate, read_only: B
 
 # Two captured rows of one upsert with one key: 21000 is `Other` (03 R147).
 expect (Postgres.spec.classify)({ code: "21000", message: "ON CONFLICT DO UPDATE command cannot affect row a second time" }) == Other({ code: "21000", message: "ON CONFLICT DO UPDATE command cannot affect row a second time" })
+
+# A unique violation names its key: the last double-quoted name of the message.
+expect (Postgres.spec.classify)({ code: "23505", message: "duplicate key value violates unique constraint \"customers_email_unique\"" }) == Unique({ constraint: "customers_email_unique" })

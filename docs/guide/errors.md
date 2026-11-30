@@ -106,14 +106,15 @@ You can run the config checks from a test or a tool, with no schema list: `Sql.c
 
 | Error | When it comes | What to do |
 | --- | --- | --- |
-| `Server(Unique({ constraint }))`, `ForeignKey`, `Check`, `NotNull` | The database refused a write | Show the user a message; the statement did nothing |
+| `Server(Unique({ constraint }))`, `ForeignKey`, `Check`, `NotNull` | The database refused a write. `constraint` names the key: the constraint's or the unique index's name on PostgreSQL (`customers_email_unique`), MySQL and SQL Server; the columns on SQLite (`customers.email`); `""` on DuckDB | Show the user a message; the statement did nothing. Match `constraint` to say which value is taken (`examples/shop/server.roc`) |
 | `Server(Serialization)`, `Deadlock`, `Busy`, `BusySnapshot` | A conflict with another session (SQL Server: 3960 and 1205). Inside `transaction!` these are retried | Outside a transaction, try again or use `transaction!` |
 | `Server(LockNotAvailable)` | PostgreSQL `55P03`: a lock with `NOWAIT` or a `lock_timeout`. MySQL 1205 (a lock wait timeout) and 3572 (`NOWAIT`); SQL Server 1222 (a lock timeout). None of them is retried | Try again later |
-| `Server(Other({ code, message }))` | Any other server error, with its SQLSTATE or SQLite code | Read `code`. `57014` is a statement that `statement_timeout` cancelled |
+| `Server(Other({ code, message }))` | Any other server error, with its SQLSTATE or SQLite code | Read `code` |
 | `Decode({ column, expected, found })` | A value does not fit the Roc type: a number out of range, a NULL for a required field, a text that is not a date | Make the row type agree with the table; check the migrations ran (`verify!`) |
 | `Bind({ slot, message })` | A parameter cannot be sent; also a plugin's extra that the connection does not have | Give the extra with `conn.with_extra(name, value)` |
 | `Connection(text)` | The connection failed: no server, a refused login, a lost stream. On basic-webserver, `CapacityExhausted` in the text: the process has 64 open streams | Let this `Conn` go and connect again. Answer `CapacityExhausted` with HTTP 503 |
-| `Timeout(text)`, `Protocol(text)` | The driver's stream timed out, or the server sent a message the driver did not expect | Let this `Conn` go |
+| `Timeout(text)` | The PostgreSQL drivers: the server ended a statement with SQLSTATE 57014, after `statement_timeout` or the driver's cancel request ([PostgreSQL driver](postgres.md#statement-timeouts-and-cancel-requests)). The session stays usable; a transaction fails and is rolled back. Also the migration runner, when another runner holds its lock too long | Make the statement faster, or give it a longer limit |
+| `Protocol(text)` | The server sent a message the driver did not expect | Let this `Conn` go |
 | `Busy(InTransaction)` | A statement on a `Conn` while that `Conn`'s session is in a transaction: the body of `transaction!` used the outer `Conn` (PostgreSQL drivers) | Use `tx.run!` in the body |
 | `Busy(Pool)` | A driver reports that its pool is full (no driver of this package does yet) | Try again later |
 | `RolledBack` | The server answered `COMMIT` with `ROLLBACK`: on PostgreSQL, a statement in the transaction failed and the body went on | Let the error end the body, or put the statement that may fail in `tx.savepoint!` |

@@ -4,7 +4,7 @@
 #
 # | Request | What it does |
 # | --- | --- |
-# | `PUT /products` with a product | Adds it, or, for a known `sku`, sets its name and price and adds to its stock (an upsert) |
+# | `PUT /products` with a product | Adds it, or, for a known `sku`, sets its name and price and adds to its stock (an upsert); 409 when another product has its barcode |
 # | `GET /products?page=N` | A page of products by name, and the number of all of them |
 # | `GET /products/barcode?code=C` | The product with a barcode |
 # | `POST /customers` with `{"email", "name"}` | Adds a customer: 201 with its id, 409 when the email is taken |
@@ -199,7 +199,9 @@ answer = |result| match result {
 ## A unique key, a check or a foreign key is the client's fault: 409.
 failed : Sql.Error -> (U16, Str)
 failed = |e| match e {
-	# PostgreSQL's error names no constraint here (`""`).
+	# The key's name says which value is taken (Shop.roc: `unique` and `unique_index`).
+	Server(Unique({ constraint: "customers_email_unique" })) => (409, problem("the email is taken"))
+	Server(Unique({ constraint: "products_barcode_unique" })) => (409, problem("the barcode is taken"))
 	Server(Unique(_)) => (409, problem("a value that must be unique is taken"))
 	Server(ForeignKey) => (409, problem("no such row"))
 	Server(Check) => (409, problem("a value is out of range"))
@@ -235,3 +237,4 @@ shutdown! = |_reason, _context| Ok({})
 expect param("page=2&x=1")("page") == "2"
 expect param("page=2&x=1")("y") == ""
 expect failed(Server(Unique({ constraint: "" }))) == (409, "{\"error\":\"a value that must be unique is taken\"}")
+expect failed(Server(Unique({ constraint: "customers_email_unique" }))) == (409, "{\"error\":\"the email is taken\"}")

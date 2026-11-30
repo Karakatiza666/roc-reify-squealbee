@@ -17,7 +17,7 @@ set -euo pipefail
 PG_ROOT="${PG_ROOT:-$REPO/.tmp/pg15/root}"
 PG_PORT="${PG_PORT:-55441}"
 state="$REPO/.tmp/pg15-local"
-unit="sqlb-pg15-local"
+unit="sqlb-pg15-local-$PG_PORT"
 
 in_root() {
 	bwrap --ro-bind "$PG_ROOT" / --dev /dev --proc /proc --tmpfs /run \

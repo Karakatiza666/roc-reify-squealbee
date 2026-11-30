@@ -79,7 +79,8 @@ check('a product with no barcode', 'PUT', '/products', product('PAN-1', 'Pan', '
 check('another product with a barcode', 'PUT', '/products', product('TEA-1', 'Green tea', 'pantry', 450, 20, '5000112637922'), 200, {'id': 3, 'stock': 20})
 check('another product with no barcode (many rows have none)', 'PUT', '/products', product('JAM-1', 'Jam', 'pantry', 300, 8), 200, {'id': 4, 'stock': 8})
 check('the same sku again: an upsert, the stock grows', 'PUT', '/products', product('MUG-1', 'Mug, blue', 'kitchen', 950, 5), 200, {'id': 1, 'stock': 15})
-check('a barcode that another product has: 409 (unique_index)', 'PUT', '/products', product('CUP-1', 'Cup', 'kitchen', 700, 1, '4006381333931'), 409, test=error)
+check('a barcode that another product has: 409 that names the barcode (unique_index)', 'PUT', '/products', product('CUP-1', 'Cup', 'kitchen', 700, 1, '4006381333931'), 409, {'error': 'the barcode is taken'})
+check('the barcode of another product again: 409 that names the barcode', 'PUT', '/products', product('POT-1', 'Pot', 'kitchen', 3000, 1, '5000112637922'), 409, {'error': 'the barcode is taken'})
 check('a bad body: 400', 'PUT', '/products', {'sku': 'X'}, 400, test=error)
 mug = {'id': 1, 'sku': 'MUG-1', 'name': 'Mug, blue', 'category': 'kitchen', 'price': 950, 'stock': 15, 'barcode': '4006381333931'}
 tea = {'id': 3, 'sku': 'TEA-1', 'name': 'Green tea', 'category': 'pantry', 'price': 450, 'stock': 20, 'barcode': '5000112637922'}
@@ -94,7 +95,7 @@ check('a barcode that no product has: 404', 'GET', '/products/barcode?code=1', N
 # Customers.
 check('a customer', 'POST', '/customers', {'email': 'ann@example.com', 'name': 'Ann'}, 201, {'id': 1})
 check('another customer', 'POST', '/customers', {'email': 'bob@example.com', 'name': 'Bob'}, 201, {'id': 2})
-check('a taken email: 409', 'POST', '/customers', {'email': 'ann@example.com', 'name': 'Ann again'}, 409, test=error)
+check('a taken email: 409 that names the email (unique)', 'POST', '/customers', {'email': 'ann@example.com', 'name': 'Ann again'}, 409, {'error': 'the email is taken'})
 
 # Orders: each one a transaction.
 check('an order of two lines', 'POST', '/orders', {'customer': 1, 'lines': [{'sku': 'MUG-1', 'qty': 2}, {'sku': 'TEA-1', 'qty': 3}]}, 201, {'id': 1, 'total': 2 * 950 + 3 * 450})

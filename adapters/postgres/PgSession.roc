@@ -15,6 +15,8 @@ import sql.Dialect
 ## | Parameters | `Bool` as `t`/`f`, `Bytes` as `\x` hex, the rest as text; type OID 0 (03 R88) |
 ## | Results | `int2`, `int4`, `int8`, `oid` as `Int`; `float4`, `float8` as `Real`; `bool`; `bytea` as `Bytes`; the rest as `Text` |
 ## | Busy guard | An unpinned statement first sends a Sync; a status other than idle is `InTransaction` (03 Q5, R33, R80) |
+## | Statement timeout | `statement_timeout` (ms) is a startup parameter; the server ends a longer statement with 57014 |
+## | Errors | 57014 (a statement timeout or a cancel request) is `Timeout`, and the session stays usable; a server error with a constraint names it in its message, where `Postgres` reads it for `Unique` |
 ##
 ## There is no TLS (03 R91): every byte, the login included, is plain text on
 ## the network. SCRAM-SHA-256 keeps the password off the wire, but without
@@ -27,15 +29,20 @@ PgSession :: [].{
 	## Where and how to log in. `allow` lists the password methods the driver
 	## answers; absent, only SCRAM-SHA-256 (03 R92). Add `Md5` or `Cleartext`
 	## only for a server you cannot change: without TLS, a false server can ask
-	## for them to read the password.
-	Config : { host : Str, port : U16, user : Str, database : Str, password : Str, allow ?: List(PgWire.Method) }
+	## for them to read the password. `statement_timeout` (milliseconds) is
+	## the session's `statement_timeout`: the server ends a longer statement,
+	## which is `Timeout`, and the session goes on. Absent or 0, the server's
+	## own setting holds.
+	Config : { host : Str, port : U16, user : Str, database : Str, password : Str, allow ?: List(PgWire.Method), statement_timeout ?: U64 }
 
-	## Startup and login on a stream, with this SCRAM nonce.
-	start! : PgWire.Transport, PgSession.Config, Str => Try({}, Dialect.DriverError)
+	## Startup and login on a stream, with this SCRAM nonce. The session's
+	## key is for a cancel request (`PgWire.cancel!`).
+	start! : PgWire.Transport, PgSession.Config, Str => Try(PgWire.Key, Dialect.DriverError)
 	start! = |stream, config, nonce| {
 		allow = config.?allow ?? [Scram]
-		_ = PgWire.startup!(stream, { user: config.user, database: config.database, password: config.password, nonce, allow }).map_err(PgSession.failure)?
-		Ok({})
+		statement_timeout = config.?statement_timeout ?? 0
+		started = PgWire.startup_with_key!(stream, { user: config.user, database: config.database, password: config.password, nonce, allow, statement_timeout }).map_err(PgSession.failure)?
+		Ok(started.key)
 	}
 
 	## The connection of one started session, with the busy guard.
@@ -67,9 +74,14 @@ PgSession :: [].{
 		})
 	}
 
+	## A driver error from a protocol error. 57014 (`query_canceled`: a
+	## statement timeout or a cancel request) is `Timeout`; the session is
+	## usable after it. A constraint's name (the field `n`) that the message
+	## does not quote is added to it, so that `Postgres` reads it.
 	failure : PgWire.Error -> Dialect.DriverError
 	failure = |e| match e {
-		Server(s) => Server({ code: s.code, message: s.message })
+		Server(s) if s.code == "57014" => Timeout("${s.message} (SQLSTATE 57014)")
+		Server(s) => Server({ code: s.code, message: named(s) })
 		Io(why) => Connection(why)
 		Protocol(why) => Protocol(why)
 		Auth(why) => Connection("authentication failed: ${why}")
@@ -79,6 +91,16 @@ PgSession :: [].{
 	nonce_of : List(U8) -> Str
 	nonce_of = |bytes| Md5.to_hex(bytes.take_first(12))
 }
+
+# The message, with the constraint's name in double quotes when the server's
+# text does not have it so (a server language that quotes with `»«`).
+named : PgWire.ServerError -> Str
+named = |s|
+	if s.constraint.is_empty() or s.message.contains("\"${s.constraint}\"") {
+		s.message
+	} else {
+		"${s.message} (constraint \"${s.constraint}\")"
+	}
 
 param : Dialect.Param -> PgWire.Value
 param = |p| match p {
@@ -148,4 +170,7 @@ expect cell(20, Text("-7")) == Int(-7)
 expect cell(17, Text("\\x6869")) == Bytes([104, 105])
 expect param(Bytes([104, 105])) == Text("\\x6869")
 expect param(Bool(Bool.True)) == Text("t")
+expect PgSession.failure(Server({ code: "23505", message: "duplicate key value violates unique constraint \"k\"", detail: "", constraint: "k" })) == Server({ code: "23505", message: "duplicate key value violates unique constraint \"k\"" })
+expect PgSession.failure(Server({ code: "23505", message: "doppelter Schlüsselwert verletzt Unique-Constraint »k«", detail: "", constraint: "k" })) == Server({ code: "23505", message: "doppelter Schlüsselwert verletzt Unique-Constraint »k« (constraint \"k\")" })
+expect PgSession.failure(Server({ code: "57014", message: "canceling statement due to statement timeout", detail: "", constraint: "" })) == Timeout("canceling statement due to statement timeout (SQLSTATE 57014)")
 expect PgSession.nonce_of([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) == "000102030405060708090a0b"
