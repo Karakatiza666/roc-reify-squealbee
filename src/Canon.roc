@@ -651,25 +651,36 @@ word = |toks, at, lower| {
 string : Str -> Str
 string = |s| "'${s.replace_each("'", "''")}'"
 
-## A number without a sign: no leading zeros, no trailing zeros after the
-## point, no point at the end, no zero exponent.
+## A number without a sign, in plain decimal: an exponent applied (SQL
+## Server writes `0.5E0` as `5.0000000000000000e-001`), no leading zeros, no
+## trailing zeros after the point, no point at the end. An exponent beyond
+## 400 is kept as it is.
 number : Str -> Str
 number = |text| {
 	lower = text.with_ascii_lowercased()
 	(mantissa, exponent) = match lower.split_first("e") {
-		Ok(parts) => (parts.before, parts.after.drop_prefix("+"))
-		Err(_) => (lower, "")
+		Ok(parts) => (parts.before, parts.after)
+		Err(_) => (lower, "0")
 	}
-	m = if (mantissa.contains(".")) drop_zeros(mantissa).drop_suffix(".") else mantissa
-	whole = drop_leading_zeros(m)
-	e = drop_leading_zeros(exponent.drop_prefix("-"))
-	if exponent == "" or e == "0" {
-		whole
-	} else if exponent.starts_with("-") {
-		"${whole}e-${e}"
-	} else {
-		"${whole}e${e}"
+	(int_part, frac_part) = match mantissa.split_first(".") {
+		Ok(parts) => (parts.before, parts.after)
+		Err(_) => (mantissa, "")
 	}
+	shift = I64.from_str(exponent.drop_prefix("+")) ?? 0
+	if shift > 400 or shift < -400 {
+		return lower
+	}
+	digits = "${int_part}${frac_part}".to_utf8()
+	# The place of the point in `digits`, padded with zeros as needed.
+	point = int_part.count_utf8_bytes().to_i64_wrap() + shift
+	padded_left = if (point < 0) List.repeat('0', (0 - point).to_u64_wrap()).concat(digits) else digits
+	at = if (point < 0) 0 else point.to_u64_wrap()
+	padded = if (at > padded_left.len()) padded_left.concat(List.repeat('0', at - padded_left.len())) else padded_left
+	whole = Str.from_utf8(padded.take_first(at)) ?? ""
+	frac = Str.from_utf8(padded.drop_first(at)) ?? ""
+	w = drop_leading_zeros(whole)
+	f = drop_zeros(frac)
+	if (f == "") w else "${w}.${f}"
 }
 
 drop_zeros : Str -> Str
@@ -677,10 +688,10 @@ drop_zeros = |s| if (s.ends_with("0")) drop_zeros(s.drop_suffix("0")) else s
 
 drop_leading_zeros : Str -> Str
 drop_leading_zeros = |s|
-	if s.starts_with("0") and s.count_utf8_bytes() > 1 and !s.starts_with("0.") {
+	if s.starts_with("0") and s.count_utf8_bytes() > 1 {
 		drop_leading_zeros(s.drop_prefix("0"))
-	} else if s == "" or s.starts_with(".") {
-		"0${s}"
+	} else if s == "" {
+		"0"
 	} else {
 		s
 	}
@@ -889,6 +900,11 @@ expect same(Canon.mysql_text("(`role` in (_utf8mb4\\'Lead\\',_utf8mb4\\'Member\\
 expect same("(`person` <> _utf8mb4'')", "(NOT (`person` = ''))")
 expect same("(`i8` between -(128) and 127)", "`i8` BETWEEN -128 AND 127")
 expect same("1.5e0", "1.5")
+expect same("(5.0000000000000000e-001)", "0.5E0")
+expect same("4294967295.", "4294967295")
+expect same("1.5000000000000000e+002", "150")
+expect same("0.0", "0")
+expect !same("1.5e1", "1.5")
 
 # SQL Server's `sys.check_constraints` and `sys.default_constraints`.
 expect same("([rank]=(N'Silver') collate Latin1_General_100_BIN2 OR [rank]=(N'Gold') collate Latin1_General_100_BIN2)", "[rank] IN (N'Gold' COLLATE Latin1_General_100_BIN2, N'Silver' COLLATE Latin1_General_100_BIN2)")

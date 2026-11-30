@@ -1700,3 +1700,73 @@ check_drift = |t, live| {
 	}
 	$out
 }
+
+# ---------------------------------------------------------------------------
+# Defaults and checks against a live table (03 R220 to R222), with the texts
+# PostgreSQL's catalog gives.
+
+expr_snapshot : Str
+expr_snapshot = "CREATE TABLE \"t\" (\"id\" BIGINT NOT NULL, \"n\" BIGINT NOT NULL DEFAULT (0), \"r\" TEXT NOT NULL DEFAULT ('a') CHECK (\"r\" IN ('a', 'b')), CONSTRAINT \"t_n_small\" CHECK ((\"n\" <= 10)), CONSTRAINT \"t_r_named\" CHECK ((NOT (\"r\" = ''))));\n"
+
+## `verify!`'s drift of `expr_snapshot` against a live `t` with these
+## defaults of `n` and `r` and these checks.
+expr_drift : Str, Str, List(Dialect.LiveCheck) -> List(Migrate.Drift)
+expr_drift = |n_default, r_default, checks| drift_of(expr_snapshot, n_default, r_default, checks)
+
+drift_of : Str, Str, Str, List(Dialect.LiveCheck) -> List(Migrate.Drift)
+drift_of = |snapshot, n_default, r_default, checks| {
+	live = {
+		name: "t",
+		strict: Bool.False,
+		columns: [
+			{ name: "id", ty: "BIGINT", not_null: Bool.True, identity: Bool.False, default: "" },
+			{ name: "n", ty: "BIGINT", not_null: Bool.True, identity: Bool.False, default: n_default },
+			{ name: "r", ty: "TEXT", not_null: Bool.True, identity: Bool.False, default: r_default },
+		],
+		keys: [],
+		indexes: [],
+		checks,
+	}
+	catalog = Dialect.Catalog.from({ requests: [], read: |_| Ok([live]), column_type: |ty| ty, reports: { identity: Bool.False, strict: Bool.False } })
+	match Migrate.read(snapshot) {
+		Ok(model) => Migrate.drift(model, catalog, []) ?? []
+		Err(_) => [MissingTable("the snapshot does not read")]
+	}
+}
+
+pg_checks : List(Dialect.LiveCheck)
+pg_checks = [
+	{ name: "t_n_small", text: "(n <= 10)" },
+	{ name: "t_r_check", text: "(r = ANY (ARRAY['a'::text, 'b'::text]))" },
+	{ name: "t_r_named", text: "(NOT (r = ''::text))" },
+]
+
+# The same defaults and checks, as the catalog writes them: no drift.
+expect expr_drift("0", "'a'::text", pg_checks) == []
+
+# A changed default, a changed check, a dropped check.
+expect
+	expr_drift("5", "'a'::text", [{ name: "t_n_small", text: "(n <= 20)" }, { name: "t_r_check", text: "(r = ANY (ARRAY['a'::text, 'b'::text]))" }])
+		== [
+			DefaultChanged({ table: "t", column: "n", expected: "0", found: "5" }),
+			CheckChanged({ table: "t", name: "t_n_small", expected: "(\"n\" <= 10)", found: "(n <= 20)" }),
+			CheckMissing({ table: "t", name: "t_r_named", check: "(NOT (\"r\" = ''))" }),
+		]
+
+# A default dropped, and an extra check, with the columns it reads.
+expect
+	expr_drift("", "'a'::text", pg_checks.append({ name: "t_n_even", text: "((n % 2) = 0)" }))
+		== [
+			DefaultChanged({ table: "t", column: "n", expected: "0", found: "" }),
+			ExtraCheck({ table: "t", name: "t_n_even", check: "((n % 2) = 0)", columns: ["n"] }),
+		]
+
+# A text the reader cannot read is not compared, and so is the check it may
+# stand for: no CheckMissing, no ExtraCheck.
+expect
+	expr_drift("0", "'a'::text", [{ name: "t_n_small", text: "(n <= 10)" }, { name: "t_r_check", text: "(r = ANY (ARRAY['a'::text, 'b'::text]))" }, { name: "t_r_other", text: "(r ~~ 'x%'::text)" }])
+		== [
+			NotCompared({ table: "t", what: "the check `t_r_named`", text: "(NOT (\"r\" = ''))" }),
+			NotCompared({ table: "t", what: "the check `t_r_other`", text: "(r ~~ 'x%'::text)" }),
+		]
+expect expr_drift("some_function(1)", "'a'::text", pg_checks) == [NotCompared({ table: "t", what: "the default of `n`", text: "some_function(1)" })]

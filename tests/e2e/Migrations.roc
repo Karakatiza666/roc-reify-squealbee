@@ -484,6 +484,79 @@ Migrations :: [].{
 		}
 		Ok($failed)
 	}
+
+	# ------------------------------------------------------------------
+	# Defaults and checks in `verify!` (03 R220 to R223).
+
+	pg_shapes : List(Sql.Defined(Migrations.Pg))
+	pg_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({})]
+
+	pg_shapes_create : Sql.Prepared(Migrations.Pg, {})
+	pg_shapes_create = Sql.create(Migrations.pg_shapes)
+
+	lite_shapes : List(Sql.Defined(Migrations.Lite))
+	lite_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({})]
+
+	lite_shapes_create : Sql.Prepared(Migrations.Lite, {})
+	lite_shapes_create = Sql.create(Migrations.lite_shapes)
+
+	duck_shapes : List(Sql.Defined(Migrations.Duck))
+	duck_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({})]
+
+	duck_shapes_create : Sql.Prepared(Migrations.Duck, {})
+	duck_shapes_create = Sql.create(Migrations.duck_shapes)
+
+	my_shapes : List(Sql.Defined(Migrations.My))
+	my_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({})]
+
+	my_shapes_create : Sql.Prepared(Migrations.My, {})
+	my_shapes_create = Sql.create(Migrations.my_shapes)
+
+	ms_shapes : List(Sql.Defined(Migrations.Ms))
+	ms_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({})]
+
+	ms_shapes_create : Sql.Prepared(Migrations.Ms, {})
+	ms_shapes_create = Sql.create(Migrations.ms_shapes)
+
+	## What `verify!` reports on `gauges` after `drift_file`: the changed
+	## default, the changed check and the dropped one. DuckDB names a check
+	## after its column, not as the schema does, so its changed check is a
+	## missing one and an extra one.
+	named_drift : List(Str)
+	named_drift = ["DefaultChanged level", "CheckChanged gauges_level_range", "CheckMissing gauges_label_named"]
+
+	duck_drift : List(Str)
+	duck_drift = ["DefaultChanged level", "CheckMissing gauges_level_range", "CheckMissing gauges_label_named", "ExtraCheck"]
+
+	## The checks of 03 R220 to R223 on `conn`: the shapes' tables (each kind
+	## of default and check the package writes), made with `Sql.create`, have
+	## no drift; then a file remakes `gauges` with another default for
+	## `level`, another range in `gauges_level_range` and no
+	## `gauges_label_named`, and `shape_teams` with a `LIKE` check, which
+	## `verify!` reports as `want` and as one check not compared. The result
+	## is the number of checks that failed.
+	exprs! : Sql.Conn(Sql.Db(d, c)), Sql.Prepared(Sql.Db(d, c), {}), List(Sql.Defined(Sql.Db(d, c))), Str, List(Str), (Migrations.Outcome => {}) => U64 where [d.Sql.Dialect]
+	exprs! = |conn, create, shapes, dialect, want, report!| {
+		made = conn.run!(create).map_ok(|_| {}).map_err(Str.inspect)
+		fresh = conn.verify!(shapes).map_ok(|ds| shape_drift(ds).map(Sql.drift_text)).map_err(Str.inspect)
+		applied = apply_drift!(conn, create, dialect)
+		after = conn.verify!(shapes).map_ok(shape_drift).map_err(Str.inspect)
+		outcomes = [
+			equal("defaults and checks: the shapes are made with Sql.create", made, Ok({})),
+			equal("defaults and checks: verify! finds no drift and nothing it cannot read on a fresh database", fresh, Ok([])),
+			equal("defaults and checks: the file that changes them is applied", applied, Ok({})),
+			equal("defaults and checks: verify! reports the changed default, the changed check and the dropped one", after.map_ok(|ds| ds.keep_oks(kind_of)), Ok(want)),
+			equal("defaults and checks: a check verify! cannot read is not compared, and is not drift", after.map_ok(|ds| Sql.kept_drift(ds, []).not_compared.map(Sql.drift_text).map(|t| t.contains("on `shape_teams` is not compared"))), Ok([Bool.True])),
+		]
+		var $failed = 0
+		for o in outcomes {
+			report!(o)
+			if o.problem.is_err() {
+				$failed = $failed + 1
+			}
+		}
+		$failed
+	}
 }
 
 # ---------------------------------------------------------------------------
@@ -989,3 +1062,126 @@ member_names = |{}| Sql.from(members10({})).select(|u| { name: u.name }).order_b
 
 article_headlines : {} -> Sql.Prepared(Sql.Db(d, c), List(Str)) where [d.Sql.Dialect]
 article_headlines = |{}| Sql.from(articles9({})).select(|p| { headline: p.headline }).order_by(|r| r.headline, Asc).ready().map(|rows| rows.map(|r| r.headline))
+
+# ---------------------------------------------------------------------------
+# The shapes of defaults and checks (03 R220 to R223).
+
+ShapeRank : [Gold, Silver]
+
+ShapeTeam : { id : I64, name : Str, active : Bool, rank : ShapeRank }
+
+NewShapeTeam : { name : Str, active ?: Bool, rank ?: ShapeRank }
+
+ShapeKinds : { id : I64, b : Bool, i8 : I8, u8 : U8, i16 : I16, u16 : U16, i32 : I32, u32 : U32, i64 : I64, f64 : F64, s : Str }
+
+NewShapeKinds : { b : Bool, i8 : I8, u8 : U8, i16 : I16, u16 : U16, i32 : I32, u32 : U32, i64 : I64, f64 : F64, s : Str }
+
+Gauge : { id : I64, label : Str, level : I64, ratio : F64, on : Bool, kind : [Low, High], note ?: Str }
+
+NewGauge : { label ?: Str, level ?: I64, ratio ?: F64, on ?: Bool, kind ?: [Low, High], note ?: Str }
+
+ShapeDoc : { id : I64, body : Sql.JsonOf(List(I64)) }
+
+NewShapeDoc : { body : Sql.JsonOf(List(I64)) }
+
+shape_teams : {} -> Sql.Table(db, ShapeTeam, NewShapeTeam)
+shape_teams = |{}| Sql.table("shape_teams")
+
+shape_kinds : {} -> Sql.Table(db, ShapeKinds, NewShapeKinds)
+shape_kinds = |{}| Sql.table("shape_kinds")
+
+gauges : {} -> Sql.Table(db, Gauge, NewGauge)
+gauges = |{}| Sql.table("gauges")
+
+shape_docs : {} -> Sql.Table(db, ShapeDoc, NewShapeDoc)
+shape_docs = |{}| Sql.table("shape_docs")
+
+shape_team_def = |{}| shape_teams({}).define().identity(|t| t.id).unique(|t| t.name).default(|t| t.active, Bool.True).default(|t| t.rank, Silver).done()
+
+shape_kinds_def = |{}| shape_kinds({}).define().identity(|k| k.id).done()
+
+gauge_def = |{}|
+	gauges({}).define()
+		.identity(|g| g.id)
+		.default(|g| g.label, "it's")
+		.default(|g| g.level, 0)
+		.default(|g| g.ratio, 1.5)
+		.default(|g| g.on, Bool.True)
+		.default(|g| g.kind, Low)
+		.check("gauges_level_range", |g| g.level >= -100 and g.level <= 100)
+		.check("gauges_label_named", |g| g.label != "")
+		.check("gauges_either", |g| g.level < 10 or g.ratio > 0.5)
+		.check("gauges_sum", |g| g.level * 2 + 1 > -5000)
+		.check("gauges_note", |g| g.?note != Ok(""))
+		.done()
+
+shape_doc_def = |{}| shape_docs({}).define().identity(|d| d.id).done()
+
+## The table name of a drift.
+drift_table : Sql.Drift -> Str
+drift_table = |d| match d {
+	MissingTable(t) => t
+	ExtraTable(t) => t
+	MissingColumn(c) => c.table
+	ExtraColumn(c) => c.table
+	Column(c) => c.table
+	Keys(k) => k.table
+	MissingIndex(i) => i.table
+	ExtraIndex(i) => i.table
+	Strict(s) => s.table
+	DefaultChanged(c) => c.table
+	CheckChanged(k) => k.table
+	CheckMissing(k) => k.table
+	ExtraCheck(k) => k.table
+	NotCompared(n) => n.table
+}
+
+## The drift on the shapes' tables.
+shape_drift : List(Sql.Drift) -> List(Sql.Drift)
+shape_drift = |ds| ds.keep_if(|d| ["shape_teams", "shape_kinds", "gauges", "shape_docs"].contains(drift_table(d)))
+
+## A drift of defaults and checks by its kind and name; other drift as its text.
+kind_of : Sql.Drift -> Try(Str, [NotDrift])
+kind_of = |d| match d {
+	DefaultChanged(c) => Ok("DefaultChanged ${c.column}")
+	CheckChanged(k) => Ok("CheckChanged ${k.name}")
+	CheckMissing(k) => Ok("CheckMissing ${k.name}")
+	ExtraCheck(_) => Ok("ExtraCheck")
+	NotCompared(_) => Err(NotDrift)
+	other => Ok(Sql.drift_text(other))
+}
+
+## Applies a file that remakes `gauges` and `shape_teams` from their
+## `Sql.create` statements, changed as `exprs!` says.
+apply_drift! : Sql.Conn(Sql.Db(d, c)), Sql.Prepared(Sql.Db(d, c), {}), Str => Try({}, Str) where [d.Sql.Dialect]
+apply_drift! = |conn, create, dialect| {
+	statements = create.to_sql().map_err(Str.inspect)?.map(|s| s.sql)
+	text = drift_file(dialect, statements)?
+	file = Sql.migration("0098_expr_drift", text).map_err(Str.inspect)?
+	_ = conn.migrate!([file]).map_err(Str.inspect)?
+	Ok({})
+}
+
+## The file of `apply_drift!`, in the dialect's own spelling, which the
+## `CREATE TABLE` statements carry.
+drift_file : Str, List(Str) -> Try(Str, Str)
+drift_file = |dialect, statements| {
+	create_of = |table| statements.find_first(|s| s.starts_with("CREATE TABLE ") and quoted_name(s).contains(table)).map_err(|_| "no CREATE TABLE of ${table}")
+	gauge = create_of("gauges")?
+	team = create_of("shape_teams")?
+	at = gauge.split_first("gauges_label_named").map_err(|_| "no gauges_label_named")?
+	head = at.before.split_last(", CONSTRAINT ").map_err(|_| "no constraint before gauges_label_named")?
+	rest = at.after.split_first(", CONSTRAINT ").map_err(|_| "no constraint after gauges_label_named")?
+	changed = "${head.before}, CONSTRAINT ${rest.after}".replace_first("DEFAULT (0)", "DEFAULT (5)").replace_first("-100 ", "-50 ").replace_first("<= 100)", "<= 50)")
+	end = team.split_last(")").map_err(|_| "no ) in the CREATE TABLE of shape_teams")?
+	liked = "${end.before}, CONSTRAINT shape_teams_like CHECK (name LIKE 'a%'))${end.after}"
+	lines = ["-- reify-sql migration 0098_expr_drift dialect ${dialect} from x", "DROP TABLE ${quoted_name(gauge)};", "${changed};", "DROP TABLE ${quoted_name(team)};", "${liked};", ""]
+	Ok(Str.join_with(lines, "\n"))
+}
+
+## The quoted table name of a `CREATE TABLE` statement.
+quoted_name : Str -> Str
+quoted_name = |s| match s.drop_prefix("CREATE TABLE ").split_first(" (") {
+	Ok(parts) => parts.before
+	Err(_) => ""
+}
