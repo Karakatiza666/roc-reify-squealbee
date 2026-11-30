@@ -1,7 +1,8 @@
 # The PostgreSQL driver's own checks on a server (05 §15 Phase 10): the
 # authentication methods, the value mapping both ways, server errors with
-# SQLSTATE, the busy guard, the `ROLLBACK` tag, the simple protocol, and a
-# large result. scripts/pg_driver.sh runs it.
+# SQLSTATE, the name of a unique key, the busy guard, the `ROLLBACK` tag, the
+# simple protocol, a large result, and a statement timeout and a cancel
+# request (each waits about 1 s). scripts/pg_driver.sh runs it.
 #
 # Server: PGHOST (default 127.0.0.1), PGPORT (5432), PGUSER (postgres, a
 # superuser that logs in with trust or PGPASSWORD). With PG_AUTH=1 (the
@@ -72,6 +73,13 @@ run! = |{}| {
 	$checks = $checks.append(equal("the session goes on after an error", one!(c, "SELECT 1"), Ok([[Int(1)]])))
 	$checks = $checks.append(equal("a syntax error", one!(c, "SELEC 1").map_err(|e| code_of(e)), Err("42601")))
 
+	# A unique violation names its key, for a constraint and for a unique index.
+	_ = one!(c, "CREATE TEMP TABLE u (k int CONSTRAINT u_k_key UNIQUE, j int)")
+	_ = one!(c, "CREATE UNIQUE INDEX u_j_unique ON u (j)")
+	_ = one!(c, "INSERT INTO u VALUES (1, 1)")
+	$checks = $checks.append(equal("a unique constraint's name", one!(c, "INSERT INTO u VALUES (1, 2)").map_err(classified), Err(Server(Unique({ constraint: "u_k_key" })))))
+	$checks = $checks.append(equal("a unique index's name", one!(c, "INSERT INTO u VALUES (2, 1)").map_err(classified), Err(Server(Unique({ constraint: "u_j_unique" })))))
+
 	# Writes: the affected count from the command tag.
 	_ = one!(c, "CREATE TEMP TABLE w (x int8)")
 	inserted = (c.execute!)({ sql: "INSERT INTO w SELECT generate_series(1, 3)", params: [], columns: [], returns_rows: Bool.False })
@@ -99,6 +107,8 @@ run! = |{}| {
 	echoed = (c.execute!)({ sql: "SELECT length($1::text) AS n, $1::text AS t", params: [Text(big)], columns: [], returns_rows: Bool.True })
 	$checks = $checks.append(equal("a value of 1 MiB both ways", echoed.map_ok(|r| r.rows.map(|row| row.map(|x| x.cell))), Ok([[Int(1048576), Text(big)]])))
 	(c.release!)({})
+
+	$checks = $checks.concat(timeouts!(base))
 
 	# The simple protocol: several statements in one text.
 	match PgCli.open!(base) {
@@ -197,6 +207,33 @@ auth! = |base| {
 	}
 	$out = $out.append(equal("SCRAM-SHA-256: a refused password that is not ASCII names SASLprep (03 R85)", hint, Err("hint")))
 	Ok($out)
+}
+
+## `statement_timeout` and `cancel_after`: each ends `pg_sleep(5)` after
+## about 1 s with `Timeout`, and the session goes on.
+timeouts! : PgCli.Config => List(Check)
+timeouts! = |base| {
+	var $out = []
+	for (name, config, why) in [("statement_timeout", { ..base, statement_timeout: 1000 }, "statement timeout"), ("cancel_after", { ..base, cancel_after: 1000 }, "user request")] {
+		match (PgCli.driver(config).acquire!)({}) {
+			Ok(c) => {
+				$out = $out.append(equal("${name}: a longer statement ends with Timeout", one!(c, "SELECT pg_sleep(5)"), Err(Timeout("canceling statement due to ${why} (SQLSTATE 57014)"))))
+				$out = $out.append(equal("${name}: the session goes on", one!(c, "SELECT 1"), Ok([[Int(1)]])))
+				(c.release!)({})
+			}
+			Err(e) => {
+				$out = $out.append((name, Err(Str.inspect(e))))
+			}
+		}
+	}
+	$out
+}
+
+## A server error as `Postgres` classifies it.
+classified : Dialect.DriverError -> [Server(Dialect.ServerError), Driver(Dialect.DriverError)]
+classified = |e| match e {
+	Server(f) => Server(Dialect.postgres_classify(f))
+	other => Driver(other)
 }
 
 one! : Dialect.Connection, Str => Try(List(List(Dialect.Cell)), Dialect.DriverError)

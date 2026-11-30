@@ -24,7 +24,8 @@ import sql.Dialect
 ## | Connection | One TCP session per `acquire!` (no pool); `release!` (`conn.close!()`) sends Terminate. Make the `Conn` in the handler; never keep it in the context |
 ## | Limit | The platform keeps at most 64 TCP streams: the 65th open session is a `Connection` error that names `CapacityExhausted` |
 ## | Same stream twice | The platform answers `StreamBusy` when two handlers use one stream at once; the driver reports it as a `Connection` error. One session per `Conn` makes this happen only for a `Conn` shared between handlers |
-## | Timeouts | The platform's: 30 s for connect, read and write |
+## | Timeouts | The platform's: 30 s for connect, read and write. `statement_timeout` (ms) is the server's limit for each statement: a longer one is `Timeout`, and the session goes on |
+## | Cancel | When a read waits the platform's 30 s with nothing, the driver sends a cancel request on a second TCP stream and reads once more (30 s): the statement ends with `Timeout`. With no answer, `Connection`: let the `Conn` go. Set `statement_timeout` below 30 s, so that the server's limit acts first |
 ## | Large messages | The platform reads at most 8 MiB at once; the driver reads a larger message in parts of 8 MiB (03 R102) |
 ## | Login | SCRAM-SHA-256 by default; `md5` and cleartext only with `allow` (03 R92). Nonce from `/dev/urandom` |
 ## | Busy guard | As `PgCli`: an unpinned statement inside a transaction is `InTransaction` |
@@ -54,23 +55,55 @@ PgServer :: [].{
 	}
 
 	## A started session, for a caller that speaks the protocol itself.
+	## Its reads send a cancel request after the platform's timeout, as the driver's.
 	open! : PgServer.Config => Try(PgWire.Transport, Dialect.DriverError)
 	open! = |config| {
-		tcp = match Tcp.connect!(config.host, config.port) {
-			Ok(c) => c
-			Err(e) => return Err(Connection("cannot connect to ${config.host}:${config.port.to_str()}: ${Tcp.connect_err_to_str(e)}"))
-		}
-		stream = {
-			read!: |n| read_parts!(tcp, n),
-			write!: |bytes| match tcp.write!(bytes) {
-				Ok({}) => Ok({})
-				Err(TcpWriteErr(e)) => Err(Tcp.stream_err_to_str(e))
-			},
-		}
+		tcp = connect!(config)?
+		write! = |bytes| write_all!(tcp, bytes)
 		nonce = nonce!({})?
-		PgSession.start!(stream, config, nonce)?
-		Ok(stream)
+		key = PgSession.start!({ read!: |n| read_parts!(tcp, n).map_err(read_text), write! }, config, nonce)?
+		Ok({ read!: |n| read_or_cancel!(tcp, config, key, n), write! })
 	}
+}
+
+connect! : PgServer.Config => Try(Tcp.Connection, Dialect.DriverError)
+connect! = |config| match Tcp.connect!(config.host, config.port) {
+	Ok(c) => Ok(c)
+	Err(e) => Err(Connection("cannot connect to ${config.host}:${config.port.to_str()}: ${Tcp.connect_err_to_str(e)}"))
+}
+
+write_all! : Tcp.Connection, List(U8) => Try({}, Str)
+write_all! = |tcp, bytes| match tcp.write!(bytes) {
+	Ok({}) => Ok({})
+	Err(TcpWriteErr(e)) => Err(Tcp.stream_err_to_str(e))
+}
+
+# A read of the session. When the platform's read times out (30 s), a cancel
+# request goes on a second stream, and the read is tried once more.
+read_or_cancel! : Tcp.Connection, PgServer.Config, PgWire.Key, U64 => Try(List(U8), Str)
+read_or_cancel! = |tcp, config, key, n| match read_parts!(tcp, n) {
+	Ok(bytes) => Ok(bytes)
+	Err(TimedOut) => {
+		sent = match connect!(config) {
+			Ok(other) => PgWire.cancel!({ read!: |k| read_parts!(other, k).map_err(read_text), write!: |bytes| write_all!(other, bytes) }, key).map_err(|e| Str.inspect(e))
+			Err(e) => Err(Str.inspect(e))
+		}
+		match read_parts!(tcp, n) {
+			Ok(bytes) => Ok(bytes)
+			Err(e) =>
+				match sent {
+					Ok({}) => Err("no answer from the server in 30 s, nor in 30 s after a cancel request: ${read_text(e)}")
+					Err(why) => Err("no answer from the server in 30 s, and the cancel request failed (${why}): ${read_text(e)}")
+				}
+		}
+	}
+	Err(e) => Err(read_text(e))
+}
+
+read_text : [TimedOut, Failed(Str)] -> Str
+read_text = |e| match e {
+	TimedOut => "TimedOut"
+	Failed(why) => why
 }
 
 # The platform's largest materialised read (Tcp.roc: 8 MiB).
@@ -78,7 +111,7 @@ part_bytes : U64
 part_bytes = 8 * 1024 * 1024
 
 # Reads `n` bytes in parts of at most 8 MiB and joins them (03 R102).
-read_parts! : Tcp.Connection, U64 => Try(List(U8), Str)
+read_parts! : Tcp.Connection, U64 => Try(List(U8), [TimedOut, Failed(Str)])
 read_parts! = |tcp, n| {
 	if n <= part_bytes {
 		return read_part!(tcp, n)
@@ -93,11 +126,12 @@ read_parts! = |tcp, n| {
 	Ok($bytes)
 }
 
-read_part! : Tcp.Connection, U64 => Try(List(U8), Str)
+read_part! : Tcp.Connection, U64 => Try(List(U8), [TimedOut, Failed(Str)])
 read_part! = |tcp, n| match tcp.read_exactly!(n) {
 	Ok(bytes) => Ok(bytes)
-	Err(TcpReadErr(e)) => Err(Tcp.stream_err_to_str(e))
-	Err(e) => Err(Str.inspect(e))
+	Err(TcpReadErr(TimedOut)) => Err(TimedOut)
+	Err(TcpReadErr(e)) => Err(Failed(Tcp.stream_err_to_str(e)))
+	Err(e) => Err(Failed(Str.inspect(e)))
 }
 
 # 12 bytes of /dev/urandom: the platform has no random module. A line of it

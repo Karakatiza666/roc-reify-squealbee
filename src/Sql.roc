@@ -2428,6 +2428,10 @@ Sql :: {}.{
 		## Also a missing extra.
 		Bind({ slot : U64, message : Str }),
 		Connection(Str),
+
+		## A time limit: the PostgreSQL drivers give it for SQLSTATE 57014 (a
+		## statement timeout or a cancel request), after which the session is
+		## usable; the migration runner, for a lock that another runner holds.
 		Timeout(Str),
 		Protocol(Str),
 		Busy([InTransaction, Pool]),

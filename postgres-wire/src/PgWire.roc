@@ -7,10 +7,12 @@ import Scram
 ## | Step | Messages |
 ## | --- | --- |
 ## | `startup!` | StartupMessage; cleartext, `md5` or SCRAM-SHA-256 authentication; until ReadyForQuery |
+## | `startup_with_key!` | As `startup!`, and also returns the BackendKeyData that a cancel request needs |
 ## | `execute!` | Parse, Bind, Describe, Execute, Sync (the extended protocol, unnamed statement and portal); until ReadyForQuery |
 ## | `simple!` | Query (the simple protocol, several statements in one text); until ReadyForQuery |
 ## | `status!` | Sync alone: the session's transaction status, from ReadyForQuery |
 ## | `terminate!` | Terminate |
+## | `cancel!` | CancelRequest, on a second stream to the same server |
 ##
 ## `send_execute!` and `receive!` are the two halves of `execute!`, so that a
 ## caller can leave a statement waiting on one session and use another.
@@ -43,15 +45,34 @@ PgWire :: [].{
 	## source of randomness of the platform. `allow` lists the password methods
 	## the client answers; absent, only SCRAM-SHA-256 (03 R92). With no TLS, a
 	## false server can ask for `md5` or cleartext to read the password.
-	Login : { user : Str, database : Str, password : Str, nonce : Str, allow ?: List(PgWire.Method) }
+	## `statement_timeout` (milliseconds) is sent as the session's
+	## `statement_timeout`: the server cancels a statement that runs longer,
+	## with SQLSTATE 57014, and the session stays usable. Absent or 0, the
+	## server's own setting holds.
+	Login : { user : Str, database : Str, password : Str, nonce : Str, allow ?: List(PgWire.Method), statement_timeout ?: U64 }
+
+	## The BackendKeyData of a session: the process id and the secret key
+	## that a cancel request names. Zero when the server sent none.
+	Key : { process : U32, secret : U32 }
+
+	## A started session: its transaction status and its key.
+	Started : { status : PgWire.Status, key : PgWire.Key }
 
 	## Opens the session: startup, authentication, until the first ReadyForQuery.
 	## `client_encoding` is UTF8 and `DateStyle` is ISO.
 	startup! : PgWire.Transport, PgWire.Login => Try(PgWire.Status, PgWire.Error)
-	startup! = |stream, login| {
+	startup! = |stream, login| PgWire.startup_with_key!(stream, login).map_ok(|s| s.status)
+
+	## As `startup!`, and also returns the session's BackendKeyData, which
+	## `cancel!` needs.
+	startup_with_key! : PgWire.Transport, PgWire.Login => Try(PgWire.Started, PgWire.Error)
+	startup_with_key! = |stream, login| {
 		allow = login.?allow ?? [Scram]
-		send!(stream, PgWire.startup_message(login.user, login.database))?
+		timeout = login.?statement_timeout ?? 0
+		extra = if (timeout > 0) [("statement_timeout", timeout.to_str())] else []
+		send!(stream, startup_body(login.user, login.database, extra))?
 		var $scram = Err(NotStarted)
+		var $key = { process: 0, secret: 0 }
 		var $budget = 1000
 		while $budget > 0 {
 			$budget = $budget - 1
@@ -97,7 +118,10 @@ PgWire :: [].{
 					}
 					return Err(Server(sasl_hint(e, scram, login.password)))
 				}
-				Ready(status) => return Ok(status)
+				BackendKey(key) => {
+					$key = key
+				}
+				Ready(status) => return Ok({ status, key: $key })
 				_ => {}
 			}
 		}
@@ -171,24 +195,25 @@ PgWire :: [].{
 		{}
 	}
 
+	## Asks the server to cancel the statement that the session with this key
+	## runs. `stream` is a new connection to the same server, used for this
+	## request only: the server reads it, answers nothing and closes it. The
+	## session's own stream then gets the statement's end, an ErrorResponse
+	## with SQLSTATE 57014 (or its result, when it ended first), and
+	## ReadyForQuery. A request for a session that is idle does nothing.
+	cancel! : PgWire.Transport, PgWire.Key => Try({}, PgWire.Error)
+	cancel! = |stream, key| send!(stream, PgWire.cancel_request(key))
+
+	## CancelRequest: length 16, the code 80877102, the process id, the secret key.
+	cancel_request : PgWire.Key -> List(U8)
+	cancel_request = |key| be32(16).concat(be32(80877102)).concat(be32(key.process)).concat(be32(key.secret))
+
 	## A frontend message: its type byte, its length, its body.
 	message : U8, List(U8) -> List(U8)
 	message = |kind, body| [kind].concat(be32((body.len() + 4).to_u32_wrap())).concat(body)
 
 	startup_message : Str, Str -> List(U8)
-	startup_message = |user, database| {
-		body = be32(196608)
-			.concat(cstr("user"))
-			.concat(cstr(user))
-			.concat(cstr("database"))
-			.concat(cstr(database))
-			.concat(cstr("client_encoding"))
-			.concat(cstr("UTF8"))
-			.concat(cstr("DateStyle"))
-			.concat(cstr("ISO"))
-			.append(0)
-		be32((body.len() + 4).to_u32_wrap()).concat(body)
-	}
+	startup_message = |user, database| startup_body(user, database, [])
 
 	password_message : Str -> List(U8)
 	password_message = |text| PgWire.message('p', cstr(text))
@@ -230,6 +255,7 @@ PgWire :: [].{
 			AuthSaslContinue(List(U8)),
 			AuthSaslFinal(List(U8)),
 			AuthOther(U32),
+			BackendKey(PgWire.Key),
 			Columns(List(PgWire.Column)),
 			DataRow(List(PgWire.Value)),
 			Complete(Str),
@@ -256,6 +282,11 @@ PgWire :: [].{
 			'D' => data_row(body).map_ok(|r| DataRow(r))
 			'C' => Ok(Complete(Str.from_utf8_lossy(body.take_first(body.len() - 1))))
 			'E' => Ok(Failure(server_error(body)))
+			'K' =>
+				match (u32_at(body, 0), u32_at(body, 4)) {
+					(Ok(process), Ok(secret)) => Ok(BackendKey({ process, secret }))
+					_ => Err(Protocol("a short BackendKeyData"))
+				}
 			'Z' =>
 				match body.first() {
 					Ok('I') => Ok(Ready(Idle))
@@ -263,12 +294,20 @@ PgWire :: [].{
 					Ok('E') => Ok(Ready(Failed))
 					_ => Err(Protocol("a ReadyForQuery with an unknown status"))
 				}
-			# ParameterStatus, BackendKeyData, NoticeResponse, ParseComplete,
-			# BindComplete, NoData, EmptyQueryResponse, ParameterDescription,
+			# ParameterStatus, NoticeResponse, ParseComplete, BindComplete,
+			# NoData, EmptyQueryResponse, ParameterDescription,
 			# NotificationResponse, PortalSuspended.
-			'S' | 'K' | 'N' | '1' | '2' | 'n' | 'I' | 't' | 'A' | 's' => Ok(Ignored)
+			'S' | 'N' | '1' | '2' | 'n' | 'I' | 't' | 'A' | 's' => Ok(Ignored)
 			_ => Err(Protocol("an unexpected backend message `${Str.from_utf8_lossy([kind])}`"))
 		}
+}
+
+# The StartupMessage, with the session parameters after the fixed ones.
+startup_body : Str, Str, List((Str, Str)) -> List(U8)
+startup_body = |user, database, extra| {
+	fixed = [("user", user), ("database", database), ("client_encoding", "UTF8"), ("DateStyle", "ISO")]
+	body = fixed.concat(extra).fold(be32(196608), |acc, (name, value)| acc.concat(cstr(name)).concat(cstr(value))).append(0)
+	be32((body.len() + 4).to_u32_wrap()).concat(body)
 }
 
 send! : PgWire.Transport, List(U8) => Try({}, PgWire.Error)
@@ -390,6 +429,11 @@ expect {
 	bytes.get(bind_at) == Ok('B') and bytes.ends_with(['S', 0, 0, 0, 4])
 }
 expect PgWire.decode('Z', ['T']) == Ok(Ready(InTransaction))
+expect PgWire.decode('K', [0, 0, 1, 2, 0xDE, 0xAD, 0xBE, 0xEF]) == Ok(BackendKey({ process: 258, secret: 0xDEADBEEF }))
+expect PgWire.decode('K', [0, 0, 1]).is_err()
+expect PgWire.cancel_request({ process: 258, secret: 0xDEADBEEF }) == [0, 0, 0, 16, 4, 210, 22, 46, 0, 0, 1, 2, 0xDE, 0xAD, 0xBE, 0xEF]
+# A statement timeout is one more startup parameter, after the fixed ones.
+expect startup_body("u", "d", [("statement_timeout", "1000")]).drop_first(61) == cstr("statement_timeout").concat(cstr("1000")).append(0)
 expect PgWire.decode('R', [0, 0, 0, 5, 1, 2, 3, 4]) == Ok(AuthMd5([1, 2, 3, 4]))
 expect PgWire.decode('R', [0, 0, 0, 10].concat(cstr("SCRAM-SHA-256")).append(0)) == Ok(AuthSasl(["SCRAM-SHA-256"]))
 expect PgWire.decode('C', cstr("INSERT 0 3")) == Ok(Complete("INSERT 0 3"))
