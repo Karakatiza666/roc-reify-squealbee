@@ -201,3 +201,63 @@ F-13b.10. The disk of the machine was full during the phase (20 KB free): the re
 
 New work for 05 §15: the 13b row, and the PostgreSQL constraint name in the Later row.
 
+
+## 9. Rename and compiler 1b4adc3
+
+Two tasks before the first push (03 R199, R200): the package is now `roc-reify-squealbee`, and the compiler pin moves to the fork nightly that has `Code.refuse_or` (Karakatiza666/roc#9), `nightly-reify-2026-11-27-1b4adc3` (branch `reify`, commit `1b4adc32e8`). Every run below used the published `linux_x86_64` release asset of that tag (`roc version`: `nightly-reify-2026-11-27-1b4adc3`), not a Debug build.
+
+### 9.1 The rename
+
+Every self-reference changed in place: the README title, the guide, the design documents and the F1 proposal (sentences keep their meaning; a past release plan or bundle table now names the new URL), the comments of the adapters, `scripts/bundle.sh` (default `SQL_URL_BASE` `https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/<version>`, output folder `roc-reify-squealbee/`) and `scripts/bundle_test.sh` (the served folder, the `sed` patterns of the docs' header). The bundle of `src/` is `squealbee-<hash>.tar.zst`, named `squealbee` in `urls.txt` (R200). Not changed: the alias `sql` in app headers, the module names, `postgres-wire/` (roc-postgres-wire 0.0.1 is published; its README and `.roc-version` still name `ee91030`), and the recorded bundle names of 18 and 20 §56 (`sql-<hash>`), which are history.
+
+### 9.2 Tests with the release binary
+
+| Exit test | Result |
+| --- | --- |
+| `scripts/capped.sh 16G 2400 bash scripts/all_tests.sh` (`RUN_TIMEOUT=2400`, load 10 at the start) | Passed: 191 must-compile and must-not-compile cases, 0 failed (`tx_body_bare_error` still expects `:30:77`, the TODO for roc-lang/roc#13584 stays); `external/` 17 cases; postgres-wire; the snippets; the snapshot checks |
+| `scripts/ci_local.sh` | Passed, every step: postgres-15 (with the bundle test on `PGHOST`: `cli pg`, `server_pg`), pgvector, sqlite-3.37.2, sqlite-system, duckdb-2.0.1, mysql-8.4, mssql-2022 (local only). Differential: 217, 217 (Roc driver), 209, 209, 213, 203, 200 checks, 0 failed |
+| `scripts/bundle.sh`, then `scripts/bundle_test.sh` (local URLs) | Passed: `external/`, `postgres-wire/tests`, `tests/e2e/cli.roc` on SQLite, the example apps, the docs' app and the engines app |
+| Budget (R173, R178) | **Fails `static_speed`**, §9.3 |
+
+A report from another project says that this release build fails expects that its Debug build passes (an optimised-compiler miscompile). None of this package's tests showed it: every expect, golden file and engine check above passed with the release binary.
+
+### 9.3 Build cost
+
+`scripts/build_budget.sh`, the four rows, 00:06 to 00:10 UTC (load 6.0 to 8.6), against the last run with `ee91030` (20 §55 and §4 above, load 3 to 5):
+
+| Row | Limit | `ee91030` (s) | `1b4adc3` (s) | Peak (GB) | Section sum (bytes) `ee91030` → `1b4adc3` | Result |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| `static_speed` | 30 s, 4 GB | 15.24 | **87.89** | 2.38 | 1,081,966 → 3,214,366 | **Fail (time)**; markers 0 of 4 |
+| `dynamic_speed` | 150 s, 4 GB | 97.28 | 56.61 | 1.85 | 3,344,598 → 2,831,950 | Pass |
+| `dynamic_dev` | 20 s, 8 GB | 13.27 | 8.65 | 0.59 | 3,815,358 → 9,688 (file 12,262,000) | Pass |
+| `runtime_one` | 30 s, 4 GB | 9.28 | 13.03 | 0.56 | 974,662 → 999,118 | Pass |
+
+A second `static_speed` run with `--timings` was killed at the script's 90 s. Run alone with a 400 s limit: `LLVM Optimize + Emit` 81.8 s of the build (RSS 0.70 to 2.36 GB), every Roc phase under 5 s; the largest LLVM passes are `MemCpyOptPass` 15.0 s, `LoopRotatePass` 9.2 s, `InstCombinePass` 6.5 s, MachineCSE 5.9 s, `SROAPass` 5.3 s.
+
+The pair with the reference tree (R173) could not be built: `.tmp/wt-r0` (`8f48bbe`) calls `code.refuse_at`, which `1b4adc3` no longer has (`missing method`, `src/Translate.roc:79:21`), so all four reference builds fail. The numbers above are absolute only, and the cause is not split between the compiler and the package's own move to `refuse_or` (b380909).
+
+### 9.4 Facts
+
+F-13c.1. The release asset `roc_nightly-reify-linux_x86_64-2026-11-27-1b4adc3.tar.gz` (SHA-256 `e6abfb1f704baf6ab2f21b114e93f17c43d5b276096fce1d23beb17aa742cce7`) holds `roc`, `LICENSE` and `legal_details`; `roc version` prints `nightly-reify-2026-11-27-1b4adc3`.
+
+F-13c.2. `static_speed` takes 5.8 times as long (15 s to 88 s) and its binary's sections triple (1.08 MB to 3.21 MB), with no renderer text in it. The time is LLVM's; `MemCpyOptPass` is the largest pass, the pass of roc-lang/roc#13234 (`scripts/build_budget.sh` names it as the regression to watch when the pin moves to a newer upstream); the fork was rebased on upstream `d5a4f1e9e1` (f3e5272) between the two pins. That #13234 is the cause was not checked. The bigger binary also gives LLVM more to do. Which of the two (the compiler, or the code that `refuse_or`'s fallbacks keep) causes it is open: a reference build needs a `refuse_or` tree on the old compiler or a `refuse_at` tree on the new one, and neither exists.
+
+F-13c.3. `dynamic_dev` gives a 12 MB file whose `.text`, `.rodata` and `.data.rel.ro` sum to 9,688 bytes: the dev backend of `1b4adc3` puts its code in other sections, so R175's byte rule does not measure that row with this compiler.
+
+F-13c.4. The bundle of `src/` is `squealbee-8fQLx82RFxQUr3rV8RXbLZ26jDYSrh9XFFyb4nPJYKWW.tar.zst` (195,356 bytes). It changed from `sql-FCxh..` of d436f7f because `src/` changed with `refuse_or`; the adapters changed because their headers name the new URLs.
+
+### 9.5 Bundles
+
+`scripts/bundle.sh` with the default URL bases, `.tmp/bundles/urls.txt`:
+
+| Bundle | File | Bytes |
+| --- | --- | ---: |
+| roc-postgres-wire | `7sXM6K8Mk8xRn2AHegggsixhLa63KnfDigD88bRhheKU.tar.zst` (the published 0.0.1, unchanged) | 10,222 |
+| squealbee | `squealbee-8fQLx82RFxQUr3rV8RXbLZ26jDYSrh9XFFyb4nPJYKWW.tar.zst` | 195,356 |
+| pg-session | `pg-session-ERQrXtWVHJWctcrqCCZPgLdhKioQ6GLjqXhV7ibpj41v.tar.zst` | 2,878 |
+| basic-cli | `basic-cli-9FeeggrouynvuNMqxEye9zAavQA1iZRS8SRb9jNfFYvA.tar.zst` | 3,947 |
+| basic-webserver | `basic-webserver-7po6KrcsWPbPyrLeCEVgaA57wdDkm3yXUfHMGwskygmQ.tar.zst` | 5,157 |
+
+### 9.6 The pin
+
+The tests pass with the release binary, but the budget does not (`static_speed`, §9.3), and a failed budget blocks a phase (05 §14.3). So the pin (`.roc-version`, the compiler named in the README and in `docs/guide/setup.md`) is on the local branch `pin-1b4adc3`, not on `main`; `main` keeps `ee91030` in those files, although its code needs `refuse_or` and so builds only with `1b4adc3` or later. The CI workflow reads `.roc-version`, so it moves with the branch. The user decides: take the pin with the budget miss (or a new `static_speed` limit), or wait for a compiler that builds `static_speed` inside 30 s.
