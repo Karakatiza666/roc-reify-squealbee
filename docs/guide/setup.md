@@ -4,7 +4,7 @@
 
 | Item | Version |
 | --- | --- |
-| Compiler | The `reify` fork of Roc, [Karakatiza666/roc](https://github.com/Karakatiza666/roc), nightly `nightly-reify-2026-11-15-ee91030` (the file `.roc-version`). The upstream compiler cannot build the package: the translator needs the fork's `Code` reflection |
+| Compiler | The `reify` fork of Roc, [Karakatiza666/roc](https://github.com/Karakatiza666/roc), nightly `nightly-reify-2026-11-27-088b758` (the file `.roc-version`). The upstream compiler cannot build the package: the translator needs the fork's `Code` reflection |
 | Platform | basic-cli 0.28.1 or basic-webserver 0.22.0 (the adapters), or your own driver |
 | Database | PostgreSQL 15 or newer; SQLite 3.37 or newer (`json1` is optional, [SQLite](sqlite.md)); DuckDB 2.0.1 with a driver of your own ([DuckDB](duckdb.md)); MySQL 8.4 with a driver of your own ([MySQL](mysql.md)); SQL Server 2022 with a driver of your own ([SQL Server](mssql.md)). The package has no driver for DuckDB, MySQL and SQL Server ([Dialects and drivers](dialects.md)) |
 
