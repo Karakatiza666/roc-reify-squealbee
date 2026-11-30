@@ -112,6 +112,9 @@ up! = |path| {
 	for d in split.kept {
 		say!("kept (KeepData): ${Sql.drift_text(d)}")?
 	}
+	for d in split.not_compared {
+		say!(Sql.drift_text(d))?
+	}
 	conn.close!()
 	if split.other.is_empty() {
 		say!("the database is the schema")

@@ -10,6 +10,7 @@
 ## runs in the plan tool and in the snapshot check (an `expect`), the runner
 ## in `conn.migrate!`.
 import Ast
+import Canon
 import Dialect
 
 Migrate :: {}.{
@@ -603,13 +604,19 @@ Migrate :: {}.{
 		MissingIndex({ table : Str, name : Str }),
 		ExtraIndex({ table : Str, name : Str }),
 		Strict({ table : Str, expected : Bool }),
+		DefaultChanged({ table : Str, column : Str, expected : Str, found : Str }),
+		CheckChanged({ table : Str, name : Str, expected : Str, found : Str }),
+		CheckMissing({ table : Str, name : Str, check : Str }),
+		ExtraCheck({ table : Str, name : Str, check : Str, columns : List(Str) }),
+		NotCompared({ table : Str, what : Str, text : Str }),
 	]
 
 	## The differences between the schema (its snapshot text, read) and the
 	## replies of the dialect's catalog requests (`Dialect.Catalog`), or why
-	## the catalog reader could not read them. Defaults and checks are not
-	## compared: each engine writes them back in its own form. The history
-	## table is not reported.
+	## the catalog reader could not read them. Defaults and checks are
+	## compared in a canonical form (`Canon`, 03 R220 to R222): a text that
+	## the reader cannot read is `NotCompared`, not drift. The history table
+	## is not reported.
 	drift : Migrate.Model, Dialect.Catalog, List(Dialect.Reply) -> Try(List(Migrate.Drift), Str)
 	drift = |expected, catalog, replies| {
 		found = catalog.read(replies)?
@@ -636,6 +643,11 @@ Migrate :: {}.{
 		MissingIndex(i) => "the index `${i.name}` on `${i.table}` is missing"
 		ExtraIndex(i) => "the index `${i.name}` on `${i.table}` is not in the schema"
 		Strict(s) => "the table `${s.table}` is ${if (s.expected) "not STRICT" else "STRICT"}"
+		DefaultChanged(c) => "the default of `${c.table}.${c.column}` is ${default_shown(c.found)}, and the schema says ${default_shown(c.expected)}"
+		CheckChanged(k) => "the check `${k.name}` on `${k.table}` is `${k.found}`, and the schema says `${k.expected}`"
+		CheckMissing(k) => "the check `${k.name}` on `${k.table}` is missing: `${k.check}`"
+		ExtraCheck(k) => "the check ${if (k.name == "") "" else "`${k.name}` "}on `${k.table}` is not in the schema: `${k.check}`"
+		NotCompared(n) => "${n.what} on `${n.table}` is not compared: verify! cannot read `${n.text}`"
 	}
 }
 
@@ -1596,5 +1608,95 @@ table_drift = |catalog, t, live, index_names| {
 	index_missing = index_names.keep_if(|i| !live.indexes.contains(i)).map(|i| MissingIndex({ table: t.name, name: i }))
 	index_extra = live.indexes.keep_if(|i| !index_names.contains(i)).map(|i| ExtraIndex({ table: t.name, name: i }))
 	strict = if (reports.strict and live.strict != t.strict) [Strict({ table: t.name, expected: t.strict })] else []
-	missing.concat(extra).concat(differ).concat(keys).concat(index_missing).concat(index_extra).concat(strict)
+	missing.concat(extra).concat(differ).concat(keys).concat(index_missing).concat(index_extra).concat(strict).concat(default_drift(t, live)).concat(check_drift(t, live))
+}
+
+default_shown : Str -> Str
+default_shown = |text| if (text == "") "no default" else "`${text}`"
+
+## A default or check text in its canonical form; "" for no default and for
+## `NULL` (03 R221).
+canonical : Str -> Try(Str, [Unread])
+canonical = |text|
+	if text == "" {
+		Ok("")
+	} else {
+		Canon.of(text).map_ok(|c| if (c == "null") "" else c)
+	}
+
+## The defaults of the schema's columns against the live ones (03 R221). An
+## identity column is left out: its default, where the catalog shows one, is
+## the identity's sequence.
+default_drift : Migrate.Table, Dialect.LiveTable -> List(Migrate.Drift)
+default_drift = |t, live|
+	t.columns.keep_if(|c| !c.identity).keep_oks(
+		|c| {
+			l = live.columns.find_first(|x| x.name == c.name)?
+			want = c.default.drop_prefix("DEFAULT (").drop_suffix(")")
+			match (canonical(want), canonical(l.default)) {
+				(Ok(a), Ok(b)) if a == b => Err(NotFound)
+				(Ok(_), Ok(_)) => Ok(DefaultChanged({ table: t.name, column: c.name, expected: want, found: l.default }))
+				_ if want == l.default => Err(NotFound)
+				(Err(_), _) => Ok(NotCompared({ table: t.name, what: "the default of `${c.name}`", text: want }))
+				_ => Ok(NotCompared({ table: t.name, what: "the default of `${c.name}`", text: l.default }))
+			}
+		},
+	)
+
+## A check of either side: its name, its text and its canonical form.
+Side : { name : Str, text : Str, canon : Try(Str, [Unread]) }
+
+## The checks of the schema against the live ones (03 R222), by their
+## canonical form, not by name: DuckDB and SQL Server give a check names of
+## their own, and a renamed table keeps the old names. A check of one side
+## that the reader cannot read is `NotCompared`, and so is a check of the
+## other side that would be missing or extra only because of it.
+check_drift : Migrate.Table, Dialect.LiveTable -> List(Migrate.Drift)
+check_drift = |t, live| {
+	side = |name, text| { name, text, canon: canonical(text) }
+	column_checks = t.columns.join_map(|c| Canon.check_texts(c.checks).map(|x| side("${t.name}_${c.name}_check", x)))
+	table_checks = t.constraints.keep_if(|k| k.kind == Check).join_map(|k| Canon.check_texts(k.text).map(|x| side(k.key, x)))
+	want = column_checks.concat(table_checks)
+	var $found = live.checks.map(|k| side(k.name, k.text))
+	var $left = []
+	for w in want {
+		same = |f| f.text == w.text or (f.canon.is_ok() and f.canon == w.canon)
+		match $found.find_first_index(same) {
+			Ok(i) => {
+				$found = $found.drop_at(i)
+			}
+			Err(_) => {
+				$left = $left.append(w)
+			}
+		}
+	}
+	found_unread = $found.any(|f| f.canon.is_err())
+	want_unread = $left.any(|w| w.canon.is_err())
+	unread = |x| NotCompared({ table: t.name, what: if (x.name == "") "a check" else "the check `${x.name}`", text: x.text })
+	var $out = []
+	var $extra = $found
+	for w in $left {
+		pair = $extra.find_first_index(|f| f.name == w.name and f.name != "" and f.canon.is_ok() and w.canon.is_ok())
+		match pair {
+			Ok(i) => {
+				f = $extra.get(i) ?? w
+				$out = $out.append(CheckChanged({ table: t.name, name: w.name, expected: w.text, found: f.text }))
+				$extra = $extra.drop_at(i)
+			}
+			Err(_) =>
+				if w.canon.is_err() or found_unread {
+					$out = $out.append(unread(w))
+				} else {
+					$out = $out.append(CheckMissing({ table: t.name, name: w.name, check: w.text }))
+				}
+		}
+	}
+	for f in $extra {
+		if f.canon.is_err() or want_unread {
+			$out = $out.append(unread(f))
+		} else {
+			$out = $out.append(ExtraCheck({ table: t.name, name: f.name, check: f.text, columns: Canon.columns(f.text) }))
+		}
+	}
+	$out
 }

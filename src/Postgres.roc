@@ -88,8 +88,9 @@ Postgres :: {}.{
 	}
 
 	## The catalog that `verify!` reads (05 §9.6): `pg_class`, `pg_attribute`,
-	## `pg_constraint` and `pg_index` of the current schema. Column types are
-	## `format_type`'s text, so a snapshot's type is compared in that form.
+	## `pg_attrdef`, `pg_constraint` and `pg_index` of the current schema.
+	## Column types are `format_type`'s text, so a snapshot's type is
+	## compared in that form; defaults and checks are `pg_get_expr`'s text.
 	catalog : Dialect.Catalog
 	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: pg_type, reports: { identity: Bool.True, strict: Bool.False } })
 
@@ -236,9 +237,10 @@ rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.Tru
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT c.relname::text AS \"table\", FALSE AS \"strict\" FROM pg_class c WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace ORDER BY 1", ["table", "strict"]),
-	rows_request("SELECT t.relname::text AS \"table\", a.attname::text AS \"column\", format_type(a.atttypid, a.atttypmod) AS \"type\", a.attnotnull AS \"not_null\", a.attidentity IN ('a', 'd') AS \"identity\" FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid WHERE t.relkind = 'r' AND t.relnamespace = current_schema()::regnamespace AND a.attnum > 0 AND NOT a.attisdropped ORDER BY t.relname, a.attnum", ["table", "column", "type", "not_null", "identity"]),
+	rows_request("SELECT t.relname::text AS \"table\", a.attname::text AS \"column\", format_type(a.atttypid, a.atttypmod) AS \"type\", a.attnotnull AS \"not_null\", a.attidentity IN ('a', 'd') AS \"identity\", COALESCE(pg_get_expr(d.adbin, d.adrelid), '') AS \"default\" FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE t.relkind = 'r' AND t.relnamespace = current_schema()::regnamespace AND a.attnum > 0 AND NOT a.attisdropped ORDER BY t.relname, a.attnum", ["table", "column", "type", "not_null", "identity", "default"]),
 	rows_request("SELECT t.relname::text AS \"table\", c.contype::text AS \"kind\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"columns\", COALESCE(f.relname::text, '') AS \"ref_table\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"ref_columns\", c.confdeltype::text AS \"on_delete\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid LEFT JOIN pg_class f ON f.oid = c.confrelid WHERE t.relnamespace = current_schema()::regnamespace AND c.contype IN ('p', 'u', 'f') ORDER BY 1, c.conname", ["table", "kind", "columns", "ref_table", "ref_columns", "on_delete"]),
 	rows_request("SELECT t.relname::text AS \"table\", i.relname::text AS \"name\" FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid WHERE t.relnamespace = current_schema()::regnamespace AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid AND c.contype IN ('p', 'u')) ORDER BY 1, 2", ["table", "name"]),
+	rows_request("SELECT t.relname::text AS \"table\", c.conname::text AS \"name\", pg_get_expr(c.conbin, c.conrelid) AS \"check\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid WHERE t.relnamespace = current_schema()::regnamespace AND c.contype = 'c' ORDER BY 1, 2", ["table", "name", "check"]),
 ]
 
 ## The live tables of the replies of `catalog_requests`.
@@ -248,6 +250,7 @@ live_tables = |replies| {
 	columns = rows(1)
 	keys = rows(2)
 	indexes = rows(3)
+	checks = rows(4)
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
@@ -256,7 +259,8 @@ live_tables = |replies| {
 			{
 				name,
 				strict: Bool.False,
-				columns: mine(columns).map(|r| { name: Dialect.cell_text(r, "column"), ty: Dialect.cell_text(r, "type"), not_null: Dialect.cell_bool(r, "not_null"), identity: Dialect.cell_bool(r, "identity") }),
+				columns: mine(columns).map(|r| { name: Dialect.cell_text(r, "column"), ty: Dialect.cell_text(r, "type"), not_null: Dialect.cell_bool(r, "not_null"), identity: Dialect.cell_bool(r, "identity"), default: Dialect.cell_text(r, "default") }),
+				checks: mine(checks).map(|r| { name: Dialect.cell_text(r, "name"), text: Dialect.cell_text(r, "check") }),
 				keys: mine(keys).map(
 					|r| {
 						kind = match Dialect.cell_text(r, "kind") {
