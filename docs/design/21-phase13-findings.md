@@ -261,3 +261,60 @@ F-13c.4. The bundle of `src/` is `squealbee-8fQLx82RFxQUr3rV8RXbLZ26jDYSrh9XFFyb
 ### 9.6 The pin
 
 The tests pass with the release binary, but the budget does not (`static_speed`, §9.3), and a failed budget blocks a phase (05 §14.3). So the pin (`.roc-version`, the compiler named in the README and in `docs/guide/setup.md`) is on the local branch `pin-1b4adc3`, not on `main`; `main` keeps `ee91030` in those files, although its code needs `refuse_or` and so builds only with `1b4adc3` or later. The CI workflow reads `.roc-version`, so it moves with the branch. The user decides: take the pin with the budget miss (or a new `static_speed` limit), or wait for a compiler that builds `static_speed` inside 30 s.
+
+## 10. static_speed on 1b4adc3
+
+Which of the two causes of §9.3 (F-13c.2) holds: the code `refuse_or`'s fallbacks keep, or the compiler. 2026-11-30, 08:28 to 08:45 UTC, load 6 to 13 (other projects' builds; the times are relative, the bytes exact). Each build is cold, capped at 16 GB, `--opt=speed`, with the program of `scripts/gen_budget.py`; bytes are the section sum of R175.
+
+### 10.1 The method
+
+`refuse_or` appears in three places, all in `src/Translate.roc` (`lowered`, `refuse`). A variant of `src/` replaces each `code.refuse_or(at, why, |_| Err(why))` with `Err(why)`: no refusal and no fallback, and so a tree that builds with both compilers. `src/` of `d436f7f`/`f3e5272` (the last `refuse_at` tree, the `ee91030` row of §9.3) differs from `main`'s only in those lines (b380909). So the variant on the two compilers splits compiler from package on one source.
+
+| Build (400 static queries) | Compiler | Time (s) | Load | Sections (bytes) |
+| --- | --- | ---: | ---: | ---: |
+| `main` (`refuse_or`) | `1b4adc3` | 101.6 | 10.9 | 3,214,350 |
+| variant (no `refuse_or`) | `1b4adc3` | 100.6 | 9.8 | 3,214,350 |
+| variant (no `refuse_or`) | `ee91030` | 18.2 | 8.7 | 1,081,950 |
+
+### 10.2 Where the bytes are
+
+`nm --size-sort`: in the `1b4adc3` binary one function, `main!`, is 2,387,323 bytes of the 2,839,494 of `.text`; in the `ee91030` binary `main!` is 111,195 bytes. The growth of `.text` (2.16 MB) is the growth of `main!` (2.28 MB). With `ee91030`, `main!` calls eight functions 50 times each: the program's `show` (`p.to_sql()`, `Str.inspect(p.inputs())`, and `Str.inspect(e)` of a `Sql.Error`), one per `out` type. With `1b4adc3`, the Roc compiler inlines six of the eight into `main!` before LLVM (the bitcode, `scripts/ir_count.sh` method, 50 queries: `main!` 14,882 instructions against 3,077; 38 of 50 call sites inlined, 12 still calls). Each inlined `show` calls the derived `Str.inspect` of `Sql.Error`, a function of about 2,000 instructions that both compilers mark `alwaysinline`; with `ee91030` it is inlined into eight `show`s, with `1b4adc3` into 300 sites of `main!` (`main!` after `alwaysinline`, 50 queries: 90,702 instructions against 9,531). The disassembly of `main!` at 400 queries: 12,899 calls of `strConcatOutOfLine`, 3,600 of `str_escape_and_quote`, 31,802 calls in all.
+
+Variants of the program's `show` (not of the package), 400 queries:
+
+| `show` | `1b4adc3` s / bytes | `ee91030` s / bytes |
+| --- | --- | --- |
+| as generated | 100.6 / 3,214,350 | 18.2 / 1,081,950 |
+| `PARAMS` as a count, not `Str.inspect` of the inputs | 98.5 / 3,235,006 | 18.4 / 1,013,198 |
+| no `PARAMS` | 83.3 / 2,985,358 | 20.5 / 1,004,478 |
+| `Err(_)` with no `Str.inspect(e)` | 37.7 / 1,409,710 | 24.4 / 1,030,654 |
+| neither `Str.inspect` | 32.7 / 1,180,926 | 19.3 / 951,518 |
+
+The derived inspect of `Sql.Error`, copied into each inlined `show`, is 1.8 MB of the 2.1 MB and about 60 s of the 80 s. The rest is `show` itself inlined per call site.
+
+### 10.3 Scaling
+
+| Queries | `1b4adc3` (`main`) s / bytes | `ee91030` (variant) s / bytes |
+| ---: | --- | --- |
+| 50 | 14.1 / 825,550 | 11.4 / 652,174 |
+| 100 | 20.5 / 1,173,198 | 11.8 / 712,046 |
+| 200 | 39.9 / 1,843,414 | 14.7 / 835,534 |
+| 400 | 101.6 / 3,214,350 | 18.2 / 1,081,950 |
+
+Bytes are linear in both: about 6.7 kB a query with `1b4adc3`, 1.2 kB with `ee91030`. Time is linear with `ee91030` and superlinear with `1b4adc3` (0.12, 0.19, 0.31 s a query between the rows): LLVM's passes on the one `main!` that holds every call site (`MemCpyOptPass`, `LoopRotatePass` of §9.3; each inlined `show` has the loop of `steps.map`).
+
+### 10.4 A package-side fix
+
+None found. A hand-written `Sql.Error.to_inspect` (the same text, each payload through `Str.inspect`) was tried so that the inspect would be one function: `1b4adc3` marks it `alwaysinline` too (1,670 instructions) and inlines it at the 38 sites; 50 queries grew from 825,550 to 897,422 bytes. It was reverted, not committed. The cost is the compiler inlining a caller's helper (`show`) at each call site, and with it an `alwaysinline` callee; the package's code does not choose either. `refuse_or` costs nothing measurable (§10.1). A package-free program (400 call sites of a `show` that inspects a nominal error union, no package) did not reproduce the difference: both compilers inline that `show` alike (about 400 kB, 25 to 60 s at load 12 to 18), so the trigger is a property of the package's `show` that this reduction lost.
+
+### 10.5 Facts
+
+F-13d.1. `refuse_or` is not the cause of §9.3: with no `refuse_or` in `src/` the `1b4adc3` binary is byte for byte as big (3,214,350) and as slow (100.6 s against 101.6 s at load 10). The same source on `ee91030` builds in 18.2 s and 1,081,950 bytes, the `ee91030` row of §9.3. F-13c.2's open question is answered: the compiler.
+
+F-13d.2. With `1b4adc3` the Roc compiler inlines the program's `show` (`Sql.Prepared(Pg, out) -> Str`) at 38 of 50 call sites before LLVM, where `ee91030` calls one specialisation per `out` type; each inlined copy takes the `alwaysinline` derived `Str.inspect` of `Sql.Error` (about 2,000 instructions) with it. `main!` grows from 111 kB to 2.39 MB and is all of the growth.
+
+F-13d.3. Bytes grow linearly with the number of statements on both compilers (6.7 kB against 1.2 kB a statement); time grows superlinearly only on `1b4adc3`, because every statement's code is in one function.
+
+F-13d.4. A program whose `show` does not inspect the error builds 400 statements in 32.7 to 37.7 s on `1b4adc3` (at load 8 to 11), still slower than `ee91030` (19 to 24 s): the inlining of `show` itself costs the rest.
+
+F-13d.5. No package-side fix: a hand-written `to_inspect` for `Sql.Error` is also marked `alwaysinline` and made the program bigger. The fix is in the compiler (do not inline a large helper at every call site, or do not mark a large function `alwaysinline` once its caller has been inlined many times); the budget program, as a user program, should not be changed to hide it.
