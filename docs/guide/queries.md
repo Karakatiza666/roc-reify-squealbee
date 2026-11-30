@@ -62,6 +62,28 @@ expect match latest_per_author.to_sql() {
 
 On the other engines, the same rows come from a window function: number the rows of each key with `Sql.row_number` over a window partitioned by the key, read the query with `Sql.from_query`, and keep the rows numbered 1.
 
+## Functions in lambdas
+
+A lambda may call these Roc functions; each one gives the answer Roc gives on every engine (the differential suite runs each one on all five). Any other function is refused at the build (`translation refused`, see [errors](errors.md#refused-translations)).
+
+| Roc | SQL |
+| --- | --- |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | `=`, `NOT (.. = ..)`, `<`, `<=`. `==` on absent values keeps Roc's meaning: two absent values are equal |
+| `and`, `or`, `!` | `AND`, `OR`, `NOT` |
+| `+`, `-`, `*`, unary `-` on integers and floats; `to_f64` of an integer | The same; `CAST(.. AS DOUBLE PRECISION)` |
+| `"${a}-${b}"`, `Str.concat` | `\|\|` (`CONCAT` on MySQL and SQL Server) |
+| `s.starts_with(p)`, `s.ends_with(p)` | The start or the end of `s`, cut to the length of `p`, `= p` |
+| `s.contains(p)` | `0 < strpos(s, p)`: `instr` on SQLite and MySQL, `CHARINDEX` on SQL Server. Never `LIKE`: a `%` or `_` in `p` is only itself. Case counts, and the empty text is in every text |
+| `s.count_utf8_bytes()`, `s.is_empty()` | `octet_length(s)` (each engine's form), `s = ''` |
+| `x ?? d`, `is_ok`, `is_err`, `map_ok` on a nullable value | `COALESCE`, `IS NOT NULL`, `IS NULL`, `CASE` |
+| `xs.contains(x)`, `len`, `sum`, `map`, `keep_if`, `any`, `is_empty` on a captured list, a table's `rows(s)` or a group's rows | `IN`, `EXISTS`, aggregates |
+
+A text function takes a `Str`, so a nullable value is unwrapped first: `(u.?bio ?? "").contains("x")`, or `Sql.null(u.?bio).map_ok(|b| b.contains("x"))`, which stays absent where `bio` is.
+
+Refused: `//`, `%` and `/` (division by zero differs between engines), `with_ascii_uppercased` and other case changes (locale-dependent), `Dec` multiplication and `F32` arithmetic (the engines keep other digits).
+
+Text compares by code point, case and accent exact, on every engine (binary collations on MySQL and SQL Server). On SQL Server, `==`, `starts_with` and `ends_with` ignore trailing spaces ([SQL Server](mssql.md)); `contains` does not.
+
 ## Run-time values
 
 Rule: a function that returns `Prepared`, `Clause`, `Order` or `Dynamic` takes its run-time values only as captures of its lambdas, or as the value of `limit` and `offset`. In `top_posts` above, `min` is a capture and `n` is the value of `limit`.
