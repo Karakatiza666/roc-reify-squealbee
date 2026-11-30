@@ -112,6 +112,8 @@ Sqlite :: {}.{
 			# Before 3.43 SQLite has no `octet_length`, and it has no `right`.
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("length(CAST("), r.expr(x)?, Dialect.Pieces.text(" AS BLOB))")]))
 			Call({ name: "right", args: [x, n], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("substr("), r.expr(x)?, Dialect.Pieces.text(", -("), r.expr(n)?, Dialect.Pieces.text("))")]))
+			# No `strpos`: `instr` counts characters and finds the empty needle at 1.
+			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("instr("), r.expr(x)?, Dialect.Pieces.text(", "), r.expr(y)?, Dialect.Pieces.text(")")]))
 			_ => (Dialect.standard.expr)(r, e)
 		},
 		sql_type: |r, ty| match ty {
@@ -363,6 +365,8 @@ expect Sqlite.Json1.sql_config({}).capabilities() == ["sqlite", "returning", "on
 expect sql(read(And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) }), Compare({ op: Gt, left: col("b"), right: Slot({ at: 0, ty: BigInt }) })]))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE ((?1 < \"t1\".\"a\") AND (\"t1\".\"c\" = ?1) AND (\"t1\".\"b\" > ?2))"
 
 # The null-safe form is `IS`.
+# `Str.contains` is `instr`: SQLite has no `strpos`.
+expect sql(read(Compare({ op: Lt, left: Literal(Int(0)), right: Call({ name: "strpos", args: [col("a"), col("c")], distinct: Bool.False }) }))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (0 < instr(\"t1\".\"a\", \"t1\".\"c\"))"
 expect sql(read(Not(Compare({ op: MaybeEq, left: col("a"), right: col("c") })))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (NOT (\"t1\".\"a\" IS \"t1\".\"c\"))"
 
 # Literals: booleans are 1 and 0, bytes are X''.

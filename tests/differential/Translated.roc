@@ -124,6 +124,24 @@ Translated :: {}.{
 		both("ends_with_empty", "builtin", [pg(q_ends("")), duck(q_ends("")), my(q_ends("")), ms(q_ends("")), lite(q_ends(""))], people_rows.keep_if(|p| p.name.ends_with("")).map(id_name)),
 		both("ends_with_unicode", "builtin", [pg(q_ends("ë ✓")), duck(q_ends("ë ✓")), my(q_ends("ë ✓")), ms(q_ends("ë ✓")), lite(q_ends("ë ✓"))], people_rows.keep_if(|p| p.name.ends_with("ë ✓")).map(id_name)),
 		both("ends_with_longer", "builtin", [pg(q_ends("xxann")), duck(q_ends("xxann")), my(q_ends("xxann")), ms(q_ends("xxann")), lite(q_ends("xxann"))], people_rows.keep_if(|p| p.name.ends_with("xxann")).map(id_name)),
+		both("contains_a", "builtin", [pg(q_contains("a")), duck(q_contains("a")), my(q_contains("a")), ms(q_contains("a")), lite(q_contains("a"))], people_rows.keep_if(|p| p.name.contains("a")).map(id_name)),
+		both("contains_empty", "builtin", [pg(q_contains("")), duck(q_contains("")), my(q_contains("")), ms(q_contains("")), lite(q_contains(""))], people_rows.keep_if(|p| p.name.contains("")).map(id_name)),
+		both("contains_percent", "builtin", [pg(q_contains("%")), duck(q_contains("%")), my(q_contains("%")), ms(q_contains("%")), lite(q_contains("%"))], people_rows.keep_if(|p| p.name.contains("%")).map(id_name)),
+		both("contains_underscore", "builtin", [pg(q_contains("_")), duck(q_contains("_")), my(q_contains("_")), ms(q_contains("_")), lite(q_contains("_"))], people_rows.keep_if(|p| p.name.contains("_")).map(id_name)),
+		both("contains_like_pattern", "builtin", [pg(q_contains("a%a")), duck(q_contains("a%a")), my(q_contains("a%a")), ms(q_contains("a%a")), lite(q_contains("a%a"))], people_rows.keep_if(|p| p.name.contains("a%a")).map(id_name)),
+		both("contains_lower_z", "builtin", [pg(q_contains("z")), duck(q_contains("z")), my(q_contains("z")), ms(q_contains("z")), lite(q_contains("z"))], people_rows.keep_if(|p| p.name.contains("z")).map(id_name)),
+		both("contains_upper_z", "builtin", [pg(q_contains("Z")), duck(q_contains("Z")), my(q_contains("Z")), ms(q_contains("Z")), lite(q_contains("Z"))], people_rows.keep_if(|p| p.name.contains("Z")).map(id_name)),
+		both("contains_upper_ann", "builtin", [pg(q_contains("ANN")), duck(q_contains("ANN")), my(q_contains("ANN")), ms(q_contains("ANN")), lite(q_contains("ANN"))], people_rows.keep_if(|p| p.name.contains("ANN")).map(id_name)),
+		both("contains_unicode", "builtin", [pg(q_contains("ë ✓")), duck(q_contains("ë ✓")), my(q_contains("ë ✓")), ms(q_contains("ë ✓")), lite(q_contains("ë ✓"))], people_rows.keep_if(|p| p.name.contains("ë ✓")).map(id_name)),
+		both("contains_accent_e", "builtin", [pg(q_contains("e")), duck(q_contains("e")), my(q_contains("e")), ms(q_contains("e")), lite(q_contains("e"))], people_rows.keep_if(|p| p.name.contains("e")).map(id_name)),
+		both("contains_trailing_space", "builtin", [pg(q_contains("n ")), duck(q_contains("n ")), my(q_contains("n ")), ms(q_contains("n ")), lite(q_contains("n "))], people_rows.keep_if(|p| p.name.contains("n ")).map(id_name)),
+		both("contains_inner_space", "builtin", [pg(q_contains("ë ")), duck(q_contains("ë ")), my(q_contains("ë ")), ms(q_contains("ë ")), lite(q_contains("ë "))], people_rows.keep_if(|p| p.name.contains("ë ")).map(id_name)),
+		both("contains_longer", "builtin", [pg(q_contains("annn")), duck(q_contains("annn")), my(q_contains("annn")), ms(q_contains("annn")), lite(q_contains("annn"))], people_rows.keep_if(|p| p.name.contains("annn")).map(id_name)),
+		both("contains_marked_percent", "builtin", [pg(q_contains_marked("a%_")), duck(q_contains_marked("a%_")), my(q_contains_marked("a%_")), ms(q_contains_marked("a%_")), lite(q_contains_marked("a%_"))], people_rows.keep_if(|p| keep_marked(p, "a%_")).map(id_name)),
+		both("contains_marked_underscore", "builtin", [pg(q_contains_marked("n_")), duck(q_contains_marked("n_")), my(q_contains_marked("n_")), ms(q_contains_marked("n_")), lite(q_contains_marked("n_"))], people_rows.keep_if(|p| keep_marked(p, "n_")).map(id_name)),
+		both("contains_column", "builtin", [pg(q_contains_nick({})), duck(q_contains_nick({})), my(q_contains_nick({})), ms(q_contains_nick({})), lite(q_contains_nick({}))], people_rows.keep_if(keep_contains_nick).map(id_name)),
+		both("contains_in_output", "builtin", [pg(q_contains_out("n")), duck(q_contains_out("n")), my(q_contains_out("n")), ms(q_contains_out("n")), lite(q_contains_out("n"))], people_rows.map(|p| contains_out(p, "n"))),
+		both("not_contains", "builtin", [pg(q_not_contains("_")), duck(q_not_contains("_")), my(q_not_contains("_")), ms(q_not_contains("_")), lite(q_not_contains("_"))], people_rows.keep_if(|p| !p.name.contains("_")).map(id_name)),
 		both("count_utf8_bytes", "builtin", [pg(q_bytes({})), duck(q_bytes({})), my(q_bytes({})), ms(q_bytes({})), lite(q_bytes({}))], people_rows.map(bytes_out)),
 		both("str_is_empty", "builtin", [pg(q_is_empty({})), duck(q_is_empty({})), my(q_is_empty({})), ms(q_is_empty({})), lite(q_is_empty({}))], people_rows.keep_if(keep_nick_empty).map(id_name)),
 		both("narrow_ints", "builtin", [pg(q_narrow(5)), duck(q_narrow(5)), my(q_narrow(5)), ms(q_narrow(5)), lite(q_narrow(5))], wide_rows.keep_if(|r| keep_narrow(r, 5)).map(narrow_out)),
@@ -716,6 +734,28 @@ q_concat = |{}| Sql.from(people({})).select(concat_out).ready()
 q_starts = |prefix| Sql.from(people({})).filter(|p| p.name.starts_with(prefix)).select(id_name).ready()
 
 q_ends = |suffix| Sql.from(people({})).filter(|p| p.name.ends_with(suffix)).select(id_name).ready()
+
+q_contains = |needle| Sql.from(people({})).filter(|p| p.name.contains(needle)).select(id_name).ready()
+
+q_not_contains = |needle| Sql.from(people({})).filter(|p| !p.name.contains(needle)).select(id_name).ready()
+
+## A text with `%` and `_` in it: they match only themselves.
+keep_marked : Person, Str -> Bool
+keep_marked = |p, needle| "${p.name}%_".contains(needle)
+
+q_contains_marked = |needle| Sql.from(people({})).filter(|p| keep_marked(p, needle)).select(id_name).ready()
+
+## The needle is a column, an absent one read as the empty text.
+keep_contains_nick : Person -> Bool
+keep_contains_nick = |p| p.name.contains(p.?nick ?? "")
+
+q_contains_nick = |{}| Sql.from(people({})).filter(keep_contains_nick).select(id_name).ready()
+
+## In the output, and on a nullable value through `map_ok`: absent stays absent.
+contains_out : Person, Str -> { id : I64, found : Bool, nick_found : Try(Bool, [Null]) }
+contains_out = |p, needle| { id: p.id, found: p.name.contains(needle), nick_found: Sql.null(p.?nick).map_ok(|n| n.contains("a")) }
+
+q_contains_out = |needle| Sql.from(people({})).select(|p| contains_out(p, needle)).ready()
 
 bytes_out : Person -> { id : I64, n : U64 }
 bytes_out = |p| { id: p.id, n: p.name.count_utf8_bytes() }

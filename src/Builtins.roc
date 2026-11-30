@@ -50,6 +50,10 @@ Builtins :: {}.{
 		StartsWith,
 		EndsWith,
 
+		## `Str.contains`: `0 < strpos(s, p)`, the dialect's search function
+		## (never `LIKE`, whose `%` and `_` are patterns).
+		StrContains,
+
 		## `Str.count_utf8_bytes`.
 		ByteLen,
 		StrIsEmpty,
@@ -107,6 +111,7 @@ Builtins :: {}.{
 		{ prim: Code.prim(Str.concat), form: Concat },
 		{ prim: Code.prim(Str.starts_with), form: StartsWith },
 		{ prim: Code.prim(Str.ends_with), form: EndsWith },
+		{ prim: Code.prim(Str.contains), form: StrContains },
 		{ prim: Code.prim(Str.count_utf8_bytes), form: ByteLen },
 		{ prim: Code.prim(Str.is_empty), form: StrIsEmpty },
 		{ prim: Code.prim(Try.is_eq), form: Eq },

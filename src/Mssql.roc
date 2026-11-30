@@ -200,6 +200,12 @@ Mssql :: {}.{
 			# Character counts in UTF-16 units, as `SUBSTRING` and `RIGHT` count; `LEN` drops trailing spaces (19 G16).
 			Call({ name: "length", args: [x], distinct: Bool.False }) => Ok(cat([t("(DATALENGTH("), r.expr(x)?, t(") / 2)")]))
 			Call({ name: "substr", args: [x, a, n], distinct: Bool.False }) => Ok(cat([t("SUBSTRING("), r.expr(x)?, t(", "), r.expr(a)?, t(", "), r.expr(n)?, t(")")]))
+			# `CHARINDEX` with the binary collation (03 R115) matches trailing spaces
+			# too, but gives 0 for the empty needle: that one is found at 1.
+			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => {
+				needle = r.expr(y)?
+				Ok(cat([t("(CASE WHEN DATALENGTH("), needle, t(") = 0 THEN 1 ELSE CHARINDEX("), needle, t(", "), r.expr(x)?, t(") END)")]))
+			}
 			# UTF-8 bytes (03 R131): the collation only names the code page of the cast.
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("DATALENGTH(CAST("), r.expr(x)?, t(" COLLATE Latin1_General_100_CI_AS_SC_UTF8 AS VARCHAR(MAX)))")]))
 			# The sequence of an identity column (19 G36).
@@ -1244,6 +1250,7 @@ expect {
 		and sql(out(Cast({ value: Aggregate({ name: "avg", args: [col("a")], distinct: Bool.False, filter: Err(None) }), to: Double }))) == "SELECT CAST(avg(CAST([t1].[a] AS FLOAT)) AS FLOAT) AS [v] FROM [t] AS [t1]"
 		and sql(out(Call({ name: "||", args: [col("a"), col("b")], distinct: Bool.False }))) == "SELECT CONCAT([t1].[a], [t1].[b]) AS [v] FROM [t] AS [t1]"
 		and sql(out(Call({ name: "length", args: [col("a")], distinct: Bool.False }))) == "SELECT (DATALENGTH([t1].[a]) / 2) AS [v] FROM [t] AS [t1]"
+		and sql(out(Call({ name: "strpos", args: [col("a"), Slot({ at: 0, ty: Text })], distinct: Bool.False }))) == "SELECT (CASE WHEN DATALENGTH(@p1 COLLATE Latin1_General_100_BIN2) = 0 THEN 1 ELSE CHARINDEX(@p1 COLLATE Latin1_General_100_BIN2, [t1].[a]) END) AS [v] FROM [t] AS [t1]"
 		and sql(out(Call({ name: "octet_length", args: [col("a")], distinct: Bool.False }))) == "SELECT DATALENGTH(CAST([t1].[a] COLLATE Latin1_General_100_CI_AS_SC_UTF8 AS VARCHAR(MAX))) AS [v] FROM [t] AS [t1]"
 		and sql(out(Keyword(CurrentTimestamp))) == "SELECT SYSUTCDATETIME() AS [v] FROM [t] AS [t1]"
 }
