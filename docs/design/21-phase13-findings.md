@@ -370,3 +370,38 @@ F-13e.2. A function value in the bound value is the same at every site when its 
 F-13e.3. The package can make the decoder site-independent without changing its interface (R201): `static_speed` on `1b4adc3` from over 90 s and 3,214,350 bytes to 19.35 s and 840,222 bytes; on `ee91030` 1,081,966 to 1,027,422 bytes, time unchanged.
 
 F-13e.4. This is not the compiler fix, and does not replace it: a user helper that receives a closure of its own per site (as in the issue's package-free program) is still inlined at each site until the fork's fix lands. The prototype only stops the package from adding such a closure to every `Prepared`.
+
+## 12. Release check on 088b758
+
+The pin moves to `nightly-reify-2026-11-27-088b758` (branch `reify`, commit `088b75882c`, on upstream `f79ae91`; it has the fixes of roc-lang/roc#13625, a miscompile, and #13627, the inliner). Every run below used the published release asset (`roc version`: `nightly-reify-2026-11-27-088b758`), not a Debug build, on `main` at 94c5090 (R201) plus the pin.
+
+F-13f.1. The asset `roc_nightly-reify-linux_x86_64-2026-11-27-088b758.tar.gz` has SHA-256 `02fcbd248e28a405a32e9c2eb7778200a4d39329daec63187e14d827e4782940`; it holds `roc` (SHA-256 `71a1807e0949d79eee44f9d9142b726583b3d0c32dd5667c6c7deb08692893ef`), `LICENSE` and `legal_details`.
+
+| Exit test | Result |
+| --- | --- |
+| `scripts/capped.sh 16G 2400 bash scripts/all_tests.sh` (load 67 at the start, from other jobs on the machine; no `RUN_TIMEOUT` needed) | Passed |
+| `scripts/ci_local.sh` | Passed, every step: test, postgres-15 (with the bundle test on `PGHOST`), pgvector, sqlite-3.37.2, sqlite-system, duckdb-2.0.1, mysql-8.4, mssql-2022. Differential: 217, 217 (Roc driver), 209, 209, 213, 203, 200 checks, 0 failed. The whole script under one 5,400 s limit was stopped in the mysql-8.4 step (load 9 to 14); mysql-8.4 and mssql-2022 then ran on their own with the same functions and passed |
+| `scripts/bundle.sh`, `python3 -I scripts/doc_snippets.py .`, `scripts/bundle_test.sh` (local URLs) | Passed |
+
+`scripts/build_budget.sh`, one row at a time, 20:08 to 20:10 UTC:
+
+| Row | Limit | `1b4adc3` (s, §9.3) | `088b758` (s) | Peak (GB) | Section sum (bytes) | Load | Result |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `static_speed` | 30 s, 4 GB | 87.89 | 11.58 | 0.95 | 840,222; markers 0 of 4 | 3.97 | Pass |
+| `dynamic_speed` | 150 s, 4 GB | 56.61 | 50.79 | 1.75 | 2,831,694 | 3.83 | Pass |
+| `dynamic_dev` | 20 s, 8 GB | 8.65 | 7.45 | 0.56 | 9,688 (file 12,262,752; F-13c.3) | 4.04 | Pass |
+| `runtime_one` | 30 s, 4 GB | 13.03 | 11.46 | 0.56 | 999,646 | 4.12 | Pass |
+
+No reference pair (R173): the reference tree does not build on this compiler (§9.3). `static_speed` exits 2, a build with warnings, as before.
+
+F-13f.2. The bundles, `.tmp/bundles/urls.txt` (the docs' header now names the new `squealbee-` and `basic-cli-` files):
+
+| Bundle | File | Bytes |
+| --- | --- | ---: |
+| roc-postgres-wire | `7sXM6K8Mk8xRn2AHegggsixhLa63KnfDigD88bRhheKU.tar.zst` (the published 0.0.1, unchanged) | 10,222 |
+| squealbee | `squealbee-F8UR9KfPdMecwQ7qx2FWpzjBigy9aA34ahuMzBcDmxDX.tar.zst` | 195,802 |
+| pg-session | `pg-session-A1GQv3qpo5uY76Co8Lb1LdKjY7AknbrWP86TwyAnBs2q.tar.zst` | 2,875 |
+| basic-cli | `basic-cli-2WHWRKBjC1z2oFMJhQWKp2VqxCS5zVwfRXyKioHkMzH2.tar.zst` | 3,942 |
+| basic-webserver | `basic-webserver-CDestjJ3uC1wobsv85fFjc7MHeU3JVCjsyGsissfqNa9.tar.zst` | 5,157 |
+
+The pin is on `main` (`.roc-version`, the README, `docs/guide/setup.md`); `postgres-wire/` still names `ee91030`, as its published 0.0.1 does.
