@@ -38,7 +38,15 @@ set -euo pipefail
 cd "$REPO"
 out="$REPO/.tmp/e2e"
 mkdir -p "$out"
+# E2E_PARTS="cli server" (default both) splits the run without LIBRARY in two:
+# cli (the basic-cli and search checks) and server (basic-webserver, the race).
+e2e_part() {
+	[ -z "${E2E_PARTS:-}" ] && return 0
+	case " $E2E_PARTS " in *" $1 "*) return 0 ;; esac
+	return 1
+}
 
+if [ "$#" != 0 ] || e2e_part cli; then
 roc_capped build tests/e2e/cli.roc --output="$out/cli" >"$out/cli.build.log" 2>&1 || {
 	cat "$out/cli.build.log"
 	exit 1
@@ -47,12 +55,16 @@ roc_capped build tests/search/cli.roc --output="$out/search" >"$out/search.build
 	cat "$out/search.build.log"
 	exit 1
 }
+fi
 if [ "$#" = 0 ]; then
+	if e2e_part cli; then
 	echo "# basic-cli 0.28.1"
 	# Its transaction checks make a database file in the current directory.
 	(cd "$out" && "$CAPPED" 4G 120 ./cli)
 	echo "# search, basic-cli 0.28.1"
 	"$CAPPED" 4G 120 "$out/search"
+	fi
+	if e2e_part server; then
 	roc_capped build tests/e2e/server.roc --output="$out/server" >"$out/server.build.log" 2>&1 || {
 		cat "$out/server.build.log"
 		exit 1
@@ -61,6 +73,7 @@ if [ "$#" = 0 ]; then
 	(cd "$out" && "$CAPPED" 4G 120 ./server)
 	echo "# two migration runners at once, basic-cli's SQLite"
 	scripts/race.sh sqlite
+	fi
 else
 	for lib in "$@"; do
 		if [ "$lib" = postgres ]; then

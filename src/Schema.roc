@@ -130,7 +130,7 @@ Schema :: {}.{
 					_ =>
 						match Schema.scalar(item, types) {
 							Ok(m) if m.checks.is_empty() => plain(ArrayOf(m.ty))
-							Ok(_) => Err("a list of ${item.name()} has no column type: the element's range would not be checked; use a list of I16, I32 or I64, or Sql.JsonOf(List(a))")
+							Ok(_) => Err("a list of ${item.name()} has no column type: the element's range would not be checked; use a list of I64, or Sql.JsonOf(List(a))")
 							Err(_) => Err("a list of ${item.name()} has no column type; use Sql.JsonOf(List(a))")
 						}
 				}
