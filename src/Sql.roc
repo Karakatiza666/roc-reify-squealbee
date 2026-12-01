@@ -3730,11 +3730,22 @@ read_list = |nullable, replies| match replies {
 
 ## The decoder of `ready_one` (03 R230): the first row of the one reply, or
 ## `NotFound` when it has none. A top-level function with no captures (03 R201).
-read_head : List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound]), Sql.Error) where [row.Sql.Readable]
-read_head = |nullable, replies| match read_list(nullable, replies) {
-	Ok([first, ..]) => Ok(Ok(first))
-	Ok([]) => Ok(Err(NotFound))
-	Err(e) => Err(e)
+# Written with `rows.first()`, not a match on `read_list`'s result with the
+# pattern `Ok([first, ..])`: that form makes `roc build` (088b758) crash
+# with SIGSEGV in `boxy_lowering` for a PostgreSQL chain whose lambda captures
+# a value (Phase 14, agent F).
+read_head :List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound]), Sql.Error) where [row.Sql.Readable]
+read_head = |nullable, replies| match replies {
+	[reply] =>
+		match Decode.rows(reply, nullable) {
+			Ok(rows) =>
+				match rows.first() {
+					Ok(x) => Ok(Ok(x))
+					Err(_) => Ok(Err(NotFound))
+				}
+			Err(p) => Err(decode_error(p))
+		}
+	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
 }
 
 ## The decoder of `ready_value` (03 R232): the one row of the one reply. Any
