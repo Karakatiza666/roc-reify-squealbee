@@ -59,7 +59,8 @@ init! = || {
 	conn = Sql.connect!(PgServer.driver(pg)) ? |e| Exit(say!("cannot connect: ${Str.inspect(e)}"))
 	files = Migrations.all ? |e| Exit(say!("a migration file: ${Str.inspect(e)}"))
 	applied = conn.migrate!(files) ? |e| Exit(say!("the migrations failed: ${Str.inspect(e)}"))
-	drift = conn.verify!(Shop.schema) ? |e| Exit(say!("cannot read the schema: ${Str.inspect(e)}"))
+	# A default or check that `verify!` cannot read is not drift (`kept_drift`).
+	drift = conn.verify!(Shop.schema).map_ok(|ds| Sql.kept_drift(ds, []).other) ? |e| Exit(say!("cannot read the schema: ${Str.inspect(e)}"))
 	conn.close!()
 	if !drift.is_empty() {
 		return Err(Exit(say!("the database differs from the schema: ${Str.join_with(drift.map(Sql.drift_text), "; ")}")))

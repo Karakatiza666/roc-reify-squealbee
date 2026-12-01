@@ -42,6 +42,7 @@ MySQL DDL is not transactional: each DDL statement commits. So each statement of
 | A dropped foreign key | `ALTER TABLE .. DROP FOREIGN KEY <fk>, DROP INDEX <fk>`, one statement. A dropped primary key: `DROP PRIMARY KEY` |
 | An index of your own on the columns of a foreign key | A second index (MySQL gives warning 1831, not an error). The foreign key uses its own index, so you can drop yours (no error 1553) |
 | An index with the name of a foreign key of its table | Error 1061 (`Duplicate key name`) when the DDL runs: give indexes and foreign keys different names |
+| `verify!` of defaults and checks | Reads `information_schema.COLUMNS.COLUMN_DEFAULT` and `CHECK_CONSTRAINTS`. MySQL stores these texts escaped once more (`_utf8mb4\'a\'`); `verify!` removes that escape and the charset. A literal default (`DEFAULT 5`, not `DEFAULT (5)`, which the package writes) is read as its value ([Migrations](migrations.md#what-verify-compares)) |
 | A dropped foreign key on a database made before 0.0.1 | A database made by an earlier build has the index that MySQL made for each foreign key, also with the key's name, so `DROP FOREIGN KEY fk, DROP INDEX fk` works there too. But if MySQL had dropped its own index because the schema had an index on the same columns, `DROP INDEX fk` is error 1091 (`Can't DROP`), and the section fails. The plan cannot see this case: write that section by hand, `ALTER TABLE t DROP FOREIGN KEY fk` |
 
 ### After a failed section

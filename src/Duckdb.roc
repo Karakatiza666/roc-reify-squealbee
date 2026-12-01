@@ -351,9 +351,10 @@ here = "database_name = current_database() AND schema_name = current_schema() AN
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT table_name AS \"table\" FROM duckdb_tables() WHERE ${here} ORDER BY 1", ["table"]),
-	rows_request("SELECT c.table_name AS \"table\", c.column_name AS \"column\", c.data_type AS \"type\", NOT c.is_nullable AS \"not_null\" FROM duckdb_columns() AS c JOIN duckdb_tables() AS t ON t.table_oid = c.table_oid WHERE t.database_name = current_database() AND t.schema_name = current_schema() AND NOT t.internal ORDER BY c.table_name, c.column_index", ["table", "column", "type", "not_null"]),
+	rows_request("SELECT c.table_name AS \"table\", c.column_name AS \"column\", c.data_type AS \"type\", NOT c.is_nullable AS \"not_null\", COALESCE(c.column_default, '') AS \"default\" FROM duckdb_columns() AS c JOIN duckdb_tables() AS t ON t.table_oid = c.table_oid WHERE t.database_name = current_database() AND t.schema_name = current_schema() AND NOT t.internal ORDER BY c.table_name, c.column_index", ["table", "column", "type", "not_null", "default"]),
 	rows_request("SELECT table_name AS \"table\", constraint_type AS \"kind\", array_to_string(constraint_column_names, ',') AS \"columns\", COALESCE(referenced_table, '') AS \"ref_table\", array_to_string(referenced_column_names, ',') AS \"ref_columns\" FROM duckdb_constraints() WHERE database_name = current_database() AND schema_name = current_schema() AND constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') ORDER BY 1, constraint_index", ["table", "kind", "columns", "ref_table", "ref_columns"]),
 	rows_request("SELECT table_name AS \"table\", index_name AS \"name\" FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = current_schema() ORDER BY 1, 2", ["table", "name"]),
+	rows_request("SELECT table_name AS \"table\", constraint_name AS \"name\", expression AS \"check\" FROM duckdb_constraints() WHERE database_name = current_database() AND schema_name = current_schema() AND constraint_type = 'CHECK' ORDER BY 1, 2", ["table", "name", "check"]),
 ]
 
 ## The live tables of the replies of `catalog_requests`. A foreign key's
@@ -364,6 +365,7 @@ live_tables = |replies| {
 	columns = rows(1)
 	keys = rows(2)
 	indexes = rows(3)
+	checks = rows(4)
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
@@ -372,7 +374,8 @@ live_tables = |replies| {
 			{
 				name,
 				strict: Bool.False,
-				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False }),
+				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False, default: Dialect.cell_text(x, "default") }),
+				checks: mine(checks).map(|x| { name: Dialect.cell_text(x, "name"), text: Dialect.cell_text(x, "check") }),
 				keys: mine(keys).map(
 					|x| {
 						kind = match Dialect.cell_text(x, "kind") {

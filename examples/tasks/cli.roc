@@ -79,7 +79,8 @@ open! = |file| {
 	conn = Sql.connect!(SqliteCli.driver(db)).map_err(Str.inspect)?
 	files = Migrations.all.map_err(Str.inspect)?
 	_ = conn.migrate!(files).map_err(Str.inspect)?
-	drift = conn.verify!(Tasks.schema).map_err(Str.inspect)?
+	# A default or check that `verify!` cannot read is not drift (`kept_drift`).
+	drift = conn.verify!(Tasks.schema).map_ok(|ds| Sql.kept_drift(ds, []).other).map_err(Str.inspect)?
 	if drift.is_empty() {
 		Ok(conn)
 	} else {

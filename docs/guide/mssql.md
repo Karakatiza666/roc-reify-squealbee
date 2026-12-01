@@ -53,3 +53,4 @@ SQL Server DDL is transactional: each section runs in a transaction, and a faile
 | A renamed table, column, index or constraint | `EXEC sp_rename` |
 | The primary key | Named `<table>_pkey`, so a plan can drop it |
 | An identity added to or dropped from a column | No form: write the section by hand |
+| `verify!` of defaults and checks | Reads `sys.default_constraints` and `sys.check_constraints`. SQL Server stores `IN (..)` as `OR` in another order, each literal in parentheses, and `COLLATE` after them; `verify!` compares the canonical form. The default of the identity's sequence is not compared ([Migrations](migrations.md#what-verify-compares)) |

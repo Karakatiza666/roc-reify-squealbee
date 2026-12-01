@@ -1131,9 +1131,10 @@ type_text = "LOWER(CASE WHEN y.name IN (N'nvarchar', N'nchar') THEN y.name + N'(
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT t.name AS [table] FROM sys.tables AS t WHERE t.is_ms_shipped = 0 ORDER BY t.name", ["table"]),
-	rows_request("SELECT t.name AS [table], c.name AS [column], ${type_text} AS [type], CAST(1 - c.is_nullable AS BIT) AS [not_null], CAST(0 AS BIT) AS [identity] FROM sys.columns AS c JOIN sys.tables AS t ON t.object_id = c.object_id JOIN sys.types AS y ON y.user_type_id = c.user_type_id WHERE t.is_ms_shipped = 0 ORDER BY t.name, c.column_id", ["table", "column", "type", "not_null", "identity"]),
+	rows_request("SELECT t.name AS [table], c.name AS [column], ${type_text} AS [type], CAST(1 - c.is_nullable AS BIT) AS [not_null], CAST(0 AS BIT) AS [identity], COALESCE(d.definition, N'') AS [default] FROM sys.columns AS c JOIN sys.tables AS t ON t.object_id = c.object_id JOIN sys.types AS y ON y.user_type_id = c.user_type_id LEFT JOIN sys.default_constraints AS d ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id WHERE t.is_ms_shipped = 0 ORDER BY t.name, c.column_id", ["table", "column", "type", "not_null", "identity", "default"]),
 	rows_request("SELECT t.name AS [table], CASE WHEN k.type = 'PK' THEN N'PRIMARY KEY' ELSE N'UNIQUE' END AS [kind], k.name AS [name], STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY ic.key_ordinal) AS [columns], N'' AS [ref_table], N'' AS [ref_columns], N'' AS [on_delete] FROM sys.key_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id JOIN sys.index_columns AS ic ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id GROUP BY t.name, k.type, k.name UNION ALL SELECT t.name, N'FOREIGN KEY', f.name, STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(rt.name), STRING_AGG(rc.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(REPLACE(f.delete_referential_action_desc, N'_', N' ')) FROM sys.foreign_keys AS f JOIN sys.tables AS t ON t.object_id = f.parent_object_id JOIN sys.tables AS rt ON rt.object_id = f.referenced_object_id JOIN sys.foreign_key_columns AS fc ON fc.constraint_object_id = f.object_id JOIN sys.columns AS c ON c.object_id = fc.parent_object_id AND c.column_id = fc.parent_column_id JOIN sys.columns AS rc ON rc.object_id = fc.referenced_object_id AND rc.column_id = fc.referenced_column_id GROUP BY t.name, f.name ORDER BY 1, 3", ["table", "kind", "name", "columns", "ref_table", "ref_columns", "on_delete"]),
 	rows_request("SELECT t.name AS [table], i.name AS [name] FROM sys.indexes AS i JOIN sys.tables AS t ON t.object_id = i.object_id WHERE i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.type > 0 AND t.is_ms_shipped = 0 ORDER BY 1, 2", ["table", "name"]),
+	rows_request("SELECT t.name AS [table], k.name AS [name], k.definition AS [check] FROM sys.check_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id WHERE t.is_ms_shipped = 0 ORDER BY 1, 2", ["table", "name", "check"]),
 ]
 
 live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
@@ -1142,6 +1143,7 @@ live_tables = |replies| {
 	columns = rows(1)
 	keys = rows(2)
 	indexes = rows(3)
+	checks = rows(4)
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
@@ -1150,7 +1152,8 @@ live_tables = |replies| {
 			{
 				name,
 				strict: Bool.False,
-				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False }),
+				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False, default: Dialect.cell_text(x, "default") }),
+				checks: mine(checks).map(|x| { name: Dialect.cell_text(x, "name"), text: Dialect.cell_text(x, "check") }),
 				keys: mine(keys).map(
 					|x| {
 						kind = match Dialect.cell_text(x, "kind") {

@@ -241,14 +241,22 @@ Dialect :: {}.{
 
 	## A table as the live catalog shows it (05 §9.6). `ty` is the catalog's
 	## type text; `identity` and `strict` count only where `Catalog.reports`
-	## says the catalog shows them.
+	## says the catalog shows them. `default` is the expression of the
+	## column's default as the catalog stores it, "" when it has none;
+	## `checks` are the table's `CHECK` constraints (03 R220).
 	LiveTable : {
 		name : Str,
 		strict : Bool,
-		columns : List({ name : Str, ty : Str, not_null : Bool, identity : Bool }),
+		columns : List({ name : Str, ty : Str, not_null : Bool, identity : Bool, default : Str }),
 		keys : List(Dialect.LiveKey),
 		indexes : List(Str),
+		checks : List(Dialect.LiveCheck),
 	}
+
+	## A `CHECK` constraint of a live table: its name ("" when the catalog
+	## has none) and its expression as the catalog stores it, without
+	## `CHECK`.
+	LiveCheck : { name : Str, text : Str }
 
 	## A primary, unique or foreign key of a live table. `on_delete` is the
 	## action's SQL words (`NO ACTION`, `CASCADE`, ..); "" for the others.

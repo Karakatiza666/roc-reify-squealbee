@@ -550,19 +550,26 @@ Sql :: {}.{
 	## `verify!`'s drift split by the snapshot (03 R76): `kept` is each
 	## `ExtraTable` or `ExtraColumn` that `Sql.check(..).pending_drops` lists
 	## (what a `KeepData` file kept: in the database, not in the schema), and
-	## `other` is the rest. A deploy step prints the first and fails on the
-	## second.
+	## each `ExtraCheck` that reads a kept column; `not_compared` is each
+	## `NotCompared` (a default or check text that `verify!` cannot read,
+	## 03 R222), which is not drift; `other` is the rest. A deploy step prints
+	## the first two and fails on the third.
 	##
 	## agreed = Sql.check(snapshot, schema)?
 	## split = Sql.kept_drift(conn.verify!(schema)?, agreed.pending_drops)
-	kept_drift : List(Sql.Drift), List(Str) -> { kept : List(Sql.Drift), other : List(Sql.Drift) }
+	kept_drift : List(Sql.Drift), List(Str) -> { kept : List(Sql.Drift), not_compared : List(Sql.Drift), other : List(Sql.Drift) }
 	kept_drift = |drift, pending| {
 		is_kept = |d| match d {
 			ExtraTable(t) => pending.contains(t)
 			ExtraColumn(c) => pending.contains("${c.table}.${c.column}")
+			ExtraCheck(k) => k.columns.any(|c| pending.contains("${k.table}.${c}"))
 			_ => Bool.False
 		}
-		{ kept: drift.keep_if(is_kept), other: drift.drop_if(is_kept) }
+		is_note = |d| match d {
+			NotCompared(_) => Bool.True
+			_ => Bool.False
+		}
+		{ kept: drift.keep_if(is_kept), not_compared: drift.keep_if(is_note), other: drift.drop_if(|d| is_kept(d) or is_note(d)) }
 	}
 
 	## A calendar date: `DATE` on PostgreSQL, `TEXT` (`YYYY-MM-DD`) on SQLite
@@ -2319,10 +2326,14 @@ Sql :: {}.{
 
 		## The differences between a schema and the live database (05 §9.6):
 		## missing and extra tables, columns and indexes, a column whose type
-		## or nullability differs, primary, unique and foreign keys, and
-		## SQLite's `STRICT`. It reads the catalog (`pg_catalog`; SQLite's
-		## `pragma_table_list`, `pragma_table_xinfo`, `pragma_foreign_key_list`
-		## and `pragma_index_list`). Defaults and checks are not compared. A
+		## or nullability differs, primary, unique and foreign keys, SQLite's
+		## `STRICT`, column defaults and `CHECK`s. It reads the catalog
+		## (`pg_catalog`; SQLite's `pragma_table_list`, `pragma_table_xinfo`,
+		## `pragma_foreign_key_list`, `pragma_index_list` and `sqlite_schema`;
+		## `information_schema` or `sys` on the others). Defaults and checks
+		## are compared in a canonical form, since each engine stores them
+		## rewritten; a text it cannot read is `NotCompared`, which
+		## `Sql.kept_drift` keeps apart from the drift (03 R220 to R222). A
 		## column or table that a `KeepData` file kept is reported as extra.
 		## For CI after the files are applied, and as a start-up check.
 		verify! : Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), Sql.Error)

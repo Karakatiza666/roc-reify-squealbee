@@ -28,3 +28,4 @@ SQLite changes few things with `ALTER TABLE`. A change it cannot make in place (
 | Transactions | Each section runs in a transaction that starts with `BEGIN IMMEDIATE`. That is also the lock between two runners: no lock statement |
 | A `-- reify: no-transaction` section | Runs with no transaction; two runners can both run it, so each statement must be safe to run twice ([Migrations](migrations.md#indexes-without-a-long-lock-postgresql)) |
 | basic-webserver | The pool keeps foreign keys on, so a rebuild is refused there. Run the basic-cli tool's `up` before the server starts ([Migrations](migrations.md#sqlite-on-basic-webserver)) |
+| `verify!` of defaults and checks | Defaults from `pragma_table_xinfo` (`dflt_value`); checks from each table's `CREATE TABLE` text in `sqlite_schema`. A column's check has no name there: `verify!` gives it `<table>_<column>_check` ([Migrations](migrations.md#what-verify-compares)) |
