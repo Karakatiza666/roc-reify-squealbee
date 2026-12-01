@@ -243,3 +243,5 @@ expect failed(Server(Unique({ constraint: "" }))) == (409, "{\"error\":\"a value
 expect failed(Server(Unique({ constraint: "customers_email_unique" }))) == (409, "{\"error\":\"the email is taken\"}")
 expect failed(Server(Unique({ constraint: "products_barcode_unique" }))) == (409, "{\"error\":\"the barcode is taken\"}")
 expect failed(Server(Unique({ constraint: "products_sku_unique" }))) == (409, "{\"error\":\"a value that must be unique is taken\"}")
+# The key by the schema, whatever the engine calls it (SQLite names the columns).
+expect failed(Server(Unique({ constraint: "customers.email" }))) == (409, "{\"error\":\"the email is taken\"}")
