@@ -34,7 +34,8 @@ plain Roc expects. For each line of this engine's targets (`postgres`, or
 A translated case (Phase 2) has `expect_objects` in place of `expect`: one JSON
 object per row, as plain Roc encodes the result record. Its values in field-name
 order are the row (the translator orders output columns by name); numbers
-compare by value, `null` is NULL, `true` and `false` are 1 and 0.
+compare by value, `null` is NULL, `true` and `false` are 1 and 0. The cases of
+the rule `numeric` (`Sql.Numeric`) compare as exact text, so the scale counts.
 
 Values compare as text: NULL is `NULL`, booleans are `1` and `0`. Every
 PostgreSQL call has a time limit; SQLite reads at most 10,000 rows a step.
@@ -94,6 +95,15 @@ INSERT INTO zoned VALUES
  (2, '2024-02-29T05:30:00+05:30', '1970-01-01T00:00:00Z'),
  (3, '1969-12-31T23:59:59.999999-01:00', '1969-12-31T23:59:59.999999-01:00'),
  (4, '2038-01-19T03:14:08Z', '2038-01-19T03:14:08Z');
+""",
+    # Phase 15 (`Sql.Numeric`, PostgreSQL only): the same rows as `amount_rows`
+    # in tests/differential/Translated.roc.
+    'numeric': """
+CREATE TABLE amounts (id BIGINT PRIMARY KEY, a NUMERIC NOT NULL, b NUMERIC NOT NULL, c NUMERIC);
+INSERT INTO amounts VALUES (1, '1.50', '2.25', '1.5'), (2, '-0.005', '3', NULL),
+ (3, '123456789012345678901234567890123456789012345678901234567890', '0.000000000000000000000000000001', '-7'),
+ (4, '-0.00', '0', '0.000'), (5, '2.5', '-2.5', NULL), (6, '-1.005', '1.005', '-1.005'),
+ (7, '999999999999999999999.999999999999999999', '-0.15', '1.50');
 """,
 }
 
@@ -756,7 +766,11 @@ def main():
                 elif not good:
                     detail = 'engine error: %s' % got
                 else:
-                    if 'expect_objects' in c:
+                    if c['rule'] == 'numeric':
+                        # `Sql.Numeric` (03 R298): exact text, so the scale counts.
+                        want = [[norm(o[k]) for k in sorted(o)] for o in (x if isinstance(x, dict) else json.loads(x) for x in c['expect_objects'])]
+                        got = [[norm(x) for x in row] for row in got]
+                    elif 'expect_objects' in c:
                         want = [object_row(o) for o in c['expect_objects']]
                         shape = want[0] if want else []
                         got = [[cell_canon(x, shape[i] if i < len(shape) else None) for i, x in enumerate(row)] for row in got]

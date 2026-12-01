@@ -21,6 +21,7 @@ The column type of each Roc type, for each dialect. Where a SQL type holds more 
 | `Sql.Timestamp` | `TIMESTAMP` | The same | `TIMESTAMP` | `DATETIME(6)` | `DATETIME2(6)` |
 | `Postgres.Timestamptz` | `TIMESTAMPTZ` | Refused | `TIMESTAMPTZ` | Refused | Refused |
 | `Sql.Uuid` | `UUID` | `TEXT` | `UUID` | `CHAR(36)` | `CHAR(36)` |
+| `Sql.Numeric` | `NUMERIC`; `NUMERIC(p, s)` with `Def.numeric` ([below](#exact-decimals-of-any-size)) | Refused | Not yet: refused without `Def.numeric` | Not yet, as DuckDB | Not yet, as DuckDB |
 | `Sql.JsonOf(a)` | `JSONB` | `TEXT` with `CHECK (json_valid(..))`, which needs `json1` | `JSON` | `JSON` | `NVARCHAR(MAX)` with `CHECK (ISJSON(..) = 1)` |
 | A list of an item type that needs no `CHECK`: `List(I64)`, `List(Str)`, `List(Bool)`, `List(F64)`, `List(Sql.Date)`, .. | An array: `BIGINT[]`, `TEXT[]`, .. | Refused: use `Sql.JsonOf(List(a))` | An array, as PostgreSQL (`VARCHAR[]`, ..) | Refused, as SQLite | Refused, as SQLite |
 
@@ -44,6 +45,7 @@ Refused on every dialect: `U64`, `I128`, `U128`, records, tuples, unions with pa
 | `Bool` | MySQL, SQL Server | A `TINYINT` with `CHECK (.. IN (0, 1))` on MySQL, a `BIT` on SQL Server. A query reads it as a Roc `Bool`, as on the other dialects | Nothing |
 | `Sql.JsonOf(a)` | SQL Server | Text with an `ISJSON` check; MySQL and DuckDB have a JSON type | Nothing |
 | Lists | SQLite, MySQL, SQL Server | No array type: a list column stops the build | Use `Sql.JsonOf(List(a))` |
+| `Sql.Numeric` | SQLite, DuckDB, MySQL, SQL Server | Not designed yet: a `Sql.Numeric` column or captured value without `Def.numeric` stops the build. With `Def.numeric`, DuckDB, MySQL and SQL Server write `DECIMAL(p, s)` in DDL, but a captured value is still refused | Use it on PostgreSQL; elsewhere a `Dec` |
 
 The dialect pages give the other differences ([DuckDB](duckdb.md), [MySQL](mysql.md), [SQL Server](mssql.md)).
 
@@ -65,6 +67,59 @@ expect a.offset_minutes() == 120 and b.offset_minutes() == 0
 # A text with no offset names no instant: it is refused.
 expect Postgres.Timestamptz.from_str("2026-11-25T10:00:00").is_err()
 ```
+
+## Exact decimals of any size
+
+`Sql.Numeric` is PostgreSQL's `numeric`: an exact number of any size that keeps its scale (`1.50` has two places). Use it where `Dec`'s 18 places or 20 integer digits do not fit, or where the scale is part of the value (money). The column is `NUMERIC`, of any precision; `Def.numeric(|r| r.total, 12, 2)` makes it `NUMERIC(12, 2)`, and PostgreSQL then rounds a value with more places to 2 and refuses one with more than 10 integer digits.
+
+<!-- snippet: docs/guide/snippets/numeric.roc#table -->
+```roc
+Invoice : { id : I64, total : Sql.Numeric, rate : Sql.Numeric }
+
+invoices : Sql.Table(Pg, Invoice, { total : Sql.Numeric, rate : Sql.Numeric })
+invoices = Sql.table("invoices")
+
+# `total` is NUMERIC(12, 2); `rate` is NUMERIC, of any precision.
+invoices_def : Sql.Defined(Pg)
+invoices_def = invoices.define().identity(|i| i.id).numeric(|i| i.total, 12, 2).done()
+
+# The amount due, rounded to cents by the database, as plain Roc would round it.
+due : Sql.Numeric -> Sql.Prepared(Pg, List({ id : I64, due : Sql.Numeric }))
+due = |least| Sql.from(invoices).filter(|i| i.total >= least).select(|i| { id: i.id, due: (i.total * i.rate).round_to(2) }).ready()
+
+```
+
+The arithmetic is PostgreSQL's, in plain Roc too, so a lambda gives the same value in the database and in the program:
+
+| Operation | In a lambda | Scale of the result |
+| --- | --- | --- |
+| `a + b`, `a - b` | Yes | The larger of the two |
+| `a * b` | Yes | The sum of the two (exact) |
+| `-a` | Yes | The same |
+| `a.round_to(s)` | Yes: `round(a, s)` | `s`; a tie goes away from zero (`2.5` to `3`, `-2.5` to `-3`) |
+| `==`, `<`, `<=`, `>`, `>=` | Yes | By value: `1.5 == 1.50` |
+| `/` | No: `Sql.Numeric` has no `div_by`, so it is a type error | PostgreSQL chooses the scale of a quotient by a rule of its own |
+| `from_str`, `to_str`, `from_i64`, `from_dec`, `to_dec`, `scale` | No (compute them before or after the statement) | `to_str` keeps the scale; `to_dec` rounds to 18 places |
+
+<!-- snippet: docs/guide/snippets/numeric.roc#values -->
+```roc
+num : Str -> Sql.Numeric
+num = |text| Sql.Numeric.from_str(text) ?? Sql.Numeric.from_i64(0)
+
+# `*` keeps every place: the scale is the sum of the two.
+expect (num("19.99") * num("0.075")).to_str() == "1.49925"
+# `round_to` rounds half away from zero.
+expect (num("19.99") * num("0.075")).round_to(2).to_str() == "1.50"
+# `+` and `-` keep the larger scale.
+expect (num("123456789012345678901234567890.5") + num("0.50")).to_str() == "123456789012345678901234567891.00"
+# Equal by value; the text keeps the scale.
+expect num("1.5") == num("1.50")
+expect num("1.5").to_str() != num("1.50").to_str()
+# No exponent, no `NaN`.
+expect Sql.Numeric.from_str("1e3").is_err()
+```
+
+A captured value binds as its text, `$1::NUMERIC`. PostgreSQL's `NaN` and `Infinity` are not `Sql.Numeric` values: reading one is a `Decode` error. PostgreSQL has no negative zero, and neither has `Sql.Numeric`: `-0.00` is `0.00`. In a nested list (a list field read from another table) a value arrives as a JSON number, so only a whole number reads; a value with places is a `Decode` error there.
 
 ## Dates and times on SQLite
 

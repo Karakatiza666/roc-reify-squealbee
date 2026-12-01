@@ -96,6 +96,13 @@ dates = |{}| Sql.table("dates")
 money : Sql.Table(Pg, Money, NewMoney)
 money = Sql.table("money")
 
+Ledger : { id : I64, amount : Sql.Numeric, fee : Sql.Numeric, note : Try(Sql.Numeric, [Null]) }
+
+NewLedger : { amount : Sql.Numeric, fee : Sql.Numeric, note : Try(Sql.Numeric, [Null]) }
+
+ledger : Sql.Table(Pg, Ledger, NewLedger)
+ledger = Sql.table("ledger")
+
 docs : {} -> Sql.Table(db, Doc, NewDoc)
 docs = |{}| Sql.table("docs")
 
@@ -140,6 +147,10 @@ money_def : Sql.Defined(Pg)
 money_def = money.define().identity(|m| m.id).check("positive", |m| m.amount > 0).done()
 
 docs_def = |{}| docs({}).define().identity(|d| d.id).done()
+
+## `Sql.Numeric` (03 R298): `NUMERIC`, and `NUMERIC(30, 2)` with `Def.numeric`.
+ledger_def : Sql.Defined(Pg)
+ledger_def = ledger.define().identity(|l| l.id).numeric(|l| l.fee, 30, 2).done()
 
 ## SQL Server refuses two paths of actions from one table to another (1785,
 ## 20 F-12.4.6): its posts reference the editor's team with `NO ACTION`.
@@ -421,6 +432,8 @@ upsert_phone = |name, phone| Insert({ ctes: [], table: "contacts", alias: "t1", 
 
 q_money = |{}| Sql.from(money).select(|m| { id: m.id, amount: m.amount }).ready()
 
+q_ledger = |{}| Sql.from(ledger).select(|l| { id: l.id, amount: l.amount, fee: l.fee }).ready()
+
 ## Two `TIMESTAMPTZ` values of a row compared by instant: the read does not
 ## depend on the session's time zone.
 MoneyTimes : { id : I64, same : Bool, after : Bool }
@@ -545,7 +558,7 @@ C : {
 
 	## The schema: the main one (`setup`), `contacts` (`keys_setup`) or
 	## `stamps` before its clock column (`stamps_setup`).
-	schema : [Main, Keys, Stamps],
+	schema : [Main, Keys, Stamps, Ledger],
 
 	## The reason the engine must refuse the last write for: `not_null`, `unique`,
 	## `fk`, `check`, `range` (a CHECK, or a type's own range), `type`, `json`,
@@ -626,6 +639,9 @@ cases = [
 	# SQL Server: a key text is `NVARCHAR(450)` (2628). A `BIT` stores any non-zero
 	# number as 1 (20 F-12.4.7), so `bool_is_0_or_1` is not a SQL Server case.
 	refused("long_key_text_mssql", ["mssql"], base.append(ins("teams", ["name"], [[Text(Str.repeat("x", 500))]])), "long"),
+	# `NUMERIC(30, 2)` rounds a value with more places, and refuses 29 integer digits.
+	{ ..ok("ledger_numeric_pg", ["postgres"], [ins("ledger", ["amount", "fee"], [[Text("-0.000000000000000000000000000001"), Text("12.345")]])], { pg: pg(q_ledger({})), lite: [], lite_json: [], duck: [], my: [], ms: [] }, [json({ id: 1, amount: "-0.000000000000000000000000000001", fee: "12.35" })]), schema: Ledger },
+	{ ..refused("ledger_numeric_overflow", ["postgres"], [ins("ledger", ["amount", "fee"], [[Text("0"), Text("10000000000000000000000000000")]])], "range"), schema: Ledger },
 	refused("money_check", ["postgres"], [ins("money", ["amount", "tags", "at"], [[Dec(0.0), Text("{}"), Text("2024-01-01 10:00:00+00")]])], "check"),
 	refused("json_invalid", ["postgres", "sqlite+json1", "duckdb", "mysql", "mssql"], [ins("docs", ["body"], [[Text("not json")]])], "json"),
 	# `unique_index` (03 R192): many rows leave the key absent, wholly or in
@@ -660,6 +676,7 @@ line = |c, target| {
 					match c.schema {
 						Keys => keys_setup(target)
 						Stamps => stamps_setup(target)
+						Ledger => Sql.schema_text([ledger_def]).split_on("\n").keep_if(|l| !l.is_empty())
 						Main => setup(target)
 					}
 				).map(js),

@@ -18,6 +18,7 @@ import Batch
 import Bind
 import Builtins
 import Clock
+import Decimal
 import Decode
 import Dialect
 import Migrate
@@ -841,6 +842,101 @@ Sql :: {}.{
 		}
 	}
 
+	## An exact decimal number of any size, with its scale (`1.50` keeps two
+	## places), as PostgreSQL's `NUMERIC`. Stored as `NUMERIC` (any precision),
+	## or `NUMERIC(p, s)` with `Def.numeric`. For money and other values where
+	## `Dec`'s 18 places or 20 integer digits do not fit. In a lambda: `+`, `-`,
+	## `*`, unary `-`, the comparisons and `round_to`, with PostgreSQL's scales,
+	## so plain Roc gives what the database gives; there is no `/` (03 R299).
+	## PostgreSQL only for now: the other dialects refuse it without
+	## `Def.numeric`.
+	Numeric :: { value : Decimal }.{
+
+		## The number from its text, `-12.340`: a sign, digits, a point.
+		## An exponent (`1e3`), `NaN` and `Infinity` are refused.
+		from_str : Str -> Try(Sql.Numeric, [InvalidNumeric(Str)])
+		from_str = |t| Decimal.from_str(t).map_ok(|d| Numeric.({ value: d }))
+
+		## The canonical text, every place of the scale kept: `-12.340`.
+		to_str : Sql.Numeric -> Str
+		to_str = |Numeric.(x)| x.value.to_str()
+
+		## An integer, scale 0.
+		from_i64 : I64 -> Sql.Numeric
+		from_i64 = |i| Numeric.({ value: Decimal.from_i64(i) })
+
+		## A `Dec`, with the places `Dec.to_str` writes (`1.5`, not `1.500000000000000000`).
+		from_dec : Dec -> Sql.Numeric
+		from_dec = |x| Numeric.({ value: Decimal.from_dec(x) })
+
+		## As a `Dec`, rounded to 18 places; `OutOfRange` when it does not fit.
+		to_dec : Sql.Numeric -> Try(Dec, [OutOfRange])
+		to_dec = |Numeric.(x)| x.value.to_dec()
+
+		## The places after the point: 2 for `1.50`.
+		scale : Sql.Numeric -> U64
+		scale = |Numeric.(x)| x.value.scale()
+
+		## `+`: the scale is the larger of the two.
+		plus : Sql.Numeric, Sql.Numeric -> Sql.Numeric
+		plus = |Numeric.(a), Numeric.(b)| Numeric.({ value: a.value.plus(b.value) })
+
+		## `-`: the scale is the larger of the two.
+		minus : Sql.Numeric, Sql.Numeric -> Sql.Numeric
+		minus = |Numeric.(a), Numeric.(b)| Numeric.({ value: a.value.minus(b.value) })
+
+		## `*`, exact: the scale is the sum of the two.
+		times : Sql.Numeric, Sql.Numeric -> Sql.Numeric
+		times = |Numeric.(a), Numeric.(b)| Numeric.({ value: a.value.times(b.value) })
+
+		## Unary `-`.
+		negate : Sql.Numeric -> Sql.Numeric
+		negate = |Numeric.(a)| Numeric.({ value: a.value.negate() })
+
+		## Rounded or padded to `places` places, half away from zero, as
+		## PostgreSQL's `round(x, places)`; also in a lambda.
+		round_to : Sql.Numeric, U64 -> Sql.Numeric
+		round_to = |Numeric.(a), places| Numeric.({ value: a.value.round_to(places) })
+
+		## `==` by value: `1.5 == 1.50`.
+		is_eq : Sql.Numeric, Sql.Numeric -> Bool
+		is_eq = |Numeric.(a), Numeric.(b)| a.value.compare(b.value) == Eq
+
+		is_lt : Sql.Numeric, Sql.Numeric -> Bool
+		is_lt = |Numeric.(a), Numeric.(b)| a.value.compare(b.value) == Lt
+
+		is_lte : Sql.Numeric, Sql.Numeric -> Bool
+		is_lte = |Numeric.(a), Numeric.(b)| a.value.compare(b.value) != Gt
+
+		is_gt : Sql.Numeric, Sql.Numeric -> Bool
+		is_gt = |Numeric.(a), Numeric.(b)| a.value.compare(b.value) == Gt
+
+		is_gte : Sql.Numeric, Sql.Numeric -> Bool
+		is_gte = |Numeric.(a), Numeric.(b)| a.value.compare(b.value) != Lt
+
+		to_inspect : Sql.Numeric -> Str
+		to_inspect = |x| x.to_str()
+
+		## A captured number binds as its text, cast to `NUMERIC`.
+		encoder_for : Bind.Format -> (Sql.Numeric, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |Numeric.(x), out| Bind.Format.encode_str(x.value.to_str(), out)
+
+		## A cell of text (PostgreSQL's `numeric`) or an integer. `NaN` and
+		## `Infinity` are `Decode` errors.
+		parser_for : encoding -> (state -> Try({ value : Sql.Numeric, rest : state }, err))
+			where [encoding.parse_decimal_text : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+		parser_for = |encoding| {
+			Encoding : encoding
+			|state| {
+				parsed = Encoding.parse_decimal_text(encoding, state)?
+				match Decimal.from_str(parsed.value) {
+					Ok(d) => Ok({ value: Numeric.({ value: d }), rest: parsed.rest })
+					Err(_) => Err(Encoding.invalid_value(encoding, state))
+				}
+			}
+		}
+	}
+
 	## A JSON document holding an `a`: `JSONB`, or `TEXT CHECK (json_valid(..))`
 	## on SQLite, which needs the capability `json1`. (05 §8.3 calls it
 	## `Sql.Json`; a type named `Json` in `Sql` would shadow the builtin `Json`,
@@ -891,6 +987,8 @@ Sql :: {}.{
 		{ type: Code.type_id(timestamp_proxy), name: "Sql.Timestamp", sql_type: Timestamp },
 		{ type: Code.type_id(uuid_proxy), name: "Sql.Uuid", sql_type: Uuid },
 		{ type: Code.type_id(json_proxy), name: "Sql.JsonOf", sql_type: Jsonb },
+		# Precision 0: `NUMERIC` of any precision; `Def.numeric` sets one (03 R298).
+		{ type: Code.type_id(numeric_proxy), name: "Sql.Numeric", sql_type: Numeric({ precision: 0, scale: 0 }) },
 	]
 
 	## The column types a config knows: the package's, the dialect's, each plugin's.
@@ -2334,6 +2432,32 @@ Sql :: {}.{
 		{ prim: Code.prim(Sql.Timestamp.is_gt), form: Gt },
 		{ prim: Code.prim(Sql.Timestamp.is_gte), form: Ge },
 		{ prim: Code.prim(Sql.Uuid.is_eq), form: Eq },
+		# `Sql.Numeric`: PostgreSQL's `numeric` arithmetic has the scales of
+		# `Decimal`, so these keep Roc's meaning (03 R299). No `/`.
+		{ prim: Code.prim(Sql.Numeric.is_eq), form: Eq },
+		{ prim: Code.prim(Sql.Numeric.is_lt), form: Lt },
+		{ prim: Code.prim(Sql.Numeric.is_lte), form: Le },
+		{ prim: Code.prim(Sql.Numeric.is_gt), form: Gt },
+		{ prim: Code.prim(Sql.Numeric.is_gte), form: Ge },
+		{ prim: Code.prim(Sql.Numeric.plus), form: Add },
+		{ prim: Code.prim(Sql.Numeric.minus), form: Sub },
+		{ prim: Code.prim(Sql.Numeric.times), form: Mul },
+		{ prim: Code.prim(Sql.Numeric.negate), form: Neg },
+	]
+
+	## `Sql.Numeric.round_to` in a lambda: `round(x, places)`, the places as an
+	## `INTEGER` (PostgreSQL has no `round(numeric, bigint)`).
+	numeric_functions : List(Dialect.Function)
+	numeric_functions = [
+		{
+			prim: Code.prim(Sql.Numeric.round_to),
+			name: "Sql.Numeric.round_to",
+			lower: |l| match l.args {
+				[x, Literal(Int(places))] => Ok(Call({ name: "round", args: [x, Literal(Int(places))], distinct: Bool.False }))
+				[x, places] => Ok(Call({ name: "round", args: [x, Cast({ value: places, to: Integer })], distinct: Bool.False }))
+				_ => Err("`round_to` takes a number and its places")
+			},
+		},
 	]
 
 	## Opens a connection of database type `db` from a driver (05 §11): it takes
@@ -2856,6 +2980,25 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 		}
 	}
 
+	## The precision and scale of a `Sql.Numeric` column: `NUMERIC(p, s)`
+	## (PostgreSQL checks them: a value with more places is rounded to `s`, one
+	## with more than `p - s` integer digits is an error). A precision from 1
+	## to 1000 and a scale up to the precision; the column may be nullable:
+	## `.numeric(|o| o.total, 12, 2)`.
+	numeric : Sql.Def(db, row, new), Code(row -> v), U16, U16 -> Sql.Def(db, row, new)
+	numeric = |SqlDef.(d), path, precision, scale| {
+		env = stored_env(d.cfg, "the column of `numeric`")
+		column = match Translate.lowered(path, env, [Translate.row("", d.draft.table)]) {
+			Ok(v) => Schema.columns_of(v, "the column of `numeric`")
+			Err(why) => Err(why)
+		}
+		match column {
+			Ok([one]) => SqlDef.({ ..d, draft: { ..d.draft, numerics: d.draft.numerics.append({ column: one, precision, scale }) } })
+			Ok(_) => SqlDef.(def_problem(d, "`numeric` is for one column"))
+			Err(why) => SqlDef.(def_problem(d, why))
+		}
+	}
+
 	## A rule every row keeps: `CONSTRAINT "<name>" CHECK (..)`. The lambda is
 	## an ordinary Roc function of the row, so a program can call it too; the
 	## database rejects a row for which it is false, with Roc's meaning of `==`
@@ -2972,6 +3115,9 @@ timestamp_proxy = Code.proxy()
 uuid_proxy : Code.Proxy(Sql.Uuid)
 uuid_proxy = Code.proxy()
 
+numeric_proxy : Code.Proxy(Sql.Numeric)
+numeric_proxy = Code.proxy()
+
 json_proxy : Code.Proxy(Sql.JsonOf({}))
 json_proxy = Code.proxy()
 
@@ -3062,7 +3208,7 @@ env_for = |cfg| {
 		Ok(_) => Ok({})
 		Err(e) => Err(e.message())
 	}
-	{ prims: Sql.prims, dec, stored: Ok({}), types: Sql.types_of(cfg), functions: (cfg.spec().?functions ?? []).concat(cfg.plugins().join_map(|p| p.functions)) }
+	{ prims: Sql.prims, dec, stored: Ok({}), types: Sql.types_of(cfg), functions: Sql.numeric_functions.concat(cfg.spec().?functions ?? []).concat(cfg.plugins().join_map(|p| p.functions)) }
 }
 
 explicit : [NullsFirst, NullsLast] -> [ByDirection, NullsFirst, NullsLast]
@@ -5211,3 +5357,26 @@ expect {
 	children = [{ post: 1, body: "x" }, { post: 2, body: "y" }, { post: 1, body: "z" }, { post: 9, body: "lost" }]
 	Sql.group_children(parents, |p| p.id, children, |c| c.post) == [({ id: 2, title: "b" }, [{ post: 2, body: "y" }]), ({ id: 1, title: "a" }, [{ post: 1, body: "x" }, { post: 1, body: "z" }]), ({ id: 3, title: "c" }, [])]
 }
+
+# `Sql.Numeric` (03 R298): text with its scale, an integer; `NaN` and a real are refused.
+expect {
+	r : Try({ n : Sql.Numeric, i : Sql.Numeric, o : Try(Sql.Numeric, [Null]) }, Decode.Problem)
+	r = Decode.row([cell("n", Text("-1.50")), cell("i", Int(-7)), cell("o", Null)], ["o"])
+	r.map_ok(|x| (x.n.to_str(), x.i.to_str(), x.o.is_err())) == Ok(("-1.50", "-7", Bool.True))
+}
+
+expect {
+	r : Try({ n : Sql.Numeric }, Decode.Problem)
+	r = Decode.row([cell("n", Text("NaN"))], [])
+	r.map_ok(|x| x.n.to_str()) == Err(Decode({ column: "n", expected: "a valid value", found: "the text \"NaN\"" }))
+}
+
+expect {
+	r : Try({ n : Sql.Numeric }, Decode.Problem)
+	r = Decode.row([cell("n", Real(1.5))], [])
+	r.map_ok(|x| x.n.to_str()) == Err(Decode({ column: "n", expected: "an exact number (a Sql.Numeric)", found: "the real 1.5" }))
+}
+
+# A captured number binds as its text; `+` and `round_to` keep PostgreSQL's scales.
+expect Sql.Numeric.from_str("1.50").map_ok(|x| (x + Sql.Numeric.from_i64(2)).round_to(3).to_str()) == Ok("3.500")
+expect Sql.Numeric.from_dec(-2.25).to_str() == "-2.25"

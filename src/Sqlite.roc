@@ -110,6 +110,7 @@ Sqlite :: {}.{
 			# A `Dec` value bound as a parameter would be a REAL: refused until the
 			# `Dec` storage choices of 05 §8 exist (03 R5). The translator refuses
 			# it first, at the capture; this is for a hand-built statement.
+			Slot({ at: _, ty: Numeric(n) }) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
 			Slot({ at: _, ty: Numeric(_) }) => Err(NoForm({ what: Sqlite.dec_refused, dialect: r.dialect() }))
 			# A nested list (03 R250) is JSON: `json_group_array` needs JSON1 (03 R253).
 			Call({ name: "json_list", args: [Scalar(Select(q))], distinct: _ }) =>
@@ -135,6 +136,7 @@ Sqlite :: {}.{
 			Real | Double => Ok(Dialect.Pieces.text("REAL"))
 			Text | Varchar(_) | Date | Time | Timestamp | Uuid | Json | Jsonb => Ok(Dialect.Pieces.text("TEXT"))
 			Bytes => Ok(Dialect.Pieces.text("BLOB"))
+			Numeric(n) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
 			Numeric(_) => Err(NoForm({ what: Sqlite.dec_refused, dialect: r.dialect() }))
 			TimestampTz => Err(NoForm({ what: "TIMESTAMPTZ", dialect: r.dialect() }))
 			ArrayOf(_) => Err(NoForm({ what: "an array type (use Sql.JsonOf(List(a)))", dialect: r.dialect() }))

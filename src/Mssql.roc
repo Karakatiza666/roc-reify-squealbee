@@ -255,6 +255,7 @@ Mssql :: {}.{
 			Integer => Ok(t("INT"))
 			Double => Ok(t("FLOAT"))
 			# The widest DECIMAL has 38 digits: a `Dec` holds 20 integer digits (19 §2.5).
+			Numeric(n) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
 			Numeric(n) => Ok(t("DECIMAL(${(if (n.precision > 38) 38 else n.precision).to_str()}, ${n.scale.to_str()})"))
 			Text | Json | Jsonb => Ok(t("NVARCHAR(MAX)"))
 			Varchar(n) => Ok(t("NVARCHAR(${n.to_str()})"))

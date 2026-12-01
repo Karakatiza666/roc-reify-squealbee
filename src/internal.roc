@@ -8,6 +8,7 @@ package
 		Builtins,
 		Canon,
 		Clock,
+		Decimal,
 		Decode,
 		Dialect,
 		Duckdb,

@@ -1,0 +1,4 @@
+numeric_division.roc:18:36
+missing method
+doesn't have a div_by method
+Sql.Numeric
