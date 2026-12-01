@@ -44,9 +44,12 @@ start)
 		mkdir -p "$state/data"
 		"$CAPPED" 2G 120 bash -c "$(declare -f in_root); PG_ROOT='$PG_ROOT' state='$state' in_root initdb -D /pgdata -U postgres --auth=trust -E UTF8" >"$state/initdb.log" 2>&1
 	fi
+	# The server outlives this script: it must not inherit a job slot's lock
+	# descriptor (a shared runner keeps its flock on fd 8 or 9), or it would hold
+	# that slot for its whole hour.
 	systemd-run --user --scope --quiet --expand-environment=no --unit="$unit" -p MemoryMax=4G -p MemorySwapMax=0 \
 		timeout 3600 bash -c "$(declare -f in_root); PG_ROOT='$PG_ROOT' state='$state' in_root postgres -D /pgdata -p $PG_PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=/sock -c fsync=off -c shared_buffers=64MB" \
-		>"$state/server.log" 2>&1 &
+		>"$state/server.log" 2>&1 </dev/null 8>&- 9>&- &
 	for _ in $(seq 100); do
 		[ -S "$state/sock/.s.PGSQL.$PG_PORT" ] && exit 0
 		sleep 0.2
