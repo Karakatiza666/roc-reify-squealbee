@@ -102,12 +102,12 @@ search : Str -> Sql.Prepared(Pg, List(Str))
 search = |text| Sql.from(authors).filter(|a| a.name.with_ascii_lowercased().contains(text.with_ascii_lowercased())).select(|a| a.name).ready()
 
 ## PostgreSQL's `ILIKE`: the case of every letter, by the database's locale.
-## `like_escaped` makes `%` and `_` of the text literal.
+## The caller builds the pattern: `like_escaped` makes `%` and `_` of the
+## text literal.
 search_pg : Str -> Sql.Prepared(Pg, List(Str))
-search_pg = |text| {
-	pattern = "%${Postgres.like_escaped(text)}%"
-	Sql.from(authors).filter_with(|s, a| Postgres.ilike(s, a.name, pattern)).select(|a| a.name).ready()
-}
+search_pg = |pattern| Sql.from(authors).filter_with(|s, a| Postgres.ilike(s, a.name, pattern)).select(|a| a.name).ready()
+
+expect search_pg("%${Postgres.like_escaped("50%_off")}%").to_sql().is_ok()
 # snippet end: search
 
 # snippet: pieces

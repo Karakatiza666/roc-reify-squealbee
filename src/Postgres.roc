@@ -58,10 +58,11 @@ Postgres :: {}.{
 	## locale (Unicode letters too, unlike `with_ascii_lowercased`), in a
 	## lambda of `filter_with` or `select_with`. `%` and `_` in `pattern` are
 	## wildcards, and a backslash escapes them: a user's search text goes
-	## through `Postgres.like_escaped` first, outside the lambda.
+	## through `Postgres.like_escaped` first, in the caller of the statement
+	## function (a value computed inside it becomes part of the lambda).
 	##
-	## pattern = "%${Postgres.like_escaped(q)}%"
-	## Sql.from(users).filter_with(|s, u| Postgres.ilike(s, u.name, pattern))
+	## named = |pattern| Sql.from(users).filter_with(|s, u| Postgres.ilike(s, u.name, pattern)).ready()
+	## named("%${Postgres.like_escaped(q)}%")
 	ilike : Sql.Scope(Sql.Db(d, { postgres : {}, ..c })), Str, Str -> Bool
 
 	## The text with each backslash, `%` and `_` escaped, so that `ilike`
