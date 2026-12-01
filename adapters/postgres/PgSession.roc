@@ -33,16 +33,194 @@ PgSession :: [].{
 	## the session's `statement_timeout`: the server ends a longer statement,
 	## which is `Timeout`, and the session goes on. Absent or 0, the server's
 	## own setting holds.
-	Config : { host : Str, port : U16, user : Str, database : Str, password : Str, allow ?: List(PgWire.Method), statement_timeout ?: U64 }
+	##
+	## `application_name` names the session in `pg_stat_activity`. `settings` are
+	## run-time parameters sent at login (`("search_path", "app, public")`,
+	## `("lock_timeout", "5s")`): a name of letters, digits, `_` and `.`. The
+	## names the driver sets itself are refused: `user`, `database`, `options`,
+	## `replication`, `client_encoding`, `DateStyle`, `TimeZone`,
+	## `statement_timeout` and `application_name` (use their options).
+	## `require_password` refuses a server that lets the login in with no
+	## password (`trust` in `pg_hba.conf`).
+	Config : { host : Str, port : U16, user : Str, database : Str, password : Str, allow ?: List(PgWire.Method), statement_timeout ?: U64, application_name ?: Str, settings ?: List((Str, Str)), require_password ?: Bool }
 
 	## Startup and login on a stream, with this SCRAM nonce. The session's
-	## key is for a cancel request (`PgWire.cancel!`).
+	## key is for a cancel request (`PgWire.cancel!`). A refused setting or a
+	## byte 0 in the config is `Connection`, before any byte is sent.
+	## `TimeZone` is `UTC` from the start, a parameter that PgBouncer keeps on
+	## every server connection.
 	start! : PgWire.Transport, PgSession.Config, Str => Try(PgWire.Key, Dialect.DriverError)
 	start! = |stream, config, nonce| {
-		allow = config.?allow ?? [Scram]
-		statement_timeout = config.?statement_timeout ?? 0
-		started = PgWire.startup_with_key!(stream, { user: config.user, database: config.database, password: config.password, nonce, allow, statement_timeout }).map_err(PgSession.failure)?
+		settings = PgSession.settings_of(config)?
+		login = {
+			user: config.user,
+			database: config.database,
+			password: config.password,
+			nonce,
+			allow: config.?allow ?? [Scram],
+			statement_timeout: config.?statement_timeout ?? 0,
+			settings,
+			require_password: config.?require_password ?? Bool.False,
+		}
+		started = PgWire.startup_with_key!(stream, login).map_err(PgSession.failure)?
 		Ok(started.key)
+	}
+
+	## The startup parameters of a config after the fixed ones: `TimeZone`
+	## `UTC`, `application_name` when given, then `settings`. A byte 0 in a
+	## field, or a setting that the driver does not allow, is `Connection`.
+	settings_of : PgSession.Config -> Try(List((Str, Str)), Dialect.DriverError)
+	settings_of = |config| {
+		for (field, text) in [("user", config.user), ("database", config.database), ("password", config.password)] {
+			no_nul(field, text)?
+		}
+		name = config.?application_name ?? ""
+		no_nul("application_name", name)?
+		settings = config.?settings ?? []
+		for (key, value) in settings {
+			PgSession.setting_allowed(key, value).map_err(|why| Connection(why))?
+		}
+		named = if (name.is_empty()) [] else [("application_name", name)]
+		Ok([("TimeZone", "UTC")].concat(named).concat(settings))
+	}
+
+	## `Err(why)` for a setting the driver does not send: a name that is not
+	## letters, digits, `_` and `.`, a name the driver sets itself, or a byte 0.
+	setting_allowed : Str, Str -> Try({}, Str)
+	setting_allowed = |key, value| {
+		bytes = key.to_utf8()
+		if bytes.contains(0) {
+			return Err("the name of a setting contains the byte 0")
+		}
+		if value.to_utf8().contains(0) {
+			return Err("the value of the setting \"${key}\" contains the byte 0")
+		}
+		refuse = |why| Err("the setting \"${key}\" is not allowed: ${why}")
+		if bytes.is_empty() or !bytes.all(|b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_' or b == '.') {
+			return refuse("a name is letters, digits, `_` and `.`")
+		}
+		match key.with_ascii_lowercased() {
+			"user" | "database" => refuse("the config has the field `${key}`")
+			"options" => refuse("give each `-c name=value` item as a setting of its own")
+			"replication" => refuse("it starts the replication protocol, which the driver does not speak")
+			"client_encoding" | "datestyle" => refuse("the driver reads values in UTF8 and ISO dates, and sets it itself")
+			"timezone" => refuse("the driver sets UTC, which the package's timestamps need")
+			"statement_timeout" => refuse("use the option `statement_timeout`")
+			"application_name" => refuse("use the option `application_name`")
+			_ => Ok({})
+		}
+	}
+
+	## A libpq connection URL, parsed (`PgCli.from_url`, `PgServer.from_url`):
+	## "" and 0 for what it leaves out. `connect_timeout` is in milliseconds.
+	Url : { host : Str, port : U16, user : Str, password : Str, database : Str, application_name : Str, settings : List((Str, Str)), statement_timeout : U64, connect_timeout : U64 }
+
+	## Parses `postgresql://user:password@host:port/database?key=value&..`
+	## (or `postgres://`), percent-decoded; `[::1]` for an IPv6 host. Port
+	## 5432 and database = user when left out. Keys: `application_name`;
+	## `options` (only `-c name=value` items: `statement_timeout` becomes its
+	## field, the others `settings`); `connect_timeout` (whole seconds, 1 or
+	## more); `sslmode` `disable`, `allow` or `prefer` (the driver has no
+	## TLS). Anything else is `Err` with the reason: another key, a key
+	## given twice, `sslmode` `require` and up, several hosts, no host (a Unix
+	## socket), no user, a setting the driver does not allow.
+	parse_url : Str -> Try(PgSession.Url, Str)
+	parse_url = |text| {
+		scheme_error = "the URL must start with postgresql:// or postgres://"
+		parts = text.split_first("://") ? |_| scheme_error
+		if parts.before != "postgresql" and parts.before != "postgres" {
+			return Err(scheme_error)
+		}
+		(head, query) = cut(parts.after, "?")
+		(authority, path) = cut(head, "/")
+		(userinfo, hostport) = match authority.split_last("@") {
+			Ok(p) => (p.before, p.after)
+			Err(_) => ("", authority)
+		}
+		(user_text, password_text) = cut(userinfo, ":")
+		user = percent_decoded(user_text)?
+		password = percent_decoded(password_text)?
+		if user.is_empty() {
+			return Err("the URL names no user: write postgresql://user@host/database")
+		}
+		if hostport.contains(",") {
+			return Err("the URL names several hosts: give one host")
+		}
+		(host_text, port_text) =
+			if hostport.starts_with("[") {
+				inner = hostport.drop_prefix("[").split_first("]") ? |_| "the host \"${hostport}\" has a `[` with no `]`"
+				if !inner.after.is_empty() and !inner.after.starts_with(":") {
+					return Err("the host \"${hostport}\" has text after its `]`")
+				}
+				(inner.before, inner.after.drop_prefix(":"))
+			} else {
+				cut(hostport, ":")
+			}
+		host = percent_decoded(host_text)?
+		if host.is_empty() {
+			return Err("the URL names no host (libpq would use a Unix socket, which the driver cannot open): give one, such as 127.0.0.1")
+		}
+		if host.starts_with("/") {
+			return Err("the host \"${host}\" is a Unix socket, which the driver cannot open: give a TCP host")
+		}
+		port =
+			if port_text.is_empty() {
+				5432
+			} else {
+				match U16.from_str(port_text) {
+					Ok(n) if n > 0 and port_text.to_utf8().all(|b| b >= '0' and b <= '9') => n
+					_ => return Err("the port \"${port_text}\" is not a number from 1 to 65535")
+				}
+			}
+		named = percent_decoded(path)?
+		database = if (named.is_empty()) user else named
+		var $application_name = ""
+		var $settings = []
+		var $statement_timeout = 0
+		var $connect_timeout = 0
+		var $seen = []
+		for item in query.split_on("&") {
+			if !item.is_empty() {
+				(key_text, value_text) = cut(item, "=")
+				key = percent_decoded(key_text)?
+				value = percent_decoded(value_text)?
+				if $seen.contains(key) {
+					return Err("the key \"${key}\" is given twice")
+				}
+				$seen = $seen.append(key)
+				match key {
+					"application_name" => {
+						$application_name = value
+					}
+					"options" => {
+						(settings, timeout) = options_of(value)?
+						$settings = settings
+						$statement_timeout = timeout
+					}
+					"connect_timeout" =>
+						match U64.from_str(value) {
+							Ok(n) if n > 0 => {
+								$connect_timeout = n * 1000
+							}
+							_ => return Err("connect_timeout=${value}: give whole seconds, 1 or more")
+						}
+					"sslmode" =>
+						match value {
+							"disable" | "allow" | "prefer" => {}
+							"require" | "verify-ca" | "verify-full" => return Err("sslmode=${value}: the driver has no TLS; connect through a local TLS tunnel with sslmode=disable")
+							_ => return Err("sslmode=${value}: not an sslmode")
+						}
+					_ => return Err("the key \"${key}\" is not supported: the URL takes application_name, options, connect_timeout and sslmode")
+				}
+			}
+		}
+		_ = PgSession.settings_of({ host, port, user, database, password, application_name: $application_name, settings: $settings }).map_err(
+			|e| match e {
+				Connection(why) => why
+				other => Str.inspect(other)
+			},
+		)?
+		Ok({ host, port, user, password, database, application_name: $application_name, settings: $settings, statement_timeout: $statement_timeout, connect_timeout: $connect_timeout })
 	}
 
 	## The connection of one started session, with the busy guard.
@@ -105,6 +283,126 @@ PgSession :: [].{
 	nonce_of : List(U8) -> Str
 	nonce_of = |bytes| Md5.to_hex(bytes.take_first(12))
 }
+
+# The text before and after the first `sep`; all of it and "" without one.
+cut : Str, Str -> (Str, Str)
+cut = |text, sep| match text.split_first(sep) {
+	Ok(p) => (p.before, p.after)
+	Err(_) => (text, "")
+}
+
+# `%XX` escapes to their bytes; the result must be UTF-8.
+percent_decoded : Str -> Try(Str, Str)
+percent_decoded = |text| {
+	bytes = text.to_utf8()
+	hex = |b|
+		if b >= '0' and b <= '9' {
+			Ok(b - '0')
+		} else if b >= 'a' and b <= 'f' {
+			Ok(b - 'a' + 10)
+		} else if b >= 'A' and b <= 'F' {
+			Ok(b - 'A' + 10)
+		} else {
+			Err(NotHex)
+		}
+	var $out = List.with_capacity(bytes.len())
+	var $at = 0
+	while $at < bytes.len() {
+		b = bytes.get($at) ?? 0
+		if b == '%' {
+			digit = |at| match bytes.get(at) {
+				Ok(c) => hex(c)
+				Err(_) => Err(NotHex)
+			}
+			match (digit($at + 1), digit($at + 2)) {
+				(Ok(h), Ok(l)) => {
+					$out = $out.append(h * 16 + l)
+					$at = $at + 3
+				}
+				_ => return Err("\"${text}\" has a `%` that is not followed by two hex digits")
+			}
+		} else {
+			$out = $out.append(b)
+			$at = $at + 1
+		}
+	}
+	Str.from_utf8($out).map_err(|_| "\"${text}\" is not UTF-8 after its `%` escapes")
+}
+
+# The `-c name=value` items of libpq's `options`, split on spaces (`\` escapes
+# the next character): the settings, and `statement_timeout` in ms (0 when absent).
+options_of : Str -> Try((List((Str, Str)), U64), Str)
+options_of = |text| {
+	var $words = []
+	var $word = []
+	var $escaped = Bool.False
+	for b in text.to_utf8() {
+		if $escaped {
+			$word = $word.append(b)
+			$escaped = Bool.False
+		} else if b == '\\' {
+			$escaped = Bool.True
+		} else if b == ' ' or b == '\t' {
+			if !$word.is_empty() {
+				$words = $words.append($word)
+				$word = []
+			}
+		} else {
+			$word = $word.append(b)
+		}
+	}
+	if !$word.is_empty() {
+		$words = $words.append($word)
+	}
+	var $items = []
+	var $at = 0
+	while $at < $words.len() {
+		word = Str.from_utf8($words.get($at) ?? []) ?? ""
+		if word == "-c" {
+			$items = $items.append(Str.from_utf8($words.get($at + 1) ?? []) ?? "")
+			$at = $at + 2
+		} else if word.starts_with("-c") {
+			$items = $items.append(word.drop_prefix("-c"))
+			$at = $at + 1
+		} else {
+			return Err("options: only `-c name=value` items are accepted, not \"${word}\"")
+		}
+	}
+	var $settings = []
+	var $timeout = 0
+	for item in $items {
+		match item.split_first("=") {
+			Ok(p) if !p.before.is_empty() =>
+				if p.before == "statement_timeout" {
+					$timeout = milliseconds(p.after) ? |_| "options: statement_timeout=${p.after} is not a whole number of ms, s, min, h or d"
+				} else {
+					$settings = $settings.append((p.before, p.after))
+				}
+			_ => return Err("options: \"${item}\" is not `name=value`")
+		}
+	}
+	Ok(($settings, $timeout))
+}
+
+# PostgreSQL's time setting: a whole number, then a unit (ms when none).
+milliseconds : Str -> Try(U64, [Invalid])
+milliseconds = |text| {
+	bytes = text.trim().to_utf8()
+	digits = bytes.take_first(bytes.find_first_index(|b| b < '0' or b > '9') ?? bytes.len())
+	n = U64.from_str(Str.from_utf8(digits) ?? "") ? |_| Invalid
+	unit = (Str.from_utf8(bytes.drop_first(digits.len())) ?? "").trim()
+	match unit {
+		"" | "ms" => Ok(n)
+		"s" => Ok(n * 1000)
+		"min" => Ok(n * 60_000)
+		"h" => Ok(n * 3_600_000)
+		"d" => Ok(n * 86_400_000)
+		_ => Err(Invalid)
+	}
+}
+
+no_nul : Str, Str -> Try({}, Dialect.DriverError)
+no_nul = |field, text| if (text.to_utf8().contains(0)) Err(Connection("the ${field} contains the byte 0")) else Ok({})
 
 param : Dialect.Param -> PgWire.Value
 param = |p| match p {
@@ -206,3 +504,39 @@ expect {
 }
 expect PgSession.failure(Server(wire("57014", "canceling statement due to statement timeout"))) == Timeout("canceling statement due to statement timeout (SQLSTATE 57014)")
 expect PgSession.nonce_of([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) == "000102030405060708090a0b"
+
+# Settings: TimeZone first, then the application name, then the settings in order.
+expect PgSession.settings_of({ host: "h", port: 1, user: "u", database: "d", password: "", application_name: "app", settings: [("search_path", "app, public"), ("lock_timeout", "5s")] }) == Ok([("TimeZone", "UTC"), ("application_name", "app"), ("search_path", "app, public"), ("lock_timeout", "5s")])
+expect PgSession.settings_of({ host: "h", port: 1, user: "u", database: "d", password: "" }) == Ok([("TimeZone", "UTC")])
+expect PgSession.settings_of({ host: "h", port: 1, user: "u", database: "d", password: "", settings: [("TimeZone", "Europe/Berlin")] }) == Err(Connection("the setting \"TimeZone\" is not allowed: the driver sets UTC, which the package's timestamps need"))
+expect PgSession.settings_of({ host: "h", port: 1, user: "u", database: "d", password: "", settings: [("datestyle", "SQL")] }).is_err()
+expect PgSession.settings_of({ host: "h", port: 1, user: "u", database: "d", password: "", settings: [("search path", "x")] }) == Err(Connection("the setting \"search path\" is not allowed: a name is letters, digits, `_` and `.`"))
+expect PgSession.settings_of({ host: "h", port: 1, user: "u\u(0)x", database: "d", password: "" }) == Err(Connection("the user contains the byte 0"))
+expect PgSession.settings_of({ host: "h", port: 1, user: "u", database: "d", password: "", application_name: "a\u(0)" }) == Err(Connection("the application_name contains the byte 0"))
+expect PgSession.settings_of({ host: "h", port: 1, user: "u", database: "d", password: "", settings: [("search_path", "a\u(0)")] }) == Err(Connection("the value of the setting \"search_path\" contains the byte 0"))
+expect PgSession.setting_allowed("pg_trgm.similarity_threshold", "0.4") == Ok({})
+
+# URLs: the accepted forms.
+expect PgSession.parse_url("postgresql://app:s%40cret@db.local:6432/shop?application_name=web&options=-c%20search_path%3Dapp%2Cpublic%20-c%20statement_timeout%3D30s&connect_timeout=5&sslmode=disable") == Ok({ host: "db.local", port: 6432, user: "app", password: "s@cret", database: "shop", application_name: "web", settings: [("search_path", "app,public")], statement_timeout: 30_000, connect_timeout: 5000 })
+expect PgSession.parse_url("postgres://app@127.0.0.1") == Ok({ host: "127.0.0.1", port: 5432, user: "app", password: "", database: "app", application_name: "", settings: [], statement_timeout: 0, connect_timeout: 0 })
+expect PgSession.parse_url("postgresql://app:pw@[::1]:5433/") == Ok({ host: "::1", port: 5433, user: "app", password: "pw", database: "app", application_name: "", settings: [], statement_timeout: 0, connect_timeout: 0 })
+expect PgSession.parse_url("postgresql://app@h/d?options=-clock_timeout=5s%20-c%20x.y=a\\%20b").map_ok(|u| u.settings) == Ok([("lock_timeout", "5s"), ("x.y", "a b")])
+expect PgSession.parse_url("postgresql://app@h/d?options=-c%20statement_timeout%3D250").map_ok(|u| u.statement_timeout) == Ok(250)
+# URLs: each refusal, with its reason.
+expect PgSession.parse_url("mysql://app@h/d") == Err("the URL must start with postgresql:// or postgres://")
+expect PgSession.parse_url("postgresql://h/d") == Err("the URL names no user: write postgresql://user@host/database")
+expect PgSession.parse_url("postgresql://app@h1,h2/d") == Err("the URL names several hosts: give one host")
+expect PgSession.parse_url("postgresql://app@/d") == Err("the URL names no host (libpq would use a Unix socket, which the driver cannot open): give one, such as 127.0.0.1")
+expect PgSession.parse_url("postgresql://app@%2Fvar%2Frun%2Fpostgresql/d") == Err("the host \"/var/run/postgresql\" is a Unix socket, which the driver cannot open: give a TCP host")
+expect PgSession.parse_url("postgresql://app@h:99999/d") == Err("the port \"99999\" is not a number from 1 to 65535")
+expect PgSession.parse_url("postgresql://app@h/d?sslmode=require") == Err("sslmode=require: the driver has no TLS; connect through a local TLS tunnel with sslmode=disable")
+expect PgSession.parse_url("postgresql://app@h/d?sslmode=fast") == Err("sslmode=fast: not an sslmode")
+expect PgSession.parse_url("postgresql://app@h/d?target_session_attrs=any") == Err("the key \"target_session_attrs\" is not supported: the URL takes application_name, options, connect_timeout and sslmode")
+expect PgSession.parse_url("postgresql://app@h/d?application_name=a&application_name=b") == Err("the key \"application_name\" is given twice")
+expect PgSession.parse_url("postgresql://app@h/d?connect_timeout=0") == Err("connect_timeout=0: give whole seconds, 1 or more")
+expect PgSession.parse_url("postgresql://app@h/d?options=--search_path%3Dapp") == Err("options: only `-c name=value` items are accepted, not \"--search_path=app\"")
+expect PgSession.parse_url("postgresql://app@h/d?options=-c%20search_path") == Err("options: \"search_path\" is not `name=value`")
+expect PgSession.parse_url("postgresql://app@h/d?options=-c%20statement_timeout%3Dsoon") == Err("options: statement_timeout=soon is not a whole number of ms, s, min, h or d")
+expect PgSession.parse_url("postgresql://app@h/d?options=-c%20TimeZone%3DUTC") == Err("the setting \"TimeZone\" is not allowed: the driver sets UTC, which the package's timestamps need")
+expect PgSession.parse_url("postgresql://app@h/d%ZZ") == Err("\"d%ZZ\" has a `%` that is not followed by two hex digits")
+expect PgSession.parse_url("postgresql://app@[::1/d") == Err("the host \"[::1\" has a `[` with no `]`")

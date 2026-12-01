@@ -41,7 +41,25 @@ import sql.Dialect
 ## requires TLS refuses the login.
 PgServer :: [].{
 
+	## `PgSession.Config`: the login, `statement_timeout`, `application_name`,
+	## `settings` and `require_password`. The connect timeout is the
+	## platform's 30 s (03 R207).
 	Config : PgSession.Config
+
+	## A config from a libpq connection URL, as `PgCli.from_url`, except that
+	## `connect_timeout` is refused: the platform's connect timeout is 30 s.
+	##
+	## ```roc
+	## pg = PgServer.from_url(Env.var!("DATABASE_URL") ?? "")?
+	## ```
+	from_url : Str -> Try(PgServer.Config, [InvalidUrl(Str)])
+	from_url = |text| {
+		u = PgSession.parse_url(text) ? |why| InvalidUrl(why)
+		if u.connect_timeout > 0 {
+			return Err(InvalidUrl("connect_timeout: basic-webserver's connect timeout is fixed at 30 s; leave the key out"))
+		}
+		Ok({ host: u.host, port: u.port, user: u.user, database: u.database, password: u.password, statement_timeout: u.statement_timeout, application_name: u.application_name, settings: u.settings })
+	}
 
 	## A driver that opens one session per `acquire!`.
 	driver : PgServer.Config -> Dialect.Driver
@@ -148,3 +166,6 @@ nonce! = |{}| {
 	}
 	if ($bytes.len() < 12) Err(Connection("too few random bytes for the SCRAM nonce")) else Ok(PgSession.nonce_of($bytes))
 }
+
+expect PgServer.from_url("postgresql://app@h/d?connect_timeout=3") == Err(InvalidUrl("connect_timeout: basic-webserver's connect timeout is fixed at 30 s; leave the key out"))
+expect PgServer.from_url("postgresql://app:pw@h:6432/d?application_name=web").map_ok(|c| (c.host, c.port, c.database, c.password)) == Ok(("h", 6432, "d", "pw"))

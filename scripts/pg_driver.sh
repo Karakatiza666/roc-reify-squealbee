@@ -7,7 +7,8 @@
 # Usage: ROC=/path/to/roc scripts/pg_driver.sh
 #   PGHOST, PGPORT, PGUSER, PGPASSWORD: the server; PG_AUTH=0 skips the
 #   authentication checks (they need the pg_hba.conf lines of
-#   scripts/pg15_local.sh auth).
+#   scripts/pg15_local.sh auth). PG_BOUNCER_PORT: also the checks through
+#   PgBouncer in transaction mode on that port (scripts/pg_bouncer.sh start).
 # Each build and run is capped (scripts/capped.sh).
 set -euo pipefail
 . "$(dirname "$0")/env.sh"

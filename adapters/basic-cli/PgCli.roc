@@ -25,6 +25,8 @@ import sql.Dialect
 ## | Busy guard | A statement that does not come through a transaction's `Pinned` while its session is in a transaction is `InTransaction` (03 Q5, R33): the driver sends a Sync first and reads the status of ReadyForQuery |
 ## | Backoff | `sleep!` is `Sleep.millis!` (03 R44) |
 ## | Statement timeout | `statement_timeout` (ms): the server ends a longer statement; it is `Timeout`, and the session goes on |
+## | Connect timeout | `connect_timeout` (ms, default 10,000), for the session and for a cancel request |
+## | Session | `TimeZone` UTC, `application_name` and `settings` are startup parameters; `require_password` refuses `trust`; `from_url` reads a libpq URL |
 ## | Cancel | When a read waits `cancel_after` ms (default 120,000) with nothing, the driver sends a cancel request on a second TCP connection and waits 10 s more: the statement ends with `Timeout`, and the session goes on. With no answer then, `Connection`: let the `Conn` go |
 ##
 ## No TLS (03 R91). Every byte is plain text on the network: statements,
@@ -45,7 +47,25 @@ PgCli :: [].{
 	## driver's own: the longest wait for a read before it sends a cancel
 	## request. Make it longer than `statement_timeout`, so that the server's
 	## limit acts first and the driver's is the net under it.
-	Config : { host : Str, port : U16, user : Str, database : Str, password : Str, allow ?: List(PgWire.Method), statement_timeout ?: U64, cancel_after ?: U64 }
+	## `connect_timeout` (milliseconds; absent or 0: 10,000) is the longest
+	## wait for a TCP connection, the session's and a cancel request's.
+	## `application_name`, `settings` and `require_password` are
+	## `PgSession.Config`'s.
+	Config : { host : Str, port : U16, user : Str, database : Str, password : Str, allow ?: List(PgWire.Method), statement_timeout ?: U64, cancel_after ?: U64, connect_timeout ?: U64, application_name ?: Str, settings ?: List((Str, Str)), require_password ?: Bool }
+
+	## A config from a libpq connection URL:
+	## `postgresql://user:password@host:port/database?application_name=app&options=-c%20search_path%3Dapp`.
+	## Port 5432 and database = user when left out. Accepted query keys:
+	## `application_name`, `options` (only `-c name=value` items, which become
+	## `settings`, `statement_timeout` its option), `connect_timeout` (whole
+	## seconds), `sslmode` (`disable`, `allow`, `prefer`: the driver has no
+	## TLS). Any other key, `sslmode=require` and up, several hosts, and a
+	## Unix-socket host are refused, each with its reason.
+	from_url : Str -> Try(PgCli.Config, [InvalidUrl(Str)])
+	from_url = |text| {
+		u = PgSession.parse_url(text) ? |why| InvalidUrl(why)
+		Ok({ host: u.host, port: u.port, user: u.user, database: u.database, password: u.password, statement_timeout: u.statement_timeout, connect_timeout: u.connect_timeout, application_name: u.application_name, settings: u.settings })
+	}
 
 	## A driver that opens one session per `acquire!`.
 	driver : PgCli.Config -> Dialect.Driver
@@ -77,6 +97,9 @@ PgCli :: [].{
 			password: config.password,
 			allow: config.?allow ?? [Scram],
 			statement_timeout: config.?statement_timeout ?? 0,
+			application_name: config.?application_name ?? "",
+			settings: config.?settings ?? [],
+			require_password: config.?require_password ?? Bool.False,
 		}
 		nonce = nonce!({})?
 		key = PgSession.start!({ read!: |n| tcp.read_exactly!(n).map_err(|e| Str.inspect(e)), write! }, login, nonce)?
@@ -89,10 +112,22 @@ PgCli :: [].{
 }
 
 connect! : PgCli.Config, Duration => Try(Tcp.Connection, Dialect.DriverError)
-connect! = |config, io_timeout| match Tcp.connect!(config.host, config.port, { connect_timeout: Duration.seconds(10), io_timeout }) {
+connect! = |config, io_timeout| match Tcp.connect!(config.host, config.port, { connect_timeout: Duration.millis(connect_ms(config)), io_timeout }) {
 	Ok(c) => Ok(c)
 	Err(e) => Err(Connection("cannot connect to ${config.host}:${config.port.to_str()}: ${Str.inspect(e)}"))
 }
+
+# The connect timeout in ms: the config's, 10,000 when absent or 0.
+connect_ms : PgCli.Config -> U64
+connect_ms = |config| match config.?connect_timeout {
+	Ok(ms) if ms > 0 => ms
+	_ => 10_000
+}
+
+expect connect_ms({ host: "h", port: 1, user: "u", database: "d", password: "" }) == 10_000
+expect connect_ms({ host: "h", port: 1, user: "u", database: "d", password: "", connect_timeout: 2500 }) == 2500
+expect PgCli.from_url("postgresql://app@h/d?connect_timeout=3").map_ok(connect_ms) == Ok(3000)
+expect PgCli.from_url("postgresql://h/d") == Err(InvalidUrl("the URL names no user: write postgresql://user@host/database"))
 
 # A read of the session. When it waits `wait` ms with nothing, a cancel
 # request goes on a second connection, and the read waits 10 s more: a read

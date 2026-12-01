@@ -7,8 +7,25 @@
 | Sessions | One session for each `Sql.connect!`; `conn.close!()` ends it |
 | Statements | The extended protocol, the unnamed statement, text format. Every parameter has type OID 0, so the server infers each type; where it cannot, the SQL has a cast (`$1::TIMESTAMPTZ`) |
 | Results | `int2`, `int4`, `int8`, `oid` as integers; `float4`, `float8` as floats; `bool`; `bytea` as bytes; the rest as text |
-| Session settings | `client_encoding` UTF8, `DateStyle` ISO, `TimeZone` UTC |
+| Session settings | `client_encoding` UTF8, `DateStyle` ISO and `TimeZone` UTC are startup parameters; `application_name` and `settings` from the config ([below](#session-settings)) |
 | `sleep!` | Both drivers give it (`Sleep.millis!`) |
+
+## The config
+
+`PgCli.Config` and `PgServer.Config` (the same fields, except the two that only `PgCli` has):
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `host`, `port`, `user`, `database`, `password` | (required) | Where and how to log in. `password` is sent only when the server asks |
+| `allow` | `[Scram]` | The password methods the driver answers ([Login methods](#login-methods)) |
+| `require_password` | `Bool.False` | `Bool.True` refuses a server that lets the login in with no password (`trust`) |
+| `statement_timeout` | the server's | Milliseconds; the server ends a longer statement ([Statement timeouts](#statement-timeouts-and-cancel-requests)) |
+| `application_name` | none | The session's name in `pg_stat_activity` and in the server's log |
+| `settings` | `[]` | Run-time parameters sent at login ([Session settings](#session-settings)) |
+| `cancel_after` (`PgCli` only) | 120,000 | Milliseconds; the longest wait for a read before the driver sends a cancel request |
+| `connect_timeout` (`PgCli` only) | 10,000 | Milliseconds; the longest wait for a TCP connection, the session's and a cancel request's. `PgServer` has the platform's 30 s |
+
+A byte 0 in `user`, `database`, `password`, `application_name` or a setting is `Connection("the user contains the byte 0")` (the field's name), before any byte is sent: it would end the text early in the login message.
 
 ## No TLS
 
@@ -28,6 +45,8 @@ Neither platform's TCP has TLS, and the driver never sends `SSLRequest`.
 | `md5` | `Connection` error that names `md5` and the option `allow` | Logs in | Refused |
 | `password` (cleartext) | Refused the same way | Refused | Logs in |
 
+With `require_password: Bool.True`, a `trust` login is refused with `Connection("authentication failed: the server let this login in with no password (trust), and the login requires one (`require_password`)")`. Set it when the server must check the password, so that a `pg_hba.conf` mistake, or a false server, does not log the app in silently.
+
 Use `scram-sha-256` in `pg_hba.conf`; PostgreSQL deprecates `md5`. With no TLS, a false server or a person on the path can ask for `md5` or cleartext to get the password; the default answers only SCRAM, so the password is never sent. Name the other methods only for a server that you control on a network that you trust:
 
 <!-- snippet: docs/guide/snippets/connect_cli.roc#postgres -->
@@ -42,6 +61,64 @@ pg.close!()
 legacy : PgCli.Config
 legacy = { host: "127.0.0.1", port: 5432, user: "old", database: "app", password: password, allow: [Scram, Md5] }
 ```
+
+## Session settings
+
+`application_name` names the session in `pg_stat_activity`. `settings` are run-time parameters that the driver sends with the login, in order, so they cost no round trip: `search_path`, `lock_timeout`, `idle_in_transaction_session_timeout`, `work_mem`, an extension's `pg_trgm.similarity_threshold`.
+
+<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_settings -->
+```roc
+# The session's schemas and lock limit, its name in pg_stat_activity, and no login without a password.
+worker : PgCli.Config
+worker = { host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password, application_name: "shop-worker", settings: [("search_path", "shop, public"), ("lock_timeout", "5s")], require_password: Bool.True }
+```
+
+| Setting | Result |
+| --- | --- |
+| A name of letters, digits, `_` and `.` | Sent. A name the server does not know, or a value it refuses, fails the login with the server's error (`Server(Other({ code: "42704", .. }))`) |
+| A name with another character | `Connection("the setting \"search path\" is not allowed: a name is letters, digits, `_` and `.`")` |
+| `user`, `database`, `options`, `replication`, `client_encoding`, `DateStyle`, `TimeZone`, `statement_timeout`, `application_name` (any case) | `Connection("the setting \"TimeZone\" is not allowed: <why>")`: the driver sets these itself, or they have their own field. `options` is a second syntax for the same thing (give each `-c` item as a setting); `replication` starts a protocol the driver does not speak |
+
+A setting of `search_path` makes a table of `Sql.table("users")` resolve in the first schema of the path that has it. The server's own `SET` and `ALTER ROLE app SET search_path = ..` do the same; the setting in the config needs no extra statement.
+
+## From a URL
+
+`PgCli.from_url` and `PgServer.from_url` read a libpq connection URL into a config, for an app that gets its database from the environment:
+
+<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_url -->
+```roc
+# DATABASE_URL=postgresql://app:secret@127.0.0.1:5432/app?application_name=shop&options=-c%20search_path%3Dshop
+url = Env.var_str!(OsStr.from_str("DATABASE_URL")) ?? "postgresql://app@127.0.0.1/app"
+from_url : PgCli.Config
+from_url = PgCli.from_url(url) ? |e| Config(e)
+```
+
+| Part | Meaning |
+| --- | --- |
+| `postgresql://` or `postgres://` | Required |
+| `user:password@` | Percent-decoded (`%40` for `@`). The user is required |
+| `host:port` | One host; `[::1]` for IPv6. Port 5432 when left out |
+| `/database` | The user's name when left out |
+| `?application_name=..` | The field `application_name` |
+| `?options=-c%20name%3Dvalue%20..` | Only `-c name=value` items (`\` escapes a space in a value). `statement_timeout` becomes the field (`30s`, `500ms`, `5min`, or ms), the others `settings`, checked as above |
+| `?connect_timeout=5` | Whole seconds, 1 or more. `PgCli` only: `PgServer.from_url` refuses it (the platform's 30 s) |
+| `?sslmode=disable`, `allow`, `prefer` | Accepted; the driver has no TLS, so the session is plain text |
+
+Everything else is `Err(InvalidUrl(why))`, where `why` names the part: another query key (the driver never ignores an option silently), `sslmode=require`, `verify-ca` or `verify-full`, several hosts (`h1,h2`), no host or a host that starts with `/` (a Unix socket), a key given twice, a bad `%` escape, a refused setting. The URL holds the password: read it from the environment, never from the source.
+
+## Behind PgBouncer
+
+PgBouncer in transaction pooling mode (`pool_mode = transaction`) gives each transaction, or each statement outside one, any server connection of its pool. The driver's own session parameters are startup parameters that PgBouncer tracks, so every server connection gets them. The rows marked "checked" ran with PgBouncer 1.26.1 in transaction mode in front of PostgreSQL 15 (`scripts/pg_bouncer.sh` and `adapters/postgres/tests/driver.roc`); the others are from PgBouncer's documentation:
+
+| Item | Rule | Source |
+| --- | --- | --- |
+| `TimeZone`, `application_name` (and `client_encoding`, `DateStyle`) | Tracked by PgBouncer: they hold on every statement | Checked |
+| `statement_timeout` | PgBouncer refuses a startup parameter it does not track: `Server(Other({ code: "08P01", message: "unsupported startup parameter: statement_timeout" }))`. Leave the option out and set it on the role (`ALTER ROLE app SET statement_timeout = '30s'`) | Checked (the refusal) |
+| `search_path` and other `settings` | Refused the same way, unless PgBouncer names them in `track_extra_parameters` (1.20+; for example `track_extra_parameters = search_path`), or set them on the role | Checked (`search_path` tracked, `lock_timeout` refused) |
+| Busy guard | Works: a transaction keeps its server connection, and the probe reports it | Checked |
+| `SET` in a plugin's `on_connect` | Reaches one server connection only: use `SET LOCAL` inside a transaction, or the role | Documentation |
+| Migrations | Connect directly to PostgreSQL, not through PgBouncer: the runner holds a session advisory lock between its transactions, and transaction mode keeps no session state | Documentation |
+| TLS to a remote server | A PgBouncer on `127.0.0.1` with `server_tls_sslmode = verify-full` is a TLS tunnel for the driver | Documentation |
 
 ## SCRAM passwords
 
