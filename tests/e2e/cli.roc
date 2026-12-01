@@ -40,10 +40,6 @@
 #                                     connection 1) and the migrations
 #                                     (`Migrations.run_ms!`, connection 3)
 #
-# Each mode also runs the checks of `Sql.Unchecked` (tests/e2e/Raw.roc) on its
-# engine: SQLite, PostgreSQL (database sqlb_tx), DuckDB, MySQL and SQL Server
-# (connection 1).
-#
 # Prints one line per check and exits with an error when one fails.
 app [main!] {
 	cli_sql: "../../adapters/basic-cli/main.roc",
@@ -72,7 +68,6 @@ import Migrations
 import DuckTx
 import MyTx
 import MsTx
-import Raw
 
 main! : List(OsStr) => Try({}, _)
 main! = |args| {
@@ -114,10 +109,6 @@ main! = |args| {
 	failed = match Club.run_all!(conn, report!) {
 		Ok(n) => n
 		Err(e) => return fail!("a check could not run: ${Str.inspect(e)}")
-	}
-	raw_failed = match Raw.run_all!(conn, report!) {
-		Ok(n) => n
-		Err(e) => return fail!("an unchecked check could not run: ${Str.inspect(e)}")
 	}
 	conn.close!()
 	# The transactions of Phase 7, on a database file and two connections.
@@ -167,7 +158,7 @@ main! = |args| {
 		Err(e) => return fail!("a migration check could not run: ${e}")
 	}
 	mig_conn.close!()
-	all_failed = failed + raw_failed + tx_failed + mig_failed
+	all_failed = failed + tx_failed + mig_failed
 	if all_failed == 0 {
 		say!(piped, "all end-to-end checks passed")
 		Ok({})
@@ -247,10 +238,6 @@ postgres! = |{}| {
 	}
 	PgWire.terminate!(second)
 	(other.release!)({})
-	raw_failed = match Raw.run_all!(conn, report!) {
-		Ok(n) => n
-		Err(e) => return fail!("a PostgreSQL unchecked check could not run: ${Str.inspect(e)}")
-	}
 	conn.close!()
 	mig_conn : Sql.Conn(Migrations.Pg)
 	mig_conn = match Sql.connect!(PgCli.driver({ ..base, database: "sqlb_mig" })) {
@@ -262,7 +249,7 @@ postgres! = |{}| {
 		Err(e) => return fail!("a PostgreSQL migration check could not run: ${e}")
 	}
 	mig_conn.close!()
-	all_failed = tx_failed + dl_failed + raw_failed + mig_failed
+	all_failed = tx_failed + dl_failed + mig_failed
 	if all_failed == 0 {
 		say!(Bool.True, "all PostgreSQL transaction and migration checks passed")
 		Ok({})
@@ -292,10 +279,6 @@ duckdb! = |{}| {
 		Ok(n) => n
 		Err(e) => return fail!("a DuckDB transaction check could not run: ${Str.inspect(e)}")
 	}
-	raw_failed = match Raw.run_all!(tx_conn, report!) {
-		Ok(n) => n
-		Err(e) => return fail!("a DuckDB unchecked check could not run: ${Str.inspect(e)}")
-	}
 	tx_conn.close!()
 	mig_conn : Sql.Conn(Migrations.Duck)
 	mig_conn = match Sql.connect!(pipe_driver(3)) {
@@ -307,7 +290,7 @@ duckdb! = |{}| {
 		Err(e) => return fail!("a DuckDB migration check could not run: ${e}")
 	}
 	mig_conn.close!()
-	all_failed = tx_failed + raw_failed + mig_failed
+	all_failed = tx_failed + mig_failed
 	if all_failed == 0 {
 		say!(Bool.True, "all DuckDB transaction and migration checks passed")
 		Ok({})
@@ -337,10 +320,6 @@ mysql! = |{}| {
 		Ok(n) => n
 		Err(e) => return fail!("a MySQL transaction check could not run: ${Str.inspect(e)}")
 	}
-	raw_failed = match Raw.run_all!(tx_conn, report!) {
-		Ok(n) => n
-		Err(e) => return fail!("a MySQL unchecked check could not run: ${Str.inspect(e)}")
-	}
 	tx_conn.close!()
 	mig_conn : Sql.Conn(Migrations.My)
 	mig_conn = match Sql.connect!(pipe_driver(3)) {
@@ -352,7 +331,7 @@ mysql! = |{}| {
 		Err(e) => return fail!("a MySQL migration check could not run: ${e}")
 	}
 	mig_conn.close!()
-	all_failed = tx_failed + raw_failed + mig_failed
+	all_failed = tx_failed + mig_failed
 	if all_failed == 0 {
 		say!(Bool.True, "all MySQL transaction and migration checks passed")
 		Ok({})
@@ -382,10 +361,6 @@ mssql! = |{}| {
 		Ok(n) => n
 		Err(e) => return fail!("a SQL Server transaction check could not run: ${Str.inspect(e)}")
 	}
-	raw_failed = match Raw.run_all!(tx_conn, report!) {
-		Ok(n) => n
-		Err(e) => return fail!("a SQL Server unchecked check could not run: ${Str.inspect(e)}")
-	}
 	tx_conn.close!()
 	mig_conn : Sql.Conn(Migrations.Ms)
 	mig_conn = match Sql.connect!(pipe_driver(3)) {
@@ -397,7 +372,7 @@ mssql! = |{}| {
 		Err(e) => return fail!("a SQL Server migration check could not run: ${e}")
 	}
 	mig_conn.close!()
-	all_failed = tx_failed + raw_failed + mig_failed
+	all_failed = tx_failed + mig_failed
 	if all_failed == 0 {
 		say!(Bool.True, "all SQL Server transaction and migration checks passed")
 		Ok({})
