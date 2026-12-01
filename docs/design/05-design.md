@@ -158,7 +158,7 @@ users_def =
 		.identity(|u| u.id)
 		.unique(|u| u.email)
 		.default(|u| u.active, Bool.True)
-		.default_sql(|u| u.created_at, |db| Postgres.now(db))
+		.default_now(|u| u.created_at)                  ## the database clock, in UTC (03 R262)
 		.check("name_not_empty", |u| u.name != "")
 		.done()
 
@@ -181,7 +181,7 @@ An application without plugins writes one line instead of `App` and `app_config`
 What is verified about this shape:
 - A nominal type with a `config` method, read through a `where` requirement inside `from`, gives the translator the dialect and plugins at compile time **[verified: g1_dialects.roc, Dl.roc]**.
 - A name-only handle can be read inside a clause, and a definition that holds lambdas works as a separate constant **[02 §2.1, s1_schema.roc]**.
-- `.default` takes a plain value **[02 §4.1 Q1]**.
+- `.default` takes a plain value **[02 §4.1 Q1]**. `.default_now` takes a `Sql.Timestamp` column and writes the dialect's UTC clock (03 R262 to R265) **[built: 22 §10]**.
 - `define()..done()` and the list of definitions follow roc-reify-surrealdb **[source: roc-reify-surrealdb/docs/schema.md, "Migrations"]**. The checks of each definition (row against `new`, generated columns) run when the list is evaluated **[02 §2.1, s3_bad_new.roc, for the first rule only]**.
 
 ### 3.2 Select, filter, join
@@ -220,6 +220,8 @@ LEFT JOIN "posts" AS "t2" ON (("t2"."author" = "t1"."id") AND (($1::BIGINT + 4) 
 ```
 
 Joins, self-joins, chains and the nullable rules are as in **[02 Feature 1]**: `right_join` and `full_join` need the `right_join : {}` capability on SQLite (3.39+), `USING` has no builder, `LATERAL` is a PostgreSQL capability.
+
+One row: `.ready_one()` on `Query`, `Selected`, `Compound`, `Locked` and `Dynamic` gives `Prepared(db, Try(row, [NotFound]))`, the first row with `LIMIT 1` unless the chain has a `limit` (03 R230); a second row is not an error. `.ready_value()` after `totals` gives the one row with no list and no `Try`, checked at build (03 R232). Both are a read function of their own, so a chain whose lambda captures works, where `.ready().map(..)` there is refused **[built: 22 §7]**.
 
 ### 3.3 Aggregates
 
@@ -291,6 +293,8 @@ big_authors = |min|
 
 `IN` from a nested chain is `.where_in(|u| u.id, Sql.from(posts).filter(..).select(|p| p.author))`, a derived table is `Sql.from_query(q)`, and a recursive CTE is `Sql.with_recursive(handle, seed, step)`. **[02 Feature 4, f4_sub.roc, 9 of 9 cases match]** The CTE form ran in this document's prototype too **[verified: g12.roc, q5]**.
 
+Related rows as a list: a list-valued output `t.rows(s).keep_if(..).sort_by(..).map(f)` in `select_with` or `select_w` is a correlated subquery that gives one JSON array per row, decoded into `List(record)`; no row gives `[]` (03 R250). The elements are numbers up to `U64`, `F32`, `F64`, `Bool`, `Str`, payload-less tags, their nullable forms, and records and tuples of them; `Dec`, bytes, the opaque column types and a list in a list are refused (R251). `sort_by` gives the order (R252); SQLite needs `json1` (R253). `Sql.group_children` puts the rows of two statements together in Roc (R254) **[built: 22 §9]**. It reads eagerly in one statement: no lazy loading (§2.2).
+
 ### 3.6 Set operations
 
 *Illustrative*
@@ -332,7 +336,7 @@ remove : I64 -> Sql.Prepared(Pg, List({ id : I64 }))
 remove = |id| Sql.delete(users, |u| u.id == id).returning(|u| { id: u.id }).ready()
 ```
 
-Built in Phase 5 **[run: 12]**. Also: `Sql.insert_many(table, rows)`, `Sql.insert_from(table, query)` (the query's result is the insert type), `Sql.update_from(table, other, |row, o| test, |row, o| patch)` (`UPDATE .. FROM`), `Sql.delete_using(table, other, |row, o| test)` (`DELETE .. WHERE EXISTS`, which both engines run), and `on_conflict_ignore(key)` (`DO NOTHING`). A patch writes only the fields whose value is not the column itself; a missing `?:` field of the patch's result is written `NULL`; a patch that changes nothing is refused at the build. `returning` needs the capability `returning` (a type error otherwise).
+Built in Phase 5 **[run: 12]**. Also: `Sql.insert_many(table, rows)`, `Sql.insert_from(table, query)` (the query's result is the insert type), `Sql.update_from(table, other, |row, o| test, |row, o| patch)` (`UPDATE .. FROM`), `Sql.delete_using(table, other, |row, o| test)` (`DELETE .. WHERE EXISTS`, which both engines run), and `on_conflict_ignore(key)` (`DO NOTHING`). A patch writes only the fields whose value is not the column itself; a missing `?:` field of the patch's result is written `NULL`; a patch that changes nothing is refused at the build. `returning` needs the capability `returning` (a type error otherwise). `returning_one(f)` on an insert of one row (or an upsert) gives `Prepared(db, out)` through `Sql.ReturningOne`; an insert that can write other than one row is refused (03 R231). `Sql.update_with(t, |s, u| test, |s, u| patch)` gives both lambdas the `Sql.Scope`, so a patch can write `Sql.now(s)` (03 R261) **[built: 22 §7, §10]**.
 
 A captured value, or a captured row, may hold the package's column types (`Sql.Date`, `Sql.Time`, `Sql.Timestamp`, `Sql.Uuid`, `Sql.JsonOf`). These types are opaque, so the clause and write positions are `Code.Binds(Code(..), Bind.Format)`: the compiler encodes such a value with its own `encoder_for` in the package's internal format, and it binds as its text with the column's SQL type (`$1::DATE` on PostgreSQL). `Code.Binds(code, fmt)` is an alias of `code`, so call sites are plain lambdas. The date and time types also compare with `<`, `>`, `<=` and `>=` in a lambda **[run: 12 F-5.9]**.
 
@@ -387,24 +391,24 @@ publish! = |conn, post, user| conn.run!(Sql.all([add_post(post), touch_user(user
 
 ## Logic between statements: a transaction body receives a Tx, a different type from Conn (03 U8).
 ## `TxOptions` has defaults: `{}` is 3 retries, the server's isolation level, `BEGIN IMMEDIATE` on SQLite.
-## A tag is not a function: write `.map_err(|e| Db(e))`, not `.map_err(Db)` (14 F-7.10).
+## `tx.run!` gives its error tagged `Db` (03 R233), so `?` needs no `map_err` in the body.
 transfer! : Sql.Conn(Pg), I64, I64, I64 => Try({}, [Db(Sql.Error), App([Insufficient]), TooManyRetries(Sql.Error)])
 transfer! = |conn, from, to, amount|
 	conn.transaction!(
 		{ isolation: Serializable },
 		|tx| {
-			balance = tx.run!(balance_of(from)).map_err(|e| Db(e))?
+			balance = tx.run!(balance_of(from))?
 			if balance < amount {
 				Err(App(Insufficient))
 			} else {
-				_ = tx.run!(move_money(from, to, amount)).map_err(|e| Db(e))?
+				_ = tx.run!(move_money(from, to, amount))?
 				Ok({})
 			}
 		},
 	)
 ```
 
-Built in Phase 7: the scripted-driver transcript, and real-engine retry and rollback on SQLite (both platforms and pipe mode) and on PostgreSQL 15 through a test transport **[run: 14 §1, F-7.6]**. A `COMMIT` that the server answers with `ROLLBACK` is `Db(RolledBack)`, the same tag as for `atomic()` (03 R43; built in Phase 8, 15 §1). What a distinct `Tx` type does and does not catch is in §6.3.
+Built in Phase 7: the scripted-driver transcript, and real-engine retry and rollback on SQLite (both platforms and pipe mode) and on PostgreSQL 15 through a test transport **[run: 14 §1, F-7.6]**. A `COMMIT` that the server answers with `ROLLBACK` is `Db(RolledBack)`, the same tag as for `atomic()` (03 R43; built in Phase 8, 15 §1). What a distinct `Tx` type does and does not catch is in §6.3. Outside a body, a tag is not a function: write `.map_err(|e| Db(e))`, not `.map_err(Db)` (14 F-7.10).
 
 ### 3.10 A page with its total
 
@@ -470,7 +474,7 @@ everything = |tbl| Sql.from(tbl).ready()
 
 ### 3.12 Migrations
 
-*Built (15; `examples/migrate.roc`)*
+*Built (15; the tool: `MigrateCli`, 03 R274 to R279)*
 
 ```roc
 ## One folder per dialect (03 Q8): db/postgres/ and db/sqlite/, each with its snapshot and its files.
@@ -492,18 +496,21 @@ start! = |conn| {
 }
 ```
 
-The developer copies `examples/migrate.roc` into the app. Its commands:
+An app's `migrate.roc` calls the tool of the basic-cli package, `MigrateCli.main!(args, { folder, module_file, schema, snapshot, files, connect! })` (03 R275): 31 to 39 lines of code in the examples, where it was a copy of 213 to 227 lines. The tool writes `Migrations.roc` (`module_file`), which imports the snapshot and each file and lists them, since Roc reads no folder at build time (03 R274). Its commands:
 
 | Command | What it does |
 | --- | --- |
-| `plan 0003_x` | `Sql.plan(snapshot, schema)`, then `to_file("0003_x", KeepData)` and `snapshot(KeepData)` for each dialect; prints the warnings and the `import` lines to add |
-| `plan 0003_x --drop` | The same with `DropData` |
-| `plan 0003_x --rename posts.title=headline` | `plan.renaming("posts", "title", "headline")` before the file is written (§9.3) |
-| `plan 0003_x --rename-table posts=articles` | `plan.renaming_table("posts", "articles")` (R46). Each `--rename-table` applies before each `--rename`, and a `--rename` names the table by its new name (R71) |
-| `check` | `Sql.check` for each dialect; exit 1 with the missing statements |
-| `up app.sqlite` | `conn.migrate!` then `conn.verify!` on one connection: the deploy step (§9.4). `Sql.kept_drift(drift, pending_drops)` splits the drift (R76, R87): each `ExtraColumn` or `ExtraTable` that the snapshot lists as kept prints as `kept (KeepData): ..`; any other drift prints and exits 1 **[built: 17 §7]** |
+| `plan NAME` | `Sql.plan(snapshot, schema)`, then `to_file(name, KeepData)` and `snapshot(KeepData)`; writes the file, the snapshot and the module, and prints the warnings. A NAME with no leading digits gets the next number, padded to 4 (`plan add_tags` writes `0003_add_tags`); a NAME that sorts before the last file is refused (R276) |
+| `plan NAME --drop` | The same with `DropData` |
+| `plan NAME --rename posts.title=headline` | `plan.renaming("posts", "title", "headline")` before the file is written (§9.3) |
+| `plan NAME --rename-table posts=articles` | `plan.renaming_table("posts", "articles")` (R46). Each `--rename-table` applies before each `--rename`, and a `--rename` names the table by its new name (R71) |
+| `check` | `Sql.check`; exit 1 with the missing statements, or when the module does not list exactly the folder's files (R278) |
+| `files` | Writes the module again from the folder's files (R278) |
+| `squash NAME` | One file planned from an empty database with `Plan.replacing`, in place of all of them; refused while `check` fails or `pending_drops` is not empty (R277) |
+| `up ARGS..` | `connect!(ARGS)`, `conn.migrate!` then `conn.verify!` on one connection: the deploy step (§9.4). `Sql.kept_drift(drift, pending_drops)` splits the drift (R76, R87, R222): each `ExtraColumn` or `ExtraTable` that the snapshot lists as kept prints as kept; `NotCompared` prints; any other drift prints and exits 1 **[built: 17 §7, 22 §11]** |
+| `verify ARGS..` | Connects and compares, and applies nothing (R279) |
 
-The options are strict (R78): `--drop`, `--rename` and `--rename-table` may repeat in any order; each `--rename` and `--rename-table` takes one value; an unknown word or a missing value prints the usage and exits 1.
+The options are strict (R78): `--drop`, `--rename` and `--rename-table` may repeat in any order; each `--rename` and `--rename-table` takes one value; an unknown word or a missing value prints the usage and exits 1. A new app starts from an empty `db/schema.sql` and a module with `files = []`, then `plan init` (R279). The example above, with a folder per dialect, is `tests/snapshot/` (03 R194); an app has one dialect and one `db/`.
 
 §9 specifies the files, the runner and the SQLite rebuild.
 
@@ -521,18 +528,22 @@ The options are strict (R78): `--drop`, `--rename` and `--rename-table` may repe
 | Set operations | `.union`, `.union_all`, `.intersect`, `.except` (+ `_all` with a capability) | `Compound(db, out)` | Nested compounds wrapped |
 | Order, page | `.order_by(\|r\| key, Asc)`, `.limit(n)`, `.offset(n)` | same state | `LIMIT` and `OFFSET` are slots when run-time |
 | Lock | `.for_update()`, `.for_share()`, then `.skip_locked()` or `.nowait()` | `Locked(db, row)` | Needs `row_locks : {}` |
-| Terminal | `.ready()`, `.ready_one()`, `.ready_paged()` | `Prepared(db, out)` | |
+| Terminal | `.ready()`, `.ready_one()` (`Try(row, [NotFound])`, 03 R230), `.ready_value()` after `totals` (R232), `.ready_paged()` | `Prepared(db, out)` | `ready_one` adds `LIMIT 1` |
 | Insert | `Sql.insert(t, new)`, `Sql.insert_many`, `Sql.insert_from(t, query)` | `Insert(db, row)` | |
 | Upsert | `.on_conflict(\|u\| key, \|old, new\| ..)`, `.on_conflict_ignore(\|u\| key)` | `Insert(db, row)` | |
-| Update | `Sql.update(t, \|u\| cond, \|u\| { ..u, f: x })`, `Sql.update_from` | `Update(db, row)` | Only changed fields |
+| Update | `Sql.update(t, \|u\| cond, \|u\| { ..u, f: x })`, `Sql.update_with` (the `Scope` in both lambdas, R261), `Sql.update_from` | `Update(db, row)` | Only changed fields |
 | Delete | `Sql.delete(t, \|u\| cond)` | `Delete(db, row)` | Joined deletes render `EXISTS` |
-| Returning | `.returning(\|u\| { .. })` | `Returning(db, out)` | Unqualified columns |
+| Returning | `.returning(\|u\| { .. })`; `.returning_one(\|u\| ..)` on an insert of one row (R231) | `Returning(db, out)`, `ReturningOne(db, out)` | Unqualified columns |
+| Nested list | `t.rows(s).keep_if(..).sort_by(..).map(..)` as an output of `select_with` (R250 to R253); `Sql.group_children` (R254) | `Selected(db, out)` | A correlated JSON-array subquery |
+| Clock | `Sql.now(s)` in a lambda with a `Scope` (R260), `Postgres.now_tz(s)`, `.default_now(\|r\| r.at)` (R262) | | The dialect's UTC clock (R263, R264) |
 | Dynamic | `t.clause`, `t.clause_with`, `t.order`, `t.dynamic()`, `q.clause`, `q.order`, `q.dynamic()`, `Clause.any_of`, `all_of`, `negated` | `Dynamic(db, row)` | Rendered at run time |
 | Sequencing | `a.then(b)`, `Sql.all(list)`, `p.atomic()` | `Prepared(db, out)` | Steps of one request |
-| Inspect | `p.to_sql()`, `p.checked()` | | |
+| Inspect | `p.to_sql()`, `p.checked()` (R268) | | |
+| Unique errors | `Sql.unique_columns(schema, err)` (R270 to R273) | `Try({ table, columns }, [NotUnique, Unnamed, NotInSchema(Str)])` | |
+| Migration tool | `MigrateCli.main!(args, tool)` (R274 to R279) | | basic-cli |
 | Migrations | `Sql.plan(snapshot, schema)`, `Plan.renaming`, `Plan.to_file`, `Plan.snapshot`, `Sql.check`, `Sql.migration`, `conn.migrate!`, `conn.verify!` | `Plan`, `Migration`, `Applied`, `List(Drift)` | §9 |
 | Plugins | `Postgres.config_with(plugins, shapes)`, `Sql.shape(t)`, `Sql.setup({})`, `Prepared.params_with(extras)`, a plugin's own functions (`Tenancy.scoped(conn, id)`) | `Sql.Config`, `Prepared(db, {})` | §7 |
-| Escape hatch | `Sql.Unchecked.expr(pieces)`, `Sql.Unchecked.query(pieces)` | | Visible in review |
+| Escape hatch | `Sql.Unchecked.query("..${Int(n)}..")`, `Sql.Unchecked.execute("..")`, `Sql.Unchecked.pieces([Text(..), Value(..)])` (03 R240 to R244). `Sql.Unchecked.expr` is not built (R245, §15 Later) | `Prepared(db, List(row))`, `Prepared(db, Written)` | Visible in review; values bound, never pasted |
 
 ---
 
@@ -946,7 +957,7 @@ TxOptions := {
 }
 
 Conn.transaction! : Conn(db), TxOptions, (Tx(db) => Try(a, [Db(Error), App(e)])) => Try(a, [Db(Error), App(e), TooManyRetries(Error)])
-Tx.run! : Tx(db), Prepared(db, out) => Try(out, Error)
+Tx.run! : Tx(db), Prepared(db, out) => Try(out, [Db(Error)])   ## tagged, as the body returns it (03 R233)
 Tx.savepoint! : Tx(db), (Tx(db) => Try(a, [Db(Error), App(e)])) => Try(a, [Db(Error), App(e)])
 Tx.attempt : Tx(db) -> U64                       ## 1, then 2 after the first retry, ..
 Tx.with_extra : Tx(db), Str, Dialect.Param -> Tx(db)
@@ -1098,7 +1109,7 @@ B4's additions, and where each is now:
 | `Expr.RowRef` | A whole-row argument carries alias and table, as FTS5 needs: `t1.docs MATCH ?` | Built **[run: 16 §2.2, FTS5 on SQLite]** |
 | `Source.Ext` | §5.2; rendered, but no builder reaches it. `Sql.from_fn` is Later (03 R66) | Rendered, not reachable |
 | `Ddl.Ext` | `Plugin.ddl`, through `Sql.setup` | Built **[run: 16 F-9.5]** |
-| `Expr.Keyword` | §5.2; soft delete's `CURRENT_TIMESTAMP` | Built **[run: 16 F-9.6]** |
+| `Expr.Keyword` | §5.2; `Sql.now` and soft delete's clock, each dialect's UTC form (03 R263, R264; 22 F-14i.6) | Built **[run: 16 F-9.6, 22 §10]** |
 | Connection hooks | `Plugin.on_connect` after `Spec.on_connect`, sent by `Sql.connect!` | Built **[run: 16, `external/tests/runner.roc`]** |
 | Plugin column types in DDL | `types[].sql_type`, read by `define()..done()` | Built **[run: 16 §2.2, golden]** |
 | `PluginNode.dialects` | `nodes[].dialects`; an `Ext` node on another dialect is `NoForm` | Built **[run: 16 §1.2, `pgvector_node_on_sqlite`]** |
@@ -1265,6 +1276,8 @@ Sources: **[01 §6.2, §6.4; 02 Feature 10]**.
 | Nominal `:=` over a mapped type | As the backing | As the backing | |
 | Plugin opaque type | Its `types[].sql_type` | Same | Identified by `Code.type_id`; a `Named` type has no id (fork change F4) |
 
+A nested list (§3.5, 03 R250) reads its elements from JSON, so only the types whose JSON form decodes to the same value on all five engines are elements; `Dec`, `List(U8)`, the date, time, UUID and JSON types, `Postgres.Timestamptz` and plugin types are refused there for now (03 R251).
+
 Sources: **[01 §6.3; 02 Feature 10]**. Decoding a plugin type needs its `parser_for` against the row format, which 02 did not test (02 Feature 12, gap 9) **[unverified]**.
 
 ### 8.4 SQLite storage classes
@@ -1289,13 +1302,15 @@ A builtin maps only where a differential test on both engines gives Roc's answer
 | `xs.contains(c)` | `c = ANY($1::T[])` | `c IN (SELECT value FROM json_each(?1))` | **[02, run]** |
 | `u.?bio ?? "x"` | `COALESCE` | Same | **[02, gen]** |
 | `is_ok`, `is_err` | `IS NOT NULL`, `IS NULL` | Same | **[02, gen]** |
-| `with_ascii_uppercased` | **Refused** (locale-dependent `upper`) | `upper(s)` | **[01 §3.4]** |
+| `with_ascii_lowercased`, `with_ascii_uppercased`, `caseless_ascii_equals` | `translate(s, 'AB..Z', 'ab..z')` (also DuckDB, SQL Server) | nested `REPLACE` (also MySQL) | Only `A` to `Z` change, as in Roc; never `lower` or `upper`, which follow the locale or Unicode. Replaces the refusal of 01 §3.4 (03 R266) |
+| `Postgres.ilike(s, text, pattern)` | `ILIKE` | Type error (needs `postgres`) | By the database's locale, not portable; `Postgres.like_escaped` in the caller (03 R267) |
+| `Sql.now(s)` | `(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')` | `strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')` | DuckDB, MySQL and SQL Server UTC forms of 03 R123 (03 R260, R263, R264) |
 
 ---
 
 ## 9. Migrations (gap 5, 03 U5)
 
-The design follows roc-reify-surrealdb's: the Roc schema is the source of truth, a plan writes reviewed migration files and a snapshot, CI checks the snapshot against the schema, and the app applies the files at start with a checksummed history **[source: roc-reify-surrealdb/docs/schema.md "Migrations"; src/Migrate.roc]**. This replaces 02 Feature 7's hand-written migration values (03 U5). Phase 8 built it (`src/Migrate.roc`, the runner at the end of `src/Sql.roc`) and ran 8 schema versions on PostgreSQL 15.18, SQLite 3.37.2 and 3.46.1, and basic-cli **[built: 15 §1, F-8.1]**. Phase 9 added table renames (R46) and the kept `NOT NULL` rule (R47) **[built: 16 "Phase 9 migration items"]**. Phase 10 added `-- reify: no-transaction` sections, the runner's session lock on PostgreSQL, the two-process race on both engines, and the tool's acceptance of kept drift (R76) **[built: 17 F-10.5, F-10.8, F-10.9]**. Phase 10b added a PostgreSQL race where two runners interleave sections (`scripts/race.sh postgres-interleave`) and ran the migrations on basic-webserver through `PgServer` **[built: 17 F-10b.2, F-10b.6]**. Decisions: 03 R45 to R56, R71 to R79, R82, R83, R87.
+The design follows roc-reify-surrealdb's: the Roc schema is the source of truth, a plan writes reviewed migration files and a snapshot, CI checks the snapshot against the schema, and the app applies the files at start with a checksummed history **[source: roc-reify-surrealdb/docs/schema.md "Migrations"; src/Migrate.roc]**. This replaces 02 Feature 7's hand-written migration values (03 U5). Phase 8 built it (`src/Migrate.roc`, the runner at the end of `src/Sql.roc`) and ran 8 schema versions on PostgreSQL 15.18, SQLite 3.37.2 and 3.46.1, and basic-cli **[built: 15 §1, F-8.1]**. Phase 9 added table renames (R46) and the kept `NOT NULL` rule (R47) **[built: 16 "Phase 9 migration items"]**. Phase 10 added `-- reify: no-transaction` sections, the runner's session lock on PostgreSQL, the two-process race on both engines, and the tool's acceptance of kept drift (R76) **[built: 17 F-10.5, F-10.8, F-10.9]**. Phase 10b added a PostgreSQL race where two runners interleave sections (`scripts/race.sh postgres-interleave`) and ran the migrations on basic-webserver through `PgServer` **[built: 17 F-10b.2, F-10b.6]**. Phase 14 made the tool a function of the basic-cli package, `MigrateCli`, with `squash`, `files` and `verify` commands and a module it writes (03 R274 to R279) **[built: 22 §11]**. Decisions: 03 R45 to R56, R71 to R79, R82, R83, R87, R274 to R279.
 
 ### 9.1 The pieces
 
@@ -1305,7 +1320,8 @@ The design follows roc-reify-surrealdb's: the Roc schema is the source of truth,
 | Snapshot | The DDL text of the schema for one dialect, one statement per line, as `Sql.schema_text(schema)` writes it, plus the columns and tables that `KeepData` files kept | `db/<dialect>/schema.sql`, committed (03 Q8) |
 | Migration file | A header, warnings as comments, sections | `db/<dialect>/migrations/0002_x.sql`, committed, embedded with `import "…" as m : Str` |
 | History | `_reify_sql_migration (name PRIMARY KEY, checksum, sections, done, kind, applied_at)` | In the database; created by the runner |
-| Plan tool | `examples/migrate.roc`, copied into the app (§3.12) | The app's repository |
+| Plan tool | `MigrateCli` of the basic-cli package, called by the app's `migrate.roc` (§3.12, 03 R275) | The package; the app's `migrate.roc` gives its schema, files and connection |
+| File list | `Migrations.roc`, written by the tool: the snapshot and each file imported, and the list (03 R274) | The app's repository |
 
 The file format **[built: 15 F-8.8]**:
 
@@ -1334,14 +1350,14 @@ The file format **[built: 15 F-8.8]**:
 | `conn.migrate!` | `Conn(db), List(Sql.Migration) => Try(Sql.Applied, Sql.Error)` | `Applied : { ran, adopted, ahead }`. Not on `Tx` (must-not-compile case) |
 | `conn.verify!` | `Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), Sql.Error)` | §9.6 |
 | `Sql.warning_text`, `Sql.drift_text` | `Sql.Warning -> Str`, `Sql.Drift -> Str` | One line each |
-| `Sql.kept_drift` | `List(Sql.Drift), List(Str) -> { kept : List(Sql.Drift), other : List(Sql.Drift) }` | Splits `verify!`'s drift by `Sql.check(..).pending_drops`: what `KeepData` kept, and the rest (R76, R87) |
+| `Sql.kept_drift` | `List(Sql.Drift), List(Str) -> { kept : List(Sql.Drift), not_compared : List(Sql.Drift), other : List(Sql.Drift) }` | Splits `verify!`'s drift by `Sql.check(..).pending_drops`: what `KeepData` kept, what `Canon` could not read, and the rest (R76, R87, R222) |
 | `Sql.create` | `List(Sql.Defined(db)) -> Sql.Prepared(db, {})` | Tests and throwaway databases only (R52) |
 
 A `Migration` is not typed by its dialect: the header names it, and `migrate!` refuses a file of another dialect before any statement runs (R53).
 
 | Stage | Action |
 | --- | --- |
-| Dev | Change the row types and definitions. Run `plan 0003_x` (§3.12). Read the warnings; for each `MaybeRenamedTable` or `MaybeRenamed` that is a rename, plan again with `--rename-table` or `--rename`; fill each `-- reify: edit`; add the `import` lines and the list entries |
+| Dev | Change the row types and definitions. Run `plan 0003_x` (§3.12). Read the warnings; for each `MaybeRenamedTable` or `MaybeRenamed` that is a rename, plan again with `--rename-table` or `--rename`; fill each `-- reify: edit`. The tool writes `Migrations.roc` itself (R274) |
 | CI | `roc test` runs `expect Sql.check(snapshot, schema).is_ok()` per dialect; `scripts/snapshot_check.sh` also proves that the check fails on an unplanned change. Then the files apply to empty databases and `conn.verify!` must return only the kept columns and tables that `Sql.check(..).pending_drops` lists (R76) |
 | Deploy | `conn.migrate!(migrations)` at start, on a connection the driver keeps for the whole run. On basic-webserver with SQLite, run the tool's `up` (basic-cli) before the server starts (R50, §9.5) |
 
@@ -1357,6 +1373,7 @@ A `Migration` is not typed by its dialect: the header names it, and `migrate!` r
 | --- | --- | --- | --- |
 | New table | `CREATE TABLE` | `CREATE TABLE .. STRICT` | |
 | New nullable column, or `NOT NULL` with a constant default | `ADD COLUMN` | `ADD COLUMN` when SQLite allows it (no key, no FK with a default); else rebuild | |
+| New column with the clock as its default (`default_now`, 03 R265) | `ADD COLUMN .. DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))`; DuckDB copies the table for a `NOT NULL` one | Rebuild: SQLite adds no column with a non-constant default (`Migrate.constant_default`) | |
 | New `NOT NULL` column, no default | `ADD COLUMN .. DEFAULT (NULL)` with an edit, then `ALTER COLUMN .. DROP DEFAULT` | Rebuild, edit on the copied `NULL` | `NoDefault`, edit |
 | Type change | `ALTER COLUMN .. TYPE` (widening); `.. TYPE .. USING "c"::T` with an edit (other) | Rebuild (a range `CHECK` goes with the old type) | `TypeChanged` |
 | Becomes `NOT NULL` | `ALTER COLUMN .. SET NOT NULL` | Rebuild | `NotNullAdded` |
@@ -1508,6 +1525,8 @@ Error := [
 | A clause with no SQL form | `translation refused` at the expression, with the translator's reason | **[verified: g1_refuse_generic.roc]** |
 | The same inside a generic query | Reported once a use fixes the dialect; the caret is inside the generic function | **[verified: g1_refuse_generic.roc]** |
 | A capture that cannot be bound (a match-bound name, a plain run-time argument) | The reifier, with its chain-rule explanation | **[verified: g1_db_param_capture.roc; 01 i_c]** |
+| `.ready().map(..)` in a chain whose lambda captures | `cannot bind this captured value`, with the caret on the `filter` lambda, which misleads; `ready_one` and `ready_value` need no `map` (03 R230). A clearer message is fork work (§15 Later) | **[run: tests/must-not-compile/map_capture_one_row]** |
+| A query fragment that takes a run-time value (`\|q, id\| q.filter(..id..)`) | `reified function captures a value` / `The chain ends in a value of type Sql.Query(Pg, Post), which is neither.`; the guide's row-function pattern instead (03 R269) | **[run: tests/must-not-compile/fragment_capture]** |
 | A forgotten `Sql.null` | `does not have a method named parser_for`, naming `Try(Str, [MissingField])`; the docs need a row for it | **[02 §2.2]** |
 | Row and `new` disagree, unmappable column, plugin conflict | Compile-time crash naming the table, field or plugins | **[02 s3_bad_new.roc; 01 e_h]** |
 | A crashing plugin transform | Compile-time crash with the transform's message | **[verified: g4_transform_crash.roc]** |
@@ -1737,8 +1756,8 @@ Each phase ends when its exit test passes. Phase 0 can still change the design.
 | **12.5 New dialects: close** | Docs rows DOC30 to DOC35 (19 §8.1), the error catalogue for each new dialect, the new modules in the bundles (B1) and the local bundle test (B2), three engine jobs in `ci_local.sh`, one at a time; a MySQL race that interleaves sections, and the translated `GROUPS` and `RIGHT JOIN` cases written with `ROWS` and `LEFT JOIN` on MySQL (R165); the SQLite guide and error catalogue rows of R168, and the guide line that the `RETURNING` rows of `insert_from` have no order (R170); the refusal of R176 on the SQLite page. From 12.4 (03 R179 to R185): `Dialect.Adapter.max_rows ?: U64` (SQL Server 1,000), copied by `Render.template` into a plain `U64` field of `Batch.Template` and read by `Batch.expand` where it ends a step, with its byte gate (R184; on a failed gate it is not committed and becomes a DOC32 row, a 10738 catalogue row and a Later item); the SQL Server rows of DOC32 and the catalogue that R179 to R185 name (§15.1, "Rows from Phase 12.4"); the wording of 19 §8 for `mssql_distinct_on` (R182). The release (Phase 11 part B) comes after this phase (R125). Built (20 §53 to §59; decisions R186 to R190); the R184 gate passed, so no fallback rows. DOC32's trigger rows (R190) done before the release | `ci_local.sh` passes; the bundle test passes with the new dialects; every §14.3 row within its limit, `dynamic_dev` by the paired budget (R173); R184: a captured insert of 1,500 two-column rows on SQL Server writes 1,500 rows (revert: 10738), a captured upsert of 1,500 rows with a key repeated across the split refused before any statement, `static_speed` within +1,024 bytes of the reference and no row more than +2 KB from R184 (R175), or the gate's fallback recorded |
 | **13a. DISTINCT ON, filtered unique index** | The user's request after 0.0.1 (03 R191 to R193): `Selected.distinct_on(key, direction)`, gated by `distinct_on`, which writes the key at the front of the `ORDER BY` (R191); `Def.unique_index(key)`, a unique index on every dialect, filtered (`c IS NOT NULL`) where `Migrations.unique_nulls` is `One` (SQL Server), never the target of a foreign key (R192); `Sql.create` runs the checks of a schema list (R193). Built (21) | Differential cases on PostgreSQL and DuckDB; `mysql_distinct_on`, `mssql_distinct_on` and `schema_fk_unique_index` with their controls; the schema suite on all five engines; the migration plans of v11 and v12; the SQL Server migration e2e of v11 and v12; every golden unchanged but for additions; the paired budget (R173, R178) |
 | **13b. Examples** | The user's request (03 R194 to R198): two apps with their migrations, `examples/shop/` (PostgreSQL, basic-webserver) and `examples/tasks/` (SQLite, basic-cli), each with its schema module, migration tool and `db/` with two files; `examples/main.roc`, the statements of one schema on all five dialects; `examples/README.md`; the test-only programs moved to `tests/` (`e2e/`, `search/`, `snapshot/`, `types/`); `scripts/examples.sh` and `tests/shop_http.py`. Built (21 §6 to §8) | `scripts/all_tests.sh` (the apps checked and tested, `main.roc` against its golden file, the snapshot checks of both tools); `scripts/ci_local.sh` (each app against its engine: migrations up, then its checks, `ok`/`FAIL`); `scripts/bundle_test.sh`; every golden unchanged but for the new `main.txt` |
-| **14. After the 0.0.1 pre-release** | Follow-up items of the Later row below. Wave 1, items 1, 2, 3, 4, 6 and 9, built (22 §1 to §5; 03 R202 to R223): the constraint name of a PostgreSQL unique error (R202); a statement timeout, 57014 as `Timeout`, and a cancel request in `postgres-wire`, `PgSession`, `PgCli` and `PgServer` (R203 to R209); `Str.contains` on all five dialects and `map_ok` of an absent value (R210, R211); R188's must-not-compile case, catalogue row and SQL Server page row, and the five-dialect types table (R215 to R218); `verify!` compares defaults and checks through `Canon` (R220 to R223). Wave 2, in progress: G1 to G9 of the developer-experience review (22 §6; agents F to J, 03 R230 to R279). Then the release: the `0.0.1` tag moved to the new commit as a normal release (no longer a pre-release), and roc-postgres-wire's `0.0.1` likewise | Wave 1: `scripts/all_tests.sh` in parts (`PARTS`), the engine suites each item touches (differential on all five engines, `pg_driver.sh`, e2e `exprs!` on all five), revert checks, the budget within §14.3 (passed on the three trees that changed `src/`, 22 §5). Wave 2: the same, the budget on the merged tree, and `scripts/ci_local.sh` and `scripts/bundle_test.sh` before the tags move |
-| **Later** (after 0.0.1) | From Phase 14 (22): G10 no logging, tracing or `EXPLAIN` hook (`Dialect.traced(driver, log!)`); G11 a testing guide and a throwaway-database helper; G12 connection config from the environment or a URL; G13 a structured tag for the capacity error (`CapacityExhausted` is matched as text today); G14 the plugins of `external/` in a bundle; G15 typed keys (`Sql.Key(row)`), so that `p.author == c.id` against the wrong table does not compile; G16 a keyset-pagination recipe; list columns (`T[]`) read back, since no suite reads them and the generic `Decode` handles only `List(U8)` (22 F-14c.3); `PgServer`'s cancel after 30 s is not in CI (22 F-14a.2); `ForeignKey` and `Check` errors carry no constraint name (a payload would change public tags, 03 R204). From Phase 9 (16 "Phase 9 migration items"): the tool skips a file for a dialect whose plan is empty (03 R79: such a file is harmless today); SQLite index renames stay a drop and a create. From Phase 8 (15 §6): a statement splitter for `;` inside a line or a body, when triggers enter the schema; generated columns in the plan and the snapshot parser, when the schema has them. From Phase 9 (16 §6): `Sql.from_fn` for table-valued functions (`Source.Ext`), when a real need appears (03 R66); a plan that writes plugin setup statements (03 R62). From Phase 10 (17 §6): the plan writes `CREATE INDEX CONCURRENTLY` in a `-- reify: no-transaction` section, optional per index (03 R83); a Unix-socket transport for `PgCli` (basic-cli's `UnixSocket`, 03 R91); a statement cache and the removal of the busy-guard probe, when a platform gives a per-connection state cell (03 R80, R90; a platform request); SCRAM channel binding, when a platform has TLS. From the Phase 10 follow-up (17 §10b.6): a SQLite race where two runners interleave sections (the PostgreSQL one is built, 17 F-10b.6); a pool of PostgreSQL sessions for basic-webserver, when a platform gives a lease or a state cell (03 R93). From Phase 12: a T-SQL type for `DATETIMEOFFSET`; a DuckDB plan that copies a referenced table with its referencing tables (03 R149). From Phase 12.4: a SQL Server check in `Sql.config_problems` for a second path of foreign key actions, error 1785 (03 R181). Drivers for MySQL, SQL Server and DuckDB are out of scope, not Later (03 R128, R154) | Each with its own golden plans and e2e step |
+| **14. After the 0.0.1 pre-release** | Follow-up items of the Later row below. Wave 1, items 1, 2, 3, 4, 6 and 9, built (22 §1 to §5; 03 R202 to R223): the constraint name of a PostgreSQL unique error (R202); a statement timeout, 57014 as `Timeout`, and a cancel request in `postgres-wire`, `PgSession`, `PgCli` and `PgServer` (R203 to R209); `Str.contains` on all five dialects and `map_ok` of an absent value (R210, R211); R188's must-not-compile case, catalogue row and SQL Server page row, and the five-dialect types table (R215 to R218); `verify!` compares defaults and checks through `Canon` (R220 to R223). Wave 2, G1 to G9 of the developer-experience review (22 §6), built (22 §7 to §12; agents F to J, 03 R230 to R279): one-row results `ready_one`, `ready_value` and `returning_one` (R230 to R232); `tx.run!` gives `[Db(Sql.Error)]`, a deliberate API break (R233); raw SQL `Sql.Unchecked.query`, `execute` and `pieces` with bound values and a typed result (R240 to R244); related rows as a nested list in one statement, a correlated JSON-array subquery on all five dialects, and `Sql.group_children` (R250 to R254); the database clock `Sql.now`, `Sql.update_with`, `Postgres.now_tz` and `Def.default_now`, with the SQLite rebuild and DuckDB copy for a clock column and `verify!` reading every clock spelling (R260 to R265); the ASCII case functions on every dialect, `Postgres.ilike` and `like_escaped`, `Clause.all_of`, `Clause.negated` and `Prepared.checked` (R266 to R268); the row-function pattern for reusable pieces, with no fragment type (R269); `Sql.unique_columns` and MySQL's `<t>.PRIMARY` (R270 to R273); the migration tool as `MigrateCli` in the basic-cli package, with `plan`, `check`, `files`, `squash`, `up` and `verify` and a `Migrations.roc` it writes (R274 to R279); `scripts/e2e.sh` builds once and runs each engine in its own job (`E2E_BUILD_ONLY`, `E2E_NO_BUILD`, `E2E_PG_PARTS`). Then the release: the `0.0.1` tag moved to the new commit as a normal release (no longer a pre-release), and roc-postgres-wire's `0.0.1` likewise | Wave 1: `scripts/all_tests.sh` in parts (`PARTS`), the engine suites each item touches (differential on all five engines, `pg_driver.sh`, e2e `exprs!` on all five), revert checks, the budget within §14.3 (passed on the three trees that changed `src/`, 22 §5). Wave 2: the same, passed on each agent's tree (22 §7 to §12: differential on all five engines, must-not-compile cases with controls, revert checks, every budget row within §14.3); left before the tags move: the budget on the merged tree, `scripts/ci_local.sh` and `scripts/bundle_test.sh` (22 N-14.3) |
+| **Later** (after 0.0.1) | From Phase 14 (22): G10 no logging, tracing or `EXPLAIN` hook (`Dialect.traced(driver, log!)`); G11 a testing guide and a throwaway-database helper; G12 connection config from the environment or a URL; G13 a structured tag for the capacity error (`CapacityExhausted` is matched as text today); G14 the plugins of `external/` in a bundle; G15 typed keys (`Sql.Key(row)`), so that `p.author == c.id` against the wrong table does not compile; G16 a keyset-pagination recipe; list columns (`T[]`) read back, since no suite reads them and the generic `Decode` handles only `List(U8)` (22 F-14c.3); `PgServer`'s cancel after 30 s is not in CI (22 F-14a.2); `ForeignKey` and `Check` errors carry no constraint name (a payload would change public tags, 03 R204). From Phase 14 wave 2 (22 §7 to §13): `Sql.Unchecked.expr`, a raw expression inside a typed lambda (a raw `Ast` node in every dialect compiler and the toy, a translator hook, `Shift`; size L, 03 R245), and a generic `Sql.Unchecked.value(a)` for the package's column types through `Bind.Format` (R243); `ready_value` on `Dynamic` (R232); `returning_one` on `update` and `delete` (R231); a clear compiler message for the review's probe p9 (`.ready().map(..)` in a chain whose lambda captures is refused with the caret on the `filter` lambda; fork side); a fragment type that takes run-time values, which needs a compiler change (a `Query` that carries binds, or binding the captures of a fragment called inside a `Code.Bound` chain; 22 F-14i.4, R269); nested lists: dates, timestamps, UUID, `Dec` and bytes as elements (as the package's text, `Dec` as text, bytes as hex), a list in a list (R251), a nested list over the rows of a group (R250), a refusal of `union` and `intersect` of results with a nested list on PostgreSQL (`json` has no equality; `union_all` works), the `ready_paged` count without the JSON subquery, element decode errors that name the path inside the list (22 F-14h.8), and a look at `dynamic_speed`'s +12.7% bytes from nested lists (22 §9.3); a dynamic clock case in the differential suite (22 §10.2); the module that `MigrateCli` writes imports the package as `sql`, fixed (R274); the unique checks are not inside `tests/e2e/cli.roc` (22 F-14j.2), and that app's build is near or over 600 s under load (22 F-14f.4, F-14h.5, F-14h.7): split it into smaller apps with statements as top-level constants. Not planned unless the user asks: a clock default for a `Postgres.Timestamptz` column (struck, R262). From Phase 9 (16 "Phase 9 migration items"): the tool skips a file for a dialect whose plan is empty (03 R79: such a file is harmless today); SQLite index renames stay a drop and a create. From Phase 8 (15 §6): a statement splitter for `;` inside a line or a body, when triggers enter the schema; generated columns in the plan and the snapshot parser, when the schema has them. From Phase 9 (16 §6): `Sql.from_fn` for table-valued functions (`Source.Ext`), when a real need appears (03 R66); a plan that writes plugin setup statements (03 R62). From Phase 10 (17 §6): the plan writes `CREATE INDEX CONCURRENTLY` in a `-- reify: no-transaction` section, optional per index (03 R83); a Unix-socket transport for `PgCli` (basic-cli's `UnixSocket`, 03 R91); a statement cache and the removal of the busy-guard probe, when a platform gives a per-connection state cell (03 R80, R90; a platform request); SCRAM channel binding, when a platform has TLS. From the Phase 10 follow-up (17 §10b.6): a SQLite race where two runners interleave sections (the PostgreSQL one is built, 17 F-10b.6); a pool of PostgreSQL sessions for basic-webserver, when a platform gives a lease or a state cell (03 R93). From Phase 12: a T-SQL type for `DATETIMEOFFSET`; a DuckDB plan that copies a referenced table with its referencing tables (03 R149). From Phase 12.4: a SQL Server check in `Sql.config_problems` for a second path of foreign key actions, error 1785 (03 R181). Drivers for MySQL, SQL Server and DuckDB are out of scope, not Later (03 R128, R154) | Each with its own golden plans and e2e step |
 
 The order differs from 01 §10 in three places: joins, aggregates, subqueries and CTEs move to Phase 2 (02 M9); null lowering moves into Phase 1, because it is part of rendering; the build budget is in Phase 0 and rechecked at Phases 2 and 6.
 
