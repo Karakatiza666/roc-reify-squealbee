@@ -321,8 +321,17 @@ check! = |conn| {
 	results = [
 		equal("add: five tasks in two new projects, one transaction each", added.map(|r| r.map_err(Str.inspect)), [Ok(1), Ok(2), Ok(3), Ok(4), Ok(5)]),
 		equal("add with a ref again: an upsert, the same task", again.map_err(Str.inspect), Ok(5)),
-		equal("a ref is unique (unique_index)", twice.map_err(Str.inspect), Err("Server(Unique({ constraint: \"tasks.ref\" }))")),
-		equal("a failed step rolls the transaction back", bad.map_err(Str.inspect), Err("Db(Server(Check))")),
+		equal("a ref is unique (unique_index)", twice.map_err(class_of), Err("Unique tasks.ref")),
+		equal(
+			"a failed step rolls the transaction back",
+			bad.map_err(
+				|e| match e {
+					Db(d) => "Db ${class_of(d)}"
+					_ => Str.inspect(e)
+				},
+			),
+			Err("Db Check tasks_priority_range"),
+		),
 		equal("the rolled back project is not there", projects.map_err(Str.inspect), Ok(2)),
 		equal("list: open tasks of a project, most urgent first", ids(urgent_home), Ok(([3, 2, 4], 3))),
 		equal("list: the first page of all tasks, newest first", ids(newest), Ok(([5, 4, 3], 5))),
@@ -372,3 +381,11 @@ date = |text| match Sql.Date.from_str(text) {
 expect adding("x", ["--project", "work", "--priority", "2", "--tag", "a", "--tag", "b"]) == Ok({ title: "x", project: "work", priority: 2, due: Err(None), tags: ["a", "b"], ref: Err(None) })
 expect adding("x", ["--priority", "high"]).is_err()
 expect filter_of(["--open", "--page", "2", "--sort", "due"]).map_ok(|(_, f)| (f.open, f.page, f.sort == Due)) == Ok((Bool.True, 1, Bool.True))
+
+## A server error's class and the name it carries; another error as text.
+class_of : Sql.Error -> Str
+class_of = |e| match e {
+	Server(Unique({ constraint, .. })) => "Unique ${constraint}"
+	Server(Check({ constraint, .. })) => "Check ${constraint}"
+	_ => e.to_str()
+}
