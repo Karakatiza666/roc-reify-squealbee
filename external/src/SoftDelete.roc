@@ -1,6 +1,7 @@
 ## Soft delete (05 §7.8): every table whose row has the column (such as
 ## `deleted_at`) hides its deleted rows in every read, and a `DELETE` of it
-## becomes an `UPDATE` that sets the column to `CURRENT_TIMESTAMP`. An
+## becomes an `UPDATE` that sets the column to the database clock in UTC
+## (`Ast.Keyword(CurrentTimestamp)`, each dialect's form of `Sql.now`). An
 ## `UPDATE` does not change a deleted row.
 ##
 ## The tables come from the config's shapes, so the plugin takes no table
