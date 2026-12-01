@@ -404,6 +404,9 @@ The report says the shop's expect for the 409 mapping was checked by reading onl
 
 ## 12. Merge, budget and the test drivers
 
+F-14k.1 (release suite on the merged tree, 27be223). `ascii_case_out` failed on SQLite 3.37.2 only: `engine error: parser stack overflow`. Its output nested one case mapping in another (`"ÉA${p.name.with_ascii_uppercased()}".with_ascii_lowercased()`), 52 nested `replace` calls; one mapping (26) runs, and 3.46.1 runs both. Decision R280: a documented limit; the case is split into `ascii_case_out` (once, five targets) and `ascii_case_twice` (no SQLite target).
+
+
 The coordinator merged in the order G, F, J, I, H. Its own changes:
 
 - `546f7f4` (F's merge): `tests/e2e/Raw.roc` (from G) dropped its `.map_err(|e| Db(e))`, which after R233 tagged the error twice.

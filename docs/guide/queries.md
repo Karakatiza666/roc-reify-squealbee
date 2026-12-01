@@ -136,6 +136,8 @@ A migration that adds a NOT NULL column with `default_now` to a table with rows 
 
 `contains`, `with_ascii_lowercased`, `with_ascii_uppercased` and `caseless_ascii_equals` have a SQL form on every dialect, with Roc's meaning: only the ASCII letters `A` to `Z` change case, so `"É"` stays `"É"` and `"ß"` stays `"ß"`. The package writes `translate(s, 'AB..Z', 'ab..z')` (nested `REPLACE` on SQLite and MySQL), never the engine's `lower` or `upper`, whose result depends on the locale (PostgreSQL), on an ICU build (SQLite) or on Unicode (MySQL). `contains` is a position test (`strpos`, `instr`, `CHARINDEX`), never `LIKE`, so `%` and `_` in the text are plain characters.
 
+On SQLite before 3.46, keep to one case mapping in an expression: each one is 26 nested `replace` calls, and a mapping inside another (`"x${s.with_ascii_uppercased()}".with_ascii_lowercased()`) is too deep for the parser of SQLite 3.37.2, which fails the statement with `parser stack overflow`. SQLite 3.46 runs it.
+
 For a search that ignores the case of every letter, PostgreSQL has `Postgres.ilike(s, text, pattern)` (`ILIKE`, by the database's locale; a type error on the other dialects). Its pattern has wildcards: put a user's text through `Postgres.like_escaped` first, in the caller of the statement function. A value computed inside the statement function from a captured value becomes part of the lambda's description, and `like_escaped` has no SQL form (`` `Str.replace_each` has no SQL form ``).
 
 <!-- snippet: docs/guide/snippets/queries.roc#search -->

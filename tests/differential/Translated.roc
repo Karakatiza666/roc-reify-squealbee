@@ -101,6 +101,7 @@ Translated :: {}.{
 	text_and_clock : List(Case.Tr)
 	text_and_clock = [
 		both("ascii_case_out", "builtin", [pg(q_cased({})), duck(q_cased({})), my(q_cased({})), ms(q_cased({})), lite(q_cased({}))], people_rows.map(cased_out)),
+		both("ascii_case_twice", "builtin", [pg(q_cased_twice({})), duck(q_cased_twice({})), my(q_cased_twice({})), ms(q_cased_twice({}))], people_rows.map(cased_twice)),
 		both("ascii_lower_captured", "builtin", [pg(q_lower_eq("ANN")), duck(q_lower_eq("ANN")), my(q_lower_eq("ANN")), ms(q_lower_eq("ANN")), lite(q_lower_eq("ANN"))], people_rows.keep_if(|p| keep_lower_eq(p, "ANN")).map(id_name)),
 		both("ascii_lower_non_ascii", "builtin", [pg(q_lower_eq("ÅLFA")), duck(q_lower_eq("ÅLFA")), my(q_lower_eq("ÅLFA")), ms(q_lower_eq("ÅLFA")), lite(q_lower_eq("ÅLFA"))], people_rows.keep_if(|p| keep_lower_eq(p, "ÅLFA")).map(id_name)),
 		both("caseless_equals", "builtin", [pg(q_caseless("ZOë ✓")), duck(q_caseless("ZOë ✓")), my(q_caseless("ZOë ✓")), ms(q_caseless("ZOë ✓")), lite(q_caseless("ZOë ✓"))], people_rows.keep_if(|p| p.name.caseless_ascii_equals("ZOë ✓")).map(id_name)),
@@ -915,9 +916,17 @@ contains_out = |p, needle| { id: p.id, found: p.name.contains(needle), nick_foun
 q_contains_out = |needle| Sql.from(people({})).select(|p| contains_out(p, needle)).ready()
 
 cased_out : Person -> { id : I64, up : Str, low : Str }
-cased_out = |p| { id: p.id, up: p.name.with_ascii_uppercased(), low: "ÉA${p.name.with_ascii_uppercased()}".with_ascii_lowercased() }
+cased_out = |p| { id: p.id, up: p.name.with_ascii_uppercased(), low: "ÉA${p.name}".with_ascii_lowercased() }
 
 q_cased = |{}| Sql.from(people({})).select(cased_out).ready()
+
+## One case mapping inside another: on SQLite it is 52 nested `replace`
+## calls, which SQLite 3.37.2 refuses ("parser stack overflow"; 3.46.1 grows
+## its parser stack). So no SQLite target here (03 R280).
+cased_twice : Person -> { id : I64, low : Str }
+cased_twice = |p| { id: p.id, low: "ÉA${p.name.with_ascii_uppercased()}".with_ascii_lowercased() }
+
+q_cased_twice = |{}| Sql.from(people({})).select(cased_twice).ready()
 
 keep_lower_eq : Person, Str -> Bool
 keep_lower_eq = |p, q| p.name == q.with_ascii_lowercased()

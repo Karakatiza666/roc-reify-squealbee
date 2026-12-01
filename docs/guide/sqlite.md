@@ -29,3 +29,7 @@ SQLite changes few things with `ALTER TABLE`. A change it cannot make in place (
 | A `-- reify: no-transaction` section | Runs with no transaction; two runners can both run it, so each statement must be safe to run twice ([Migrations](migrations.md#indexes-without-a-long-lock-postgresql)) |
 | basic-webserver | The pool keeps foreign keys on, so a rebuild is refused there. Run the basic-cli tool's `up` before the server starts ([Migrations](migrations.md#sqlite-on-basic-webserver)) |
 | `verify!` of defaults and checks | Defaults from `pragma_table_xinfo` (`dflt_value`); checks from each table's `CREATE TABLE` text in `sqlite_schema`. A column's check has no name there: `verify!` gives it `<table>_<column>_check` ([Migrations](migrations.md#what-verify-compares)) |
+
+## Case mappings nest only once before 3.46
+
+`with_ascii_lowercased` and `with_ascii_uppercased` are 26 nested `replace` calls each on SQLite (SQLite has no `translate`, and its `lower` and `upper` change with an ICU build). One mapping inside another is 52 levels, which SQLite 3.37.2 refuses with `parser stack overflow`; 3.46 grows its parser stack and runs it. See [Text search](queries.md#text-search).
