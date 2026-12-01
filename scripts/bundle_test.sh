@@ -28,6 +28,8 @@
 #        Server from the bundle of the package), its expects and its run.
 # 4. Checks that every bundle came over HTTP (the server's log).
 #
+# BUNDLE_STEPS (see below) runs a part of 3; the HTTP check of 4 needs all.
+#
 # Part B (after the release): URLS=.tmp/bundles/urls.txt scripts/bundle_test.sh
 # skips 1, 2 and 4 and runs 3 against the published URLs of that file
 # (scripts/bundle.sh with the default URL bases). That run downloads the
@@ -99,7 +101,16 @@ web_dep=(
 )
 bin="$base/bin"
 mkdir -p "$bin"
+# BUNDLE_STEPS="external wire cli server examples docs" (default all) runs a
+# part of step 3, so that each part fits in a job of 600 s: without a warm
+# cache, the build of tests/e2e/cli.roc alone takes most of one.
+bstep() {
+	[ -z "${BUNDLE_STEPS:-}" ] && return 0
+	case " $BUNDLE_STEPS " in *" $1 "*) return 0 ;; esac
+	return 1
+}
 
+if bstep external; then
 echo "# external/ against the bundle of the package"
 (
 	cd external
@@ -110,7 +121,9 @@ echo "# external/ against the bundle of the package"
 	diff "$base/external_runner.txt" tests/expected/runner.txt
 )
 echo "ok    external/"
+fi
 
+if bstep wire; then
 echo "# postgres-wire/tests against the bundle of roc-postgres-wire"
 (
 	cd postgres-wire
@@ -124,7 +137,9 @@ echo "# postgres-wire/tests against the bundle of roc-postgres-wire"
 	fi
 )
 echo "ok    postgres-wire/tests"
+fi
 
+if bstep cli; then
 echo "# apps with SqliteCli, PgCli and PgServer against the bundles"
 roc_capped build tests/e2e/cli.roc "${cli_dep[@]}" --output="$bin/cli" >"$base/cli.build.log" 2>&1 || {
 	cat "$base/cli.build.log"
@@ -138,16 +153,20 @@ roc_capped check tests/e2e/server_pg.roc "${web_dep[@]}"
 if [ -n "${PGHOST:-}" ]; then
 	"$CAPPED" 4G 120 "$bin/cli" pg >"$base/cli_pg.txt"
 	echo "ok    tests/e2e/cli.roc pg, PgCli"
+fi
+fi
+if bstep server && [ -n "${PGHOST:-}" ]; then
 	roc_capped build tests/e2e/server_pg.roc "${web_dep[@]}" --output="$bin/server_pg" >"$base/server_pg.build.log" 2>&1 || {
 		cat "$base/server_pg.build.log"
 		exit 1
 	}
 	"$CAPPED" 4G 180 "$bin/server_pg" >"$base/server_pg.txt"
 	echo "ok    tests/e2e/server_pg.roc, PgServer"
-else
-	echo "skip  the PostgreSQL apps (no PGHOST)"
+elif bstep server; then
+	echo "skip  the PostgreSQL server app (no PGHOST)"
 fi
 
+if bstep examples; then
 echo "# the example apps against the bundles"
 lite_dep=(
 	--replace-dep "$REPO/src/main.roc" "$SQL"
@@ -158,7 +177,9 @@ roc_capped check examples/tasks/migrate.roc "${lite_dep[@]}"
 roc_capped check examples/shop/migrate.roc "${lite_dep[@]}"
 roc_capped check examples/shop/server.roc --replace-dep "$REPO/src/main.roc" "$SQL" --replace-dep "$REPO/adapters/basic-webserver/main.roc" "$WEB"
 echo "ok    examples/tasks/, examples/shop/"
+fi
 
+if bstep docs; then
 echo "# the docs' app (DOC29): the release header with the local URLs, and its body"
 app="$base/app"
 mkdir -p "$app"
@@ -189,8 +210,13 @@ roc_capped "$eng/main.roc" >"$base/engines.txt"
 grep -q 'FROM `users` AS `t1`' "$base/engines.txt"
 grep -q "FETCH NEXT 10 ROWS ONLY" "$base/engines.txt"
 echo "ok    docs/guide/snippets/engines.roc with the bundle of the package"
+fi
 
 # Every bundle came over HTTP into the new cache.
+[ -n "${BUNDLE_STEPS:-}" ] && {
+	echo "bundle test passed (steps: $BUNDLE_STEPS)"
+	exit 0
+}
 [ -n "${URLS:-}" ] && {
 	echo "bundle test passed (published URLs)"
 	exit 0
