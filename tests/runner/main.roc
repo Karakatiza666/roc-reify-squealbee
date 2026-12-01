@@ -97,6 +97,19 @@ people_count = Sql.from(people).totals(|rows| { n: rows.len() }).ready_value()
 first_dynamic : Sql.Prepared(Lite, Try(Named, [NotFound]))
 first_dynamic = Sql.from(people).select(|p| { name: p.name, team: Sql.null(p.?team), born: p.born }).dynamic().ready_one()
 
+## Phase 15 (03 R285 to R291): a page and its total, a script, a text with a NUL.
+paged_people : Sql.Prepared(Lite, Sql.Page(Named))
+paged_people = Sql.from(people).select(|p| { name: p.name, team: Sql.null(p.?team), born: p.born }).ready_paged()
+
+seed : Sql.Prepared(Lite, {})
+seed = Sql.Unchecked.script("CREATE TABLE tags (t TEXT); INSERT INTO tags VALUES ('a;b')")
+
+seed_file : Str -> Sql.Prepared(Lite, {})
+seed_file = |text| Sql.Unchecked.script(Sql.Unchecked.Script.from_text(text))
+
+with_nul : Sql.Prepared(Lite, Sql.Written)
+with_nul = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text("DELETE FROM people WHERE name = 'a\u(0)b'")]))
+
 note_id : NewNote -> Sql.Prepared(Lite, { id : I64 })
 note_id = |n| Sql.insert(notes, n).returning_one(|x| { id: x.id }).ready()
 
@@ -245,6 +258,7 @@ by_request = |answer| {
 		echo!("  > ${req.sql}${params_text(req.params)}\n")
 		answer(req)
 	}
+	connection : Dialect.Connection
 	connection = {
 		execute!: run!,
 		begin!: |text| {
@@ -284,6 +298,7 @@ guarded = |answer| {
 			echo!("  > (refused, the connection is in a transaction) ${req.sql}\n")
 			Err(InTransaction)
 		}
+	connection : Dialect.Connection
 	connection = {
 		execute!: outer!,
 		begin!: |text| {
@@ -294,6 +309,58 @@ guarded = |answer| {
 	}
 	{ acquire!: |{}| Ok(connection), shutdown!: |{}| {} }
 }
+
+## A driver with the optional fields of Phase 15 (03 R285, R289, R290):
+## `run_all!` prints one line for the flight, then its requests; `script!`
+## prints its text; `status!` gives `status`.
+piped : Script, [Idle, InTransaction, Failed] -> Dialect.Driver
+piped = |answer, status| {
+	run! = |req| {
+		echo!("  > ${req.sql}${params_text(req.params)}\n")
+		answer(req.sql)
+	}
+	flight! = |requests| {
+		echo!("  > (run_all: ${requests.len().to_str()} statements, one round trip)\n")
+		var $out = []
+		var $i = 0
+		for r in requests {
+			match run!(r) {
+				Ok(x) => {
+					$out = $out.append(x)
+				}
+				Err(error) => return Err({ step: $i, error })
+			}
+			$i = $i + 1
+		}
+		Ok($out)
+	}
+	script! = |text| {
+		echo!("  > (script) ${text}\n")
+		answer(text).map_ok(|_| {})
+	}
+	pinned : Dialect.Pinned
+	pinned = { execute!: run!, run_all!: flight!, script! }
+	connection : Dialect.Connection
+	connection = {
+		execute!: run!,
+		begin!: |text| {
+			echo!("  > ${text}\n")
+			Ok(pinned)
+		},
+		release!: |{}| echo!("  > (release)\n"),
+		run_all!: flight!,
+		script!,
+		status!: |{}| {
+			echo!("  > (status)\n")
+			Ok(status)
+		},
+	}
+	{ acquire!: |{}| Ok(connection), shutdown!: |{}| {} }
+}
+
+## The count of a page: two rows' worth.
+paged : Script
+paged = |sql| if (sql.contains("count(*) AS \"total\"")) Ok(reply([[cell("total", Int(2))]])) else normal(sql)
 
 params_text : List(Dialect.Param) -> Str
 params_text = |ps| if (ps.is_empty()) "" else "  ${Str.inspect(ps)}"
@@ -614,6 +681,87 @@ main! = |_args| {
 	m7 = lite!(keys_on) ? |_| Exit(2)
 	r7 = m7.migrate!(files([lite_rebuild]))
 	$all = check!("keys on", r7.is_err(), Str.inspect(r7)) and $all
+
+	# Phase 15: flights, scripts, ping, NUL (03 R285 to R291).
+	echo!("# run_all!: an atomic payload is one flight, with no BEGIN or COMMIT\n")
+	pq : Sql.Conn(Lite)
+	pq = Sql.connect!(piped(normal, Idle)) ? |_| Exit(2)
+	f1 = pq.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic())
+	$all = check!("atomic flight", f1 == Ok((expected_rows, { affected: 1 })), Str.inspect(f1)) and $all
+	echo!("# run_all!: a sequence of reads (all) is one flight\n")
+	f2 = pq.run!(Sql.all([older_than(1), older_than(2)]).map(|lists| lists.map(|l| l.len())))
+	$all = check!("all of reads, one flight", f2 == Ok([2, 2]), Str.inspect(f2)) and $all
+	echo!("# run_all!: ready_paged (the page and its count) is one flight\n")
+	pg_paged = Sql.connect!(piped(paged, Idle)) ? |_| Exit(2)
+	pq2 : Sql.Conn(Lite)
+	pq2 = pg_paged
+	f3 = pq2.run!(paged_people).map_ok(|page| (page.rows.len(), page.total))
+	$all = check!("ready_paged, one flight", f3 == Ok((2, 2)), Str.inspect(f3)) and $all
+	echo!("# run_all!: a then with a write runs step by step\n")
+	f4 = pq.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant)).map_ok(|(rows, x)| (rows.len(), x.affected))
+	$all = check!("mixed then, step by step", f4 == Ok((2, 1)), Str.inspect(f4)) and $all
+	echo!("# run_all!: a single read is not a flight\n")
+	f5 = pq.run!(older_than(1)).map_ok(|rows| rows.len())
+	$all = check!("one read", f5 == Ok(2), Str.inspect(f5)) and $all
+	echo!("# run_all!: the second step of an atomic flight fails: the step's own error\n")
+	pf = Sql.connect!(piped(fail_second, Idle)) ? |_| Exit(2)
+	pfl : Sql.Conn(Lite)
+	pfl = pf
+	f6 = pfl.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic())
+	$all = check!("atomic flight failure", f6 == Err(Server(ForeignKey)), Str.inspect(f6)) and $all
+	echo!("# run_all!: a split insert is one flight\n")
+	pc = Sql.connect!(piped(counted, Idle)) ? |_| Exit(2)
+	pcl : Sql.Conn(Lite)
+	pcl = pc
+	f7 = pcl.run!(add_notes([{ text: "a" }, { text: "b" }, { text: "c", tag: "x" }]))
+	$all = check!("split insert, one flight", f7 == Ok([{ id: 2 }, { id: 2 }, { id: 1 }]), Str.inspect(f7)) and $all
+	echo!("# Pinned.run_all!: atomic() inside a transaction is one flight: SAVEPOINT, the steps, RELEASE\n")
+	f8 = pq.transaction!({}, |tx| tx.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic()).map_ok(|(rows, x)| (rows.len(), x.affected)))
+	$all = check!("savepoint flight", f8 == Ok((2, 1)), Str.inspect(f8)) and $all
+	echo!("# Pinned.run_all!: a failed step of the savepoint flight: ROLLBACK TO SAVEPOINT and RELEASE, and the body goes on\n")
+	f9 = pfl.transaction!(
+		{},
+		|tx| {
+			failed_write = tx.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic()).map_ok(|_| {})
+			rows = tx.run!(older_than(1))?
+			Ok((failed_write, rows.len()))
+		},
+	)
+	$all = check!("savepoint flight failure", f9 == Ok((Err(Db(Server(ForeignKey))), 2)), Str.inspect(f9)) and $all
+	echo!("# Pinned.run_all!: two reads inside a transaction are one flight\n")
+	f10 = pq.transaction!({}, |tx| tx.run!(Sql.all([older_than(1), older_than(2)])).map_ok(|lists| lists.map(|l| l.len())))
+	$all = check!("reads in a transaction, one flight", f10 == Ok([2, 2]), Str.inspect(f10)) and $all
+	echo!("# script!: a script is sent as it is, with no values\n")
+	f11 = pq.run!(seed)
+	$all = check!("script", f11 == Ok({}), Str.inspect(f11)) and $all
+	f11b = pq.run!(seed_file("INSERT INTO tags VALUES ('c'); INSERT INTO tags VALUES ('d')"))
+	$all = check!("script from a text", f11b == Ok({}), Str.inspect(f11b)) and $all
+	echo!("# script!: a script inside atomic() goes on the BEGIN path; inside a transaction, through the pinned script!\n")
+	f12 = pq.run!(seed.then(older_than(1)).atomic()).map_ok(|(_, rows)| rows.len())
+	$all = check!("script in atomic", f12 == Ok(2), Str.inspect(f12)) and $all
+	f13 = pq.transaction!({}, |tx| tx.run!(seed))
+	$all = check!("script in a transaction", f13 == Ok({}), Str.inspect(f13)) and $all
+	echo!("# a driver with no script!: Unsupported, nothing is sent\n")
+	f14 = conn.run!(seed)
+	$all = check!("no script!", f14 == Err(Unsupported("this driver cannot run a script: its connection has no `script!`")), Str.inspect(f14)) and $all
+	echo!("# ping!: status! when the driver has it, SELECT 1 when not; in a transaction Busy(InTransaction)\n")
+	f15 = pq.ping!()
+	$all = check!("ping, status!", f15 == Ok({}), Str.inspect(f15)) and $all
+	busy_ping = Sql.connect!(piped(normal, InTransaction)) ? |_| Exit(2)
+	bpl : Sql.Conn(Lite)
+	bpl = busy_ping
+	f16 = bpl.ping!()
+	$all = check!("ping, in a transaction", f16 == Err(Busy(InTransaction)), Str.inspect(f16)) and $all
+	f17 = conn.ping!()
+	$all = check!("ping, SELECT 1", f17 == Ok({}), Str.inspect(f17)) and $all
+	f18 = g.ping!()
+	$all = check!("ping, SELECT 1 refused by the busy guard", f18 == Err(Busy(InTransaction)), Str.inspect(f18)) and $all
+	gl = lite!(|sql| if (sql == "SELECT 1") Err(Connection("the connection was closed")) else normal(sql)) ? |_| Exit(2)
+	f19 = gl.ping!()
+	$all = check!("ping, connection lost", f19 == Err(Connection("the connection was closed")), Str.inspect(f19)) and $all
+	echo!("# a statement text with the byte 0: Unsupported, nothing is sent (03 R291)\n")
+	f20 = conn.run!(with_nul)
+	$all = check!("NUL in the text", f20 == Err(Unsupported("the statement text contains the byte 0")), Str.inspect(f20)) and $all
 
 	echo!("# close! gives the connection back\n")
 	conn.close!()

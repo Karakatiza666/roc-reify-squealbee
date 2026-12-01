@@ -42,6 +42,7 @@ SqliteServer :: [].{
 	## The driver of a pool, with these query limits.
 	driver_with : Sqlite.Db, Sqlite.QueryLimits -> Dialect.Driver
 	driver_with = |db, limits| {
+		connection : Dialect.Connection
 		connection = {
 			execute!: |request| pooled!(db, limits, request),
 			begin!: |text| {

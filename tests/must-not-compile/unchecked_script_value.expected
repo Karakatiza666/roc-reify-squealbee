@@ -1,0 +1,4 @@
+unchecked_script_value.roc:12:29
+type mismatch
+This string literal is being used where a non-string type is needed.
+Sql.Unchecked.Script

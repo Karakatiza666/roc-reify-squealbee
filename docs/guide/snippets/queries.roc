@@ -173,6 +173,35 @@ by_column = |by_name, value| {
 expect by_column(Bool.True, "Ann").to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT id, name FROM authors WHERE name = $1"])
 # snippet end: unchecked_pieces
 
+# snippet: script
+## A seed: several statements in one text, sent as it is. A `;` inside a
+## string is safe: the server splits the text. A script has no values, so a
+## `${..}` in its literal is a type error.
+seed : Sql.Prepared(Pg, {})
+seed = Sql.Unchecked.script("INSERT INTO authors (name) VALUES ('Ann; the first'); INSERT INTO authors (name) VALUES ('Bo')")
+
+## A fixture file that the program read: `Script.from_text`. Never text from a user.
+fixture : Str -> Sql.Prepared(Pg, {})
+fixture = |text| Sql.Unchecked.script(Sql.Unchecked.Script.from_text(text))
+
+expect seed.to_sql().map_ok(|steps| steps.map(|s| (s.sql, s.kind))) == Ok([("INSERT INTO authors (name) VALUES ('Ann; the first'); INSERT INTO authors (name) VALUES ('Bo')", Script)])
+# snippet end: script
+
+# snippet: sequences
+## Two reads: one round trip on PostgreSQL, and one snapshot, so the
+## count and the list agree.
+counted_authors : Sql.Prepared(Pg, (List(Author), List(Count)))
+counted_authors = Sql.from(authors).ready().then(prolific(1))
+
+## A write, then a read: two round trips, and the write stays when the read
+## fails. `.atomic()` makes them all or nothing, in one round trip.
+renamed : I64, Str -> Sql.Prepared(Pg, (Sql.Written, List(Author)))
+renamed = |id, name| Sql.update(authors, |a| a.id == id, |a| { ..a, name: name }).ready().then(Sql.from(authors).ready()).atomic()
+
+expect counted_authors.to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Read, Read])
+expect renamed(1, "Ann").to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Write, Read])
+# snippet end: sequences
+
 # snippet: one
 ## One row by key: the row, or `NotFound`.
 post : I64 -> Sql.Prepared(Pg, Try(Post, [NotFound]))

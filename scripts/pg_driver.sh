@@ -20,6 +20,6 @@ for app in driver differential; do
 		exit 1
 	}
 done
-"$CAPPED" 4G 300 "$out/driver"
+PGDRIVER_LOG="$out/writes.log" "$CAPPED" 4G 300 "$out/driver"
 cd "$REPO"
 "$CAPPED" 4G 600 python3 -I tests/differential.py tests/expected/differential.jsonl pgwire "$out/differential"

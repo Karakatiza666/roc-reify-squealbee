@@ -107,8 +107,8 @@ Batch :: {}.{
 		empty : Str,
 	}
 
-	## One finished statement (the same record as `Sql.Step`).
-	Step : { sql : Str, plan : List({ from : Batch.From, ty : Ast.SqlType }), columns : List(Str) }
+	## One finished statement (the same record as `Sql.Step`): an insert, so `Write`.
+	Step : { sql : Str, plan : List({ from : Batch.From, ty : Ast.SqlType }), columns : List(Str), kind : [Read, Write, Script] }
 
 	## The template with its sources renumbered as `Sql`'s sequencing renumbers
 	## a plan: `Pre(k)` becomes `Pre(offset + k)`, `Input(k)` becomes
@@ -577,7 +577,7 @@ statement = |t, rows, included, no_columns, cells_at| {
 		$o = { ..$o, sql: Str.concat($o.sql, t.after) }
 	}
 	$o = write($o, t.tail, t)
-	{ step: { sql: $o.sql, plan: $o.plan, columns: t.result_columns }, cells: $o.cells }
+	{ step: { sql: $o.sql, plan: $o.plan, columns: t.result_columns, kind: Write }, cells: $o.cells }
 }
 
 ## A captured insert of rows of two columns `(a, b)` for the expects: `max_params`

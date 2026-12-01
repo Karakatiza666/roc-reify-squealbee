@@ -10,6 +10,7 @@ import Scram
 ## | `startup_with_key!` | As `startup!`, and also returns the BackendKeyData that a cancel request needs |
 ## | `execute!` | Parse, Bind, Describe, Execute, Sync (the extended protocol, unnamed statement and portal); until ReadyForQuery |
 ## | `simple!` | Query (the simple protocol, several statements in one text); until ReadyForQuery |
+## | `pipeline!` | Parse, Bind, Describe, Execute for each of several statements, then one Sync, in one write; until ReadyForQuery |
 ## | `status!` | Sync alone: the session's transaction status, from ReadyForQuery |
 ## | `terminate!` | Terminate |
 ## | `cancel!` | CancelRequest, on a second stream to the same server |
@@ -181,6 +182,77 @@ PgWire :: [].{
 		PgWire.receive!(stream)
 	}
 
+	## Runs several statements in one write: Parse, Bind, Describe, Execute for
+	## each, then one Sync, so one round trip. Outside a transaction block they
+	## are one implicit transaction: all are kept, or none. The first error
+	## ends the run (the server skips the rest until the Sync); `index` names
+	## its statement, from 0. Each reply's `status` is the status after the
+	## Sync. No statement: nothing is sent.
+	pipeline! : PgWire.Transport, List({ sql : Str, params : List(PgWire.Value) }) => Try(List(PgWire.Reply), { index : U64, error : PgWire.Error })
+	pipeline! = |stream, statements| {
+		if statements.is_empty() {
+			return Ok([])
+		}
+		for x in statements {
+			# A NUL would end the statement's C string early.
+			if x.sql.contains("\u(0)") {
+				return Err({ index: 0, error: Protocol("the statement text contains the byte 0") })
+			}
+		}
+		send!(stream, PgWire.flight(statements)).map_err(|e| { index: 0, error: e })?
+		PgWire.receive_flight!(stream)
+	}
+
+	## The messages of `pipeline!`: per statement Parse, Bind, Describe
+	## (portal), Execute, as `extended` writes them, then one Sync.
+	flight : List({ sql : Str, params : List(PgWire.Value) }) -> List(U8)
+	flight = |statements| statements.fold([], |acc, x| acc.concat(unsynced(x.sql, x.params))).concat(PgWire.message('S', []))
+
+	## Reads the replies of a flight until ReadyForQuery: one reply per
+	## CommandComplete or EmptyQueryResponse. An ErrorResponse names the
+	## statement it ends; the server skips the rest of the flight.
+	receive_flight! : PgWire.Transport => Try(List(PgWire.Reply), { index : U64, error : PgWire.Error })
+	receive_flight! = |stream| {
+		var $done = []
+		var $columns = []
+		var $rows = []
+		var $failure = Ok({})
+		while Bool.True {
+			(kind, body) = read_message!(stream).map_err(|e| { index: $done.len(), error: e })?
+			if kind == 'I' {
+				# EmptyQueryResponse: a statement of no text ends here.
+				$done = $done.append({ columns: [], rows: [], tag: "", status: Idle })
+				$columns = []
+				$rows = []
+			} else if kind == 'n' {
+				$columns = []
+			} else {
+				match PgWire.decode(kind, body).map_err(|e| { index: $done.len(), error: e })? {
+					Columns(c) => {
+						$columns = c
+					}
+					DataRow(r) => {
+						$rows = $rows.append(r)
+					}
+					Complete(t) => {
+						$done = $done.append({ columns: $columns, rows: $rows, tag: t, status: Idle })
+						$columns = []
+						$rows = []
+					}
+					Failure(e) => {
+						$failure = Err({ index: $done.len(), error: Server(e) })
+					}
+					Ready(status) =>
+						return match $failure {
+							Ok({}) => Ok($done.map(|r| { ..r, status }))
+							Err(f) => Err(f)
+						}
+					_ => {}
+				}
+			}
+		}
+	}
+
 	## The session's transaction status: a Sync alone, answered by ReadyForQuery.
 	status! : PgWire.Transport => Try(PgWire.Status, PgWire.Error)
 	status! = |stream| {
@@ -300,6 +372,30 @@ PgWire :: [].{
 			'S' | 'N' | '1' | '2' | 'n' | 'I' | 't' | 'A' | 's' => Ok(Ignored)
 			_ => Err(Protocol("an unexpected backend message `${Str.from_utf8_lossy([kind])}`"))
 		}
+}
+
+# Parse, Bind, Describe, Execute of one statement: `extended` without its Sync.
+unsynced : Str, List(PgWire.Value) -> List(U8)
+unsynced = |sql, params| {
+	bytes = PgWire.extended(sql, params)
+	bytes.take_first(bytes.len() - 5)
+}
+
+# A flight of two statements: P B D E twice, then one Sync.
+expect {
+	bytes = PgWire.flight([{ sql: "SELECT 1", params: [] }, { sql: "SELECT $1", params: [Text("a")] }])
+	one = unsynced("SELECT 1", [])
+	two = unsynced("SELECT $1", [Text("a")])
+	kinds = |b| {
+		var $at = 0
+		var $out = []
+		while $at < b.len() {
+			$out = $out.append(b.get($at) ?? 0)
+			$at = $at + 1 + (u32_at(b, $at + 1) ?? 0).to_u64()
+		}
+		$out
+	}
+	bytes == one.concat(two).concat(['S', 0, 0, 0, 4]) and kinds(bytes) == ['P', 'B', 'D', 'E', 'P', 'B', 'D', 'E', 'S']
 }
 
 # The StartupMessage, with the session parameters after the fixed ones.

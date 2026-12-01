@@ -2,7 +2,9 @@
 # authentication methods, the value mapping both ways, server errors with
 # SQLSTATE, the name of a unique key, the busy guard, the `ROLLBACK` tag, the
 # simple protocol, a large result, and a statement timeout and a cancel
-# request (each waits about 1 s). scripts/pg_driver.sh runs it.
+# request (each waits about 1 s); flights, scripts and `ping!` through the
+# runner (03 R285 to R291), with the round trips counted by a transport that
+# notes each write in PGDRIVER_LOG. scripts/pg_driver.sh runs it.
 #
 # Server: PGHOST (default 127.0.0.1), PGPORT (5432), PGUSER (postgres, a
 # superuser that logs in with trust or PGPASSWORD). With PG_AUTH=1 (the
@@ -16,6 +18,7 @@ app [main!] {
 	cli_sql: "../../basic-cli/main.roc",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
 	pg: "../../../postgres-wire/src/main.roc",
+	pg_session: "../main.roc",
 	sql: "../../../src/main.roc",
 }
 
@@ -23,8 +26,12 @@ import pf.Stdout
 import pf.Stderr
 import pf.Env
 import pf.OsStr
+import pf.Path
 import sql.Dialect
+import sql.Sql
+import sql.Postgres
 import pg.PgWire
+import pg_session.PgSession
 import cli_sql.PgCli
 
 main! : List(OsStr) => Try({}, [Exit(I32)])
@@ -109,6 +116,7 @@ run! = |{}| {
 	(c.release!)({})
 
 	$checks = $checks.concat(timeouts!(base))
+	$checks = $checks.concat(flights!(base))
 
 	# The simple protocol: several statements in one text.
 	match PgCli.open!(base) {
@@ -224,6 +232,138 @@ timeouts! = |base| {
 			Err(e) => {
 				$out = $out.append((name, Err(Str.inspect(e))))
 			}
+		}
+	}
+	$out
+}
+
+Pg : Postgres.Db({})
+
+Item : { k : I64 }
+
+items : Sql.Table(Pg, Item, Item)
+items = Sql.table("pl")
+
+paged_items : Sql.Prepared(Pg, Sql.Page(Item))
+paged_items = Sql.from(items).order_by(|i| i.k, Asc).ready_paged()
+
+insert_k : I64 -> Sql.Prepared(Pg, Sql.Written)
+insert_k = |k| Sql.Unchecked.execute("INSERT INTO pl VALUES (${Int(k)})")
+
+count_of : Str -> Sql.Prepared(Pg, List({ n : I64 }))
+count_of = |table| Sql.Unchecked.query(Sql.Unchecked.pieces([Text("SELECT count(*)::int8 AS n FROM ${table}")]))
+
+backend_pid : Sql.Prepared(Pg, List({ pid : I64 }))
+backend_pid = Sql.Unchecked.query("SELECT pg_backend_pid()::int8 AS pid")
+
+## The transport, with one byte appended to `log` for each write: a write
+## is a round trip (every write of the driver waits for its answer).
+counting : PgWire.Transport, Path -> PgWire.Transport
+counting = |stream, log| {
+	read!: stream.read!,
+	write!: |bytes| {
+		_ = Path.append_bytes!(log, ['w'])
+		(stream.write!)(bytes)
+	},
+}
+
+## Flights (`run_all!`), scripts (`script!`) and `ping!` (`status!`) through
+## the runner, with the round trips counted.
+flights! : PgCli.Config => List(Check)
+flights! = |base| {
+	log = Path.unix(Env.var_str!(OsStr.from_str("PGDRIVER_LOG")) ?? "pgdriver-writes.log")
+	driver : Dialect.Driver
+	driver = {
+		acquire!: |{}| {
+			stream = PgCli.open!(base)?
+			Ok(PgSession.connection(counting(stream, log)))
+		},
+		shutdown!: |{}| {},
+	}
+	conn : Sql.Conn(Pg)
+	conn = match Sql.connect!(driver) {
+		Ok(x) => x
+		Err(e) => return [("flights: connect", Err(Str.inspect(e)))]
+	}
+	reset! = |{}| {
+		_ = Path.write_bytes!(log, [])
+		{}
+	}
+	writes! = |{}| Path.size_in_bytes!(log) ?? 0
+	n! = |table| conn.run!(count_of(table)).map_ok(|rows| rows.map(|r| r.n))
+	var $out = []
+	_ = conn.run!(Sql.Unchecked.execute("CREATE TEMP TABLE pl (k int8 PRIMARY KEY)"))
+
+	# An atomic payload is one implicit transaction: the third insert fails, none is kept.
+	reset!({})
+	atomic3 = conn.run!(insert_k(1).then(insert_k(2)).then(insert_k(1)).atomic())
+	$out = $out.append(equal("an atomic flight of 3 inserts whose 3rd fails is the unique error", atomic3.map_err(|e| match e {
+		Server(Unique(_)) => "unique"
+		other => Str.inspect(other)
+	}), Err("unique")))
+	$out = $out.append(equal("an atomic flight is 2 round trips (the busy guard's Sync, the flight)", writes!({}), 2))
+	$out = $out.append(equal("an atomic flight whose 3rd insert fails keeps none", n!("pl"), Ok([0])))
+	$out = $out.append(equal("after a failed flight the session is idle", conn.ping!(), Ok({})))
+
+	# A sequence of reads is one flight: the page and its count agree.
+	_ = conn.run!(Sql.Unchecked.execute("INSERT INTO pl VALUES (1), (2), (3)"))
+	reset!({})
+	page = conn.run!(paged_items)
+	$out = $out.append(equal("ready_paged: the page and its count", page, Ok({ rows: [{ k: 1 }, { k: 2 }, { k: 3 }], total: 3 })))
+	$out = $out.append(equal("ready_paged is 2 round trips", writes!({}), 2))
+
+	# A sequence with a write runs step by step: the first write stays.
+	writes_then = conn.run!(insert_k(5).then(insert_k(5)))
+	$out = $out.append(equal("a then of two writes whose second fails", writes_then.is_err(), Bool.True))
+	$out = $out.append(equal("a then of two writes keeps the first", n!("pl"), Ok([4])))
+
+	# A syntax error in the middle of a flight of reads.
+	broken = conn.run!(Sql.all([count_of("pl"), count_of("pl WHERE"), count_of("pl")]))
+	$out = $out.append(equal("a syntax error in a flight is that step's error", broken.map_err(|e| match e {
+		Server(Other(f)) => f.code
+		other => Str.inspect(other)
+	}), Err("42601")))
+	$out = $out.append(equal("after a syntax error in a flight the session is idle", conn.ping!(), Ok({})))
+
+	# atomic() in a transaction: a savepoint flight, undone on failure.
+	in_tx = conn.transaction!(
+		{},
+		|tx| {
+			failed = tx.run!(insert_k(7).then(insert_k(8)).then(insert_k(7)).atomic()).is_err()
+			after = tx.run!(count_of("pl"))?
+			Ok((failed, after.map(|r| r.n)))
+		},
+	)
+	$out = $out.append(equal("a savepoint flight in a transaction is undone, and the body goes on", in_tx, Ok((Bool.True, [4]))))
+
+	# Scripts: the simple protocol; a `;` in a string; one implicit transaction.
+	script = conn.run!(Sql.Unchecked.script("CREATE TEMP TABLE sc (t text); INSERT INTO sc VALUES ('a;b'); INSERT INTO sc VALUES ('c')"))
+	$out = $out.append(equal("a script of three statements", script, Ok({})))
+	$out = $out.append(equal("a ; inside a string literal of a script", n!("sc WHERE t = 'a;b'"), Ok([1])))
+	failing = conn.run!(Sql.Unchecked.script("INSERT INTO sc VALUES ('d'); INSERT INTO sc_missing VALUES ('e')"))
+	$out = $out.append(equal("a script whose 2nd statement fails", failing.is_err(), Bool.True))
+	$out = $out.append(equal("a script whose 2nd statement fails keeps nothing of the 1st", n!("sc"), Ok([2])))
+	scripted = conn.transaction!({}, |tx| tx.run!(Sql.Unchecked.script("INSERT INTO sc VALUES ('e'); INSERT INTO sc VALUES ('f')")))
+	$out = $out.append(equal("a script in a transaction", scripted, Ok({})))
+	$out = $out.append(equal("the script's rows after COMMIT", n!("sc"), Ok([4])))
+
+	# ping!: one Sync; Connection after the server ended the session.
+	reset!({})
+	$out = $out.append(equal("ping! of a live session", conn.ping!(), Ok({})))
+	$out = $out.append(equal("ping! is 1 round trip", writes!({}), 1))
+	pid = conn.run!(backend_pid).map_ok(|rows| rows.map(|r| r.pid))
+	match ((PgCli.driver(base).acquire!)({}), pid) {
+		(Ok(other), Ok([p])) => {
+			_ = one!(other, "SELECT pg_terminate_backend(${p.to_str()}, 5000)")
+			(other.release!)({})
+			lost = match conn.ping!() {
+				Err(Connection(_)) => Ok({})
+				other_result => Err(Str.inspect(other_result))
+			}
+			$out = $out.append(equal("ping! after pg_terminate_backend is Connection", lost, Ok({})))
+		}
+		(a, b) => {
+			$out = $out.append(("ping! after pg_terminate_backend", Err(Str.inspect((a.map_ok(|_| {}), b)))))
 		}
 	}
 	$out

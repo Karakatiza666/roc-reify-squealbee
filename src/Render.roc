@@ -12,8 +12,9 @@ Render :: {}.{
 
 	## One statement: its finished text for one dialect, its placeholders in
 	## order, and the names of its result columns (empty for a statement that
-	## returns no rows). The same record as `Sql.Step`.
-	Step : { sql : Str, plan : List({ from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }), columns : List(Str) }
+	## returns no rows), and whether it only reads (`Read`: a `SELECT` or a
+	## set operation) or may change data (`Write`). The same record as `Sql.Step`.
+	Step : { sql : Str, plan : List({ from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }), columns : List(Str), kind : [Read, Write, Script] }
 
 	## The statement as finished steps for the dialect of `spec`, with `plugins`;
 	## `tables` are the table shapes the transforms see (05 §7.3).
@@ -35,10 +36,24 @@ Render :: {}.{
 				if done.plan.len() > spec.adapter.max_params {
 					Err(TooManyParams({ count: done.plan.len(), max: spec.adapter.max_params }))
 				} else {
-					Ok({ sql: done.sql, plan: done.plan, columns: Render.result_columns(s) })
+					Ok({ sql: done.sql, plan: done.plan, columns: Render.result_columns(s), kind: Render.kind_of(s) })
 				}
 			},
 		)
+	}
+
+	## `Read` for a `SELECT` or a set operation (row locks included) whose
+	## CTEs are reads too; `Write` for every other statement (03 R287).
+	kind_of : Ast.Stmt -> [Read, Write, Script]
+	kind_of = |s| if (Render.reads_only(s)) Read else Write
+
+	## Whether a statement only reads: a `SELECT` or a set operation, with no
+	## write in a CTE.
+	reads_only : Ast.Stmt -> Bool
+	reads_only = |s| match s {
+		Select(q) => q.ctes.all(|c| Render.reads_only(c.body))
+		Compound(c) => Render.reads_only(c.left) and Render.reads_only(c.right)
+		_ => Bool.False
 	}
 
 	## An insert with `ON CONFLICT .. DO UPDATE`.

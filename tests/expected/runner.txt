@@ -382,6 +382,101 @@ ok    broken key
   > PRAGMA legacy_alter_table = OFF
   > PRAGMA foreign_keys = ON
 ok    keys on
+# run_all!: an atomic payload is one flight, with no BEGIN or COMMIT
+  > PRAGMA foreign_keys = ON
+  > (run_all: 2 statements, one round trip)
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(7)]
+ok    atomic flight
+# run_all!: a sequence of reads (all) is one flight
+  > (run_all: 2 statements, one round trip)
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(2)]
+ok    all of reads, one flight
+# run_all!: ready_paged (the page and its count) is one flight
+  > PRAGMA foreign_keys = ON
+  > (run_all: 2 statements, one round trip)
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1"
+  > SELECT count(*) AS "total" FROM (SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1") AS "t1"
+ok    ready_paged, one flight
+# run_all!: a then with a write runs step by step
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(7)]
+ok    mixed then, step by step
+# run_all!: a single read is not a flight
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+ok    one read
+# run_all!: the second step of an atomic flight fails: the step's own error
+  > PRAGMA foreign_keys = ON
+  > (run_all: 2 statements, one round trip)
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(7)]
+ok    atomic flight failure
+# run_all!: a split insert is one flight
+  > PRAGMA foreign_keys = ON
+  > (run_all: 2 statements, one round trip)
+  > INSERT INTO "notes" AS "t1" ("text") VALUES (?1), (?2) RETURNING "id" AS "id"  [Text("a"), Text("b")]
+  > INSERT INTO "notes" AS "t1" ("tag", "text") VALUES (?1, ?2) RETURNING "id" AS "id"  [Text("x"), Text("c")]
+ok    split insert, one flight
+# Pinned.run_all!: atomic() inside a transaction is one flight: SAVEPOINT, the steps, RELEASE
+  > BEGIN IMMEDIATE
+  > (run_all: 4 statements, one round trip)
+  > SAVEPOINT sp_1
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(7)]
+  > RELEASE SAVEPOINT sp_1
+  > COMMIT
+ok    savepoint flight
+# Pinned.run_all!: a failed step of the savepoint flight: ROLLBACK TO SAVEPOINT and RELEASE, and the body goes on
+  > BEGIN IMMEDIATE
+  > (run_all: 4 statements, one round trip)
+  > SAVEPOINT sp_1
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = ?1)  [Int(7)]
+  > ROLLBACK TO SAVEPOINT sp_1
+  > RELEASE SAVEPOINT sp_1
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > COMMIT
+ok    savepoint flight failure
+# Pinned.run_all!: two reads inside a transaction are one flight
+  > BEGIN IMMEDIATE
+  > (run_all: 2 statements, one round trip)
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(2)]
+  > COMMIT
+ok    reads in a transaction, one flight
+# script!: a script is sent as it is, with no values
+  > (script) CREATE TABLE tags (t TEXT); INSERT INTO tags VALUES ('a;b')
+ok    script
+  > (script) INSERT INTO tags VALUES ('c'); INSERT INTO tags VALUES ('d')
+ok    script from a text
+# script!: a script inside atomic() goes on the BEGIN path; inside a transaction, through the pinned script!
+  > BEGIN IMMEDIATE
+  > (script) CREATE TABLE tags (t TEXT); INSERT INTO tags VALUES ('a;b')
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]
+  > COMMIT
+ok    script in atomic
+  > BEGIN IMMEDIATE
+  > (script) CREATE TABLE tags (t TEXT); INSERT INTO tags VALUES ('a;b')
+  > COMMIT
+ok    script in a transaction
+# a driver with no script!: Unsupported, nothing is sent
+ok    no script!
+# ping!: status! when the driver has it, SELECT 1 when not; in a transaction Busy(InTransaction)
+  > (status)
+ok    ping, status!
+  > PRAGMA foreign_keys = ON
+  > (status)
+ok    ping, in a transaction
+  > SELECT 1
+ok    ping, SELECT 1
+  > (refused, the connection is in a transaction) SELECT 1
+ok    ping, SELECT 1 refused by the busy guard
+  > PRAGMA foreign_keys = ON
+  > SELECT 1
+ok    ping, connection lost
+# a statement text with the byte 0: Unsupported, nothing is sent (03 R291)
+ok    NUL in the text
 # close! gives the connection back
   > (release)
 all runner cases passed

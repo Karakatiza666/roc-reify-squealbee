@@ -43,6 +43,30 @@ unavailable = |e| {
 
 Each `PgServer` connect is a new login, about 5 ms on localhost. basic-webserver has no shared mutable value, so the package cannot keep a pool of sessions; a pool waits for a platform change (basic-webserver #274).
 
+## A health check
+
+`conn.ping!()` answers whether the database is there and the session is not in a transaction. On PostgreSQL it is one Sync.
+
+<!-- snippet: docs/guide/snippets/webserver.roc#health -->
+```roc
+## A health check: the database answers, and the session is not in a
+## transaction. On PostgreSQL `ping!` is one Sync, with no statement.
+health! : PgServer.Config => Try(Server.Outcome, _)
+health! = |config| {
+	conn : Sql.Conn(Pg)
+	conn = match Sql.connect!(PgServer.driver(config)) {
+		Ok(c) => c
+		Err(e) => return unavailable(e)
+	}
+	alive = conn.ping!()
+	conn.close!()
+	match alive {
+		Ok({}) => text(200, "ok")
+		Err(e) => text(503, Str.inspect(e))
+	}
+}
+```
+
 ## At most 64 streams
 
 The platform keeps at most 64 open TCP streams in one process, for all of the app's `Tcp` use. While 64 are open, the next `connect!` fails at once with a `Connection` error whose text names `CapacityExhausted`. Answer it with HTTP 503 (`unavailable` above).
