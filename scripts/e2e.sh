@@ -38,14 +38,26 @@ set -euo pipefail
 cd "$REPO"
 out="$REPO/.tmp/e2e"
 mkdir -p "$out"
-# E2E_PARTS="cli server" (default both) splits the run without LIBRARY in two:
-# cli (the basic-cli and search checks) and server (basic-webserver, the race).
+# E2E_PARTS="cli server uniques" (default all) splits the run without LIBRARY:
+# cli (the basic-cli and search checks), server (basic-webserver, the race)
+# and uniques (tests/e2e/uniques.roc, which key a unique violation names,
+# 03 R270: a small app of its own, built and run with each LIBRARY too).
 e2e_part() {
 	[ -z "${E2E_PARTS:-}" ] && return 0
 	case " $E2E_PARTS " in *" $1 "*) return 0 ;; esac
 	return 1
 }
 
+if [ "$#" != 0 ] || e2e_part uniques; then
+roc_capped build tests/e2e/uniques.roc --output="$out/uniques" >"$out/uniques.build.log" 2>&1 || {
+	cat "$out/uniques.build.log"
+	exit 1
+}
+fi
+if [ "$#" = 0 ] && e2e_part uniques; then
+	echo "# unique keys, basic-cli's SQLite"
+	"$CAPPED" 2G 60 "$out/uniques" lite
+fi
 if [ "$#" != 0 ] || e2e_part cli; then
 roc_capped build tests/e2e/cli.roc --output="$out/cli" >"$out/cli.build.log" 2>&1 || {
 	cat "$out/cli.build.log"
@@ -81,6 +93,8 @@ else
 			# and the migrations of Phase 8 (tests/e2e/Migrations.roc) on
 			# PostgreSQL through the driver of Phase 10, then two runners at once.
 			"$CAPPED" 4G 120 "$out/cli" pg
+			echo "# unique keys, PostgreSQL"
+			"$CAPPED" 2G 60 "$out/uniques" pg
 			# The same checks through the basic-webserver driver (PgServer,
 			# Phase 10b), and its limit of 64 streams.
 			roc_capped build tests/e2e/server_pg.roc --output="$out/server_pg" >"$out/server_pg.build.log" 2>&1 || {
@@ -119,12 +133,16 @@ else
 			# second session that makes a real write-write conflict.
 			echo "# DuckDB, transactions and migrations"
 			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib --contend tests/relay/duckdb_contend.sql "$out/cli" duck
+			echo "# unique keys, DuckDB"
+			"$CAPPED" 2G 120 python3 -I tests/relay_duckdb.py --lib "$out/uniques" duck
 			continue
 		fi
 		if [ "$lib" = mysql ]; then
 			# 03 R135: a second session that makes a real deadlock (1213).
 			echo "# MySQL, transactions and migrations"
 			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py --contend tests/relay/mysql_contend.sql "$out/cli" my
+			echo "# unique keys, MySQL"
+			"$CAPPED" 2G 120 python3 -I tests/relay_mysql.py "$out/uniques" my
 			echo "# two migration runners at once, MySQL"
 			scripts/race.sh mysql
 			echo "# two migration runners that interleave sections, MySQL (03 R165)"
@@ -135,6 +153,8 @@ else
 			# 03 R135: a second session with DEADLOCK_PRIORITY HIGH makes a real deadlock (1205).
 			echo "# SQL Server, transactions and migrations"
 			"$CAPPED" 4G 600 python3 -I tests/relay_mssql.py --contend tests/relay/mssql_contend.sql "$out/cli" ms
+			echo "# unique keys, SQL Server"
+			"$CAPPED" 2G 120 python3 -I tests/relay_mssql.py "$out/uniques" ms
 			echo "# two concurrent MERGE upserts, SQL Server (and the mutant without HOLDLOCK)"
 			"$CAPPED" 2G 400 python3 -I tests/mssql_merge_race.py
 			"$CAPPED" 2G 400 python3 -I tests/mssql_merge_race.py --mutant
