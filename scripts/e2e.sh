@@ -45,8 +45,17 @@ e2e_part() {
 	case " $E2E_PARTS " in *" $1 "*) return 0 ;; esac
 	return 1
 }
+# E2E_NO_BUILD=1 reuses the cli and search binaries already in .tmp/e2e/, so
+# that one job builds them (`E2E_BUILD_ONLY=1 scripts/e2e.sh x`) and each
+# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli server http
+# race" (default all) splits the LIBRARY `postgres` the same way.
+pg_part() {
+	[ -z "${E2E_PG_PARTS:-}" ] && return 0
+	case " $E2E_PG_PARTS " in *" $1 "*) return 0 ;; esac
+	return 1
+}
 
-if [ "$#" != 0 ] || e2e_part cli; then
+if { [ "$#" != 0 ] || e2e_part cli; } && ! { [ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/cli" ] && [ -x "$out/search" ]; }; then
 roc_capped build tests/e2e/cli.roc --output="$out/cli" >"$out/cli.build.log" 2>&1 || {
 	cat "$out/cli.build.log"
 	exit 1
@@ -56,6 +65,7 @@ roc_capped build tests/search/cli.roc --output="$out/search" >"$out/search.build
 	exit 1
 }
 fi
+[ -n "${E2E_BUILD_ONLY:-}" ] && exit 0
 if [ "$#" = 0 ]; then
 	if e2e_part cli; then
 	echo "# basic-cli 0.28.1"
@@ -80,15 +90,20 @@ else
 			# The transactions of Phase 7 (tests/e2e/BankPg.roc), a deadlock,
 			# and the migrations of Phase 8 (tests/e2e/Migrations.roc) on
 			# PostgreSQL through the driver of Phase 10, then two runners at once.
+			if pg_part cli; then
 			"$CAPPED" 4G 120 "$out/cli" pg
+			fi
 			# The same checks through the basic-webserver driver (PgServer,
 			# Phase 10b), and its limit of 64 streams.
+			if pg_part server; then
 			roc_capped build tests/e2e/server_pg.roc --output="$out/server_pg" >"$out/server_pg.build.log" 2>&1 || {
 				cat "$out/server_pg.build.log"
 				exit 1
 			}
 			echo "# basic-webserver 0.22.0, PostgreSQL"
 			"$CAPPED" 4G 180 "$out/server_pg"
+			fi
+			if pg_part http; then
 			# 03 R101, R96: a running PgServer app under HTTP requests
 			# (tests/e2e/serve_pg.roc, tests/http_pg.py); the server stops
 			# at the last request, a crash, or its time limit.
@@ -108,10 +123,13 @@ else
 				cat "$out/serve_pg.log"
 				exit "$status"
 			fi
+			fi
+			if pg_part race; then
 			echo "# two migration runners at once, PostgreSQL"
 			scripts/race.sh postgres
 			echo "# two migration runners that interleave sections, PostgreSQL"
 			scripts/race.sh postgres-interleave
+			fi
 			continue
 		fi
 		if [ "$lib" = duckdb ]; then
