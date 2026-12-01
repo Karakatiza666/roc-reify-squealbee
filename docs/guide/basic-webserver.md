@@ -65,6 +65,7 @@ health! = |config| {
 		Err(e) => text(503, Str.inspect(e))
 	}
 }
+
 ```
 
 ## At most 64 streams

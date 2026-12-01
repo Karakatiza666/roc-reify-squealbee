@@ -297,10 +297,18 @@ flights! = |base| {
 	# An atomic payload is one implicit transaction: the third insert fails, none is kept.
 	reset!({})
 	atomic3 = conn.run!(insert_k(1).then(insert_k(2)).then(insert_k(1)).atomic())
-	$out = $out.append(equal("an atomic flight of 3 inserts whose 3rd fails is the unique error", atomic3.map_err(|e| match e {
-		Server(Unique(_)) => "unique"
-		other => Str.inspect(other)
-	}), Err("unique")))
+	$out = $out.append(
+		equal(
+			"an atomic flight of 3 inserts whose 3rd fails is the unique error",
+			atomic3.map_err(
+				|e| match e {
+					Server(Unique(_)) => "unique"
+					other => Str.inspect(other)
+				},
+			),
+			Err("unique"),
+		),
+	)
 	$out = $out.append(equal("an atomic flight is 2 round trips (the busy guard's Sync, the flight)", writes!({}), 2))
 	$out = $out.append(equal("an atomic flight whose 3rd insert fails keeps none", n!("pl"), Ok([0])))
 	$out = $out.append(equal("after a failed flight the session is idle", conn.ping!(), Ok({})))
@@ -319,10 +327,18 @@ flights! = |base| {
 
 	# A syntax error in the middle of a flight of reads.
 	broken = conn.run!(Sql.all([count_of("pl"), count_of("pl WHERE"), count_of("pl")]))
-	$out = $out.append(equal("a syntax error in a flight is that step's error", broken.map_err(|e| match e {
-		Server(Other(f)) => f.code
-		other => Str.inspect(other)
-	}), Err("42601")))
+	$out = $out.append(
+		equal(
+			"a syntax error in a flight is that step's error",
+			broken.map_err(
+				|e| match e {
+					Server(Other(f)) => f.code
+					other => Str.inspect(other)
+				},
+			),
+			Err("42601"),
+		),
+	)
 	$out = $out.append(equal("after a syntax error in a flight the session is idle", conn.ping!(), Ok({})))
 
 	# atomic() in a transaction: a savepoint flight, undone on failure.

@@ -94,6 +94,7 @@ health! = |config| {
 		Err(e) => text(503, Str.inspect(e))
 	}
 }
+
 # snippet end: health
 
 text : U16, Str -> Try(Server.Outcome, _)
