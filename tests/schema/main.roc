@@ -17,6 +17,7 @@ import sql.Sqlite
 import sql.Duckdb
 import sql.Mysql
 import sql.Mssql
+import sql.Migrate
 
 Pg : Postgres.Db({})
 
@@ -69,6 +70,14 @@ NewContact : { name : Str, phone ?: Str, area ?: I64, ext ?: I64 }
 
 NewDoc : { body : Sql.JsonOf(List(I64)) }
 
+## The table `stamps` before and after a column with the clock as its
+## default (`Def.default_now`), for the schema `Stamps`.
+Stamp0 : { id : I64, note : Str }
+
+Stamp : { id : I64, note : Str, at : Sql.Timestamp }
+
+NewStamp : { note : Str, at ?: Sql.Timestamp }
+
 teams : {} -> Sql.Table(db, Team, NewTeam)
 teams = |{}| Sql.table("teams")
 
@@ -92,6 +101,12 @@ docs = |{}| Sql.table("docs")
 
 contacts : {} -> Sql.Table(db, Contact, NewContact)
 contacts = |{}| Sql.table("contacts")
+
+stamps0 : {} -> Sql.Table(db, Stamp0, { note : Str })
+stamps0 = |{}| Sql.table("stamps")
+
+stamps : {} -> Sql.Table(db, Stamp, NewStamp)
+stamps = |{}| Sql.table("stamps")
 
 team_def = |{}|
 	teams({}).define()
@@ -215,6 +230,60 @@ keys_setup = |target| {
 		_ => Sql.schema_text(lite_keys)
 	}
 	text.split_on("\n").keep_if(|l| !l.is_empty())
+}
+
+stamp0_def = |{}| stamps0({}).define().identity(|x| x.id).done()
+
+stamp_def = |{}| stamps({}).define().identity(|x| x.id).default_now(|x| x.at).done()
+
+## The statements of a plan from the snapshot of `before` to `after`, in order.
+planned : List(Sql.Defined(Sql.Db(d, c))), List(Sql.Defined(Sql.Db(d, c))) -> Steps where [d.Sql.Dialect]
+planned = |before, after| match Sql.plan(Sql.schema_text(before), after) {
+	Ok(p) => p.statements(KeepData).join().map(|sql| { sql, plan: [], columns: [] })
+	Err(_) => [{ sql: "PLAN ERROR", plan: [], columns: [] }]
+}
+
+pg_stamps0 : List(Sql.Defined(Pg))
+pg_stamps0 = [stamp0_def({})]
+
+pg_stamps : List(Sql.Defined(Pg))
+pg_stamps = [stamp_def({})]
+
+lite_stamps0 : List(Sql.Defined(Lite))
+lite_stamps0 = [stamp0_def({})]
+
+lite_stamps : List(Sql.Defined(Lite))
+lite_stamps = [stamp_def({})]
+
+duck_stamps0 : List(Sql.Defined(Duck))
+duck_stamps0 = [stamp0_def({})]
+
+duck_stamps : List(Sql.Defined(Duck))
+duck_stamps = [stamp_def({})]
+
+my_stamps0 : List(Sql.Defined(My))
+my_stamps0 = [stamp0_def({})]
+
+my_stamps : List(Sql.Defined(My))
+my_stamps = [stamp_def({})]
+
+ms_stamps0 : List(Sql.Defined(Ms))
+ms_stamps0 = [stamp0_def({})]
+
+ms_stamps : List(Sql.Defined(Ms))
+ms_stamps = [stamp_def({})]
+
+## The schema `stamps` before its clock column, one statement per line.
+stamps_setup : Str -> List(Str)
+stamps_setup = |target| {
+	steps = match target {
+		"duckdb" => Sql.create(duck_stamps0).to_sql()
+		"mysql" => Sql.create(my_stamps0).to_sql()
+		"mssql" => Sql.create(ms_stamps0).to_sql()
+		"postgres" => Sql.create(pg_stamps0).to_sql()
+		_ => Sql.create(lite_stamps0).to_sql()
+	}
+	(steps ?? []).map(|x| x.sql)
 }
 
 ## The schema of a target, one statement per line.
@@ -375,6 +444,35 @@ money_times_rows = [
 	{ id: 3, amount: 3, tags: [], at: tz("2024-01-01 09:00:00+05:30"), due: Err(Null) },
 ]
 
+## Every row of `stamps`, with whether its time is not after the clock.
+q_stamps = |{}| Sql.from(stamps({})).select_with(|sc, x| { id: x.id, note: x.note, fresh: x.at <= Sql.now(sc) }).ready()
+
+## Every row's time set to the clock (`update_with`).
+touch_stamps = |{}| Sql.update_with(stamps({}), |sc, x| x.at <= Sql.now(sc), |sc, x| { ..x, at: Sql.now(sc) }).ready()
+
+## The clock column added to a table with a row (the migration plan: a
+## rebuild on SQLite, whose runner then swaps the tables: `Migrate.swap`), a
+## row inserted without it, then the read; then all
+## rows touched and read again.
+stamps_read : Read
+stamps_read = {
+	pg: written("postgres", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(pg_stamps0, pg_stamps)).concat(written("postgres", [ins("stamps", ["note"], [[Text("new")]])])).concat(pg(q_stamps({}))).concat(pg(touch_stamps({}))).concat(pg(q_stamps({}))),
+	lite: written("sqlite", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(lite_stamps0, lite_stamps)).concat(Migrate.swap("stamps").map(|sql| { sql, plan: [], columns: [] })).concat(written("sqlite", [ins("stamps", ["note"], [[Text("new")]])])).concat(lite(q_stamps({}))).concat(lite(touch_stamps({}))).concat(lite(q_stamps({}))),
+	lite_json: [],
+	duck: written("duckdb", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(duck_stamps0, duck_stamps)).concat(written("duckdb", [ins("stamps", ["note"], [[Text("new")]])])).concat(duck(q_stamps({}))).concat(duck(touch_stamps({}))).concat(duck(q_stamps({}))),
+	my: written("mysql", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(my_stamps0, my_stamps)).concat(written("mysql", [ins("stamps", ["note"], [[Text("new")]])])).concat(my(q_stamps({}))).concat(my(touch_stamps({}))).concat(my(q_stamps({}))),
+	ms: written("mssql", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(ms_stamps0, ms_stamps)).concat(written("mssql", [ins("stamps", ["note"], [[Text("new")]])])).concat(ms(q_stamps({}))).concat(ms(touch_stamps({}))).concat(ms(q_stamps({}))),
+}
+
+StampRow : { id : I64, note : Str, fresh : Bool }
+
+stamp_row : I64, Str -> Str
+stamp_row = |id, note| {
+	row : StampRow
+	row = { id, note, fresh: Bool.True }
+	json(row)
+}
+
 reads : { teams : Read, members : Read, posts : Read, kinds : Read, dates : Read, docs : Read }
 reads = {
 	teams: { pg: pg(q_teams({})), lite: lite(q_teams({})), lite_json: lite_json(q_teams({})), duck: duck(q_teams({})), my: my(q_teams({})), ms: ms(q_teams({})) },
@@ -445,8 +543,9 @@ C : {
 	writes : List(Ast.Stmt),
 	read : Try(Read, [None]),
 
-	## The schema: the main one (`setup`), or `contacts` (`keys_setup`).
-	schema : [Main, Keys],
+	## The schema: the main one (`setup`), `contacts` (`keys_setup`) or
+	## `stamps` before its clock column (`stamps_setup`).
+	schema : [Main, Keys, Stamps],
 
 	## The reason the engine must refuse the last write for: `not_null`, `unique`,
 	## `fk`, `check`, `range` (a CHECK, or a type's own range), `type`, `json`,
@@ -536,6 +635,10 @@ cases = [
 	on_keys(refused("unique_index_repeat", ["postgres", "sqlite", "duckdb", "mysql", "mssql"], [ins("contacts", ["name"], [[Text("a")], [Text("b")]]), ins("contacts", ["name", "phone"], [[Text("c"), Text("555")]]), ins("contacts", ["name", "phone"], [[Text("d"), Text("555")]])], "unique")),
 	on_keys(refused("unique_index_repeat_pair", ["postgres", "sqlite", "duckdb", "mysql", "mssql"], [ins("contacts", ["name", "area", "ext"], [[Text("a"), int(1), int(2)]]), ins("contacts", ["name", "area", "ext"], [[Text("b"), int(1), int(2)]])], "unique")),
 	# The key is a conflict target: a taken phone keeps its row.
+	# `Def.default_now` (G4): the plan adds the column to a table with a row
+	# (SQLite rebuilds it: `ADD COLUMN` takes no clock), the old row and a
+	# new one get the clock, and `update_with` sets it again.
+	{ ..ok("default_now_migrated", all, [], stamps_read, [stamp_row(1, "old"), stamp_row(2, "new")]), schema: Stamps },
 	on_keys(ok("unique_index_upsert", on_conflict_targets, [ins("contacts", ["name"], [[Text("a")]]), ins("contacts", ["name", "phone"], [[Text("b"), Text("555")]]), upsert_phone("c", "555"), upsert_phone("d", "556")], phones_read, [named_phone("a", Err(Null)), named_phone("b", Ok("555")), named_phone("d", Ok("556"))])),
 ]
 
@@ -551,7 +654,15 @@ line = |c, target| {
 	fields = [
 		"\"case\":${js(c.name)}",
 		"\"target\":${js(target)}",
-		"\"setup\":${json_list((if (c.schema == Keys) keys_setup(target) else setup(target)).map(js))}",
+		"\"setup\":${json_list(
+			(
+				match c.schema {
+					Keys => keys_setup(target)
+					Stamps => stamps_setup(target)
+					Main => setup(target)
+				}
+			).map(js),
+		)}",
 		"\"steps\":${json_list(steps.map(step_json))}",
 		"\"refused\":${if (c.refused == "") "null" else js(c.refused)}",
 		"\"expect_objects\":${json_list(c.want)}",

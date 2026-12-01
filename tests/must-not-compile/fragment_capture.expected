@@ -1,0 +1,4 @@
+fragment_capture.roc:20:25
+reified function captures a value
+The chain ends in a value of type Sql.Query(Pg, Post), which is neither.
+It reads, from around itself: id

@@ -106,7 +106,7 @@ A plugin's setup statements (`CREATE EXTENSION`, FTS5's `CREATE VIRTUAL TABLE`) 
 | Dialect | Statements |
 | --- | --- |
 | PostgreSQL | `CREATE TABLE`, `ADD COLUMN`, the `ALTER COLUMN` forms (type, `SET`/`DROP NOT NULL`, `SET`/`DROP DEFAULT`), `DROP CONSTRAINT` and `ADD ..` for keys and checks, `RENAME COLUMN`, `ALTER TABLE .. RENAME TO` |
-| SQLite | `CREATE TABLE .. STRICT`, `ADD COLUMN`, `DROP COLUMN` and `RENAME COLUMN` where SQLite allows them; any other change rebuilds the table (a new table, the rows copied, the old one dropped, the new one renamed, with foreign keys off around the transaction and `PRAGMA foreign_key_check` before `COMMIT`) |
+| SQLite | `CREATE TABLE .. STRICT`, `ADD COLUMN`, `DROP COLUMN` and `RENAME COLUMN` where SQLite allows them; any other change rebuilds the table (a new table, the rows copied, the old one dropped, the new one renamed, with foreign keys off around the transaction and `PRAGMA foreign_key_check` before `COMMIT`). A NOT NULL column with the clock as its default (`default_now`) is a rebuild: SQLite's `ADD COLUMN` takes a constant default only |
 
 A person must decide: a NOT NULL column with no default on a table with rows (`-- reify: edit`), a type change that can lose values, and a dropped column or table (`KeepData`, the default, keeps it until a `--drop` plan). A dropped and an added column of the same type is a `MaybeRenamed` warning: plan it with `--rename`.
 

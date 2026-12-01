@@ -273,11 +273,15 @@ steps = [
 
 ## Each file and snapshot of the sequence, as text.
 sequence : Str, List(List(Sql.Defined(Sql.Db(d, c)))) -> Try(Str, Str) where [d.Sql.Dialect]
-sequence = |title, versions| {
+sequence = |title, versions| sequence_of(title, steps, versions)
+
+## As `sequence`, with the steps given.
+sequence_of : Str, List(Step), List(List(Sql.Defined(Sql.Db(d, c)))) -> Try(Str, Str) where [d.Sql.Dialect]
+sequence_of = |title, the_steps, versions| {
 	var $snapshot = ""
 	var $out = "######## ${title}\n"
 	for (schema, i) in versions.map_with_index(|v, i| (v, i)) {
-		step = steps.get(i) ?? { name: "?", mode: KeepData, renames: [], tables: [] }
+		step = the_steps.get(i) ?? { name: "?", mode: KeepData, renames: [], tables: [] }
 		planned = Sql.plan($snapshot, schema).map_err(Str.inspect)?
 		first = step.tables.fold_try(planned, |acc, (a, b)| acc.renaming_table(a, b)).map_err(Str.inspect)?
 		p = step.renames.fold_try(first, |acc, (t, a, b)| acc.renaming(t, a, b)).map_err(Str.inspect)?
@@ -297,12 +301,75 @@ sequence = |title, versions| {
 	Ok($out)
 }
 
+# ------------------------------------------------------------- the clock
+
+# `Def.default_now` (G4): a NOT NULL column with the clock as its default,
+# added to a table that has rows. It is `ADD COLUMN .. DEFAULT (<clock>)` in
+# place, but on SQLite, whose `ADD COLUMN` takes a constant default only: a
+# rebuild, which copies the rows and lets the new column take its default.
+Stamp0 : { id : I64, note : Str }
+
+Stamp : { id : I64, note : Str, at : Sql.Timestamp }
+
+stamps0 : {} -> Sql.Table(db, Stamp0, { note : Str })
+stamps0 = |{}| Sql.table("stamps")
+
+stamps : {} -> Sql.Table(db, Stamp, { note : Str, at ?: Sql.Timestamp })
+stamps = |{}| Sql.table("stamps")
+
+clock_versions = |{}| [[stamps0({}).define().identity(|x| x.id).done()], [stamps({}).define().identity(|x| x.id).default_now(|x| x.at).done()]]
+
+clock_steps : List(Step)
+clock_steps = [
+	{ name: "0001_stamps", mode: KeepData, renames: [], tables: [] },
+	{ name: "0002_stamped_at", mode: KeepData, renames: [], tables: [] },
+]
+
+pg_clock : List(List(Sql.Defined(Pg)))
+pg_clock = clock_versions({})
+
+lite_clock : List(List(Sql.Defined(Lite)))
+lite_clock = clock_versions({})
+
+duck_clock : List(List(Sql.Defined(Duck)))
+duck_clock = clock_versions({})
+
+my_clock : List(List(Sql.Defined(My)))
+my_clock = clock_versions({})
+
+ms_clock : List(List(Sql.Defined(Ms)))
+ms_clock = clock_versions({})
+
+## The clock column's plan on every dialect, after the generic versions.
+clock_plans : {} -> Try(Str, Str)
+clock_plans = |{}| {
+	a = sequence_of("postgres clock", clock_steps, pg_clock)?
+	b = sequence_of("sqlite clock", clock_steps, lite_clock)?
+	c = sequence_of("duckdb clock", clock_steps, duck_clock)?
+	d = sequence_of("mysql clock", clock_steps, my_clock)?
+	e = sequence_of("mssql clock", clock_steps, ms_clock)?
+	Ok(Str.join_with([a, b, c, d, e], ""))
+}
+
+expect
+	match Sql.plan(Sql.schema_text(lite_clock.get(0) ?? []), lite_clock.get(1) ?? []) {
+		Ok(p) => p.to_file("x", KeepData).contains("-- reify: sqlite-rebuild \"stamps\"")
+		Err(_) => Bool.False
+	}
+
+expect
+	match Sql.plan(Sql.schema_text(pg_clock.get(0) ?? []), pg_clock.get(1) ?? []) {
+		Ok(p) => p.statements(KeepData) == [["ALTER TABLE \"stamps\" ADD COLUMN \"at\" TIMESTAMP NOT NULL DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))"]]
+		Err(_) => Bool.False
+	}
+
 main! = |_args| {
 	pg = sequence("postgres", pg_versions)
 	lite = sequence("sqlite", lite_versions)
 	duck = sequence("duckdb", duck_versions)
 	my = sequence("mysql", my_versions)
 	ms = sequence("mssql", ms_versions)
+	clock = clock_plans({})
 	match (pg, lite, duck, my, ms) {
 		(Ok(a), Ok(b), Ok(c), Ok(d), Ok(f)) => {
 			echo!(a)
@@ -310,7 +377,16 @@ main! = |_args| {
 			echo!(c)
 			echo!(d)
 			echo!(f)
-			Ok({})
+			match clock {
+				Ok(text) => {
+					echo!(text)
+					Ok({})
+				}
+				Err(e) => {
+					echo!("FAIL ${e}\n")
+					Err(Exit(1))
+				}
+			}
 		}
 		(Err(e), _, _, _, _) | (_, Err(e), _, _, _) | (_, _, Err(e), _, _) | (_, _, _, Err(e), _) | (_, _, _, _, Err(e)) => {
 			echo!("FAIL ${e}\n")

@@ -31,6 +31,7 @@ DuckDB changes a table in place only where it can. A table that has an explicit 
 | A nullable column, a default, a dropped or renamed column, a type change, on a table with no index and no reference to it | `ALTER TABLE` in place |
 | The same on a table with an index | A copy: a new table `<name>_reify_new`, the rows copied, the old table dropped, the new one renamed, the indexes made again. The ids and the sequence go on |
 | A changed constraint or `CHECK`; a type change of a key column or of a column that a `CHECK` reads | A copy |
+| A new NOT NULL column with the clock as its default (`default_now`) | A copy: DuckDB 2.0.1 fills such a column as an update and then fails on the table's key ("Cannot create index with outstanding updates") |
 | A copy of a table that another table references | DuckDB cannot drop a referenced table. The file has a `-- reify: edit` line that asks you to write that section by hand, and `Sql.migration` refuses the file until you do |
 | A new index | `CREATE INDEX` |
 

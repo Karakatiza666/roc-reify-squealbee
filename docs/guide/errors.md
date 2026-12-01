@@ -39,6 +39,9 @@ Each row of the build tables has a program in `tests/must-not-compile/` (or `ext
 | A transaction inside a transaction | `does not have a method named transaction!, is: Sql.Tx(Lite)` | Use `tx.savepoint!` | `tests/must-not-compile/tx_nested_transaction.roc` |
 | A transaction body that returns its own error with no tag | `Try(Sql.Written, [App(_e), Db(Sql.Error)])` | Return `Err(App(..))` for your error and `Err(Db(..))` for a database error | `tests/must-not-compile/tx_body_bare_error.roc` |
 | A dialect type with no config | `does not have a method named sql_config` | Give the type `sql_config : {} -> Sql.Config` | `tests/must-not-compile/not_a_dialect.roc` |
+| `Postgres.ilike` in a query of another dialect | `type mismatch` and `This record is missing the field: postgres` | Use `with_ascii_lowercased().contains(..)`, which every dialect has ([queries](queries.md#text-search)) | `tests/must-not-compile/ilike_sqlite.roc` |
+| `default_now` on a column that is not a `Sql.Timestamp` | `type mismatch` and `But default_now needs the first argument to be:` | Give the clock default to a `Sql.Timestamp` column | `tests/must-not-compile/default_now_not_timestamp.roc` |
+| A function that takes a query and a run-time value and filters with it (`\|q, id\| q.filter(\|p\| p.author == id)`) | `reified function captures a value` and `The chain ends in a value of type Sql.Query(Pg, Post), which is neither.` | Make the piece a row function that takes the value (`mine : Post, I64 -> Bool`) and call it in each statement's own lambda (`filter(\|p\| mine(p, id))`), or use a `Clause` ([Reusable pieces](queries.md#reusable-pieces)) | `tests/must-not-compile/fragment_capture.roc` |
 
 ## Refused translations
 
