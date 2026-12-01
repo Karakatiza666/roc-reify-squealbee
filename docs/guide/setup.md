@@ -25,9 +25,9 @@ The bundles name each other by URL, so your header names only the bundles that y
 <!-- snippet: docs/guide/snippets/bundle_header.txt -->
 ```roc
 app [main!] {
-	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.1/basic-cli-2WHWRKBjC1z2oFMJhQWKp2VqxCS5zVwfRXyKioHkMzH2.tar.zst",
+	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.1/basic-cli-HVaiNnLr1VtCnsuwHqMnH6frfemT3kK6gZ5UuQBSskJo.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.1/squealbee-F8UR9KfPdMecwQ7qx2FWpzjBigy9aA34ahuMzBcDmxDX.tar.zst",
+	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.1/squealbee-355cCJM6WMVxXtTFCz68V36TQer3q1QBJZJY6YE15mn7.tar.zst",
 }
 ```
 
