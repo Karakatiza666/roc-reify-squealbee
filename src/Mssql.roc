@@ -208,6 +208,8 @@ Mssql :: {}.{
 			}
 			# UTF-8 bytes (03 R131): the collation only names the code page of the cast.
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("DATALENGTH(CAST("), r.expr(x)?, t(" COLLATE Latin1_General_100_CI_AS_SC_UTF8 AS VARCHAR(MAX)))")]))
+			# A nested list (03 R250).
+			Call({ name: "json_list", args: [Scalar(Select(q))], distinct: _ }) => Dialect.json_list(r, q, Mssql)
 			# The sequence of an identity column (19 G36).
 			Call({ name: "nextval", args: [Literal(Text(seq))], distinct: Bool.False }) => Ok(cat([t("NEXT VALUE FOR "), r.ident(seq)?]))
 			Aggregate(a) => aggregate(r, a)
@@ -481,6 +483,8 @@ value = |e| match e {
 	Case(c) => Case({ arms: c.arms.map(|a| { test: pred(a.test), value: value(a.value) }), otherwise: c.otherwise.map_ok(value) })
 	Aggregate(a) => Aggregate({ ..a, args: a.args.map(value), filter: a.filter.map_ok(pred) })
 	Window(w) => Window({ call: value(w.call), over: fix_window(w.over) })
+	# A nested list keeps its `ORDER BY`: `FOR JSON` takes one (03 R250).
+	Call({ name: "json_list", args: [Scalar(Select(q))], distinct }) => Call({ name: "json_list", args: [Scalar(Select(fix_select(q)))], distinct })
 	other => Ast.map_children(other, value, nested)
 }
 

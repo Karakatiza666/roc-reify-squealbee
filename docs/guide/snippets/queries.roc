@@ -116,6 +116,61 @@ expect match post(7).to_sql() {
 }
 # snippet end: one
 
+Comment : { id : I64, post : I64, body : Str }
+
+NewComment : { post : I64, body : Str }
+
+comments : Sql.Table(Pg, Comment, NewComment)
+comments = Sql.table("comments")
+
+# snippet: nested
+## A post with its author and its comments, oldest first, in one statement.
+## Each row's `comments` is one JSON array that the package decodes; a post
+## with no comment has `[]`.
+PostPage : { title : Str, by : Str, comments : List({ id : I64, body : Str }) }
+
+post_page : I64 -> Sql.Prepared(Pg, List(PostPage))
+post_page = |id|
+	Sql.from(posts)
+		.join(authors, |p, a| p.author == a.id)
+		.filter(|(p, _)| p.id == id)
+		.select_with(
+			|s, (p, a)| {
+				title: p.title,
+				by: a.name,
+				comments: comments.rows(s)
+					.keep_if(|c| c.post == p.id)
+					.sort_by(|c| c.id)
+					.map(|c| { id: c.id, body: c.body }),
+			},
+		)
+		.ready()
+
+expect match post_page(1).to_sql() {
+	Ok([step]) => step.sql.contains("json_agg(json_build_object('body', \"s1j\".\"body\", 'id', \"s1j\".\"id\") ORDER BY \"s1j\".\"__o0\" ASC)")
+	_ => Bool.False
+}
+# snippet end: nested
+
+# snippet: two_queries
+## The same in two statements, put together in Roc: the posts, then all
+## their comments, each comment under the post it belongs to.
+posts_of : I64 -> Sql.Prepared(Pg, List(Post))
+posts_of = |author| Sql.from(posts).filter(|p| p.author == author).order_by(|p| p.id, Asc).ready()
+
+comments_of : I64 -> Sql.Prepared(Pg, List(Comment))
+comments_of = |author|
+	Sql.from(comments)
+		.filter_with(|s, c| posts.rows(s).any(|p| p.id == c.post and p.author == author))
+		.order_by(|c| c.id, Asc)
+		.ready()
+
+with_comments : List(Post), List(Comment) -> List((Post, List(Comment)))
+with_comments = |ps, cs| Sql.group_children(ps, |p| p.id, cs, |c| c.post)
+
+expect with_comments([{ id: 1, author: 1, title: "a", score: 0 }], [{ id: 5, post: 1, body: "hi" }]) == [({ id: 1, author: 1, title: "a", score: 0 }, [{ id: 5, post: 1, body: "hi" }])]
+# snippet end: two_queries
+
 main! = |_args| {
 	echo!(Str.inspect(top_posts(10, 5).to_sql()))
 	echo!(Str.inspect(post(1).to_sql()))

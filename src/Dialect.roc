@@ -567,6 +567,51 @@ Dialect :: {}.{
 	standard : Dialect.Compiler
 	standard = { stmt: std_stmt, expr: std_expr, source: std_source, sql_type: std_sql_type, ddl: std_ddl }
 
+	## A nested list (03 R250): `Call({ name: "json_list", args: [Scalar(Select(q))] })`,
+	## where `q` selects the element's columns from another table (each named
+	## by its path) with the order of `sort_by`. It is one JSON array of
+	## objects, one per row of `q` in its order, `[]` (never NULL) when `q`
+	## has no row; `form` says how the dialect writes it:
+	## - `Standard` (PostgreSQL): `json_agg(json_build_object(..) ORDER BY ..)`;
+	## - `Duckdb`: `to_json(list(json_object(..) ORDER BY ..))` as text;
+	## - `Sqlite`: `json_group_array(json_object(..))` over the rows in order
+	##   (no `ORDER BY` in an aggregate before 3.44). Needs `json1`;
+	## - `Mysql`: `JSON_ARRAYAGG(JSON_OBJECT(..))` as a window function over
+	##   the order, as text (MySQL drops the `ORDER BY` of a derived table, and
+	##   its `JSON_ARRAYAGG` takes none);
+	## - `Mssql`: `q` itself, `FOR JSON PATH, INCLUDE_NULL_VALUES`.
+	## The order keys are extra columns `__o0`, `__o1`, .. of a derived table
+	## `<alias>j` that the aggregate orders by.
+	json_list : Dialect.Renderer, Ast.Select, [Standard, Sqlite, Duckdb, Mysql, Mssql] -> Try(Dialect.Pieces, Dialect.RenderError)
+	json_list = |r, q, form| {
+		alias = match q.source {
+			Ok(Table(x)) => "${x.alias}j"
+			_ => "j"
+		}
+		keys = q.outputs.map(|o| o.alias)
+		hidden = q.order_by.map_with_index(|o, i| { alias: "__o${i.to_str()}", value: o.key })
+		order = q.order_by.map_with_index(|o, i| { ..o, key: Column({ source: alias, name: "__o${i.to_str()}" }) })
+		pairs = keys.join_map(|k| [Literal(Text(k)), Column({ source: alias, name: k })])
+		object = |name| Call({ name, args: pairs, distinct: Bool.False })
+		from = |body| Ok(cat([t(" FROM ("), r.stmt(body)?, t(") AS "), r.ident(alias)?]))
+		unordered = Select({ ..q, outputs: q.outputs.concat(hidden), order_by: [] })
+		by = if (order.is_empty()) Ok(t("")) else Ok(cat([t(" ORDER BY "), orderings(r, order)?]))
+		match form {
+			Standard => Ok(cat([t("(SELECT COALESCE(json_agg("), r.expr(object("json_build_object"))?, by?, t("), CAST('[]' AS JSON))"), from(unordered)?, t(")")]))
+			Duckdb => Ok(cat([t("(SELECT COALESCE(CAST(to_json(list("), r.expr(object("json_object"))?, by?, t(")) AS VARCHAR), '[]')"), from(unordered)?, t(")")]))
+			Sqlite => Ok(cat([t("(SELECT COALESCE(json_group_array("), r.expr(object("json_object"))?, t("), '[]')"), from(Select(q))?, t(")")]))
+			Mysql =>
+				if order.is_empty() {
+					Ok(cat([t("(SELECT CAST(COALESCE(JSON_ARRAYAGG("), r.expr(object("JSON_OBJECT"))?, t("), JSON_ARRAY()) AS CHAR)"), from(unordered)?, t(")")]))
+				} else {
+					whole = Ok({ units: Rows, start: UnboundedPreceding, end: UnboundedFollowing, exclude: NoOthers })
+					w = Window({ call: Call({ name: "JSON_ARRAYAGG", args: [object("JSON_OBJECT")], distinct: Bool.False }), over: { base: Err(None), partition: [], order_by: order, frame: whole } })
+					Ok(cat([t("CAST(COALESCE((SELECT "), r.expr(w)?, from(unordered)?, t(" LIMIT 1), JSON_ARRAY()) AS CHAR)")]))
+				}
+			Mssql => Ok(cat([t("COALESCE(("), r.stmt(Select(q))?, t(" FOR JSON PATH, INCLUDE_NULL_VALUES), "), r.literal(Text("[]"))?, t(")")]))
+		}
+	}
+
 	## The sequence of an identity column on a dialect with
 	## `Migrations.identity: Sequence` (03 R116): `<table>_<column>_seq`. The
 	## schema, the plan and the dialect's compiler name it the same way.
@@ -988,6 +1033,7 @@ std_expr = |r, e| match e {
 			Ok(cat([t("CASE"), cat(arms), tail, t(" END")]))
 		}
 	}
+	Call({ name: "json_list", args: [Scalar(Select(q))], distinct: _ }) => Dialect.json_list(r, q, Standard)
 	Call(c) =>
 		if c.name == "||" {
 			Ok(paren([exprs(r, c.args, " || ")?]))

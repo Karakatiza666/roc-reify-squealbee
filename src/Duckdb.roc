@@ -133,6 +133,8 @@ Duckdb :: {}.{
 				mark = (Dialect.standard.expr)(r, Slot({ at: i.at, ty: ArrayOf(i.item) }))?
 				Ok(cat([t("("), r.expr(i.value)?, t(" IN (SELECT unnest(CAST(CAST("), mark, t(" AS JSON) AS "), r.sql_type(ArrayOf(i.item))?, t("))))")]))
 			}
+			# A nested list (03 R250).
+			Call({ name: "json_list", args: [Scalar(Select(q))], distinct: _ }) => Dialect.json_list(r, q, Duckdb)
 			# DuckDB's `octet_length` takes a BLOB only; `strlen` counts UTF-8 bytes (19 G16).
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("strlen("), r.expr(x)?, t(")")]))
 			# Not the session time zone (19 §4, 20 P8).

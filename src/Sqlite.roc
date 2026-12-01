@@ -111,6 +111,13 @@ Sqlite :: {}.{
 			# `Dec` storage choices of 05 §8 exist (03 R5). The translator refuses
 			# it first, at the capture; this is for a hand-built statement.
 			Slot({ at: _, ty: Numeric(_) }) => Err(NoForm({ what: Sqlite.dec_refused, dialect: r.dialect() }))
+			# A nested list (03 R250) is JSON: `json_group_array` needs JSON1 (03 R253).
+			Call({ name: "json_list", args: [Scalar(Select(q))], distinct: _ }) =>
+				if r.supports("json1") {
+					Dialect.json_list(r, q, Sqlite)
+				} else {
+					Err(NeedsCapability({ what: "a nested list (another table's rows read into a list field)", capability: "json1", dialect: r.dialect() }))
+				}
 			# Before 3.43 SQLite has no `octet_length`, and it has no `right`.
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("length(CAST("), r.expr(x)?, Dialect.Pieces.text(" AS BLOB))")]))
 			Call({ name: "right", args: [x, n], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("substr("), r.expr(x)?, Dialect.Pieces.text(", -("), r.expr(n)?, Dialect.Pieces.text("))")]))
@@ -402,6 +409,17 @@ expect sql(
 		}
 	), filter: Err(None), offset: Ok(Slot({ at: 0, ty: BigInt })) }),
 ) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" LIMIT -1 OFFSET ?1"
+
+# A nested list needs `json1` (03 R253): refused without it; with it, the rows
+# in their order under `json_group_array`.
+nested : Ast.Stmt
+nested = {
+	inner = Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: "s1", name: "id" }) }], source: Ok(Table({ name: "c", alias: "s1" })), filter: Ok(Compare({ op: Eq, left: Column({ source: "s1", name: "post" }), right: col("id") })), order_by: [{ key: Column({ source: "s1", name: "id" }), direction: Desc, nulls: Default }] })
+	Select({ ..Ast.select, outputs: [{ alias: "cs", value: Call({ name: "json_list", args: [Scalar(inner)], distinct: Bool.False }) }], source: Ok(Table({ name: "t", alias: "t1" })) })
+}
+
+expect sql(nested) == "ERROR: a nested list (another table's rows read into a list field) needs the capability `json1`, which this sqlite database type does not declare"
+expect sql_json(nested) == "SELECT (SELECT COALESCE(json_group_array(json_object('id', \"s1j\".\"id\")), '[]') FROM (SELECT \"s1\".\"id\" AS \"id\" FROM \"c\" AS \"s1\" WHERE (\"s1\".\"post\" = \"t1\".\"id\") ORDER BY \"s1\".\"id\" DESC) AS \"s1j\") AS \"cs\" FROM \"t\" AS \"t1\""
 
 # A list parameter needs `json1`: refused without it, `json_each` with it (03 P1).
 expect sql(read(InSlot({ value: col("a"), at: 0, item: BigInt }))) == "ERROR: a list bound as one parameter (`IN` over a captured list) needs the capability `json1`, which this sqlite database type does not declare"

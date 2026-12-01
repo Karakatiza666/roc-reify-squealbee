@@ -188,6 +188,8 @@ Mysql :: {}.{
 			Compare({ op: NotSame, left, right }) => Ok(cat([t("(NOT ("), r.expr(left)?, t(" ${r.spec.null_safe_eq.same} "), r.expr(right)?, t("))")]))
 			# `||` is `OR` unless `PIPES_AS_CONCAT` (19 G15).
 			Call({ name: "||", args, distinct: Bool.False }) => Ok(cat([t("CONCAT("), Dialect.Pieces.join(args.map_try(|a| r.expr(a))?, ", "), t(")")]))
+			# A nested list (03 R250).
+			Call({ name: "json_list", args: [Scalar(Select(q))], distinct: _ }) => Dialect.json_list(r, q, Mysql)
 			# `LENGTH` counts bytes on MySQL (19 G16).
 			Call({ name: "length", args: [x], distinct: Bool.False }) => Ok(cat([t("CHAR_LENGTH("), r.expr(x)?, t(")")]))
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("LENGTH("), r.expr(x)?, t(")")]))

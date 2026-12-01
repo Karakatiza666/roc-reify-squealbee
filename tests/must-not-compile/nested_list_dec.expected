@@ -1,0 +1,3 @@
+nested_list_dec.roc:38:1
+compile time crash
+a `Dec` in a nested list has no form

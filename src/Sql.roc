@@ -986,6 +986,25 @@ Sql :: {}.{
 	## `ready_paged()` (05 §3.10, 03 Q7).
 	Page(a) : { rows : List(a), total : U64 }
 
+	## The two-query form of a nested list, in plain Roc (03 R254): each
+	## parent with its children, the children whose `child_key` equals the
+	## parent's `parent_key`. Parents keep their order, and the children of
+	## each keep theirs (sort them in the query). A child whose key matches no
+	## parent is left out. Read the parents and the children with two
+	## statements, then put them together:
+	## `Sql.group_children(posts, |p| p.id, comments, |c| c.post)`.
+	## A nested list in the query itself (`t.rows(s)..map(..)` in
+	## `select_with`) does it in one statement.
+	group_children : List(p), (p -> k), List(c), (c -> k) -> List((p, List(c))) where [k.is_eq : k, k -> Bool, k.to_hash : k, Hasher -> Hasher]
+	group_children = |parents, parent_key, children, child_key| {
+		var $by_key = Dict.empty()
+		for c in children {
+			k = child_key(c)
+			$by_key = $by_key.insert(k, $by_key.get(k).map_ok(|cs| cs.append(c)) ?? [c])
+		}
+		parents.map(|p| (p, $by_key.get(parent_key(p)) ?? []))
+	}
+
 	# -----------------------------------------------------------------------
 	# Dynamic statements (05 §3.8, §4.7, §14.2). A clause, a sort key and the
 	# start of a dynamic statement are each a bound chain, translated while the
@@ -4705,4 +4724,12 @@ expect {
 		Ok(x) => x.id == 3 and x.?key.map_ok(|k| k.to_str()) == Ok("11111111-2222-4333-8444-555555555555")
 		Err(_) => Bool.False
 	}
+}
+
+# `group_children`: parents in their order, each with its children in theirs;
+# a parent with none has `[]`, a child of no parent is left out (03 R254).
+expect {
+	parents = [{ id: 2, title: "b" }, { id: 1, title: "a" }, { id: 3, title: "c" }]
+	children = [{ post: 1, body: "x" }, { post: 2, body: "y" }, { post: 1, body: "z" }, { post: 9, body: "lost" }]
+	Sql.group_children(parents, |p| p.id, children, |c| c.post) == [({ id: 2, title: "b" }, [{ post: 2, body: "y" }]), ({ id: 1, title: "a" }, [{ post: 1, body: "x" }, { post: 1, body: "z" }]), ({ id: 3, title: "c" }, [])]
 }

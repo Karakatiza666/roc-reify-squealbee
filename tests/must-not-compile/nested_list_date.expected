@@ -1,0 +1,3 @@
+nested_list_date.roc:38:1
+compile time crash
+the column type Sql.Date in a nested list has no form yet

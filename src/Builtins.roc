@@ -71,6 +71,10 @@ Builtins :: {}.{
 		Any,
 		IsEmpty,
 
+		## `List.sort_by`, `List.sort_by_reversed` over the rows of a table: the
+		## order of a nested list (`ORDER BY` inside its subquery).
+		SortBy([Asc, Desc]),
+
 		## `Sql.table(name)`: the handle a clause reads with `rows(scope)`.
 		TableName,
 
@@ -125,6 +129,8 @@ Builtins :: {}.{
 		{ prim: Code.prim(List.keep_if), form: KeepIf },
 		{ prim: Code.prim(List.any), form: Any },
 		{ prim: Code.prim(List.is_empty), form: IsEmpty },
+		{ prim: Code.prim(List.sort_by), form: SortBy(Asc) },
+		{ prim: Code.prim(List.sort_by_reversed), form: SortBy(Desc) },
 	]
 
 	## Comparison and arithmetic, per numeric type. `negate` only for the signed

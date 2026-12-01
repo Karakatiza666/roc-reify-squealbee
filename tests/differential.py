@@ -77,6 +77,9 @@ INSERT INTO people VALUES (1, 'ann', 1, 2, 0.5, 'a'), (2, 'bob', 1, 3, 1.25, NUL
  (7, 'ann', 3, 3, 0.0, 'a'), (8, 'ålfa', NULL, 0, 1.0, 'ålfa');
 CREATE TABLE teams (id BIGINT PRIMARY KEY, title TEXT NOT NULL, lead BIGINT);
 INSERT INTO teams VALUES (1, 'red', 2), (2, 'blue', NULL), (4, 'empty', 1);
+CREATE TABLE notes (id BIGINT PRIMARY KEY, person BIGINT NOT NULL, body TEXT NOT NULL, prio BIGINT, done BOOLEAN NOT NULL, weight DOUBLE PRECISION NOT NULL);
+INSERT INTO notes VALUES (1, 1, 'first', 2, TRUE, 0.5), (2, 1, 'say "hi"	there', NULL, FALSE, -1.25),
+ (3, 3, 'Zoë 日本 🐦', 1, TRUE, 1e20), (4, 1, '', 1, FALSE, 0.0), (5, 6, 'x', NULL, TRUE, 3.75);
 CREATE TABLE wide (id BIGINT PRIMARY KEY, small INTEGER NOT NULL, tiny SMALLINT NOT NULL, big BIGINT NOT NULL, f REAL NOT NULL, d NUMERIC(39, 18) NOT NULL);
 INSERT INTO wide VALUES (1, -5, 200, 7, 1.5, 0.1), (2, 7, 0, 0, -2.25, 0.2), (3, 0, 250, 9000000000, 0.0, 1.25);
 CREATE TABLE dated (id BIGINT PRIMARY KEY, day DATE NOT NULL, clock TIME NOT NULL, at TIMESTAMP NOT NULL, key UUID NOT NULL, seen DATE);
@@ -124,9 +127,43 @@ def canon(x):
     return ('%.9f' % f).rstrip('0')
 
 
+def flat(obj, prefix=''):
+    """An object's values by dotted key: `{"a": {"b": 1}}` and `{"a.b": 1}` agree."""
+    out = {}
+    for k, v in obj.items():
+        if isinstance(v, dict):
+            out.update(flat(v, prefix + k + '.'))
+        else:
+            out[prefix + k] = v
+    return out
+
+
+def canon_list(items):
+    """A nested list (03 R250) as comparable text: each element an object of
+    canonical values by dotted key, an element `{"value": x}` as `x`."""
+    out = []
+    for x in items:
+        if isinstance(x, dict):
+            f = flat(x)
+            out.append(canon(f['value']) if list(f) == ['value'] else sorted((k, canon(v)) for k, v in f.items()))
+        else:
+            out.append(canon(x))
+    return 'LIST' + json.dumps(out)
+
+
+def cell_canon(x, want):
+    """A cell as `canon`, or a nested list's JSON text where one is expected."""
+    if isinstance(want, str) and want.startswith('LIST') and isinstance(x, str):
+        try:
+            return canon_list(json.loads(x))
+        except ValueError:
+            return x
+    return canon(x)
+
+
 def object_row(text):
     obj = json.loads(text) if isinstance(text, str) else text
-    return [canon(obj[k]) for k in sorted(obj)]
+    return [canon_list(obj[k]) if isinstance(obj[k], list) else canon(obj[k]) for k in sorted(obj)]
 
 
 def bound_values(step, case):
@@ -535,7 +572,9 @@ def ms_fixture(text):
             continue
         stmt = (stmt.replace(' TEXT', ' NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2').replace(' key UUID', ' [key] CHAR(36) COLLATE Latin1_General_100_BIN2')
                 .replace(' at TIMESTAMP', ' at DATETIME2(6)').replace(' clock TIME', ' clock TIME(6)').replace('DOUBLE PRECISION', 'FLOAT')
-                .replace('NUMERIC(39, 18)', 'DECIMAL(38, 18)'))
+                .replace('NUMERIC(39, 18)', 'DECIMAL(38, 18)').replace(' BOOLEAN', ' BIT'))
+        if 'INSERT INTO notes' in stmt:
+            stmt = stmt.replace(', TRUE,', ', 1,').replace(', FALSE,', ', 0,')
         stmt = re.sub(r"'([^']*)'", r"N'\1'", stmt)
         out.append(stmt)
     return ';\n'.join(out)
@@ -708,7 +747,7 @@ def main():
                 good, got = engine.run_case(FIXTURES[c['fixture']], steps, c['check'], c.get('all_steps', False))
                 if c['target'] == 'sqlite+json1' and not json1:
                     kind = 'needs json1'
-                    ok = not good and 'json_each' in got
+                    ok = not good and ('json_each' in got or 'json_' in got)
                     detail = 'expected the library to lack json_each; got %r' % (got,)
                 elif c['target'] == 'sqlite+new' and not new:
                     kind = 'needs 3.39'
@@ -719,7 +758,8 @@ def main():
                 else:
                     if 'expect_objects' in c:
                         want = [object_row(o) for o in c['expect_objects']]
-                        got = [[canon(x) for x in row] for row in got]
+                        shape = want[0] if want else []
+                        got = [[cell_canon(x, shape[i] if i < len(shape) else None) for i, x in enumerate(row)] for row in got]
                     else:
                         want = [[norm(x) for x in row] for row in c['expect']]
                         got = [[norm(x) for x in row] for row in got]

@@ -40,6 +40,7 @@ Translated :: {}.{
 		.concat(Translated.dynamic)
 		.concat(Translated.paged)
 		.concat(Translated.one_row)
+		.concat(Translated.nested)
 
 	# -------------------------------------------------------------------
 	# Dynamic statements (05 §3.8, §4.7; Phase 6): a search whose clauses are
@@ -87,6 +88,20 @@ Translated :: {}.{
 		ordered("one_dynamic_page", "one_row", [pg(search(paging(1)).ready_one()), duck(search(paging(1)).ready_one()), my(search(paging(1)).ready_one()), ms(search(paging(1)).ready_one()), lite(search(paging(1)).ready_one())], searched(paging(1))),
 		both("value_totals", "one_row", [pg(q_value_totals({})), duck(q_value_totals({})), my(q_value_totals({})), ms(q_value_totals({})), lite(q_value_totals({}))], [totals_out(people_rows)]),
 		both("value_totals_empty", "one_row", [pg(q_value_totals_empty(99)), duck(q_value_totals_empty(99)), my(q_value_totals_empty(99)), ms(q_value_totals_empty(99)), lite(q_value_totals_empty(99))], [totals_out(people_rows.keep_if(|p| p.id > 99))]),
+	# Nested lists (03 R250): another table's rows read into a list field of
+	# each row, as one JSON array per row, in the order of `sort_by`;
+	# compared with plain Roc over the fixture lists. A team with no people
+	# and people with no notes have `[]`. SQLite needs JSON1 (03 R253): on
+	# 3.37.2 the `sqlite+json1` target fails for want of it.
+
+	nested : List(Case.Tr)
+	nested = [
+		ordered("nested_members", "nested", [pg(q_members({})), duck(q_members({})), my(q_members({})), ms(q_members({})), lite_json(q_members({}))], team_rows.map(members_out)),
+		ordered("nested_bodies_desc", "nested", [pg(q_bodies({})), duck(q_bodies({})), my(q_bodies({})), ms(q_bodies({})), lite_json(q_bodies({}))], people_rows.map(bodies_out)),
+		ordered("nested_types_two_keys", "nested", [pg(q_typed(4)), duck(q_typed(4)), my(q_typed(4)), ms(q_typed(4)), lite_json(q_typed(4))], people_rows.keep_if(|p| p.id < 4).map(typed_out)),
+		both("nested_after_join", "nested", [pg(q_joined(3)), duck(q_joined(3)), my(q_joined(3)), ms(q_joined(3)), lite_json(q_joined(3))], joined_nested(3)),
+		{ ..ordered("nested_paged", "nested", [pg(q_nested_paged({})), duck(q_nested_paged({})), my(q_nested_paged({})), ms(q_nested_paged({})), lite_json(q_nested_paged({}))], nested_page), want: nested_page.map(json).append(json({ total: team_rows.len() })), all_steps: Bool.True },
+		ordered("nested_dynamic", "nested", [pg(q_nested_dynamic({}).ready()), duck(q_nested_dynamic({}).ready()), my(q_nested_dynamic({}).ready()), ms(q_nested_dynamic({}).ready()), lite_json(q_nested_dynamic({}).ready())], nested_dynamic_rows),
 	]
 
 	# -------------------------------------------------------------------
@@ -606,6 +621,81 @@ q_value_totals = |{}| Sql.from(people({})).totals(totals_out).ready_value()
 q_value_totals_empty = |m| Sql.from(people({})).filter(|p| p.id > m).totals(totals_out).ready_value()
 
 q_paged_selected = |m| Sql.from(people({})).select(card).filter(|c| keep_min(c, m)).order_by(|c| c.team, Asc).order_by(|c| c.id, Asc).limit(2).ready_paged()
+
+# ---------------------------------------------------------------------------
+# Nested lists (03 R250).
+
+## A member of a team, as the nested list reads it and as plain Roc gives it.
+Member : { id : I64, name : Str, nick : Try(Str, [Null]) }
+
+member : Person -> Member
+member = |p| { id: p.id, name: p.name, nick: Sql.null(p.?nick) }
+
+q_members = |{}| Sql.from(teams({})).select_with(|s, t| { title: t.title, members: people({}).rows(s).keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(|p| member(p)) }).order_by(|r| r.title.count_utf8_bytes(), Asc).ready()
+
+members_out : Team -> { title : Str, members : List(Member) }
+members_out = |t| { title: t.title, members: people_rows.keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(member) }
+
+q_bodies = |{}| Sql.from(people({})).order_by(|p| p.id, Asc).select_with(|s, p| { id: p.id, bodies: notes({}).rows(s).keep_if(|n| n.person == p.id).sort_by_reversed(|n| n.id).map(|n| n.body) }).ready()
+
+bodies_out : Person -> { id : I64, bodies : List(Str) }
+bodies_out = |p| { id: p.id, bodies: note_rows.keep_if(|n| n.person == p.id).sort_by_reversed(|n| n.id).map(|n| n.body) }
+
+## A note with a column of each kind a nested list holds: a Bool column, a
+## float, a nullable integer, a computed Bool and computed text.
+NoteOut : { id : I64, done : Bool, weight : F64, prio : Try(I64, [Null]), heavy : Bool, label : Str }
+
+note_out : Note -> NoteOut
+note_out = |n| { id: n.id, done: n.done, weight: n.weight, prio: Sql.null(n.?prio), heavy: n.weight > 1.0, label: "${n.body}!" }
+
+## Two sort keys: the last `sort_by` is the first key, as Roc's stable sort gives.
+q_typed = |below| Sql.from(people({})).filter(|p| p.id < below).order_by(|p| p.id, Asc).select_with(|s, p| { id: p.id, notes: notes({}).rows(s).keep_if(|n| n.person == p.id).sort_by(|n| n.id).sort_by(|n| n.?prio ?? 9).map(|n| note_out(n)) }).ready()
+
+typed_out : Person -> { id : I64, notes : List(NoteOut) }
+typed_out = |p| { id: p.id, notes: note_rows.keep_if(|n| n.person == p.id).sort_by(|n| n.id).sort_by(|n| n.?prio ?? 9).map(note_out) }
+
+## A row, a joined row and the notes of the first: "a post with its author
+## and its comments".
+q_joined = |min| Sql.from(people({})).join(teams({}), |p, t| p.?team == Ok(t.id)).filter(|(p, _)| p.score >= min).select_with(|s, (p, t)| { name: p.name, team: t.title, notes: notes({}).rows(s).keep_if(|n| n.person == p.id).sort_by(|n| n.id).map(|n| { id: n.id, body: n.body }) }).ready()
+
+joined_nested : I64 -> List({ name : Str, team : Str, notes : List({ id : I64, body : Str }) })
+joined_nested = |min| people_rows.keep_if(|p| p.score >= min).join_map(
+	|p| team_rows.keep_if(|t| p.?team == Ok(t.id)).map(
+		|t| { name: p.name, team: t.title, notes: note_rows.keep_if(|n| n.person == p.id).sort_by(|n| n.id).map(|n| { id: n.id, body: n.body }) },
+	),
+)
+
+TeamMembers : { id : I64, members : List(Member) }
+
+team_members : Team -> TeamMembers
+team_members = |t| { id: t.id, members: people_rows.keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(member) }
+
+q_nested_paged = |{}| Sql.from(teams({})).select_with(|s, t| { id: t.id, members: people({}).rows(s).keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(|p| member(p)) }).order_by(|r| r.id, Desc).limit(2).ready_paged()
+
+nested_page : List(TeamMembers)
+nested_page = team_rows.sort_by_reversed(|t| t.id).take_first(2).map(team_members)
+
+q_nested_dynamic = |{}| Sql.from(teams({})).select_with(|s, t| { id: t.id, members: people({}).rows(s).keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(|p| member(p)) }).dynamic().filter(Sql.from(teams({})).select_with(|s, t| { id: t.id, members: people({}).rows(s).keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(|p| member(p)) }).clause(|r| r.id > 1)).order(Sql.from(teams({})).select_with(|s, t| { id: t.id, members: people({}).rows(s).keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(|p| member(p)) }).order(|r| r.id), Asc)
+
+nested_dynamic_rows : List(TeamMembers)
+nested_dynamic_rows = team_rows.keep_if(|t| t.id > 1).map(team_members)
+
+Note : { id : I64, person : I64, body : Str, prio ?: I64, done : Bool, weight : F64 }
+
+notes : {} -> Sql.Table(db, Note, Note)
+notes = |{}| Sql.table("notes")
+
+## The same rows as the table `notes` of the fixture `roc`: quotes, a tab,
+## non-ASCII text (a character outside the BMP too), an empty string, an
+## absent priority, a large float.
+note_rows : List(Note)
+note_rows = [
+	{ id: 1, person: 1, body: "first", prio: 2, done: Bool.True, weight: 0.5 },
+	{ id: 2, person: 1, body: "say \"hi\"\tthere", done: Bool.False, weight: -1.25 },
+	{ id: 3, person: 3, body: "Zoë 日本 🐦", prio: 1, done: Bool.True, weight: 1.0e20 },
+	{ id: 4, person: 1, body: "", prio: 1, done: Bool.False, weight: 0.0 },
+	{ id: 5, person: 6, body: "x", done: Bool.True, weight: 3.75 },
+]
 
 # ---------------------------------------------------------------------------
 # The fixture `roc`, as Roc values (the same rows as tests/differential.py).
