@@ -42,7 +42,7 @@ top_posts = |min, n|
 | Page | Topics |
 | --- | --- |
 | [Setup](docs/guide/setup.md) | The compiler, the bundles and their URLs, database types, connect, notes on this compiler |
-| [Queries](docs/guide/queries.md) | Reads, joins, aggregates, subqueries, run-time values, shared bases, dynamic statements |
+| [Queries](docs/guide/queries.md) | Reads, joins, aggregates, subqueries, run-time values, shared bases, dynamic statements, raw SQL (`Sql.Unchecked`) |
 | [Writes](docs/guide/writes.md) | Insert, upsert, update, delete, returning |
 | [Types](docs/guide/types.md) | Column types for each dialect, `Postgres.Timestamptz`, dates on SQLite |
 | [Transactions](docs/guide/transactions.md) | `transaction!`, savepoints, retries, the outer `Conn` |

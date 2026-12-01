@@ -115,6 +115,68 @@ When the program decides at run time which filters a statement has (a search for
 
 A clause that captures a name bound by a `match` pattern is refused: write the clause in a helper function that takes the value as an argument.
 
+## Raw SQL: `Sql.Unchecked`
+
+For a statement that the typed API cannot write, write the SQL text yourself. `Sql.Unchecked.query(text)` gives a `Prepared` whose rows decode into the result type, and `Sql.Unchecked.execute(text)` a `Prepared` of a statement with no rows (DDL, maintenance), whose result is the count of changed rows (`Sql.Written`). Run them as any statement: `conn.run!(..)`, `tx.run!(..)` in a transaction, `then`, `all`, `atomic`. They work on every dialect and every driver. The name `Unchecked` shows at each use, so a reviewer sees where no type checks the text.
+
+<!-- snippet: docs/guide/snippets/queries.roc#unchecked -->
+```roc
+## SQL text of your own. Each `${..}` is a value, bound as a parameter;
+## the rows decode into the annotated record type.
+Count : { author : I64, posts : I64 }
+
+prolific : I64 -> Sql.Prepared(Pg, List(Count))
+prolific = |min| Sql.Unchecked.query("SELECT author, COUNT(*) AS posts FROM posts GROUP BY author HAVING COUNT(*) >= ${Int(min)}")
+
+## A statement with no rows: the result is the count of changed rows.
+reindex : Sql.Prepared(Pg, Sql.Written)
+reindex = Sql.Unchecked.execute("REINDEX TABLE posts")
+
+expect prolific(3).to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT author, COUNT(*) AS posts FROM posts GROUP BY author HAVING COUNT(*) >= $1"])
+expect prolific(3).params() == Ok([[Int(3)]])
+```
+
+The text is a string literal. Each `${..}` in it is a value, a `Dialect.Param`: `Int(n)`, `Text(s)`, `Real(f)`, `Bool(b)`, `Bytes(bs)` or `Null`. It becomes the dialect's own placeholder, and its value is bound when the statement runs:
+
+| Dialect | Placeholders |
+| --- | --- |
+| PostgreSQL, DuckDB | `$1`, `$2`, .. |
+| SQLite | `?1`, `?2`, .. |
+| MySQL | `?` |
+| SQL Server | `@p1`, `@p2`, .. |
+
+A `Str` in a `${..}` is a type error (`Str` against `Dialect.Param`), and so is a `Str` given as the whole text: neither can paste text into the statement. For text that the program builds, such as a column chosen from a fixed list, give the parts with `Sql.Unchecked.pieces`. A `Text(s)` piece is sent as it is, and a `Value(param)` piece is bound:
+
+<!-- snippet: docs/guide/snippets/queries.roc#unchecked_pieces -->
+```roc
+## Text that the program builds: give each part as a piece. A `Text` piece
+## is sent as it is, so it must never hold text from outside the program.
+by_column : Bool, Str -> Sql.Prepared(Pg, List(Author))
+by_column = |by_name, value| {
+	column = if (by_name) "name" else "CAST(id AS TEXT)"
+	Sql.Unchecked.query(Sql.Unchecked.pieces([Text("SELECT id, name FROM authors WHERE ${column} = "), Value(Text(value))]))
+}
+
+expect by_column(Bool.True, "Ann").to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT id, name FROM authors WHERE name = $1"])
+```
+
+What is checked, and what is not:
+
+| Part | Checked | When |
+| --- | --- | --- |
+| A value is bound, never written into the text | Yes | Build: a `Str` value or text is a type error |
+| The result type can be decoded (`Sql.Readable`) | Yes | Build |
+| The statement and the connection have one database type | Yes | Build, as for any `Prepared` |
+| The SQL text: its syntax, its tables and columns, the dialect | No | Run: a `Server(..)` error |
+| The columns of the reply against the fields of the result type | No | Run: a `Decode` error that names the column (see [errors](errors.md#run-time-errors)) |
+| The number of values against the placeholders the text expects | No | Each `${..}` is one placeholder, so they agree unless the text writes a placeholder of its own |
+
+The rows are read as a builder's rows are: each field of the record reads the column of its name (write `AS name` for an expression), a `Try(a, [Null])` field reads `NULL` as `Err(Null)`, and the conversions are the same (see [types](types.md)). A column of the reply that the type does not name is ignored.
+
+On PostgreSQL the placeholders have no type, so the server infers each one from where it stands, as for any parameter. Where it cannot (`SELECT ${Int(1)} AS n` is read as text), write a cast in the text: `${Int(1)}::bigint`. A `Typed` value is bound as its text.
+
+A raw SQL expression inside a lambda of a typed query (`Sql.Unchecked.expr`) is not built: write the whole statement with `Sql.Unchecked.query`.
+
 ## Types
 
 See [types](types.md) for the column types and how they compare.

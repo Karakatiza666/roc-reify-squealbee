@@ -1,0 +1,4 @@
+unchecked_str_statement.roc:13:40
+type mismatch
+This argument has the type: Str
+But the function needs the first argument to be: Sql.Unchecked.Raw
