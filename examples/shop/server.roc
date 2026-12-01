@@ -209,6 +209,7 @@ failed = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 	(_, Server(Check)) => (409, problem("a value is out of range"))
 	_ => (500, problem(Str.inspect(e)))
 }
+
 # snippet end: unique
 
 problem : Str -> Str
