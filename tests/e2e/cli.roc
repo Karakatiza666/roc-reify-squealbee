@@ -413,14 +413,18 @@ extra_param_driver = |d| {
 	acquire!: |{}| {
 		c = (d.acquire!)({})?
 		more = |r| if (r.sql.contains(DuckTx.extra_marker)) { ..r, params: r.params.append(Int(1)) } else r
-		Ok({
+		wrapped : Dialect.Connection
+		wrapped = {
 			execute!: |r| (c.execute!)(more(r)),
 			begin!: |text| {
 				p = (c.begin!)(text)?
-				Ok({ execute!: |r| (p.execute!)(more(r)) })
+				pinned : Dialect.Pinned
+				pinned = { execute!: |r| (p.execute!)(more(r)) }
+				Ok(pinned)
 			},
 			release!: c.release!,
-		})
+		}
+		Ok(wrapped)
 	},
 	shutdown!: d.shutdown!,
 }
@@ -469,7 +473,9 @@ pipe_connection = |id| {
 	execute!: |request| exchange!({ conn: id, pinned: Bool.False, request }),
 	begin!: |text| {
 		_ = exchange!({ conn: id, pinned: Bool.False, request: { sql: text, params: [], columns: [], returns_rows: Bool.False } })?
-		Ok({ execute!: |request| exchange!({ conn: id, pinned: Bool.True, request }) })
+		pinned : Dialect.Pinned
+		pinned = { execute!: |request| exchange!({ conn: id, pinned: Bool.True, request }) }
+		Ok(pinned)
 	},
 	release!: |{}| {},
 }

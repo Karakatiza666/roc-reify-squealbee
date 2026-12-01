@@ -344,16 +344,16 @@ A read is a `SELECT` or a set operation of the builder (row locks included). `Sq
 <!-- snippet: docs/guide/snippets/queries.roc#sequences -->
 ```roc
 ## Two reads: one round trip on PostgreSQL, and one snapshot, so the
-## count and the list agree.
-counted_authors : Sql.Prepared(Pg, (List(Author), List(Count)))
-counted_authors = Sql.from(authors).ready().then(prolific(1))
+## two lists agree. (`Sql.Unchecked.query` counts as a write.)
+authors_and_posts : Sql.Prepared(Pg, (List(Author), List(Post)))
+authors_and_posts = Sql.from(authors).ready().then(Sql.from(posts).ready())
 
 ## A write, then a read: two round trips, and the write stays when the read
 ## fails. `.atomic()` makes them all or nothing, in one round trip.
 renamed : I64, Str -> Sql.Prepared(Pg, (Sql.Written, List(Author)))
 renamed = |id, name| Sql.update(authors, |a| a.id == id, |a| { ..a, name: name }).ready().then(Sql.from(authors).ready()).atomic()
 
-expect counted_authors.to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Read, Read])
+expect authors_and_posts.to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Read, Read])
 expect renamed(1, "Ann").to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Write, Read])
 ```
 
