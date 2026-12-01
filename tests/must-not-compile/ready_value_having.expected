@@ -1,0 +1,3 @@
+ready_value_having.roc:18:1
+compile time crash
+a `filter` after `totals` (`HAVING`) can leave no row

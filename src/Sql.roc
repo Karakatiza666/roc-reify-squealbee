@@ -1116,6 +1116,12 @@ Sql :: {}.{
 		## `OFFSET`, sharing one input list.
 		ready_paged : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), Sql.Page(row)) where [d.Sql.Dialect, row.Sql.Readable]
 		ready_paged = |dy| Prepared.(dyn_ready_paged(Box.box(dy)))
+
+		## The first row, or `NotFound` when there is none, as `Query.ready_one`
+		## (03 R230): `LIMIT 1` (a placeholder) unless the statement has a
+		## limit of its own.
+		ready_one : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), Try(row, [NotFound])) where [d.Sql.Dialect, row.Sql.Readable]
+		ready_one = |dy| Prepared.(dyn_ready_one(Box.box(dy)))
 	}
 
 	## The decoder of a statement that returns rows of type `row`: the `read`
@@ -1420,6 +1426,19 @@ Sql :: {}.{
 			ready_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_list)
 		}
 
+		## The first row, or `NotFound` when there is none: `LIMIT 1`, unless
+		## the query has a limit of its own, which it keeps. More rows than one
+		## are not an error: the first one in the query's order is the result,
+		## so a filter on a unique key gives the row of that key, and
+		## `order_by(..).ready_one()` gives the top row (03 R230).
+		ready_one : Sql.Query(db, row) -> Sql.Prepared(db, Try(row, [NotFound])) where [row.Sql.Readable]
+		ready_one = |Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(first_only(b), ty), Decode.nullable_columns(ty), read_head)
+		}
+
 		## A page and its total (05 §3.10, 03 Q7): two statements rendered while
 		## the compiler runs, the query and `SELECT COUNT(*)` over the query
 		## without its `ORDER BY`, `LIMIT` and `OFFSET`, sharing one input list.
@@ -1562,6 +1581,30 @@ Sql :: {}.{
 			ready_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_list)
 		}
 
+		## The first row, or `NotFound` when there is none, as `Query.ready_one`
+		## (03 R230).
+		ready_one : Sql.Selected(db, out) -> Sql.Prepared(db, Try(out, [NotFound])) where [out.Sql.Readable]
+		ready_one = |Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(first_only(b), ty), Decode.nullable_columns(ty), read_head)
+		}
+
+		## The one row of `totals`, with no list: an aggregate over every row
+		## gives exactly one row, also over no rows (`COUNT(*)` is 0, a `SUM`
+		## is absent). Only after `totals`: after `aggregate` or `select`, or
+		## with a `filter` (`HAVING`), `limit` or `offset` after `totals`, the
+		## read can give no row or several, and the build stops; use
+		## `ready_one` or `ready` there (03 R232).
+		ready_value : Sql.Selected(db, out) -> Sql.Prepared(db, out) where [out.Sql.Readable]
+		ready_value = |Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(one_total(b), ty), Decode.nullable_columns(ty), read_value)
+		}
+
 		## A page and its total (05 §3.10, 03 Q7).
 		ready_paged : Sql.Selected(db, out) -> Sql.Prepared(db, Sql.Page(out)) where [out.Sql.Readable]
 		ready_paged = |Selected.(b)| {
@@ -1669,6 +1712,15 @@ Sql :: {}.{
 			ready_of(c.cfg, c.body.map_ok(|x| Compound(x)), Decode.nullable_columns(Code.ty_of(proxy)), read_list)
 		}
 
+		## The first row, or `NotFound` when there is none, as `Query.ready_one`
+		## (03 R230).
+		ready_one : Sql.Compound(db, out) -> Sql.Prepared(db, Try(out, [NotFound])) where [out.Sql.Readable]
+		ready_one = |Compound.(c)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ready_of(c.cfg, c.body.map_ok(|x| Compound(first_of_compound(x))), Decode.nullable_columns(Code.ty_of(proxy)), read_head)
+		}
+
 		## A page and its total (05 §3.10, 03 Q7).
 		ready_paged : Sql.Compound(db, out) -> Sql.Prepared(db, Sql.Page(out)) where [out.Sql.Readable]
 		ready_paged = |Compound.(c)| {
@@ -1695,6 +1747,16 @@ Sql :: {}.{
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
 			ready_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_list)
+		}
+
+		## The first row, locked, or `NotFound` when there is none, as
+		## `Query.ready_one` (03 R230).
+		ready_one : Sql.Locked(db, row) -> Sql.Prepared(db, Try(row, [NotFound])) where [row.Sql.Readable]
+		ready_one = |Locked.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(first_only(b), ty), Decode.nullable_columns(ty), read_head)
 		}
 	}
 
@@ -1868,6 +1930,19 @@ Sql :: {}.{
 			Returning.(with_returning(w, code, Code.ty_of(proxy)))
 		}
 
+		## `RETURNING` for an insert of one row: the written row as `out`, with
+		## no list (`Sql.insert(t, x).returning_one(|r| r.id).ready()` gives
+		## `Prepared(db, I64)`). Needs `returning`. The build stops when the
+		## insert can write another number of rows than one: `insert_many`
+		## of a list the program has when it runs, `insert_from`, or
+		## `on_conflict_ignore` (03 R231).
+		returning_one : Sql.Insert(Sql.Db(d, { returning : {}, ..c }), row), Code(row -> out) -> Sql.ReturningOne(Sql.Db(d, { returning : {}, ..c }), out)
+		returning_one = |Insert.(w), code| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ReturningOne.(with_returning(one_insert(w, code), code, Code.ty_of(proxy)))
+		}
+
 		## The finished statement: how many rows it wrote.
 		ready : Sql.Insert(db, row) -> Sql.Prepared(db, Sql.Written)
 		ready = |Insert.(w)| write_ready(w, [], read_written_of)
@@ -1913,6 +1988,17 @@ Sql :: {}.{
 			proxy : Code.Proxy(out)
 			proxy = Code.proxy()
 			write_ready(w, Decode.nullable_columns(Code.ty_of(proxy)), read_returned)
+		}
+	}
+
+	## An insert of one row with `RETURNING` (`returning_one`). Offers
+	## `ready`: the one written row, with no list (03 R231).
+	ReturningOne(db, out) :: Sql.Write.{
+		ready : Sql.ReturningOne(db, out) -> Sql.Prepared(db, out) where [out.Sql.Readable]
+		ready = |ReturningOne.(w)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			write_ready(w, Decode.nullable_columns(Code.ty_of(proxy)), read_returned_one)
 		}
 	}
 
@@ -2162,8 +2248,8 @@ Sql :: {}.{
 		## conn.transaction!(
 		##     { isolation: Serializable },
 		##     |tx| {
-		##         balance = tx.run!(balance_of(from)).map_err(|e| Db(e))?
-		##         if (balance < amount) Err(App(Insufficient)) else tx.run!(move(from, to, amount)).map_err(|e| Db(e))
+		##         balance = tx.run!(balance_of(from))?
+		##         if (balance < amount) Err(App(Insufficient)) else tx.run!(move(from, to, amount))
 		##     },
 		## )
 		## ```
@@ -2372,14 +2458,21 @@ Sql :: {}.{
 		attempt = |Tx.(t)| t.attempt
 
 		## Runs a statement of the same database in the transaction and decodes
-		## its result, as `Conn.run!` does. A statement that is all or nothing
-		## by itself (`atomic()`, or an insert split into several statements)
-		## runs inside a savepoint, so it stays all or nothing when the body
-		## goes on after its failure; no second `BEGIN` is sent (14 F-7.5).
-		run! : Tx(db), Sql.Prepared(db, out) => Try(out, Sql.Error)
+		## its result, as `Conn.run!` does. Its error is already tagged `Db(..)`,
+		## the tag of a database error in a transaction body (03 U8), so `?`
+		## passes it on as it is: `rows = tx.run!(q)?`. A statement that is all
+		## or nothing by itself (`atomic()`, or an insert split into several
+		## statements) runs inside a savepoint, so it stays all or nothing when
+		## the body goes on after its failure; no second `BEGIN` is sent (14
+		## F-7.5).
+		run! : Tx(db), Sql.Prepared(db, out) => Try(out, [Db(Sql.Error)])
 		run! = |Tx.(t), Prepared.(b)| match Box.unbox(b.value()) {
-			Err(e) => Err(e)
-			Ok(p) => tx_payload!(t, p, b.inputs())
+			Err(e) => Err(Db(e))
+			Ok(p) =>
+				match tx_payload!(t, p, b.inputs()) {
+					Ok(v) => Ok(v)
+					Err(e) => Err(Db(e))
+				}
 		}
 
 		## Runs `body!` inside a savepoint (`SAVEPOINT`, then `RELEASE`). The
@@ -2762,6 +2855,65 @@ set_limit = |b, t, which| match t.map_ok(Translate.expr) {
 			Offset => { ..b, sel: { ..b.sel, offset: Ok(e) } }
 		}
 	Ok(Err(why)) | Err(why) => note(b, why)
+}
+
+## The first row only (`ready_one`, 03 R230): `LIMIT 1` when the read has no
+## limit of its own. A read with a limit keeps it; the decoder takes its first
+## row either way.
+first_only : Sql.Build -> Sql.Build
+first_only = |b| match b.sel.limit {
+	Ok(_) => b
+	Err(_) => { ..b, sel: { ..b.sel, limit: Ok(Literal(Int(1))) } }
+}
+
+## `first_only` for a set operation.
+first_of_compound : Ast.Compound -> Ast.Compound
+first_of_compound = |c| match c.limit {
+	Ok(_) => c
+	Err(_) => { ..c, limit: Ok(Literal(Int(1))) }
+}
+
+## The read of `ready_value` (03 R232), or the reason it can give another
+## number of rows than one: only `totals` with nothing after it that can drop
+## its one row gives exactly one.
+one_total : Sql.Build -> Sql.Build
+one_total = |b| {
+	hint = "; use `ready_one` (the first row, or `NotFound`) or `ready` (every row)"
+	if !b.grouped or !b.sel.group_by.is_empty() {
+		note(b, "`ready_value` reads the one row of `totals`, and this read can give any number of rows${hint}")
+	} else if b.sel.having.is_ok() {
+		note(b, "`ready_value` reads the one row of `totals`, and a `filter` after `totals` (`HAVING`) can leave no row${hint}")
+	} else if b.sel.limit.is_ok() or b.sel.offset.is_ok() {
+		note(b, "`ready_value` reads the one row of `totals`, and a `limit` or `offset` after `totals` can leave no row${hint}")
+	} else {
+		b
+	}
+}
+
+## The insert of `returning_one` (03 R231), or the reason it can write another
+## number of rows than one, refused at the `returning_one` lambda.
+one_insert : Sql.Write, Code(f) -> Sql.Write
+one_insert = |w, code| {
+	hint = "; use `returning(..).ready()`, which gives a list"
+	why = match (w.rows, w.stmt) {
+		(Captured(x), _) if x.many => Ok("`returning_one` needs an insert of one row, and `insert_many` of a list writes any number of rows${hint}")
+		(_, Insert(x)) =>
+			match (x.rows, x.conflict) {
+				(Query(_), _) => Ok("`returning_one` needs an insert of one row, and `insert_from` writes any number of rows${hint}")
+				(Values(rows), _) if rows.len() != 1 => Ok("`returning_one` needs an insert of one row, and this one writes ${rows.len().to_str()}${hint}")
+				(_, Ok({ action: Nothing, .. })) => Ok("`returning_one` needs an insert of one row, and `on_conflict_ignore` can write none${hint}")
+				_ => Err(None)
+			}
+		_ => Err(None)
+	}
+	match why {
+		Err(_) => w
+		Ok(text) =>
+			match Translate.refuse(code, text) {
+				Ok(never) => never
+				Err(e) => { ..w, err: w.err.append(e) }
+			}
+	}
 }
 
 ## The statement of a read, with every output column named by its path.
@@ -3269,6 +3421,40 @@ dyn_ready_paged = |boxed| {
 	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: read_paged, nullable: x.nullable, atomic: Bool.False, batches: [] })))
 }
 
+## `Dynamic.ready_one` (03 R230): `LIMIT 1` as a part, unless the statement
+## has a limit, then the decoder of the first row. Built as `dyn_ready` is.
+dyn_ready_one : Box(Sql.Dynamic(Sql.Db(d, c), row)) -> Code.Bound(Box(Try(Sql.Payload(Try(row, [NotFound])), Sql.Error))) where [d.Sql.Dialect, row.Sql.Readable]
+dyn_ready_one = |boxed| {
+	Dynamic.(b0) = Box.unbox(boxed)
+	b = if (dyn_has_limit(Box.unbox(b0.value()))) b0 else dyn_bounded(Box.box(b0), Limit(1))
+	D : d
+	x = match dyn_rendered(D.sql_config({}), b, Bool.False) {
+		Ok(r) => r
+		Err(e) => return Code.Bound.of(Box.box(Err(e)))
+	}
+	var $steps = []
+	for step in x.steps {
+		$steps = $steps.append(rebased(step, 0, 0))
+	}
+	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: read_head, nullable: x.nullable, atomic: Bool.False, batches: [] })))
+}
+
+## Whether a dynamic statement has a limit: one of its parts, or its base's.
+dyn_has_limit : Sql.DynBody -> Bool
+dyn_has_limit = |d| {
+	in_base = match Box.unbox(d.start).base {
+		Select(q) => q.limit.is_ok()
+		TableRows(_) => Bool.False
+	}
+	in_parts = d.parts.any(
+		|p| match p {
+			Limit(_) => Bool.True
+			_ => Bool.False
+		},
+	)
+	in_base or in_parts
+}
+
 ## The steps of a dynamic statement, with their slots not yet moved to `pre`.
 dyn_rendered : Sql.Config, Code.Bound(Box(Sql.DynBody)), Bool -> Try({ steps : List(Sql.Step), pre : List(Code.Value), nullable : List(Str) }, Sql.Error)
 dyn_rendered = |cfg, b, paged| {
@@ -3540,6 +3726,34 @@ read_list : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [r
 read_list = |nullable, replies| match replies {
 	[reply] => Decode.rows(reply, nullable).map_err(decode_error)
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
+}
+
+## The decoder of `ready_one` (03 R230): the first row of the one reply, or
+## `NotFound` when it has none. A top-level function with no captures (03 R201).
+read_head : List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound]), Sql.Error) where [row.Sql.Readable]
+read_head = |nullable, replies| match read_list(nullable, replies) {
+	Ok([first, ..]) => Ok(Ok(first))
+	Ok([]) => Ok(Err(NotFound))
+	Err(e) => Err(e)
+}
+
+## The decoder of `ready_value` (03 R232): the one row of the one reply. Any
+## other number of rows is a `Protocol` error: an aggregate over every row
+## gives one row.
+read_value : List(Str), List(Dialect.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
+read_value = |nullable, replies| match read_list(nullable, replies) {
+	Ok([one]) => Ok(one)
+	Ok(rows) => Err(Protocol("`ready_value` reads one row, and the driver gave ${rows.len().to_str()}"))
+	Err(e) => Err(e)
+}
+
+## The decoder of `returning_one` (03 R231): the one row that the insert
+## returned. Any other number of rows is a `Protocol` error.
+read_returned_one : List(Str), List(Dialect.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
+read_returned_one = |nullable, replies| match read_returned(nullable, replies) {
+	Ok([one]) => Ok(one)
+	Ok(rows) => Err(Protocol("`returning_one` reads one row, and the driver gave ${rows.len().to_str()}"))
+	Err(e) => Err(e)
 }
 
 decode_error : Decode.Problem -> Sql.Error

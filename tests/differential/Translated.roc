@@ -39,6 +39,7 @@ Translated :: {}.{
 		.concat(Translated.column_types)
 		.concat(Translated.dynamic)
 		.concat(Translated.paged)
+		.concat(Translated.one_row)
 
 	# -------------------------------------------------------------------
 	# Dynamic statements (05 §3.8, §4.7; Phase 6): a search whose clauses are
@@ -68,6 +69,23 @@ Translated :: {}.{
 			both("joined_base", "dynamic", [pg(joined_search("red").ready()), duck(joined_search("red").ready()), my(joined_search("red").ready()), ms(joined_search("red").ready()), lite(joined_search("red").ready())], joined_rows("red")),
 			both("joined_base_none", "dynamic", [pg(joined_search_all({}).ready()), duck(joined_search_all({}).ready()), my(joined_search_all({}).ready()), ms(joined_search_all({}).ready()), lite(joined_search_all({}).ready())], joined_rows_all),
 		])
+
+	# -------------------------------------------------------------------
+	# One row and one value (03 R230, R232): `ready_one` adds `LIMIT 1` unless
+	# the chain has a limit, and the engine's first row is the result;
+	# `ready_value` reads the one row of `totals`, also over no rows.
+
+	one_row : List(Case.Tr)
+	one_row = [
+		both("one_by_key", "one_row", [pg(q_one_by_id(3)), duck(q_one_by_id(3)), my(q_one_by_id(3)), ms(q_one_by_id(3)), lite(q_one_by_id(3))], card_rows.keep_if(|c| c.id == 3)),
+		both("one_none", "one_row", [pg(q_one_by_id(99)), duck(q_one_by_id(99)), my(q_one_by_id(99)), ms(q_one_by_id(99)), lite(q_one_by_id(99))], empty_cards),
+		both("one_top", "one_row", [pg(q_one_top({})), duck(q_one_top({})), my(q_one_top({})), ms(q_one_top({})), lite(q_one_top({}))], card_rows.sort_with(score_then_id).take_first(1)),
+		both("one_own_limit", "one_row", [pg(q_one_offset(2)), duck(q_one_offset(2)), my(q_one_offset(2)), ms(q_one_offset(2)), lite(q_one_offset(2))], card_rows.sort_with(score_then_id).drop_first(2).take_first(1)),
+		both("one_dynamic", "one_row", [pg(search(sorted(ByScore, Bool.True)).ready_one()), duck(search(sorted(ByScore, Bool.True)).ready_one()), my(search(sorted(ByScore, Bool.True)).ready_one()), ms(search(sorted(ByScore, Bool.True)).ready_one()), lite(search(sorted(ByScore, Bool.True)).ready_one())], searched(sorted(ByScore, Bool.True)).take_first(1)),
+		both("one_dynamic_page", "one_row", [pg(search(paging(1)).ready_one()), duck(search(paging(1)).ready_one()), my(search(paging(1)).ready_one()), ms(search(paging(1)).ready_one()), lite(search(paging(1)).ready_one())], searched(paging(1)).take_first(1)),
+		both("value_totals", "one_row", [pg(q_value_totals({})), duck(q_value_totals({})), my(q_value_totals({})), ms(q_value_totals({})), lite(q_value_totals({}))], [totals_out(people_rows)]),
+		both("value_totals_empty", "one_row", [pg(q_value_totals_empty(99)), duck(q_value_totals_empty(99)), my(q_value_totals_empty(99)), ms(q_value_totals_empty(99)), lite(q_value_totals_empty(99))], [totals_out(people_rows.keep_if(|p| p.id > 99))]),
+	]
 
 	# -------------------------------------------------------------------
 	# A page and its total (05 §3.10, 03 Q7): the page, then `COUNT(*)` over
@@ -555,6 +573,16 @@ joined_rows_all : List({ id : I64, title : Try(Str, [Null]) })
 joined_rows_all = people_rows.map(|p| joined_out((p, team_rows.find_first(|t| p.?team == Ok(t.id)).map_err(|_| Null))))
 
 q_paged_query = |page| Sql.from(cards({})).filter(|c| keep_min(c, 0)).order_by(|c| c.score, Asc).order_by(|c| c.id, Asc).limit(3).offset(page * 3).ready_paged()
+
+q_one_by_id = |id| Sql.from(cards({})).filter(|c| c.id == id).ready_one()
+
+q_one_top = |{}| Sql.from(cards({})).order_by(|c| c.score, Asc).order_by(|c| c.id, Asc).ready_one()
+
+q_one_offset = |n| Sql.from(cards({})).order_by(|c| c.score, Asc).order_by(|c| c.id, Asc).offset(n).ready_one()
+
+q_value_totals = |{}| Sql.from(people({})).totals(totals_out).ready_value()
+
+q_value_totals_empty = |m| Sql.from(people({})).filter(|p| p.id > m).totals(totals_out).ready_value()
 
 q_paged_selected = |m| Sql.from(people({})).select(card).filter(|c| keep_min(c, m)).order_by(|c| c.team, Asc).order_by(|c| c.id, Asc).limit(2).ready_paged()
 

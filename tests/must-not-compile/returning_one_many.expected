@@ -1,0 +1,3 @@
+returning_one_many.roc:18:61
+translation refused
+`returning_one` needs an insert of one row, and `insert_many` of a list writes any number of rows

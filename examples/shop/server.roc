@@ -99,8 +99,7 @@ route! = |conn, method, path, arg, body| match (method, path) {
 		match parse(body) {
 			Ok(product) =>
 				match conn.run!(Shop.stock_product(product)) {
-					Ok([row]) => (200, Json.to_str(row))
-					Ok(_) => (500, problem("no row came back"))
+					Ok(row) => (200, Json.to_str(row))
 					Err(e) => failed(e)
 				}
 			Err(why) => (400, problem(why))
@@ -112,8 +111,8 @@ route! = |conn, method, path, arg, body| match (method, path) {
 		}
 	(GET, "/products/barcode") =>
 		match conn.run!(Shop.by_barcode(arg("code"))) {
-			Ok([product]) => (200, Json.to_str(product))
-			Ok(_) => (404, problem("no product has that barcode"))
+			Ok(Ok(product)) => (200, Json.to_str(product))
+			Ok(Err(NotFound)) => (404, problem("no product has that barcode"))
 			Err(e) => failed(e)
 		}
 	(POST, "/customers") =>
@@ -122,8 +121,7 @@ route! = |conn, method, path, arg, body| match (method, path) {
 				match conn.run!(Shop.add_customer(customer)) {
 					# `{ id: id }`, not `{ id }`: braces around one name are a block,
 					# whose value is `id`.
-					Ok([id]) => (201, Json.to_str({ id: id }))
-					Ok(_) => (500, problem("no id came back"))
+					Ok(id) => (201, Json.to_str({ id: id }))
 					Err(e) => failed(e)
 				}
 			Err(why) => (400, problem(why))
@@ -166,7 +164,7 @@ place! = |conn, form| {
 		|tx| {
 			var $taken = []
 			for l in form.lines {
-				match tx.run!(Shop.take(l.sku, l.qty)).map_err(|e| Db(e))? {
+				match tx.run!(Shop.take(l.sku, l.qty))? {
 					[p] => {
 						$taken = $taken.append({ product: p.id, qty: l.qty, price: p.price })
 					}
@@ -174,9 +172,8 @@ place! = |conn, form| {
 				}
 			}
 			total = $taken.map(|t| t.qty * t.price).sum()
-			ids = tx.run!(Shop.add_order({ customer: form.customer, placed, total })).map_err(|e| Db(e))?
-			id = ids.first() ? |_| App(Empty)
-			_ = tx.run!(Shop.add_lines($taken.map(|t| { order: id, product: t.product, qty: t.qty, price: t.price }))).map_err(|e| Db(e))?
+			id = tx.run!(Shop.add_order({ customer: form.customer, placed, total }))?
+			_ = tx.run!(Shop.add_lines($taken.map(|t| { order: id, product: t.product, qty: t.qty, price: t.price })))?
 			Ok({ id, total })
 		},
 	)

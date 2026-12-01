@@ -41,8 +41,8 @@ BankPg :: [].{
 		opened = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("ann", 100)).map_err(|e| Db(e))?
-				_ = tx.run!(open("bob", 50)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ann", 100))?
+				_ = tx.run!(open("bob", 50))?
 				Ok({})
 			},
 		)
@@ -55,8 +55,8 @@ BankPg :: [].{
 		dup = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("cy", 1)).map_err(|e| Db(e))?
-				tx.run!(open("ann", 1)).map_err(|e| Db(e))
+				_ = tx.run!(open("cy", 1))?
+				tx.run!(open("ann", 1))
 			},
 		)
 		$outcomes = $outcomes.append(equal("a server error rolls back", dup.map_ok(|_| {}).map_err(Str.inspect), Err("Db(Server(Unique({ constraint: \"\" })))")))
@@ -66,7 +66,7 @@ BankPg :: [].{
 		lost = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("cy", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("cy", 1))?
 				_ = tx.run!(open("ann", 1))
 				Ok({})
 			},
@@ -77,9 +77,9 @@ BankPg :: [].{
 		saved = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("dee", 1)).map_err(|e| Db(e))?
-				failed = tx.savepoint!(|s| s.run!(open("ann", 1)).map_err(|e| Db(e)))
-				_ = tx.run!(open("eve", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("dee", 1))?
+				failed = tx.savepoint!(|s| s.run!(open("ann", 1)))
+				_ = tx.run!(open("eve", 1))?
 				Ok(failed.is_err())
 			},
 		)
@@ -88,9 +88,9 @@ BankPg :: [].{
 			{},
 			|tx| tx.savepoint!(
 				|outer| {
-					_ = outer.run!(open("fay", 0)).map_err(|e| Db(e))?
-					inner = outer.savepoint!(|s| s.run!(open("fay", 9)).map_err(|e| Db(e)))
-					_ = outer.savepoint!(|s| s.run!(add_to("fay", 5)).map_err(|e| Db(e)))?
+					_ = outer.run!(open("fay", 0))?
+					inner = outer.savepoint!(|s| s.run!(open("fay", 9)))
+					_ = outer.savepoint!(|s| s.run!(add_to("fay", 5)))?
 					Ok(inner.is_err())
 				},
 			),
@@ -100,14 +100,14 @@ BankPg :: [].{
 			{},
 			|tx| {
 				failed = tx.run!(open("gus", 1).then(open("ann", 1)).atomic())
-				_ = tx.run!(open("ivy", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ivy", 1))?
 				Ok(failed.is_err())
 			},
 		)
 		$outcomes = $outcomes.append(equal("atomic() inside a transaction is undone to its savepoint", whole.map_err(Str.inspect), Ok(Bool.True)))
 		$outcomes = $outcomes.append(equal("savepoints: the rows", conn.run!(balances({})), Ok([("ann", 70), ("bob", 80), ("dee", 1), ("eve", 1), ("fay", 5), ("ivy", 1)])))
 
-		read_only = conn.transaction!({ isolation: RepeatableRead, read_only: Bool.True }, |tx| tx.run!(open("jo", 1)).map_err(|e| Db(e)))
+		read_only = conn.transaction!({ isolation: RepeatableRead, read_only: Bool.True }, |tx| tx.run!(open("jo", 1)))
 		$outcomes = $outcomes.append(
 			named(
 				"a read-only transaction refuses a write (25006)",
@@ -124,12 +124,12 @@ BankPg :: [].{
 		retried = conn.transaction!(
 			{ isolation: Serializable },
 			|tx| {
-				_ = tx.run!(balance_of("kim")).map_err(|e| Db(e))?
+				_ = tx.run!(balance_of("kim"))?
 				if tx.attempt() == 1 {
 					_ = send!(other, add_to("kim", 10))
 					{}
 				}
-				_ = tx.run!(add_to("kim", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(add_to("kim", 1))?
 				Ok(tx.attempt())
 			},
 		)
@@ -138,9 +138,9 @@ BankPg :: [].{
 		exhausted = conn.transaction!(
 			{ isolation: RepeatableRead, retries: 2 },
 			|tx| {
-				_ = tx.run!(balance_of("kim")).map_err(|e| Db(e))?
+				_ = tx.run!(balance_of("kim"))?
 				_ = send!(other, add_to("kim", 10))
-				tx.run!(add_to("kim", 1)).map_err(|e| Db(e))
+				tx.run!(add_to("kim", 1))
 			},
 		)
 		$outcomes = $outcomes.append(equal("retries exhausted", exhausted.map_ok(|_| {}).map_err(Str.inspect), Err("TooManyRetries(Server(Serialization))")))
@@ -149,7 +149,7 @@ BankPg :: [].{
 		seen = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("zed", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("zed", 1))?
 				n = conn.run!(owners({})).map_err(|e| Db(e))?
 				Err(App(n))
 			},
@@ -189,15 +189,15 @@ BankPg :: [].{
 			{},
 			|tx| {
 				if tx.attempt() == 1 {
-					_ = tx.run!(add_to("lea", 1)).map_err(|e| Db(e))?
+					_ = tx.run!(add_to("lea", 1))?
 					lock_both!({}).map_err(|e| App(e))?
 					# Waits for the second session, which waits for this one.
-					_ = tx.run!(add_to("dan", 1)).map_err(|e| Db(e))?
+					_ = tx.run!(add_to("dan", 1))?
 					Ok(tx.attempt())
 				} else {
 					finish!({}).map_err(|e| App(e))?
-					_ = tx.run!(add_to("lea", 1)).map_err(|e| Db(e))?
-					_ = tx.run!(add_to("dan", 1)).map_err(|e| Db(e))?
+					_ = tx.run!(add_to("lea", 1))?
+					_ = tx.run!(add_to("dan", 1))?
 					Ok(tx.attempt())
 				}
 			},
@@ -228,13 +228,13 @@ transfer! = |conn, from, to, amount| conn
 	.transaction!(
 		{},
 		|tx| {
-			rows = tx.run!(balance_of(from)).map_err(|e| Db(e))?
+			rows = tx.run!(balance_of(from))?
 			balance = rows.first() ?? 0
 			if balance < amount {
 				Err(App(Insufficient))
 			} else {
-				_ = tx.run!(add_to(from, -amount)).map_err(|e| Db(e))?
-				_ = tx.run!(add_to(to, amount)).map_err(|e| Db(e))?
+				_ = tx.run!(add_to(from, -amount))?
+				_ = tx.run!(add_to(to, amount))?
 				Ok({})
 			}
 		},

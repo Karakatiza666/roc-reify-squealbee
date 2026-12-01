@@ -36,11 +36,19 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 
 # snippet end: writes
 
+# snippet: returning_one
+## One row in, its generated id out: `Sql.Prepared(Pg, I64)`, with no list.
+create : NewUser -> Sql.Prepared(Pg, I64)
+create = |u| Sql.insert(users, u).returning_one(|r| r.id).ready()
+
+# snippet end: returning_one
+
 main! = |_args| {
 	echo!(Str.inspect(add({ email: "a@example.com", name: "ann" }).to_sql()))
 	echo!(Str.inspect(add_all([]).to_sql()))
 	echo!(Str.inspect(upsert({ email: "a@example.com", name: "ann" }).to_sql()))
 	echo!(Str.inspect(rename(1, "bob").to_sql()))
 	echo!(Str.inspect(remove("a@example.com").to_sql()))
+	echo!(Str.inspect(create({ email: "a@example.com", name: "ann" }).to_sql()))
 	Ok({})
 }

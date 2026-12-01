@@ -68,8 +68,31 @@ expect match latest_per_author.to_sql() {
 }
 # snippet end: distinct_on
 
+# snippet: one
+## One row by key: the row, or `NotFound`.
+post : I64 -> Sql.Prepared(Pg, Try(Post, [NotFound]))
+post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
+
+## The top row: the first one in the order of the query.
+best_title : I64 -> Sql.Prepared(Pg, Try(Str, [NotFound]))
+best_title = |author| Sql.from(posts).filter(|p| p.author == author).order_by(|p| p.score, Desc).select(|p| p.title).ready_one()
+
+## One value: `totals` always gives one row.
+post_count : I64 -> Sql.Prepared(Pg, U64)
+post_count = |author| Sql.from(posts).filter(|p| p.author == author).totals(|rows| rows.len()).ready_value()
+
+# `ready_one` adds `LIMIT 1`.
+expect match post(7).to_sql() {
+	Ok([step]) => step.sql.ends_with(" LIMIT 1")
+	_ => Bool.False
+}
+# snippet end: one
+
 main! = |_args| {
 	echo!(Str.inspect(top_posts(10, 5).to_sql()))
+	echo!(Str.inspect(post(1).to_sql()))
+	echo!(Str.inspect(best_title(1).to_sql()))
+	echo!(Str.inspect(post_count(1).to_sql()))
 	echo!(Str.inspect(by_author(1).to_sql()))
 	echo!(Str.inspect(titles_by_author(1).to_sql()))
 	Ok({})

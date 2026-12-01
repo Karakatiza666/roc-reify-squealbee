@@ -128,8 +128,8 @@ respond! = |request, context| {
 			done = conn.transaction!(
 				{},
 				|tx| {
-					_ = tx.run!(add("dup")).map_err(|e| Db(e))?
-					tx.run!(add("dup")).map_err(|e| Db(e))
+					_ = tx.run!(add("dup"))?
+					tx.run!(add("dup"))
 				},
 			)
 			match done {
@@ -172,10 +172,10 @@ respond! = |request, context| {
 			seen = conn.transaction!(
 				{ isolation: RepeatableRead },
 				|tx| {
-					_ = tx.run!(add(query)).map_err(|e| Db(e))?
+					_ = tx.run!(add(query))?
 					inserted = UnixTime.now!().nanos_since_epoch()
 					Sleep.millis!(500)
-					names = tx.run!(owners({})).map_err(|e| Db(e))?
+					names = tx.run!(owners({}))?
 					Ok((names, inserted, UnixTime.now!().nanos_since_epoch()))
 				},
 			)

@@ -28,12 +28,12 @@ transfer! : Sql.Conn(Pg), Str, Str, I64 => Try({}, [Db(Sql.Error), App([Insuffic
 transfer! = |conn, from, to, amount| conn.transaction!(
 	{ isolation: Serializable },
 	|tx| {
-		balance = tx.run!(balance_of(from)).map_err(|e| Db(e))?
+		balance = tx.run!(balance_of(from))?
 		if (balance.first() ?? 0) < amount {
 			Err(App(Insufficient))
 		} else {
-			_ = tx.run!(move(from, -amount)).map_err(|e| Db(e))?
-			_ = tx.run!(move(to, amount)).map_err(|e| Db(e))?
+			_ = tx.run!(move(from, -amount))?
+			_ = tx.run!(move(to, amount))?
 			Ok({})
 		}
 	},
@@ -49,7 +49,7 @@ wrong! : Sql.Conn(Pg), Str => Try({}, [Db(Sql.Error), App([]), TooManyRetries(Sq
 wrong! = |conn, owner| conn.transaction!(
 	{},
 	|tx| {
-		_ = tx.run!(move(owner, 1)).map_err(|e| Db(e))?
+		_ = tx.run!(move(owner, 1))?
 		_ = conn.run!(log_line(owner)).map_err(|e| Db(e))?
 		Ok({})
 	},
@@ -66,8 +66,8 @@ open_or_skip! : Sql.Conn(Pg), Str => Try(Bool, [Db(Sql.Error), App([]), TooManyR
 open_or_skip! = |conn, owner| conn.transaction!(
 	{},
 	|tx| {
-		opened = tx.savepoint!(|s| s.run!(log_line(owner)).map_err(|e| Db(e)))
-		_ = tx.run!(move(owner, 0)).map_err(|e| Db(e))?
+		opened = tx.savepoint!(|s| s.run!(log_line(owner)))
+		_ = tx.run!(move(owner, 0))?
 		Ok(opened.is_ok())
 	},
 )
@@ -85,7 +85,7 @@ counted! = |conn, owner, log!| conn.transaction!(
 		if tx.attempt() > 1 {
 			log!("retry ${tx.attempt().to_str()} for ${owner}")
 		}
-		_ = tx.run!(move(owner, 1)).map_err(|e| Db(e))?
+		_ = tx.run!(move(owner, 1))?
 		Ok(tx.attempt())
 	},
 )
