@@ -140,7 +140,7 @@ route! = |conn, method, path, arg, body| match (method, path) {
 		}
 	(GET, "/orders") =>
 		match I64.from_str(arg("customer")) {
-			Ok(id) => answer(conn.run!(Shop.orders_of(id)).map_ok(|os| os.map(|o| { id: o.id, total: o.total, placed: o.placed.to_str() })))
+			Ok(id) => answer(conn.run!(Shop.orders_of(id)).map_ok(|os| os.map(|o| { id: o.id, total: o.total, placed: o.placed.to_str(), lines: o.lines })))
 			Err(_) => (400, problem("customer is a number"))
 		}
 	(GET, "/orders/latest") => answer(conn.run!(Shop.latest_orders({})))

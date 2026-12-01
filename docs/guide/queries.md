@@ -29,6 +29,7 @@ top_posts = |min, n|
 | `group_by(\|r\| key).aggregate(\|key, rows\| { .. })`, `totals(\|rows\| ..)` | Aggregates: `rows.len()`, `rows.map(..).sum()`, `Sql.max_of`, `min_of`, `avg_of`, `count_distinct`, `keep_if`, `any` |
 | `filter_with(\|s, r\| other.rows(s).any(..))` | Subqueries. `rows` needs the scope `s`, so a table of another database is a type error. The scope also reads the database clock: `Sql.now(s)` (below) |
 | `s.contains(t)`, `with_ascii_lowercased()`, `with_ascii_uppercased()`, `caseless_ascii_equals(t)` | Text search on every dialect; never `LIKE` (below) |
+| `select_with(\|s, r\| { .., xs: other.rows(s).keep_if(..).map(..) })` | A list of related rows in each row, in one statement (see below) |
 | `distinct()`, `distinct_on(\|r\| key, Asc)` | `SELECT DISTINCT`; `DISTINCT ON (key)`, one row for each key (see below) |
 | `union`, `union_all`, `intersect`, `except` | Set operations |
 | `ready()` | The finished statement: `Sql.Prepared(db, List(row))` |
@@ -194,12 +195,80 @@ A lambda may call these Roc functions; each one gives the answer Roc gives on ev
 | `s.count_utf8_bytes()`, `s.is_empty()` | `octet_length(s)` (each engine's form), `s = ''` |
 | `x ?? d`, `is_ok`, `is_err`, `map_ok` on a nullable value | `COALESCE`, `IS NOT NULL`, `IS NULL`, `CASE` |
 | `xs.contains(x)`, `len`, `sum`, `map`, `keep_if`, `any`, `is_empty` on a captured list, a table's `rows(s)` or a group's rows | `IN`, `EXISTS`, aggregates |
+| `sort_by`, `sort_by_reversed` on a table's `rows(s)` read whole as a list | The order of a nested list (see below) |
 
 A text function takes a `Str`, so a nullable value is unwrapped first: `(u.?bio ?? "").contains("x")`, or `Sql.null(u.?bio).map_ok(|b| b.contains("x"))`, which stays absent where `bio` is.
 
 Refused: `//`, `%` and `/` (division by zero differs between engines), the engine's own case changes such as `upper` and `lower` (locale-dependent; the ASCII mappings above are the portable form), `Dec` multiplication and `F32` arithmetic (the engines keep other digits).
 
 Text compares by code point, case and accent exact, on every engine (binary collations on MySQL and SQL Server). On SQL Server, `==`, `starts_with` and `ends_with` ignore trailing spaces ([SQL Server](mssql.md)); `contains` does not.
+
+## Related rows as a list
+
+`select_with(|s, r| ..)` can put another table's rows into a list field of each row: `other.rows(s).keep_if(..).map(..)`, with `sort_by(..)` or `sort_by_reversed(..)` for their order. The statement stays one statement: the list is a subquery that gives one JSON array for each row (`json_agg` on PostgreSQL, `json_group_array` on SQLite, `to_json(list(..))` on DuckDB, `JSON_ARRAYAGG` on MySQL, `FOR JSON PATH` on SQL Server), and `run!` decodes it into the list. A row with no related rows gets `[]`, never an absent value.
+
+<!-- snippet: docs/guide/snippets/queries.roc#nested -->
+```roc
+## A post with its author and its comments, oldest first, in one statement.
+## Each row's `comments` is one JSON array that the package decodes; a post
+## with no comment has `[]`.
+PostPage : { title : Str, by : Str, comments : List({ id : I64, body : Str }) }
+
+post_page : I64 -> Sql.Prepared(Pg, List(PostPage))
+post_page = |id|
+	Sql.from(posts)
+		.join(authors, |p, a| p.author == a.id)
+		.filter(|(p, _)| p.id == id)
+		.select_with(
+			|s, (p, a)| {
+				title: p.title,
+				by: a.name,
+				comments: comments.rows(s)
+					.keep_if(|c| c.post == p.id)
+					.sort_by(|c| c.id)
+					.map(|c| { id: c.id, body: c.body }),
+			},
+		)
+		.ready()
+
+expect match post_page(1).to_sql() {
+	Ok([step]) => step.sql.contains("json_agg(json_build_object('body', \"s1j\".\"body\", 'id', \"s1j\".\"id\") ORDER BY \"s1j\".\"__o0\" ASC)")
+	_ => Bool.False
+}
+```
+
+The rules:
+
+| Question | Answer |
+| --- | --- |
+| Order | The order of `sort_by` (ascending) and `sort_by_reversed` (descending). As in Roc, the last `sort_by` is the first key. Without one, the order is the engine's |
+| No related rows | `[]` |
+| Element types | A value, or a record or tuple of values: integers, `F32`, `F64`, `Bool`, `Str`, a tag union without payloads, and each of them as `Try(a, [Null])`. Refused at build time: `Dec` (a JSON number does not keep its digits), `List(U8)`, `Sql.Date`, `Sql.Time`, `Sql.Timestamp`, `Sql.Uuid`, `Sql.JsonOf`, `Postgres.Timestamptz` and plugin types (each engine writes them into JSON in its own form), and a nested list inside a nested list |
+| Where | In `select_with` and `select_w`, after joins and filters, and in a statement for `ready_paged()` or `dynamic()`. Not over the rows of a group (`aggregate`) |
+| SQLite | Needs JSON1 (the capability `json1`, as `Sqlite.Json1`); without it the build stops with `needs the capability json1`. SQLite has no `ORDER BY` inside an aggregate before 3.44, so the rows are ordered in a subquery, which SQLite keeps |
+| MySQL | `JSON_ARRAYAGG` has no `ORDER BY` and MySQL drops the order of a derived table, so a sorted list is a window function over the order |
+
+When a list needs a type that is refused, read the related rows with a second statement and put them together in Roc with `Sql.group_children(parents, parent_key, children, child_key)`:
+
+<!-- snippet: docs/guide/snippets/queries.roc#two_queries -->
+```roc
+## The same in two statements, put together in Roc: the posts, then all
+## their comments, each comment under the post it belongs to.
+posts_of : I64 -> Sql.Prepared(Pg, List(Post))
+posts_of = |author| Sql.from(posts).filter(|p| p.author == author).order_by(|p| p.id, Asc).ready()
+
+comments_of : I64 -> Sql.Prepared(Pg, List(Comment))
+comments_of = |author|
+	Sql.from(comments)
+		.filter_with(|s, c| posts.rows(s).any(|p| p.id == c.post and p.author == author))
+		.order_by(|c| c.id, Asc)
+		.ready()
+
+with_comments : List(Post), List(Comment) -> List((Post, List(Comment)))
+with_comments = |ps, cs| Sql.group_children(ps, |p| p.id, cs, |c| c.post)
+
+expect with_comments([{ id: 1, author: 1, title: "a", score: 0 }], [{ id: 5, post: 1, body: "hi" }]) == [({ id: 1, author: 1, title: "a", score: 0 }, [{ id: 5, post: 1, body: "hi" }])]
+```
 
 ## Run-time values
 

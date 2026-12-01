@@ -1,0 +1,3 @@
+nested_list_bytes.roc:38:1
+compile time crash
+translation refused: bytes (`List(U8)`) in a nested list have no form

@@ -14,7 +14,8 @@
 ##   with it is one-sided (05 §5.4).
 ## - `Row`, `Opt`, `Tup`, `Rec`: a table's row, an outer-joined row (present
 ##   when its marker test holds), a joined pair, a record.
-## - `L`: a list of rows: a group's (aggregates) or a table's (a subquery).
+## - `L`: a list of rows: a group's (aggregates) or a table's (a subquery),
+##   with the order `sort_by` gave it (a nested list's `ORDER BY`).
 ## - `ListSlot`, `ListLit`: a captured list and a literal list, for `contains`.
 ## - `Fn`: a lambda, applied by `map`, `keep_if`, `any` and `map_ok`.
 ## - `TableName`, `Witness`, `OverV`, `TagV`: values that only steer translation.
@@ -31,7 +32,7 @@ Translate :: {}.{
 		Tup(List(Translate.Ev)),
 		Rec(List({ name : Str, v : Translate.Ev })),
 		Opt({ present : Ast.Expr, v : Translate.Ev }),
-		L({ kind : [Group, Sub(Str)], alias : Str, item : Translate.Ev, filters : List(Ast.Expr) }),
+		L({ kind : [Group, Sub(Str)], alias : Str, item : Translate.Ev, filters : List(Ast.Expr), order : List(Ast.Ordering) }),
 		ListSlot({ at : U64, item : Ast.SqlType }),
 		ListLit(List(Translate.Ev)),
 		Fn({ row : U32, caps : List(Translate.Ev) }),
@@ -106,7 +107,7 @@ Translate :: {}.{
 
 	## The rows of the current group, for `aggregate` and `totals`.
 	group : Translate.Ev -> Translate.Ev
-	group = |item| L({ kind: Group, alias: "", item, filters: [] })
+	group = |item| L({ kind: Group, alias: "", item, filters: [], order: [] })
 
 	## The parameter of `select_w` and `filter_with` that is only a witness.
 	witness : Translate.Ev
@@ -962,6 +963,12 @@ form = |cx, which, vals, ty| match (which, vals) {
 			Group => Ok(S(Compare({ op: Lt, left: Literal(Int(0)), right: Aggregate({ name: "count", args: [], distinct: Bool.False, filter: conj(l.filters.append(e)) }) })))
 		}
 	}
+	# Roc's sort is stable, so the last `sort_by` gives the first key (03 R252).
+	(SortBy(dir), [L(l), f]) => {
+		key = apply({ ..cx, depth: cx.depth + 1 }, f, [l.item])?
+		os = Translate.orderings(key, dir, ByDirection).map_err(fail)?
+		Ok(L({ ..l, order: os.concat(l.order) }))
+	}
 	(IsEmpty, [L(l)]) =>
 		match l.kind {
 			Sub(t) => Ok(S(Not(Exists(sub_select(t, l.alias, [{ alias: "value", value: Literal(Int(1)) }], l.filters)))))
@@ -972,7 +979,7 @@ form = |cx, which, vals, ty| match (which, vals) {
 	# outer query's database (03 R6); it only steers the type checker.
 	(Rows, [TableName(name), _]) => {
 		alias = "s${cx.depth.to_str()}"
-		Ok(L({ kind: Sub(name), alias, item: Row({ alias, table: name }), filters: [] }))
+		Ok(L({ kind: Sub(name), alias, item: Row({ alias, table: name }), filters: [], order: [] }))
 	}
 	(Null, [v]) => Ok(v)
 	(Aggregate(kind), [list]) => {
@@ -1090,8 +1097,52 @@ outputs_at = |ev, ty, prefix| {
 		# A tag of a union without payloads is its name (05 §8.3).
 		(TagV(tag, []), _) => Ok([{ alias: name, value: Literal(Text(tag)) }])
 		(Opt(_), _) => Err("an outer-joined row in the result must have the type `Try(row, [Null])`")
+		(L(l), ListOf(item)) => nested_list(l, item, name)
 		_ => Err("this result has no column form: a result is a record, a tuple or a value of columns")
 	}
+}
+
+## A nested list (03 R250): another table's rows read whole into a field of
+## the result, `t.rows(s).keep_if(..).sort_by(..).map(..)`. Its column is
+## `json_list` of a subquery that selects the element's columns, each named by
+## its path as `outputs` names them, in the order of `sort_by`; each dialect
+## writes it as one JSON array of objects, `[]` when no row matches
+## (`Dialect.json_list`), and `Decode` reads it back.
+nested_list : { kind : [Group, Sub(Str)], alias : Str, item : Translate.Ev, filters : List(Ast.Expr), order : List(Ast.Ordering) }, Code.Ty, Str -> Try(List({ alias : Str, value : Ast.Expr }), Str)
+nested_list = |l, item, name| match l.kind {
+	Group => Err("a nested list has no form over the rows of a group; read another table's rows with `t.rows(s)` in `select_with`")
+	Sub(table) => {
+		element_ok(item)?
+		cols = outputs_at(l.item, item, "")?
+		inner = Select({ ..Ast.select, outputs: cols.sort_with(|a, b| bytes_cmp(a.alias.to_utf8(), b.alias.to_utf8(), 0)), source: Ok(Table({ name: table, alias: l.alias })), filter: conj(l.filters), order_by: l.order })
+		Ok([{ alias: name, value: Call({ name: "json_list", args: [Scalar(inner)], distinct: Bool.False }) }])
+	}
+}
+
+## The element types of a nested list (03 R251): the values every engine
+## writes into JSON in a form that reads back exactly. One of them, or a
+## record or a tuple of them; each may be nullable.
+element_ok : Code.Ty -> Try({}, Str)
+element_ok = |ty| match ty {
+	I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 | F32 | F64 | Bool | Str => Ok({})
+	TagUnion(tags) if !tags.is_empty() and tags.all(|t| t.payloads.is_empty()) => Ok({})
+	Record(fields) => fields.map_try(|f| element_ok(f.ty)).map_ok(|_| {})
+	Tuple(items) => items.map_try(element_ok).map_ok(|_| {})
+	Named(n, [inner, ..], _) if n == "Builtin.Try" =>
+		match inner {
+			Record(_) | Tuple(_) | Named(_, _, Record(_)) => Err("a nullable record in a nested list has no form; make its fields nullable instead")
+			_ => element_ok(inner)
+		}
+	ListOf(U8) => Err("bytes (`List(U8)`) in a nested list have no form: each engine writes them into JSON its own way; read them with a second query")
+	ListOf(_) => Err("a nested list inside a nested list has no form; read the inner rows with a second query and put them together in Roc (`Sql.group_children`)")
+	Dec => Err("a `Dec` in a nested list has no form: the engines write it into JSON as a number, which does not keep its digits; read it with a second query, or store an `I64` in fixed units")
+	Opaque(name, _, _) => Err("the column type ${name} in a nested list has no form yet: the engines write it into JSON in different forms; read it with a second query")
+	Named(n, _, backing) =>
+		match backing {
+			Record(_) | Tuple(_) | TagUnion(_) => element_ok(backing)
+			_ => Err("the column type ${n} in a nested list has no form yet: the engines write it into JSON in different forms; read it with a second query")
+		}
+	_ => Err("the type ${ty.name()} has no form in a nested list")
 }
 
 bytes_cmp : List(U8), List(U8), U64 -> [Before, Same, After]

@@ -106,7 +106,9 @@ check('the short order took nothing: the stock of its first line is back', 'GET'
 check('a customer that does not exist: 409, and nothing taken', 'POST', '/orders', {'customer': 99, 'lines': [{'sku': 'JAM-1', 'qty': 1}]}, 409, test=error)
 check('an order with no lines: 400', 'POST', '/orders', {'customer': 1, 'lines': []}, 400, test=error)
 check('the stock after the orders', 'GET', '/products?page=1', None, 200, test=lambda p: [r['stock'] for r in p['rows']] == [17, 7, 13])
-check('the orders of a customer, newest first', 'GET', '/orders?customer=1', None, 200, test=lambda os: [(o['id'], o['total']) for o in os] == [(3, 2500), (1, 3250)] and all(o['placed'].endswith('+00:00') for o in os))
+check('the orders of a customer, newest first, with their lines', 'GET', '/orders?customer=1', None, 200, test=lambda os: [(o['id'], o['total']) for o in os] == [(3, 2500), (1, 3250)] and all(o['placed'].endswith('+00:00') for o in os)
+      and [o['lines'] for o in os] == [[{'product': 2, 'qty': 1, 'price': 2500}], [{'product': 1, 'qty': 2, 'price': 950}, {'product': 3, 'qty': 3, 'price': 450}]])
+check('a customer with no orders: no rows', 'GET', '/orders?customer=99', None, 200, [])
 check('the latest order of each customer (DISTINCT ON)', 'GET', '/orders/latest', None, 200, [
     {'customer': 1, 'name': 'Ann', 'order': 3, 'total': 2500},
     {'customer': 2, 'name': 'Bob', 'order': 2, 'total': 300},

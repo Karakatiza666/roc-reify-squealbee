@@ -89,13 +89,22 @@ Shop :: [].{
 	add_lines : List(Shop.Line) -> Sql.Prepared(Shop.Pg, Sql.Written)
 	add_lines = |ls| Sql.insert_many(lines, ls).ready()
 
-	## The orders of a customer, newest first.
-	orders_of : I64 -> Sql.Prepared(Shop.Pg, List({ id : I64, total : I64, placed : Postgres.Timestamptz }))
+	## The orders of a customer, newest first, each with its lines: one
+	## statement, the lines of each order a nested list (one JSON array per
+	## order, `[]` for none) in product order.
+	orders_of : I64 -> Sql.Prepared(Shop.Pg, List({ id : I64, total : I64, placed : Postgres.Timestamptz, lines : List({ product : I64, qty : I64, price : I64 }) }))
 	orders_of = |customer|
 		Sql.from(orders)
 			.filter(|o| o.customer == customer)
 			.order_by(|o| o.id, Desc)
-			.select(|o| { id: o.id, total: o.total, placed: o.placed })
+			.select_with(
+				|s, o| {
+					id: o.id,
+					total: o.total,
+					placed: o.placed,
+					lines: lines.rows(s).keep_if(|l| l.order == o.id).sort_by(|l| l.product).map(|l| { product: l.product, qty: l.qty, price: l.price }),
+				},
+			)
 			.ready()
 
 	## The latest order of each customer: `DISTINCT ON (customer)`, and within

@@ -1,0 +1,3 @@
+nested_list_in_list.roc:38:1
+compile time crash
+a nested list inside a nested list has no form

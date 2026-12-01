@@ -37,7 +37,9 @@ Decode :: {}.{
 	## - `prefix`: the path of the value being read, ending in `.` (empty at the top);
 	## - `frames`: the records and tuples being read, innermost last, each with
 	##   its own prefix and, for a record, the field names still to read;
-	## - `items`: the bytes of a `List(U8)` being read, one cell each.
+	## - `items`: the bytes of a `List(U8)` being read, one cell each;
+	## - `rows`: the elements of a nested list being read (03 R250), each a
+	##   row of its own, and `saved` the row they came from, to go back to.
 	State :: {
 		cols : List({ name : Str, cell : Dialect.Cell }),
 		nullable : List(Str),
@@ -45,6 +47,8 @@ Decode :: {}.{
 		frames : List({ prefix : Str, heads : List(Str) }),
 		items : List(Dialect.Cell),
 		in_list : Bool,
+		rows : List(Dialect.Row),
+		saved : List({ cols : Dialect.Row, nullable : List(Str), prefix : Str, frames : List({ prefix : Str, heads : List(Str) }), rows : List(Dialect.Row) }),
 	}
 
 	## The format the derived parsers read: rows of `Dialect.Cell`s.
@@ -218,23 +222,50 @@ Decode :: {}.{
 		skip_record_field : Decode.Format, Decode.State -> Try(Decode.State, Decode.Problem)
 		skip_record_field = |_, Decode.State.(s)| Ok(Decode.State.({ ..s, prefix: s.frames.last().map_ok(|f| f.prefix) ?? "" }))
 
-		## A list is a `List(U8)` read from bytes. (A PostgreSQL array, a list of
-		## another type, arrives with the PostgreSQL driver of Phase 10.)
+		## A list is a `List(U8)` read from bytes, or a nested list (03 R250):
+		## a column that `nullable_columns` marks `<name>[json]`, whose text is
+		## a JSON array. Each element of the array is read as a row of its own:
+		## an object's keys (a nested object's as `key.inner`) are its columns,
+		## and any other value is its column `value`.
 		parse_list_start : Decode.Format, Decode.State -> Try([Counted({ len : U64, rest : Decode.State }), Uncounted(Decode.State)], Decode.Problem)
 		parse_list_start = |_, state| {
 			t = take(state)?
 			Decode.State.(s) = t.rest
-			match t.cell {
-				Bytes(bs) => Ok(Uncounted(Decode.State.({ ..s, items: bs.map(|b| Int(b.to_i64())), in_list: Bool.True })))
-				other => Err(wrong(t.name, "bytes", other))
+			if s.nullable.contains("${t.name}[json]") and !s.in_list {
+				text = match t.cell {
+					Text(x) => x
+					Typed(x) => x.text
+					Bytes(bs) => Str.from_utf8(bs) ?? ""
+					other => return Err(wrong(t.name, "a JSON array (a nested list)", other))
+				}
+				elements = match json_rows(text) {
+					Ok(found) => found
+					Err(why) => return Err(Decode({ column: t.name, expected: "a JSON array (a nested list)", found: why }))
+				}
+				back = { cols: s.cols, nullable: s.nullable, prefix: s.prefix, frames: s.frames, rows: s.rows }
+				Ok(Uncounted(Decode.State.({ ..s, rows: elements, nullable: element_nullable(s.nullable, t.name), saved: s.saved.append(back) })))
+			} else {
+				match t.cell {
+					Bytes(bs) => Ok(Uncounted(Decode.State.({ ..s, items: bs.map(|b| Int(b.to_i64())), in_list: Bool.True })))
+					other => Err(wrong(t.name, "bytes", other))
+				}
 			}
 		}
 
 		parse_list_next : Decode.Format, Decode.State -> Try([Item(Decode.State), Done(Decode.State)], Decode.Problem)
-		parse_list_next = |_, Decode.State.(s)| match s.items {
-			[] => Ok(Done(Decode.State.({ ..s, in_list: Bool.False })))
-			_ => Ok(Item(Decode.State.(s)))
-		}
+		parse_list_next = |_, Decode.State.(s)|
+			if s.in_list or s.saved.is_empty() {
+				match s.items {
+					[] => Ok(Done(Decode.State.({ ..s, in_list: Bool.False })))
+					_ => Ok(Item(Decode.State.(s)))
+				}
+			} else {
+				match (s.rows, s.saved.last()) {
+					([first, .. as others], _) => Ok(Item(Decode.State.({ ..s, cols: first, rows: others, prefix: "", frames: [] })))
+					([], Ok(back)) => Ok(Done(Decode.State.({ ..s, cols: back.cols, nullable: back.nullable, prefix: back.prefix, frames: back.frames, rows: back.rows, saved: s.saved.drop_last(1) })))
+					([], Err(_)) => Ok(Done(Decode.State.(s)))
+				}
+			}
 
 		parse_list_after_item : Decode.Format, Decode.State -> Try([Continue(Decode.State), Done(Decode.State)], Decode.Problem)
 		parse_list_after_item = |_, state| Ok(Continue(state))
@@ -274,7 +305,7 @@ Decode :: {}.{
 	row = |cols, nullable| {
 		Out : output
 		parse = Out.parser_for(Decode.Format.Row)
-		parse(Decode.State.({ cols, nullable, prefix: "", frames: [], items: [], in_list: Bool.False })).map_ok(|r| r.value)
+		parse(Decode.State.({ cols, nullable, prefix: "", frames: [], items: [], in_list: Bool.False, rows: [], saved: [] })).map_ok(|r| r.value)
 	}
 
 	## Every row of a reply.
@@ -282,11 +313,14 @@ Decode :: {}.{
 	rows = |reply, nullable| {
 		Out : output
 		parse = Out.parser_for(Decode.Format.Row)
-		reply.rows.map_try(|cols| parse(Decode.State.({ cols, nullable, prefix: "", frames: [], items: [], in_list: Bool.False })).map_ok(|r| r.value))
+		reply.rows.map_try(|cols| parse(Decode.State.({ cols, nullable, prefix: "", frames: [], items: [], in_list: Bool.False, rows: [], saved: [] })).map_ok(|r| r.value))
 	}
 
 	## The columns of a result of type `ty` whose `NULL` is a value of a
 	## `Try(a, [Null])`, not an absent `?:` field. Read while the compiler runs.
+	## A nested list's column is marked `<name>[json]`, and the nullable
+	## columns of its elements are `<name>[].<column>` (`<name>[]` for an
+	## element that is one nullable value).
 	nullable_columns : Code.Ty -> List(Str)
 	nullable_columns = |ty| nullable_at(ty, "")
 }
@@ -303,8 +337,259 @@ nullable_at = |ty, prefix| match ty {
 			_ => [if (prefix == "") "value" else prefix.drop_suffix(".")]
 		}
 	Named(_, _, backing) => nullable_at(backing, prefix)
+	ListOf(U8) => []
+	ListOf(item) => {
+		name = here(prefix)
+		["${name}[json]"].concat(nullable_at(item, "${name}[]."))
+	}
 	_ => []
 }
+
+## The nullable columns of the elements of the nested list `name`.
+element_nullable : List(Str), Str -> List(Str)
+element_nullable = |nullable, name| {
+	under = "${name}[]."
+	nullable.keep_oks(
+		|n|
+			if n == "${name}[]" {
+				Ok("value")
+			} else if n.starts_with(under) {
+				Ok(n.drop_prefix(under))
+			} else {
+				Err(Other)
+			},
+	)
+}
+
+# ---------------------------------------------------------------------------
+# JSON, as the engines write a nested list (03 R250): an array of objects or
+# of values. Each element becomes a row; a nested object's keys are joined
+# with `.` (SQL Server's `FOR JSON PATH` nests the columns `author.id`). An
+# array inside an element is refused. Every loop moves forward or stops.
+
+## The elements of a JSON array, each as a row.
+json_rows : Str -> Try(List(Dialect.Row), Str)
+json_rows = |text| {
+	b = text.to_utf8()
+	var $i = skip_ws(b, 0)
+	match b.get($i) {
+		Ok('[') => {}
+		_ => return Err("text that is not a JSON array")
+	}
+	$i = skip_ws(b, $i + 1)
+	var $rows = []
+	match b.get($i) {
+		Ok(']') => return Ok([])
+		_ => {}
+	}
+	while $i < b.len() {
+		match b.get($i) {
+			Ok('{') => {
+				o = json_object(b, $i, "", [])?
+				$rows = $rows.append(o.cols)
+				$i = o.at
+			}
+			_ => {
+				v = json_value(b, $i)?
+				$rows = $rows.append([{ name: "value", cell: v.cell }])
+				$i = v.at
+			}
+		}
+		$i = skip_ws(b, $i)
+		match b.get($i) {
+			Ok(',') => {
+				$i = skip_ws(b, $i + 1)
+			}
+			Ok(']') => return Ok($rows)
+			_ => return Err("JSON with no `,` or `]` at byte ${$i.to_str()}")
+		}
+	}
+	Err("JSON that ends inside the array")
+}
+
+## An object from its `{` at `start`: its keys under `prefix`, after `acc`.
+json_object : List(U8), U64, Str, Dialect.Row -> Try({ at : U64, cols : Dialect.Row }, Str)
+json_object = |b, start, prefix, acc| {
+	var $i = skip_ws(b, start + 1)
+	var $cols = acc
+	match b.get($i) {
+		Ok('}') => return Ok({ at: $i + 1, cols: $cols })
+		_ => {}
+	}
+	while $i < b.len() {
+		key = json_string(b, $i)?
+		$i = skip_ws(b, key.at)
+		match b.get($i) {
+			Ok(':') => {}
+			_ => return Err("JSON with no `:` at byte ${$i.to_str()}")
+		}
+		$i = skip_ws(b, $i + 1)
+		name = "${prefix}${key.text}"
+		match b.get($i) {
+			Ok('{') => {
+				o = json_object(b, $i, "${name}.", $cols)?
+				$cols = o.cols
+				$i = o.at
+			}
+			_ => {
+				v = json_value(b, $i)?
+				$cols = $cols.append({ name, cell: v.cell })
+				$i = v.at
+			}
+		}
+		$i = skip_ws(b, $i)
+		match b.get($i) {
+			Ok(',') => {
+				$i = skip_ws(b, $i + 1)
+			}
+			Ok('}') => return Ok({ at: $i + 1, cols: $cols })
+			_ => return Err("JSON with no `,` or `}` at byte ${$i.to_str()}")
+		}
+	}
+	Err("JSON that ends inside an object")
+}
+
+## A value other than an object: a string, a number, `true`, `false`, `null`.
+json_value : List(U8), U64 -> Try({ at : U64, cell : Dialect.Cell }, Str)
+json_value = |b, i| match b.get(i) {
+	Ok('"') => json_string(b, i).map_ok(|x| { at: x.at, cell: Text(x.text) })
+	Ok('t') if b.sublist({ start: i, len: 4 }) == "true".to_utf8() => Ok({ at: i + 4, cell: Bool(Bool.True) })
+	Ok('f') if b.sublist({ start: i, len: 5 }) == "false".to_utf8() => Ok({ at: i + 5, cell: Bool(Bool.False) })
+	Ok('n') if b.sublist({ start: i, len: 4 }) == "null".to_utf8() => Ok({ at: i + 4, cell: Null })
+	Ok('[') => Err("a JSON array inside an element of a nested list")
+	Ok(c) if c == '-' or (c >= '0' and c <= '9') => {
+		var $j = i
+		var $real = Bool.False
+		while $j < b.len() and number_byte(b.get($j) ?? ' ') {
+			c2 = b.get($j) ?? ' '
+			if c2 == '.' or c2 == 'e' or c2 == 'E' {
+				$real = Bool.True
+			}
+			$j = $j + 1
+		}
+		text = Str.from_utf8(b.sublist({ start: i, len: $j - i })) ?? ""
+		whole = if ($real) Err(Real) else I64.from_str(text).map_err(|_| Real)
+		match whole {
+			Ok(n) => Ok({ at: $j, cell: Int(n) })
+			Err(_) =>
+				match F64.from_str(text) {
+					Ok(f) => Ok({ at: $j, cell: Real(f) })
+					Err(_) => Err("the JSON number ${text}")
+				}
+		}
+	}
+	_ => Err("JSON with no value at byte ${i.to_str()}")
+}
+
+number_byte : U8 -> Bool
+number_byte = |c| (c >= '0' and c <= '9') or c == '-' or c == '+' or c == '.' or c == 'e' or c == 'E'
+
+## A string from its `"` at `i`, with its escapes; `\u` escapes of UTF-16,
+## surrogate pairs too.
+json_string : List(U8), U64 -> Try({ at : U64, text : Str }, Str)
+json_string = |b, i| {
+	match b.get(i) {
+		Ok('"') => {}
+		_ => return Err("JSON with no string at byte ${i.to_str()}")
+	}
+	var $j = i + 1
+	var $out = []
+	while $j < b.len() {
+		c = b.get($j) ?? 0
+		if c == '"' {
+			return match Str.from_utf8($out) {
+				Ok(text) => Ok({ at: $j + 1, text })
+				Err(_) => Err("a JSON string that is not UTF-8")
+			}
+		} else if c == '\\' {
+			e = b.get($j + 1) ?? 0
+			if e == 'u' {
+				hi = hex4(b, $j + 2)?
+				if hi >= 0xD800 and hi <= 0xDBFF {
+					lo = match (b.get($j + 6), b.get($j + 7)) {
+						(Ok('\\'), Ok('u')) => hex4(b, $j + 8)?
+						_ => return Err("an unpaired surrogate in a JSON string")
+					}
+					if lo < 0xDC00 or lo > 0xDFFF {
+						return Err("an unpaired surrogate in a JSON string")
+					}
+					$out = $out.concat(utf8_of(0x10000 + ((hi - 0xD800) * 0x400) + (lo - 0xDC00)))
+					$j = $j + 12
+				} else if hi >= 0xDC00 and hi <= 0xDFFF {
+					return Err("an unpaired surrogate in a JSON string")
+				} else {
+					$out = $out.concat(utf8_of(hi))
+					$j = $j + 6
+				}
+			} else {
+				one = match e {
+					'"' => '"'
+					'\\' => '\\'
+					'/' => '/'
+					'b' => 8
+					'f' => 12
+					'n' => 10
+					'r' => 13
+					't' => 9
+					_ => return Err("the JSON escape at byte ${$j.to_str()}")
+				}
+				$out = $out.append(one)
+				$j = $j + 2
+			}
+		} else {
+			$out = $out.append(c)
+			$j = $j + 1
+		}
+	}
+	Err("JSON that ends inside a string")
+}
+
+hex4 : List(U8), U64 -> Try(U32, Str)
+hex4 = |b, at| {
+	var $n = 0
+	for k in [0, 1, 2, 3] {
+		d = hex_digit(b.get(at + k) ?? 0).map_err(|_| "the JSON escape at byte ${at.to_str()}")?
+		$n = ($n * 16) + d.to_u32()
+	}
+	Ok($n)
+}
+
+hex_digit : U8 -> Try(U8, [NotHex])
+hex_digit = |c|
+	if c >= '0' and c <= '9' {
+		Ok(c - '0')
+	} else if c >= 'a' and c <= 'f' {
+		Ok(c - 'a' + 10)
+	} else if c >= 'A' and c <= 'F' {
+		Ok(c - 'A' + 10)
+	} else {
+		Err(NotHex)
+	}
+
+## A code point as UTF-8.
+utf8_of : U32 -> List(U8)
+utf8_of = |cp|
+	if cp < 0x80 {
+		[cp.to_u8_wrap()]
+	} else if cp < 0x800 {
+		[(0xC0 + (cp // 0x40)).to_u8_wrap(), (0x80 + (cp % 0x40)).to_u8_wrap()]
+	} else if cp < 0x10000 {
+		[(0xE0 + (cp // 0x1000)).to_u8_wrap(), (0x80 + ((cp // 0x40) % 0x40)).to_u8_wrap(), (0x80 + (cp % 0x40)).to_u8_wrap()]
+	} else {
+		[(0xF0 + (cp // 0x40000)).to_u8_wrap(), (0x80 + ((cp // 0x1000) % 0x40)).to_u8_wrap(), (0x80 + ((cp // 0x40) % 0x40)).to_u8_wrap(), (0x80 + (cp % 0x40)).to_u8_wrap()]
+	}
+
+skip_ws : List(U8), U64 -> U64
+skip_ws = |b, i| {
+	var $j = i
+	while $j < b.len() and is_ws(b.get($j) ?? 0) {
+		$j = $j + 1
+	}
+	$j
+}
+
+is_ws : U8 -> Bool
+is_ws = |c| c == ' ' or c == '\n' or c == '\r' or c == '\t'
 
 ## The name of the column of the value at the current prefix.
 here : Str -> Str
@@ -446,4 +731,53 @@ expect {
 	r : Try({ k : [Red, Green] }, Decode.Problem)
 	r = Decode.row([col("k", Text("Blue"))], [])
 	r.is_err()
+}
+
+# A nested list (03 R250): the JSON each engine writes, decoded. The column is
+# marked by `nullable_columns`; a nullable element field is `Err(Null)`.
+Post : { title : Str, comments : List({ id : I64, body : Str, note : Try(Str, [Null]), ok : Bool, f : F64 }) }
+
+post : Dialect.Cell -> Try(Post, Decode.Problem)
+post = |cell| {
+	nullable = nullable_at(Record([{ name: "title", ty: Str, presence: Required }, { name: "comments", ty: ListOf(Record([{ name: "id", ty: I64, presence: Required }, { name: "body", ty: Str, presence: Required }, { name: "note", ty: Named("Builtin.Try", [Str, TagUnion([{ name: "Null", payloads: [] }])], Str), presence: Required }, { name: "ok", ty: Bool, presence: Required }, { name: "f", ty: F64, presence: Required }])), presence: Required }]), "")
+	Decode.row([col("title", Text("a")), col("comments", cell)], nullable)
+}
+
+two : Post
+two = { title: "a", comments: [{ id: 3, body: "it's \"q\" é ✓ \\ /", note: Err(Null), ok: Bool.True, f: 1.5 }, { id: 1, body: "tab\there\nnl", note: Ok("n"), ok: Bool.False, f: 1.0e20 }] }
+
+expect nullable_at(Record([{ name: "c", ty: ListOf(Record([{ name: "n", ty: Named("Builtin.Try", [Str, TagUnion([{ name: "Null", payloads: [] }])], Str), presence: Required }])), presence: Required }]), "") == ["c[json]", "c[].n"]
+
+# As PostgreSQL (`json_agg`), DuckDB, SQLite (booleans as 0 and 1), MySQL and
+# SQL Server (`\/`, exponents) write it.
+expect post(Text("[{\"body\" : \"it's \\\"q\\\" é ✓ \\\\ /\", \"id\" : 3, \"note\" : null, \"ok\" : true, \"f\" : 1.5}, {\"body\" : \"tab\\there\\nnl\", \"id\" : 1, \"note\" : \"n\", \"ok\" : false, \"f\" : 1e+20}]")) == Ok(two)
+expect post(Text("[{\"body\":\"it's \\\"q\\\" é ✓ \\\\ /\",\"id\":3,\"note\":null,\"ok\":true,\"f\":1.5},{\"body\":\"tab\\there\\nnl\",\"id\":1,\"note\":\"n\",\"ok\":false,\"f\":100000000000000000000.0}]")) == Ok(two)
+expect post(Text("[{\"body\":\"it's \\\"q\\\" é ✓ \\\\ /\",\"id\":3,\"note\":null,\"ok\":1,\"f\":1.5},{\"body\":\"tab\\there\\nnl\",\"id\":1,\"note\":\"n\",\"ok\":0,\"f\":1.0e+20}]")) == Ok(two)
+expect post(Text("[{\"f\": 1.5, \"id\": 3, \"ok\": 1, \"body\": \"it's \\\"q\\\" é ✓ \\\\ /\", \"note\": null}, {\"f\": 1e20, \"id\": 1, \"ok\": 0, \"body\": \"tab\\there\\nnl\", \"note\": \"n\"}]")) == Ok(two)
+expect post(Text("[{\"body\":\"it's \\\"q\\\" é ✓ \\\\ \\/\",\"id\":3,\"note\":null,\"ok\":true,\"f\":1.500000000000000e+000},{\"body\":\"tab\\there\\nnl\",\"id\":1,\"note\":\"n\",\"ok\":false,\"f\":1.000000000000000e+020}]")) == Ok(two)
+
+# An empty list; `\u` escapes, a surrogate pair among them.
+expect post(Text("[]")) == Ok({ title: "a", comments: [] })
+expect post(Text(" [ { \"id\": 1, \"body\": \"\\u00e9\\ud83d\\udc26\\u0041\", \"note\": null, \"ok\": true, \"f\": 0 } ] ")) == Ok({ title: "a", comments: [{ id: 1, body: "é🐦A", note: Err(Null), ok: Bool.True, f: 0.0 }] })
+
+# NULL (as any required column), broken JSON, a lone surrogate, an array in an element, a missing
+# field: errors that name the column.
+expect post(Null) == Err(Decode({ column: "comments", expected: "a value", found: "NULL or no column" }))
+expect post(Text("[{\"id\": 1,")).is_err()
+expect post(Text("[{\"id\": 1, \"body\": \"\\ud83d\", \"note\": null, \"ok\": true, \"f\": 0}]")) == Err(Decode({ column: "comments", expected: "a JSON array (a nested list)", found: "an unpaired surrogate in a JSON string" }))
+expect post(Text("[{\"id\": [1]}]")) == Err(Decode({ column: "comments", expected: "a JSON array (a nested list)", found: "a JSON array inside an element of a nested list" }))
+expect post(Text("[{\"id\": 1, \"note\": null, \"ok\": true, \"f\": 0}]")).is_err()
+
+# A list of values (`map(|c| c.body)`), nullable ones; nested objects, as SQL
+# Server nests the columns `a.b`; bytes next to a nested list.
+expect {
+	r : Try({ bodies : List(Try(Str, [Null])) }, Decode.Problem)
+	r = Decode.row([col("bodies", Text("[{\"value\":\"x\"},{\"value\":null}]"))], ["bodies[json]", "bodies[]"])
+	r == Ok({ bodies: [Ok("x"), Err(Null)] })
+}
+
+expect {
+	r : Try({ xs : List({ a : { b : I64 }, c : Str }), raw : List(U8) }, Decode.Problem)
+	r = Decode.row([col("raw", Bytes([7])), col("xs", Text("[{\"a\":{\"b\":2},\"c\":\"y\"},{\"a.b\":3,\"c\":\"z\"}]"))], ["xs[json]"])
+	r == Ok({ xs: [{ a: { b: 2 }, c: "y" }, { a: { b: 3 }, c: "z" }], raw: [7] })
 }

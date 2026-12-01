@@ -38,6 +38,16 @@ set -euo pipefail
 cd "$REPO"
 out="$REPO/.tmp/e2e"
 mkdir -p "$out"
+# The nested-list checks through an engine relay (tests/e2e/nested.roc), built once.
+build_nested() {
+	[ -n "${nested_built:-}" ] && return 0
+	[ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/nested" ] && return 0
+	roc_capped build tests/e2e/nested.roc --output="$out/nested" >"$out/nested.build.log" 2>&1 || {
+		cat "$out/nested.build.log"
+		exit 1
+	}
+	nested_built=1
+}
 # E2E_PARTS="cli server uniques" (default all) splits the run without LIBRARY:
 # cli (the basic-cli and search checks), server (basic-webserver, the race)
 # and uniques (tests/e2e/uniques.roc, which key a unique violation names,
@@ -77,7 +87,10 @@ roc_capped build tests/search/cli.roc --output="$out/search" >"$out/search.build
 	exit 1
 }
 fi
-[ -n "${E2E_BUILD_ONLY:-}" ] && exit 0
+if [ -n "${E2E_BUILD_ONLY:-}" ]; then
+	build_nested
+	exit 0
+fi
 if [ "$#" = 0 ]; then
 	if e2e_part cli; then
 	echo "# basic-cli 0.28.1"
@@ -153,6 +166,9 @@ else
 			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib --contend tests/relay/duckdb_contend.sql "$out/cli" duck
 			echo "# unique keys, DuckDB"
 			"$CAPPED" 2G 120 python3 -I tests/relay_duckdb.py --lib "$out/uniques" duck
+			echo "# DuckDB, nested lists (03 R250)"
+			build_nested
+			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib "$out/nested" duck
 			continue
 		fi
 		if [ "$lib" = mysql ]; then
@@ -161,6 +177,9 @@ else
 			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py --contend tests/relay/mysql_contend.sql "$out/cli" my
 			echo "# unique keys, MySQL"
 			"$CAPPED" 2G 120 python3 -I tests/relay_mysql.py "$out/uniques" my
+			echo "# MySQL, nested lists (03 R250)"
+			build_nested
+			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py "$out/nested" my
 			echo "# two migration runners at once, MySQL"
 			scripts/race.sh mysql
 			echo "# two migration runners that interleave sections, MySQL (03 R165)"
@@ -173,6 +192,9 @@ else
 			"$CAPPED" 4G 600 python3 -I tests/relay_mssql.py --contend tests/relay/mssql_contend.sql "$out/cli" ms
 			echo "# unique keys, SQL Server"
 			"$CAPPED" 2G 120 python3 -I tests/relay_mssql.py "$out/uniques" ms
+			echo "# SQL Server, nested lists (03 R250)"
+			build_nested
+			"$CAPPED" 4G 300 python3 -I tests/relay_mssql.py "$out/nested" ms
 			echo "# two concurrent MERGE upserts, SQL Server (and the mutant without HOLDLOCK)"
 			"$CAPPED" 2G 400 python3 -I tests/mssql_merge_race.py
 			"$CAPPED" 2G 400 python3 -I tests/mssql_merge_race.py --mutant
