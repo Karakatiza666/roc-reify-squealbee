@@ -25,7 +25,7 @@ remove = |id| Sql.delete(people, |p| p.id == id).ready()
 pg_remove : I64 -> Sql.Prepared(Pg, Sql.Written)
 pg_remove = |id| Sql.delete(pg_people, |p| p.id == id).ready()
 
-mixed! : Sql.Tx(Lite) => Try(Sql.Written, Sql.Error)
+mixed! : Sql.Tx(Lite) => Try(Sql.Written, [Db(Sql.Error)])
 mixed! = |tx| tx.run!(pg_remove(1))
 
 main! = |_args| Ok({})

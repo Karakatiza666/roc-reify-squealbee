@@ -17,6 +17,6 @@ remove : I64 -> Sql.Prepared(Duck, Sql.Written)
 remove = |id| Sql.delete(people, |p| p.id == id).ready()
 
 body! : Sql.Conn(Duck) => Try(Sql.Written, _)
-body! = |conn| conn.transaction!({}, |t| t.savepoint!(|tx| tx.run!(remove(1)).map_err(|e| Db(e))))
+body! = |conn| conn.transaction!({}, |t| t.savepoint!(|tx| tx.run!(remove(1))))
 
 main! = |_args| Ok({})

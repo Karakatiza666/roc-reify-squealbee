@@ -83,6 +83,23 @@ add_notes = |ns| Sql.insert_many(notes, ns).returning(|n| { id: n.id }).ready()
 add_note : NewNote -> Sql.Prepared(Lite, Sql.Written)
 add_note = |n| Sql.insert(notes, n).ready()
 
+## One row and one value (03 R230 to R232): each is its own decoder given to
+## the read, so a chain whose lambda captures a value is bound as `ready()`'s.
+first_older : I64 -> Sql.Prepared(Lite, Try(Named, [NotFound]))
+first_older = |min| Sql.from(people).filter(|p| p.id > min).select(|p| { name: p.name, team: Sql.null(p.?team), born: p.born }).ready_one()
+
+named : Str -> Sql.Prepared(Lite, Try(Person, [NotFound]))
+named = |name| Sql.from(people).filter(|p| p.name == name).ready_one()
+
+people_count : Sql.Prepared(Lite, { n : U64 })
+people_count = Sql.from(people).totals(|rows| { n: rows.len() }).ready_value()
+
+first_dynamic : Sql.Prepared(Lite, Try(Named, [NotFound]))
+first_dynamic = Sql.from(people).select(|p| { name: p.name, team: Sql.null(p.?team), born: p.born }).dynamic().ready_one()
+
+note_id : NewNote -> Sql.Prepared(Lite, { id : I64 })
+note_id = |n| Sql.insert(notes, n).returning_one(|x| { id: x.id }).ready()
+
 # ---------------------------------------------------------------------------
 # The scripted driver.
 
@@ -385,13 +402,38 @@ main! = |_args| {
 	split_failed = fs.run!(add_notes([{ text: "g" }, { text: "h", tag: "q" }]))
 	$all = check!("split failure", split_failed == Err(Server(Unique({ constraint: "notes.text" }))), Str.inspect(split_failed)) and $all
 
+	echo!("# ready_one: LIMIT 1, and the first row\n")
+	one_row = conn.run!(first_older(1))
+	$all = check!("ready_one", one_row == Ok(Ok({ name: "ann", team: Ok(3), born: date(1990, 5, 17) })), Str.inspect(one_row)) and $all
+
+	echo!("# ready_one with no row: NotFound\n")
+	empty = lite!(|_| Ok(reply([]))) ? |_| Exit(2)
+	no_row = empty.run!(named("zed"))
+	$all = check!("ready_one, NotFound", no_row == Ok(Err(NotFound)), Str.inspect(no_row)) and $all
+
+	echo!("# ready_one of a dynamic statement: LIMIT 1 as a placeholder\n")
+	dyn_row = conn.run!(first_dynamic)
+	$all = check!("dynamic ready_one", dyn_row == Ok(Ok({ name: "ann", team: Ok(3), born: date(1990, 5, 17) })), Str.inspect(dyn_row)) and $all
+
+	echo!("# ready_value: the one row of totals\n")
+	counted_value = conn.run!(people_count)
+	$all = check!("ready_value", counted_value == Ok({ n: 2 }), Str.inspect(counted_value)) and $all
+
+	echo!("# ready_value whose reply has no row: a Protocol error\n")
+	no_value = empty.run!(people_count)
+	$all = check!("ready_value, no row", no_value == Err(Protocol("`ready_value` reads one row, and the driver gave 0")), Str.inspect(no_value)) and $all
+
+	echo!("# returning_one: the one returned row, with no list\n")
+	new_id = w.run!(note_id({ text: "j" }))
+	$all = check!("returning_one", new_id == Ok({ id: 1 }), Str.inspect(new_id)) and $all
+
 	# Transactions (Phase 7).
 	echo!("# transaction: BEGIN IMMEDIATE, a read, a write, COMMIT\n")
 	t1 = conn.transaction!(
 		{},
 		|tx| {
-			rows = tx.run!(older_than(1)).map_err(|e| Db(e))?
-			gone_rows = tx.run!(lite_delete(rows.len().to_i64_wrap())).map_err(|e| Db(e))?
+			rows = tx.run!(older_than(1))?
+			gone_rows = tx.run!(lite_delete(rows.len().to_i64_wrap()))?
 			Ok((rows.len(), gone_rows.affected))
 		},
 	)
@@ -399,56 +441,56 @@ main! = |_args| {
 
 	echo!("# a failed statement ends the body: ROLLBACK, and the server's error\n")
 	k = Sql.connect!(by_request(fk_on_two)) ? |_| Exit(2)
-	t2 = k.transaction!({}, |tx| tx.run!(lite_delete(2)).map_err(|e| Db(e)))
+	t2 = k.transaction!({}, |tx| tx.run!(lite_delete(2)))
 	$all = check!("rollback on a server error", t2 == Err(Db(Server(ForeignKey))), Str.inspect(t2)) and $all
 
 	echo!("# the application's error: ROLLBACK, and that error\n")
 	t3 = conn.transaction!(
 		{},
 		|tx| {
-			rows = tx.run!(older_than(1)).map_err(|e| Db(e))?
+			rows = tx.run!(older_than(1))?
 			if (rows.len() < 5) Err(App(Insufficient)) else Ok(rows.len())
 		},
 	)
 	$all = check!("rollback on the application's error", t3 == Err(App(Insufficient)), Str.inspect(t3)) and $all
 
 	echo!("# PostgreSQL: a COMMIT answered with the tag ROLLBACK is Db(RolledBack), and is not retried\n")
-	t4 = p.transaction!({}, |tx| tx.run!(pg_names(1)).map_err(|e| Db(e)))
+	t4 = p.transaction!({}, |tx| tx.run!(pg_names(1)))
 	$all = check!("rollback tag", t4 == Err(Db(RolledBack)), Str.inspect(t4)) and $all
 
 	echo!("# PostgreSQL: a serialisation failure on the first attempt; the second commits\n")
 	sp = Sql.connect!(by_request(serial_once)) ? |_| Exit(2)
-	t5 = sp.transaction!({ isolation: Serializable }, |tx| tx.run!(pg_delete(tx.attempt().to_i64_wrap())).map_ok(|x| (tx.attempt(), x.affected)).map_err(|e| Db(e)))
+	t5 = sp.transaction!({ isolation: Serializable }, |tx| tx.run!(pg_delete(tx.attempt().to_i64_wrap())).map_ok(|x| (tx.attempt(), x.affected)))
 	$all = check!("retry then success", t5 == Ok((2, 1)), Str.inspect(t5)) and $all
 
 	echo!("# SQLite stays busy at BEGIN: three attempts with retries 2, then TooManyRetries\n")
 	lk = lite!(locked) ? |_| Exit(2)
-	t6 = lk.transaction!({ retries: 2 }, |tx| tx.run!(older_than(1)).map_err(|e| Db(e)))
+	t6 = lk.transaction!({ retries: 2 }, |tx| tx.run!(older_than(1)))
 	$all = check!("retries exhausted at BEGIN", t6 == Err(TooManyRetries(Server(Busy))), Str.inspect(t6)) and $all
 
 	echo!("# SQLite stays busy at BEGIN, with a driver that can wait: 10, 20, 40 ms between the attempts (03 R44)\n")
 	slow = Sql.connect!(waiting(locked)) ? |_| Exit(2)
 	slow_lite : Sql.Conn(Lite)
 	slow_lite = slow
-	t6w = slow_lite.transaction!({ retries: 3 }, |tx| tx.run!(older_than(1)).map_err(|e| Db(e)))
+	t6w = slow_lite.transaction!({ retries: 3 }, |tx| tx.run!(older_than(1)))
 	$all = check!("a wait between the attempts", t6w == Err(TooManyRetries(Server(Busy))), Str.inspect(t6w)) and $all
 
 	echo!("# PostgreSQL: a deadlock at every COMMIT; ROLLBACK after each; retries 1\n")
 	dl = pg!(deadlocked) ? |_| Exit(2)
-	t7 = dl.transaction!({ retries: 1, isolation: RepeatableRead }, |tx| tx.run!(pg_delete(7)).map_err(|e| Db(e)))
+	t7 = dl.transaction!({ retries: 1, isolation: RepeatableRead }, |tx| tx.run!(pg_delete(7)))
 	$all = check!("retries exhausted at COMMIT", t7 == Err(TooManyRetries(Server(Deadlock))), Str.inspect(t7)) and $all
 
 	echo!("# a savepoint released\n")
-	t8 = conn.transaction!({}, |tx| tx.savepoint!(|s| s.run!(lite_delete(3)).map_err(|e| Db(e))).map_ok(|x| x.affected))
+	t8 = conn.transaction!({}, |tx| tx.savepoint!(|s| s.run!(lite_delete(3))).map_ok(|x| x.affected))
 	$all = check!("savepoint release", t8 == Ok(1), Str.inspect(t8)) and $all
 
 	echo!("# a savepoint rolled back: its error is the savepoint's result, and the transaction commits\n")
 	t9 = k.transaction!(
 		{},
 		|tx| {
-			first = tx.run!(lite_delete(1)).map_err(|e| Db(e))?
-			inner = tx.savepoint!(|s| s.run!(lite_delete(2)).map_err(|e| Db(e)))
-			last = tx.run!(lite_delete(3)).map_err(|e| Db(e))?
+			first = tx.run!(lite_delete(1))?
+			inner = tx.savepoint!(|s| s.run!(lite_delete(2)))
+			last = tx.run!(lite_delete(3))?
 			Ok((first.affected, inner, last.affected))
 		},
 	)
@@ -459,9 +501,9 @@ main! = |_args| {
 		{},
 		|tx| tx.savepoint!(
 			|outer| {
-				a = outer.run!(lite_delete(1)).map_err(|e| Db(e))?
-				bb = outer.savepoint!(|inner| inner.run!(lite_delete(2)).map_err(|e| Db(e)))
-				cc = outer.savepoint!(|inner| inner.run!(lite_delete(3)).map_err(|e| Db(e)))
+				a = outer.run!(lite_delete(1))?
+				bb = outer.savepoint!(|inner| inner.run!(lite_delete(2)))
+				cc = outer.savepoint!(|inner| inner.run!(lite_delete(3)))
 				Ok((a.affected, bb.is_err(), cc.map_ok(|x| x.affected)))
 			},
 		),
@@ -483,14 +525,14 @@ main! = |_args| {
 	t12 = g.transaction!(
 		{},
 		|tx| {
-			_ = tx.run!(older_than(1)).map_err(|e| Db(e))?
+			_ = tx.run!(older_than(1))?
 			g.run!(older_than(2)).map_err(|e| Db(e))
 		},
 	)
 	$all = check!("busy guard", t12 == Err(Db(Busy(InTransaction))), Str.inspect(t12)) and $all
 
 	echo!("# atomic() inside a transaction: a savepoint, not a second BEGIN\n")
-	t13 = conn.transaction!({}, |tx| tx.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic()).map_ok(|(rows, x)| (rows.len(), x.affected)).map_err(|e| Db(e)))
+	t13 = conn.transaction!({}, |tx| tx.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic()).map_ok(|(rows, x)| (rows.len(), x.affected)))
 	$all = check!("atomic inside a transaction", t13 == Ok((2, 1)), Str.inspect(t13)) and $all
 
 	echo!("# a split write inside a transaction fails in its second statement: undone to its savepoint; the body goes on and commits\n")
@@ -498,49 +540,49 @@ main! = |_args| {
 		{},
 		|tx| {
 			failed_write = tx.run!(add_notes([{ text: "g" }, { text: "h", tag: "q" }]))
-			after = tx.run!(add_note({ text: "i" })).map_err(|e| Db(e))?
+			after = tx.run!(add_note({ text: "i" }))?
 			Ok((failed_write, after.affected))
 		},
 	)
-	$all = check!("split write inside a transaction", t14 == Ok((Err(Server(Unique({ constraint: "notes.text" }))), 1)), Str.inspect(t14)) and $all
+	$all = check!("split write inside a transaction", t14 == Ok((Err(Db(Server(Unique({ constraint: "notes.text" })))), 1)), Str.inspect(t14)) and $all
 
 	echo!("# options on BEGIN: PostgreSQL's isolation level and READ ONLY\n")
-	t15 = p.transaction!({ isolation: RepeatableRead, read_only: Bool.True }, |tx| tx.run!(pg_names(1)).map_err(|e| Db(e)))
+	t15 = p.transaction!({ isolation: RepeatableRead, read_only: Bool.True }, |tx| tx.run!(pg_names(1)))
 	$all = check!("PostgreSQL options (COMMIT answered with ROLLBACK by this script)", t15 == Err(Db(RolledBack)), Str.inspect(t15)) and $all
 
 	echo!("# options on BEGIN: SQLite's read-only transaction and its modes\n")
-	t16 = conn.transaction!({ read_only: Bool.True, sqlite_mode: Exclusive }, |tx| tx.run!(count_people({})).map_err(|e| Db(e)))
-	t17 = conn.transaction!({ sqlite_mode: Exclusive, isolation: Serializable }, |tx| tx.run!(count_people({})).map_err(|e| Db(e)))
-	t18 = conn.transaction!({ sqlite_mode: Deferred }, |tx| tx.run!(count_people({})).map_err(|e| Db(e)))
+	t16 = conn.transaction!({ read_only: Bool.True, sqlite_mode: Exclusive }, |tx| tx.run!(count_people({})))
+	t17 = conn.transaction!({ sqlite_mode: Exclusive, isolation: Serializable }, |tx| tx.run!(count_people({})))
+	t18 = conn.transaction!({ sqlite_mode: Deferred }, |tx| tx.run!(count_people({})))
 	$all = check!("SQLite options", [t16, t17, t18] == [Ok([{ n: 2 }]), Ok([{ n: 2 }]), Ok([{ n: 2 }])], Str.inspect([t16, t17, t18])) and $all
 
 	echo!("# a non-retryable failure at BEGIN is the result\n")
 	t19 = Sql.connect!(scripted(|sql| if (sql.starts_with("BEGIN")) Err(Connection("lost")) else normal(sql))) ? |_| Exit(2)
-	t19_result = t19.transaction!({}, |tx| tx.run!(older_than(1)).map_err(|e| Db(e)))
+	t19_result = t19.transaction!({}, |tx| tx.run!(older_than(1)))
 	$all = check!("BEGIN fails", t19_result == Err(Db(Connection("lost"))), Str.inspect(t19_result)) and $all
 
 	# 03 R39: `PRAGMA query_only = OFF` runs on every exit path of a read-only
 	# SQLite transaction, so a pooled connection never stays read-only.
 	echo!("# a read-only transaction whose enter fails: query_only OFF, then ROLLBACK\n")
 	no_enter = Sql.connect!(scripted(|sql| if (sql == "PRAGMA query_only = ON") Err(Server({ code: "1", message: "cannot" })) else normal(sql))) ? |_| Exit(2)
-	t20 = no_enter.transaction!({ read_only: Bool.True, retries: 0 }, |tx| tx.run!(count_people({})).map_err(|e| Db(e)))
+	t20 = no_enter.transaction!({ read_only: Bool.True, retries: 0 }, |tx| tx.run!(count_people({})))
 	$all = check!("read-only, enter fails", t20 == Err(Db(Server(Other({ code: "1", message: "cannot" })))), Str.inspect(t20)) and $all
 	echo!("# a read-only transaction whose body fails: query_only OFF, then ROLLBACK\n")
 	t21 = conn.transaction!(
 		{ read_only: Bool.True },
 		|tx| {
-			_ = tx.run!(count_people({})).map_err(|e| Db(e))?
+			_ = tx.run!(count_people({}))?
 			Err(App(Stop))
 		},
 	)
 	$all = check!("read-only, body fails", t21 == Err(App(Stop)), Str.inspect(t21)) and $all
 	echo!("# a read-only transaction whose leave fails: ROLLBACK, then query_only OFF once more\n")
 	no_leave = Sql.connect!(scripted(|sql| if (sql == "PRAGMA query_only = OFF") Err(Connection("lost")) else normal(sql))) ? |_| Exit(2)
-	t22 = no_leave.transaction!({ read_only: Bool.True }, |tx| tx.run!(count_people({})).map_err(|e| Db(e)))
+	t22 = no_leave.transaction!({ read_only: Bool.True }, |tx| tx.run!(count_people({})))
 	$all = check!("read-only, leave fails", t22 == Err(Db(Connection("lost"))), Str.inspect(t22)) and $all
 	echo!("# a read-only transaction whose COMMIT fails: query_only OFF before it\n")
 	no_commit = Sql.connect!(scripted(|sql| if (sql == "COMMIT") Err(Connection("lost")) else normal(sql))) ? |_| Exit(2)
-	t23 = no_commit.transaction!({ read_only: Bool.True }, |tx| tx.run!(count_people({})).map_err(|e| Db(e)))
+	t23 = no_commit.transaction!({ read_only: Bool.True }, |tx| tx.run!(count_people({})))
 	$all = check!("read-only, COMMIT fails", t23 == Err(Db(Connection("lost"))), Str.inspect(t23)) and $all
 
 	# The migration runner of Phase 8 (05 §9.4, §9.5).

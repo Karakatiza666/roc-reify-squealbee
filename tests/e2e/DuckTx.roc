@@ -48,8 +48,8 @@ DuckTx :: [].{
 		opened = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("ann", 100)).map_err(|e| Db(e))?
-				_ = tx.run!(open("bob", 50)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ann", 100))?
+				_ = tx.run!(open("bob", 50))?
 				Ok({})
 			},
 		)
@@ -62,7 +62,7 @@ DuckTx :: [].{
 		went_on = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("cy", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("cy", 1))?
 				caught = tx.run!(open("ann", 1))
 				_ = tx.run!(open("dee", 1))
 				Ok(caught.map_err(Str.inspect))
@@ -76,13 +76,13 @@ DuckTx :: [].{
 		extra = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("eve", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("eve", 1))?
 				caught = tx.run!(extra_param)
-				_ = tx.run!(open("fay", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("fay", 1))?
 				Ok(caught.map_ok(|_| {}).map_err(Str.inspect))
 			},
 		)
-		$out = $out.append(equal("an error before the statement runs: the transaction commits", extra.map_err(Str.inspect), Ok(Err("Server(Other({ code: \"Invalid Input Error\", message: \"cannot bind parameter 1 of 0\" }))"))))
+		$out = $out.append(equal("an error before the statement runs: the transaction commits", extra.map_err(Str.inspect), Ok(Err("Db(Server(Other({ code: \"Invalid Input Error\", message: \"cannot bind parameter 1 of 0\" })))"))))
 		$out = $out.append(equal("the rows kept are those the result says", conn.run!(owners({})), Ok(["ann", "bob", "eve", "fay"])))
 
 		# No savepoints on DuckDB (03 R119): `atomic()` runs inline, and its
@@ -98,7 +98,7 @@ DuckTx :: [].{
 		$out = $out.append(equal("atomic() inside a transaction: the whole transaction rolls back", whole.map_err(Str.inspect), Err("Db(RolledBack)")))
 		$out = $out.append(equal("atomic(): nothing of it is kept", conn.run!(owners({})), Ok(["ann", "bob", "eve", "fay"])))
 
-		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)).map_err(|e| Db(e)))
+		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)))
 		$out = $out.append(
 			named(
 				"a read-only transaction refuses a write",
@@ -115,7 +115,7 @@ DuckTx :: [].{
 		retried = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(bump("c")).map_err(|e| Db(e))?
+				_ = tx.run!(bump("c"))?
 				Ok(tx.attempt())
 			},
 		)

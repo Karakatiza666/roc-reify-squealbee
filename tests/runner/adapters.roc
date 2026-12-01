@@ -195,8 +195,8 @@ main! = |_args| {
 	t1 = st.transaction!(
 		{},
 		|tx| {
-			kept = tx.savepoint!(|s| s.run!(save_delete(1)).map_err(|e| Db(e)))
-			undone = tx.savepoint!(|s| s.run!(save_delete(2)).map_err(|e| Db(e)))
+			kept = tx.savepoint!(|s| s.run!(save_delete(1)))
+			undone = tx.savepoint!(|s| s.run!(save_delete(2)))
 			Ok((kept.map_ok(|x| x.affected), undone.is_err()))
 		},
 	)
@@ -205,7 +205,7 @@ main! = |_args| {
 	echo!("# NoSavepoints: a split write inside a transaction runs inline, with no savepoint\n")
 	ns : Sql.Conn(NoSpDb)
 	ns = Sql.connect!(scripted(fk_on_two)) ? |_| Exit(2)
-	t2 = ns.transaction!({}, |tx| tx.run!(two_shapes([{ text: "g" }, { text: "h", tag: "q" }])).map_ok(|rows| rows.len()).map_err(|e| Db(e)))
+	t2 = ns.transaction!({}, |tx| tx.run!(two_shapes([{ text: "g" }, { text: "h", tag: "q" }])).map_ok(|rows| rows.len()))
 	$all = check!("NoSavepoints", t2 == Ok(0), Str.inspect(t2)) and $all
 
 	echo!("# error_aborts: the body goes on after a failed statement; the engine aborted the transaction, so ROLLBACK and RolledBack\n")
@@ -215,7 +215,7 @@ main! = |_args| {
 		{},
 		|tx| {
 			_ = tx.run!(aborts_delete(2))
-			tx.run!(aborts_delete(3)).map_err(|e| Db(e))
+			tx.run!(aborts_delete(3))
 		},
 	)
 	$all = check!("error_aborts, aborted", t3 == Err(Db(RolledBack)), Str.inspect(t3)) and $all
@@ -223,19 +223,19 @@ main! = |_args| {
 	echo!("# error_aborts: a transaction with no error commits\n")
 	ab2 : Sql.Conn(AbortsDb)
 	ab2 = Sql.connect!(scripted(fk_on_two)) ? |_| Exit(2)
-	t4 = ab2.transaction!({}, |tx| tx.run!(aborts_delete(3)).map_ok(|x| x.affected).map_err(|e| Db(e)))
+	t4 = ab2.transaction!({}, |tx| tx.run!(aborts_delete(3)).map_ok(|x| x.affected))
 	$all = check!("error_aborts, alive", t4 == Ok(1), Str.inspect(t4)) and $all
 
 	echo!("# error_aborts: the probe fails with no Server error: ROLLBACK and that error, never COMMIT (03 R142)\n")
 	ab3 : Sql.Conn(AbortsDb)
 	ab3 = Sql.connect!(scripted(lost)) ? |_| Exit(2)
-	t6 = ab3.transaction!({}, |tx| tx.run!(aborts_delete(3)).map_ok(|x| x.affected).map_err(|e| Db(e)))
+	t6 = ab3.transaction!({}, |tx| tx.run!(aborts_delete(3)).map_ok(|x| x.affected))
 	$all = check!("error_aborts, probe lost", t6 == Err(Db(Connection("the connection was closed"))), Str.inspect(t6)) and $all
 
 	echo!("# begin refuses a read-only transaction: Unsupported, and no BEGIN is sent\n")
 	ro : Sql.Conn(NoReadOnlyDb)
 	ro = Sql.connect!(scripted(fk_on_two)) ? |_| Exit(2)
-	t5 = ro.transaction!({ read_only: Bool.True }, |tx| tx.run!(read_only_delete(3)).map_ok(|x| x.affected).map_err(|e| Db(e)))
+	t5 = ro.transaction!({ read_only: Bool.True }, |tx| tx.run!(read_only_delete(3)).map_ok(|x| x.affected))
 	$all = check!("begin refuses", t5 == Err(Db(Unsupported("a read-only transaction has no form on this dialect"))), Str.inspect(t5)) and $all
 
 	echo!("# returning_in_order: false: a multi-row insert with RETURNING is one row per step\n")

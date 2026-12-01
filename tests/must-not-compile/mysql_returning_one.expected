@@ -1,0 +1,4 @@
+mysql_returning_one.roc:18:7
+type mismatch
+returning: {}
+Mysql.Caps({})

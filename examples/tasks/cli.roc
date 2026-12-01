@@ -99,17 +99,17 @@ add! : Sql.Conn(Tasks.Lite), Adding => Try(I64, [Db(Sql.Error), App([NoProject])
 add! = |conn, a| conn.transaction!(
 	{},
 	|tx| {
-		(_, ids) = tx.run!(Tasks.ensure_project(a.project)).map_err(|e| Db(e))?
-		project = ids.first() ? |_| App(NoProject)
+		(_, found) = tx.run!(Tasks.ensure_project(a.project))?
+		project = found ? |_| App(NoProject)
 		task = new_task(project, a)
 		written = match a.ref {
 			# A task with a ref is an upsert on the ref.
 			Ok(_) => tx.run!(Tasks.import_task(task))
 			Err(_) => tx.run!(Tasks.add_task(task))
 		}
-		id = written.map_err(|e| Db(e))?.first() ? |_| App(NoProject)
+		id = written?
 		if !a.tags.is_empty() {
-			_ = tx.run!(Tasks.tag(id, a.tags)).map_err(|e| Db(e))?
+			_ = tx.run!(Tasks.tag(id, a.tags))?
 			{}
 		}
 		Ok(id)
@@ -182,8 +182,8 @@ list! = |conn, rest| {
 	project = match project_name {
 		Ok(name) =>
 			match conn.run!(Tasks.project_id(name)).map_err(Str.inspect)? {
-				[id] => Ok(id)
-				_ => return Err("no project ${name}")
+				Ok(id) => Ok(id)
+				Err(NotFound) => return Err("no project ${name}")
 			}
 		Err(_) => Err(None)
 	}
@@ -289,7 +289,7 @@ say! = |text| Stdout.line!(text).map_err(Str.inspect)
 ## be. One line each; an error when one fails.
 check! : Sql.Conn(Tasks.Lite) => Try({}, Str)
 check! = |conn| {
-	if conn.run!(Tasks.project_count).map_err(Str.inspect)? != [0] {
+	if conn.run!(Tasks.project_count).map_err(Str.inspect)? != 0 {
 		return Err("check needs a database with no projects")
 	}
 	task = |title, project, priority| { title, project, priority, due: Err(None), tags: [], ref: Err(None) }
@@ -304,8 +304,7 @@ check! = |conn| {
 	twice = conn.run!(Tasks.add_task({ project: 1, title: "Another GH-7", ref: "GH-7" }))
 	bad = add!(conn, task("Dig the garden", "garden", 9))
 	projects = conn.run!(Tasks.project_count)
-	home = conn.run!(Tasks.project_id("home")) ?? []
-	home_id = home.first() ?? 0
+	home_id = (conn.run!(Tasks.project_id("home")) ?? Err(NotFound)) ?? 0
 	all = { project: Err(None), open: Bool.False, due_by: Err(None), title_has: Err(None), sort: Newest, page: 0 }
 	urgent_home = conn.run!(Tasks.list({ ..all, project: Ok(home_id), open: Bool.True, sort: Urgent }))
 	newest = conn.run!(Tasks.list(all))
@@ -324,7 +323,7 @@ check! = |conn| {
 		equal("add with a ref again: an upsert, the same task", again.map_err(Str.inspect), Ok(5)),
 		equal("a ref is unique (unique_index)", twice.map_err(Str.inspect), Err("Server(Unique({ constraint: \"tasks.ref\" }))")),
 		equal("a failed step rolls the transaction back", bad.map_err(Str.inspect), Err("Db(Server(Check))")),
-		equal("the rolled back project is not there", projects.map_err(Str.inspect), Ok([2])),
+		equal("the rolled back project is not there", projects.map_err(Str.inspect), Ok(2)),
 		equal("list: open tasks of a project, most urgent first", ids(urgent_home), Ok(([3, 2, 4], 3))),
 		equal("list: the first page of all tasks, newest first", ids(newest), Ok(([5, 4, 3], 5))),
 		equal("list: the second page", ids(second), Ok(([2, 1], 5))),

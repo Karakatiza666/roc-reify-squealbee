@@ -28,8 +28,8 @@ MyTx :: [].{
 		opened = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("ann", 100)).map_err(|e| Db(e))?
-				_ = tx.run!(open("bob", 50)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ann", 100))?
+				_ = tx.run!(open("bob", 50))?
 				Ok({})
 			},
 		)
@@ -41,13 +41,13 @@ MyTx :: [].{
 		went_on = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("cy", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("cy", 1))?
 				caught = tx.run!(open("ann", 1))
-				_ = tx.run!(open("dee", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("dee", 1))?
 				Ok(caught.map_ok(|_| {}))
 			},
 		)
-		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on, Ok(Err(Server(Unique({ constraint: "accounts_owner_unique" }))))))
+		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on, Ok(Err(Db(Server(Unique({ constraint: "accounts_owner_unique" })))))))
 		$out = $out.append(equal("the rows of the body are kept, the failed row is not", conn.run!(owners({})), Ok(["ann", "bob", "cy", "dee"])))
 
 		# A savepoint: `atomic()` inside a transaction rolls back its own writes only.
@@ -55,14 +55,14 @@ MyTx :: [].{
 			{},
 			|tx| {
 				failed = tx.run!(open("gus", 1).then(open("ann", 1)).atomic())
-				_ = tx.run!(open("ivy", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ivy", 1))?
 				Ok(failed.is_err())
 			},
 		)
 		$out = $out.append(equal("atomic() inside a transaction: a savepoint", saved.map_err(Str.inspect), Ok(Bool.True)))
 		$out = $out.append(equal("atomic(): its writes roll back, the others stay", conn.run!(owners({})), Ok(["ann", "bob", "cy", "dee", "ivy"])))
 
-		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)).map_err(|e| Db(e)))
+		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)))
 		$out = $out.append(
 			named(
 				"a read-only transaction refuses a write",
@@ -81,8 +81,8 @@ MyTx :: [].{
 		retried = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(bump("a")).map_err(|e| Db(e))?
-				_ = tx.run!(bump("b")).map_err(|e| Db(e))?
+				_ = tx.run!(bump("a"))?
+				_ = tx.run!(bump("b"))?
 				Ok(tx.attempt())
 			},
 		)

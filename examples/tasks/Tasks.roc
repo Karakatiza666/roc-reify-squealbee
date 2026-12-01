@@ -34,28 +34,28 @@ Tasks :: [].{
 	schema = [projects_def, tasks_def, tags_def]
 
 	## The project's id, after an insert that does nothing when the name is taken.
-	ensure_project : Str -> Sql.Prepared(Tasks.Lite, (Sql.Written, List(I64)))
+	ensure_project : Str -> Sql.Prepared(Tasks.Lite, (Sql.Written, Try(I64, [NotFound])))
 	ensure_project = |name|
 		Sql.insert(projects, { name: name })
 			.on_conflict_ignore(|p| p.name)
 			.ready()
-			.then(Sql.from(projects).filter(|p| p.name == name).select(|p| p.id).ready())
+			.then(Sql.from(projects).filter(|p| p.name == name).select(|p| p.id).ready_one())
 
 	## The id of a project.
-	project_id : Str -> Sql.Prepared(Tasks.Lite, List(I64))
-	project_id = |name| Sql.from(projects).filter(|p| p.name == name).select(|p| p.id).ready()
+	project_id : Str -> Sql.Prepared(Tasks.Lite, Try(I64, [NotFound]))
+	project_id = |name| Sql.from(projects).filter(|p| p.name == name).select(|p| p.id).ready_one()
 
 	## A new task; its id comes back from `RETURNING`.
-	add_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, List(I64))
-	add_task = |task| Sql.insert(tasks, task).returning(|t| t.id).ready()
+	add_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, I64)
+	add_task = |task| Sql.insert(tasks, task).returning_one(|t| t.id).ready()
 
 	## A task from an outside tracker: a new row, or, when a task has the same
 	## `ref`, a new title and priority for it. An upsert on the `unique_index`.
-	import_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, List(I64))
+	import_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, I64)
 	import_task = |task|
 		Sql.insert(tasks, task)
 			.on_conflict(|t| t.?ref, |old, new| { ..old, title: new.title })
-			.returning(|t| t.id)
+			.returning_one(|t| t.id)
 			.ready()
 
 	## Labels on a task; a label that it has already is skipped.
@@ -138,8 +138,8 @@ Tasks :: [].{
 			.ready()
 
 	## How many projects there are.
-	project_count : Sql.Prepared(Tasks.Lite, List(U64))
-	project_count = Sql.from(projects).totals(|rows| rows.len()).ready()
+	project_count : Sql.Prepared(Tasks.Lite, U64)
+	project_count = Sql.from(projects).totals(|rows| rows.len()).ready_value()
 }
 
 projects : Sql.Table(Tasks.Lite, Tasks.Project, Tasks.NewProject)

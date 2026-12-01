@@ -42,8 +42,8 @@ Raw :: [].{
 		older = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(birthday(2)).map_err(|e| Db(e))?
-				tx.run!(ages({})).map_err(|e| Db(e))
+				_ = tx.run!(birthday(2))?
+				tx.run!(ages({}))
 			},
 		)
 		$out = $out.append(equal("unchecked: in a transaction", older.map_err(Str.inspect), Ok([{ id: 1, age: 40 }, { id: 2, age: 18 }])))
@@ -52,7 +52,7 @@ Raw :: [].{
 		undone = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(birthday(1)).map_err(|e| Db(e))?
+				_ = tx.run!(birthday(1))?
 				Err(App("stop"))
 			},
 		)

@@ -1,6 +1,6 @@
 # Transactions
 
-`conn.transaction!(options, |tx| ..)` sends `BEGIN`, runs the body, then `COMMIT`. The body gets a `Sql.Tx(db)`, a different type from `Sql.Conn(db)`: `tx.run!` runs a statement in the transaction, `tx.savepoint!` nests, and a transaction cannot start on a `Tx`. The body's error is `Db(e)` for a database error or `App(e)` for your own; either one sends `ROLLBACK` and is the result.
+`conn.transaction!(options, |tx| ..)` sends `BEGIN`, runs the body, then `COMMIT`. The body gets a `Sql.Tx(db)`, a different type from `Sql.Conn(db)`: `tx.run!` runs a statement in the transaction, `tx.savepoint!` nests, and a transaction cannot start on a `Tx`. The body's error is `Db(e)` for a database error or `App(e)` for your own; either one sends `ROLLBACK` and is the result. `tx.run!` gives its error tagged already, `Try(out, [Db(Sql.Error)])`, so `tx.run!(q)?` passes it on as it is. A helper that takes a `Sql.Tx(db)` returns `Try(a, [Db(Sql.Error)])` too, or a union with its own `App(..)`: then the body calls it with `?` as well.
 
 <!-- snippet: docs/guide/snippets/transactions.roc#body -->
 ```roc
@@ -9,12 +9,12 @@ transfer! : Sql.Conn(Pg), Str, Str, I64 => Try({}, [Db(Sql.Error), App([Insuffic
 transfer! = |conn, from, to, amount| conn.transaction!(
 	{ isolation: Serializable },
 	|tx| {
-		balance = tx.run!(balance_of(from)).map_err(|e| Db(e))?
+		balance = tx.run!(balance_of(from))?
 		if (balance.first() ?? 0) < amount {
 			Err(App(Insufficient))
 		} else {
-			_ = tx.run!(move(from, -amount)).map_err(|e| Db(e))?
-			_ = tx.run!(move(to, amount)).map_err(|e| Db(e))?
+			_ = tx.run!(move(from, -amount))?
+			_ = tx.run!(move(to, amount))?
 			Ok({})
 		}
 	},
@@ -44,7 +44,7 @@ wrong! : Sql.Conn(Pg), Str => Try({}, [Db(Sql.Error), App([]), TooManyRetries(Sq
 wrong! = |conn, owner| conn.transaction!(
 	{},
 	|tx| {
-		_ = tx.run!(move(owner, 1)).map_err(|e| Db(e))?
+		_ = tx.run!(move(owner, 1))?
 		_ = conn.run!(log_line(owner)).map_err(|e| Db(e))?
 		Ok({})
 	},
@@ -81,8 +81,8 @@ open_or_skip! : Sql.Conn(Pg), Str => Try(Bool, [Db(Sql.Error), App([]), TooManyR
 open_or_skip! = |conn, owner| conn.transaction!(
 	{},
 	|tx| {
-		opened = tx.savepoint!(|s| s.run!(log_line(owner)).map_err(|e| Db(e)))
-		_ = tx.run!(move(owner, 0)).map_err(|e| Db(e))?
+		opened = tx.savepoint!(|s| s.run!(log_line(owner)))
+		_ = tx.run!(move(owner, 0))?
 		Ok(opened.is_ok())
 	},
 )
@@ -107,7 +107,7 @@ counted! = |conn, owner, log!| conn.transaction!(
 		if tx.attempt() > 1 {
 			log!("retry ${tx.attempt().to_str()} for ${owner}")
 		}
-		_ = tx.run!(move(owner, 1)).map_err(|e| Db(e))?
+		_ = tx.run!(move(owner, 1))?
 		Ok(tx.attempt())
 	},
 )

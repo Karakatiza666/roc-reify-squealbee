@@ -36,6 +36,20 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 
 `ready()` gives `Sql.Prepared(db, Sql.Written)` (`{ affected }`), or the list of `returning` values.
 
+## One row in, one value out: `returning_one`
+
+`Sql.insert(table, row).returning_one(|r| ..)` is `RETURNING` for an insert of one row: `ready()` gives the value itself, not a list of one.
+
+<!-- snippet: docs/guide/snippets/writes.roc#returning_one -->
+```roc
+## One row in, its generated id out: `Sql.Prepared(Pg, I64)`, with no list.
+create : NewUser -> Sql.Prepared(Pg, I64)
+create = |u| Sql.insert(users, u).returning_one(|r| r.id).ready()
+
+```
+
+It needs the capability `returning`, as `returning` does. The build stops at the lambda when the insert can write another number of rows than one: `insert_many` of a list the program has when it runs, `insert_from`, and `on_conflict_ignore`, which writes no row on a conflict ([errors](errors.md)). An upsert with `on_conflict` writes one row either way, so `returning_one` is allowed there. For an `update` or a `delete`, which can change any number of rows, use `returning(..).ready()`.
+
 Rows known only at run time: on SQLite a column left out is left out of the statement, so rows of other shapes go in other statements. Rows above the dialect's parameter limit (and on SQL Server above 1,000 rows) are split into statements of one transaction.
 
 Refused at the build: a patch that changes nothing, a conflict target that is not columns, a value with no SQL form, `Dec` on SQLite (see [errors](errors.md)).

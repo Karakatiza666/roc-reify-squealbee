@@ -49,8 +49,8 @@ Bank :: [].{
 		opened = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("ann", 100)).map_err(|e| Db(e))?
-				_ = tx.run!(open("bob", 50)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ann", 100))?
+				_ = tx.run!(open("bob", 50))?
 				Ok({})
 			},
 		)
@@ -67,8 +67,8 @@ Bank :: [].{
 		dup = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("cy", 1)).map_err(|e| Db(e))?
-				tx.run!(open("ann", 1)).map_err(|e| Db(e))
+				_ = tx.run!(open("cy", 1))?
+				tx.run!(open("ann", 1))
 			},
 		)
 		$outcomes = $outcomes.append(equal("a server error rolls back", dup.map_ok(|_| {}).map_err(Str.inspect), Err("Db(Server(Unique({ constraint: \"accounts.owner\" })))")))
@@ -78,9 +78,9 @@ Bank :: [].{
 		saved = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("dee", 1)).map_err(|e| Db(e))?
-				failed = tx.savepoint!(|s| s.run!(open("ann", 1)).map_err(|e| Db(e)))
-				_ = tx.run!(open("eve", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("dee", 1))?
+				failed = tx.savepoint!(|s| s.run!(open("ann", 1)))
+				_ = tx.run!(open("eve", 1))?
 				Ok(failed.is_err())
 			},
 		)
@@ -89,9 +89,9 @@ Bank :: [].{
 			{},
 			|tx| tx.savepoint!(
 				|outer| {
-					_ = outer.run!(open("fay", 0)).map_err(|e| Db(e))?
-					inner = outer.savepoint!(|s| s.run!(open("fay", 9)).map_err(|e| Db(e)))
-					_ = outer.savepoint!(|s| s.run!(add_to("fay", 5)).map_err(|e| Db(e)))?
+					_ = outer.run!(open("fay", 0))?
+					inner = outer.savepoint!(|s| s.run!(open("fay", 9)))
+					_ = outer.savepoint!(|s| s.run!(add_to("fay", 5)))?
 					Ok(inner.is_err())
 				},
 			),
@@ -104,15 +104,15 @@ Bank :: [].{
 			{},
 			|tx| {
 				failed = tx.run!(open_many([{ owner: "gus", balance: 1 }, { owner: "hal", balance: 1, note: "x" }, { owner: "ann", balance: 1, note: "y" }]))
-				_ = tx.run!(open("ivy", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ivy", 1))?
 				Ok(failed.map_ok(|_| {}).map_err(Str.inspect))
 			},
 		)
-		$outcomes = $outcomes.append(equal("a split write is undone to its savepoint", split.map_err(Str.inspect), Ok(Err("Server(Unique({ constraint: \"accounts.owner\" }))"))))
+		$outcomes = $outcomes.append(equal("a split write is undone to its savepoint", split.map_err(Str.inspect), Ok(Err("Db(Server(Unique({ constraint: \"accounts.owner\" })))"))))
 		$outcomes = $outcomes.append(equal("a split write: neither statement kept, the rest committed", conn.run!(owners({})), Ok(["ann", "bob", "dee", "eve", "fay", "ivy"])))
 
 		# A read-only transaction.
-		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)).map_err(|e| Db(e)))
+		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)))
 		$outcomes = $outcomes.append(
 			named(
 				"a read-only transaction refuses a write",
@@ -128,14 +128,14 @@ Bank :: [].{
 		snapshot = conn.transaction!(
 			{ sqlite_mode: Deferred },
 			|tx| {
-				_ = tx.run!(owners({})).map_err(|e| Db(e))?
+				_ = tx.run!(owners({}))?
 				if tx.attempt() == 1 {
 					# Another connection commits after this transaction read:
 					# its write must fail with SQLITE_BUSY_SNAPSHOT.
 					_ = send!(other, open("kim", 1))
 					{}
 				}
-				_ = tx.run!(add_to("kim", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(add_to("kim", 1))?
 				Ok(tx.attempt())
 			},
 		)
@@ -156,7 +156,7 @@ Bank :: [].{
 						}
 						_ => {}
 					}
-					_ = result.map_err(|e| Db(e))?
+					_ = result?
 					Ok(tx.attempt())
 				},
 			),
@@ -165,7 +165,7 @@ Bank :: [].{
 		exhausted = hold!(
 			other,
 			|release!| {
-				r = conn.transaction!({ retries: 2 }, |tx| tx.run!(add_to("bob", 1)).map_err(|e| Db(e)))
+				r = conn.transaction!({ retries: 2 }, |tx| tx.run!(add_to("bob", 1)))
 				release!("ROLLBACK")
 				r
 			},
@@ -177,7 +177,7 @@ Bank :: [].{
 		seen = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("zed", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("zed", 1))?
 				n = conn.run!(count({})).map_err(|e| Db(e))?
 				Err(App(n))
 			},
@@ -216,13 +216,13 @@ transfer! = |conn, from, to, amount| conn
 	.transaction!(
 		{},
 		|tx| {
-			rows = tx.run!(balance_of(from)).map_err(|e| Db(e))?
+			rows = tx.run!(balance_of(from))?
 			balance = rows.first() ?? 0
 			if balance < amount {
 				Err(App(Insufficient))
 			} else {
-				_ = tx.run!(add_to(from, -amount)).map_err(|e| Db(e))?
-				_ = tx.run!(add_to(to, amount)).map_err(|e| Db(e))?
+				_ = tx.run!(add_to(from, -amount))?
+				_ = tx.run!(add_to(to, amount))?
 				Ok({})
 			}
 		},

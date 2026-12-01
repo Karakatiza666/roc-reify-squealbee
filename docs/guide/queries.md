@@ -31,9 +31,40 @@ top_posts = |min, n|
 | `distinct()`, `distinct_on(\|r\| key, Asc)` | `SELECT DISTINCT`; `DISTINCT ON (key)`, one row for each key (see below) |
 | `union`, `union_all`, `intersect`, `except` | Set operations |
 | `ready()` | The finished statement: `Sql.Prepared(db, List(row))` |
+| `ready_one()` | The first row, or `NotFound`: `Sql.Prepared(db, Try(row, [NotFound]))` (see below) |
+| `ready_value()` | After `totals`: its one row, `Sql.Prepared(db, out)` |
 | `ready_paged()` | The page and the number of all rows, `{ rows, total }`, as two statements |
 
 `conn.run!(prepared)` sends it and decodes the rows into the Roc type.
+
+## One row, one value: `ready_one`, `ready_value`
+
+`ready_one()` ends any read (`Sql.from`, `select`, a set operation, `for_update`, and a dynamic statement) with its first row: `Ok(row)`, or `Err(NotFound)` when the read has no row. It adds `LIMIT 1` unless the chain has a `limit` of its own. More rows than one are not an error: the first one in the order of the query is the result. A filter on a unique key gives the row of that key; `order_by(..).ready_one()` gives the top row; without an order, the engine picks the row.
+
+`ready_value()` ends a `totals`: an aggregate over every row gives exactly one row, also over no rows (`rows.len()` is 0), so the result has no `Try` and no list. After `group_by`, `select`, or a `filter`, `limit` or `offset` after `totals`, the read can give no row or several, and the build stops ([errors](errors.md)); use `ready_one()` there.
+
+<!-- snippet: docs/guide/snippets/queries.roc#one -->
+```roc
+## One row by key: the row, or `NotFound`.
+post : I64 -> Sql.Prepared(Pg, Try(Post, [NotFound]))
+post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
+
+## The top row: the first one in the order of the query.
+best_title : I64 -> Sql.Prepared(Pg, Try(Str, [NotFound]))
+best_title = |author| Sql.from(posts).filter(|p| p.author == author).order_by(|p| p.score, Desc).select(|p| p.title).ready_one()
+
+## One value: `totals` always gives one row.
+post_count : I64 -> Sql.Prepared(Pg, U64)
+post_count = |author| Sql.from(posts).filter(|p| p.author == author).totals(|rows| rows.len()).ready_value()
+
+# `ready_one` adds `LIMIT 1`.
+expect match post(7).to_sql() {
+	Ok([step]) => step.sql.ends_with(" LIMIT 1")
+	_ => Bool.False
+}
+```
+
+Use these rather than `ready().map(|rows| ..)`: `Prepared.map` in a chain whose lambda captures a run-time value (`id` above) is refused with `cannot bind this captured value`, and the compiler points at the lambda that captures, not at the `map` ([errors](errors.md)).
 
 ## One row for each key: `distinct_on`
 

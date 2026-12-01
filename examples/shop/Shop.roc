@@ -42,12 +42,12 @@ Shop :: [].{
 
 	## A product, or more of it: the row with the same `sku` gets the new
 	## name and price, and its stock grows by the new stock. `RETURNING`
-	## gives the row as it is now.
-	stock_product : Shop.NewProduct -> Sql.Prepared(Shop.Pg, List({ id : I64, stock : I64 }))
+	## gives the row as it is now: one row, inserted or updated.
+	stock_product : Shop.NewProduct -> Sql.Prepared(Shop.Pg, { id : I64, stock : I64 })
 	stock_product = |p|
 		Sql.insert(products, p)
 			.on_conflict(|r| r.sku, |old, new| { ..old, name: new.name, price: new.price, stock: old.stock + new.stock })
-			.returning(|r| { id: r.id, stock: r.stock })
+			.returning_one(|r| { id: r.id, stock: r.stock })
 			.ready()
 
 	## A page of products by name, and the number of all of them, as two
@@ -59,17 +59,17 @@ Shop :: [].{
 	page_size = 3
 
 	## The product with a barcode: an index lookup on the `unique_index`.
-	by_barcode : Str -> Sql.Prepared(Shop.Pg, List(Shop.Product))
-	by_barcode = |code| Sql.from(products).filter(|p| p.?barcode == Ok(code)).ready()
+	by_barcode : Str -> Sql.Prepared(Shop.Pg, Try(Shop.Product, [NotFound]))
+	by_barcode = |code| Sql.from(products).filter(|p| p.?barcode == Ok(code)).ready_one()
 
 	## The stock of a product.
-	stock_of : Str -> Sql.Prepared(Shop.Pg, List(I64))
-	stock_of = |sku| Sql.from(products).filter(|p| p.sku == sku).select(|p| p.stock).ready()
+	stock_of : Str -> Sql.Prepared(Shop.Pg, Try(I64, [NotFound]))
+	stock_of = |sku| Sql.from(products).filter(|p| p.sku == sku).select(|p| p.stock).ready_one()
 
 	# ----------------------------------------------------------- customers
 
-	add_customer : Shop.NewCustomer -> Sql.Prepared(Shop.Pg, List(I64))
-	add_customer = |c| Sql.insert(customers, c).returning(|r| r.id).ready()
+	add_customer : Shop.NewCustomer -> Sql.Prepared(Shop.Pg, I64)
+	add_customer = |c| Sql.insert(customers, c).returning_one(|r| r.id).ready()
 
 	# ----------------------------------------------------------- orders
 
@@ -83,8 +83,8 @@ Shop :: [].{
 			.returning(|p| { id: p.id, price: p.price })
 			.ready()
 
-	add_order : Shop.NewOrder -> Sql.Prepared(Shop.Pg, List(I64))
-	add_order = |o| Sql.insert(orders, o).returning(|r| r.id).ready()
+	add_order : Shop.NewOrder -> Sql.Prepared(Shop.Pg, I64)
+	add_order = |o| Sql.insert(orders, o).returning_one(|r| r.id).ready()
 
 	add_lines : List(Shop.Line) -> Sql.Prepared(Shop.Pg, Sql.Written)
 	add_lines = |ls| Sql.insert_many(lines, ls).ready()

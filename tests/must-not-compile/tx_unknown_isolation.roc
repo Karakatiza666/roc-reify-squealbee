@@ -25,6 +25,6 @@ pg_remove : I64 -> Sql.Prepared(Pg, Sql.Written)
 pg_remove = |id| Sql.delete(pg_people, |p| p.id == id).ready()
 
 snap! : Sql.Conn(Pg) => Try(Sql.Written, _)
-snap! = |conn| conn.transaction!({ isolation: Snapshot }, |tx| tx.run!(pg_remove(1)).map_err(|e| Db(e)))
+snap! = |conn| conn.transaction!({ isolation: Snapshot }, |tx| tx.run!(pg_remove(1)))
 
 main! = |_args| Ok({})

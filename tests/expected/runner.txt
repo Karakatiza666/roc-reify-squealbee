@@ -73,6 +73,25 @@ ok    split then
   > INSERT INTO "notes" AS "t1" ("tag", "text") VALUES (?1, ?2) RETURNING "id" AS "id"  [Text("q"), Text("h")]
   > ROLLBACK
 ok    split failure
+# ready_one: LIMIT 1, and the first row
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id") LIMIT 1  [Int(1)]
+ok    ready_one
+# ready_one with no row: NotFound
+  > PRAGMA foreign_keys = ON
+  > SELECT "t1"."born" AS "born", "t1"."id" AS "id", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE ("t1"."name" = ?1) LIMIT 1  [Text("zed")]
+ok    ready_one, NotFound
+# ready_one of a dynamic statement: LIMIT 1 as a placeholder
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" LIMIT ?1  [Int(1)]
+ok    dynamic ready_one
+# ready_value: the one row of totals
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+ok    ready_value
+# ready_value whose reply has no row: a Protocol error
+  > SELECT count(*) AS "n" FROM "people" AS "t1"
+ok    ready_value, no row
+# returning_one: the one returned row, with no list
+  > INSERT INTO "notes" AS "t1" ("text") VALUES (?1) RETURNING "id" AS "id"  [Text("j")]
+ok    returning_one
 # transaction: BEGIN IMMEDIATE, a read, a write, COMMIT
   > BEGIN IMMEDIATE
   > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(1)]

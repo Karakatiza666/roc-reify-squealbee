@@ -29,15 +29,15 @@ MsTx :: [].{
 		opened = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("ann", 100)).map_err(|e| Db(e))?
-				_ = tx.run!(open("bob", 50)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ann", 100))?
+				_ = tx.run!(open("bob", 50))?
 				Ok({})
 			},
 		)
 		$out = $out.append(equal("commit", opened.map_err(Str.inspect), Ok({})))
 		$out = $out.append(equal("commit: both rows", conn.run!(balances({})), Ok([("ann", 100), ("bob", 50)])))
 
-		serial = conn.transaction!({ isolation: Serializable }, |tx| tx.run!(open("zed", 5)).map_err(|e| Db(e)))
+		serial = conn.transaction!({ isolation: Serializable }, |tx| tx.run!(open("zed", 5)))
 		$out = $out.append(equal("a serializable transaction commits", serial.map_err(Str.inspect).map_ok(|_| {}), Ok({})))
 
 		# A failed statement does not end a SQL Server transaction: the body that
@@ -45,13 +45,13 @@ MsTx :: [].{
 		went_on = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(open("cy", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("cy", 1))?
 				caught = tx.run!(open("ann", 1))
-				_ = tx.run!(open("dee", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("dee", 1))?
 				Ok(caught.map_ok(|_| {}))
 			},
 		)
-		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on, Ok(Err(Server(Unique({ constraint: "accounts_owner_unique" }))))))
+		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on, Ok(Err(Db(Server(Unique({ constraint: "accounts_owner_unique" })))))))
 		$out = $out.append(equal("the rows of the body are kept, the failed row is not", conn.run!(owners({})), Ok(["ann", "bob", "cy", "dee", "zed"])))
 
 		# A savepoint: `atomic()` inside a transaction rolls back its own writes only.
@@ -59,7 +59,7 @@ MsTx :: [].{
 			{},
 			|tx| {
 				failed = tx.run!(open("gus", 1).then(open("ann", 1)).atomic())
-				_ = tx.run!(open("ivy", 1)).map_err(|e| Db(e))?
+				_ = tx.run!(open("ivy", 1))?
 				Ok(failed.is_err())
 			},
 		)
@@ -67,7 +67,7 @@ MsTx :: [].{
 		$out = $out.append(equal("atomic(): its writes roll back, the others stay", conn.run!(owners({})), Ok(["ann", "bob", "cy", "dee", "ivy", "zed"])))
 
 		# 19 G43: no read-only transaction on SQL Server: refused before `BEGIN`.
-		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)).map_err(|e| Db(e)))
+		read_only = conn.transaction!({ read_only: Bool.True }, |tx| tx.run!(open("jo", 1)))
 		$out = $out.append(
 			named(
 				"a read-only transaction is refused before BEGIN",
@@ -87,8 +87,8 @@ MsTx :: [].{
 		retried = conn.transaction!(
 			{},
 			|tx| {
-				_ = tx.run!(bump("a")).map_err(|e| Db(e))?
-				_ = tx.run!(bump("b")).map_err(|e| Db(e))?
+				_ = tx.run!(bump("a"))?
+				_ = tx.run!(bump("b"))?
 				Ok(tx.attempt())
 			},
 		)

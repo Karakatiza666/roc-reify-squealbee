@@ -27,7 +27,7 @@ pg_remove : I64 -> Sql.Prepared(Pg, Sql.Written)
 pg_remove = |id| Sql.delete(pg_people, |p| p.id == id).ready()
 
 guard! : Sql.Conn(Lite), I64 => Try(Sql.Written, _)
-guard! = |conn, n| conn.transaction!({}, |tx| if (n < 0) Err(Negative) else tx.run!(remove(n)).map_err(|e| Db(e)))
+guard! = |conn, n| conn.transaction!({}, |tx| if (n < 0) Err(Negative) else tx.run!(remove(n)))
 
 main! = |_args| Ok({})
 

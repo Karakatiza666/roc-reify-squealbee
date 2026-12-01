@@ -1,0 +1,3 @@
+returning_one_from.roc:18:131
+translation refused
+`returning_one` needs an insert of one row, and `insert_from` writes any number of rows
