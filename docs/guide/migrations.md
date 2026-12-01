@@ -1,14 +1,54 @@
 # Migrations
 
-The Roc schema is the source of truth. Each dialect of an app has a folder (`db/` for an app on one dialect; `db/postgres/` and `db/sqlite/` for one on both) with its snapshot (`schema.sql`: the DDL text of the schema that its migration files make) and its migration files. A person reads and commits each file. Each example app has the tool: `examples/shop/migrate.roc` (PostgreSQL) and `examples/tasks/migrate.roc` (SQLite). Copy one with its `db/` folder and `Migrations.roc`, and put your schema module in the place of `Shop.roc` or `Tasks.roc` ([examples](../../examples/README.md#migrations)).
+The Roc schema is the source of truth. Each dialect of an app has a folder (`db/` for an app on one dialect; `db/postgres/` and `db/sqlite/` for one on both) with its snapshot (`schema.sql`: the DDL text of the schema that its migration files make) and its migration files. A person reads and commits each file. The migration tool of an app is `MigrateCli` of the basic-cli adapters: the app's `migrate.roc` gives it the schema, the files and a connection ([the migration tool](#the-migration-tool)). Each example app has one: `examples/shop/migrate.roc` (PostgreSQL) and `examples/tasks/migrate.roc` (SQLite) ([examples](../../examples/README.md#migrations)).
 
 | Step | What you do | What runs |
 | --- | --- | --- |
 | Change the schema | Change the row types and the definitions | |
-| Plan | `roc tools/migrate.roc -- plan 0002_name` (`--drop`, `--rename posts.title=headline`, `--rename-table posts=articles`) | `Sql.plan(snapshot, schema)`: one file for each dialect, and the new snapshots |
-| Review | Read the `-- warning:` lines; give each value that a `-- reify: edit` line asks for, and remove the line; add the `import` lines that the tool prints | `Sql.migration(name, text)` refuses a file that still has an edit line |
+| Plan | `roc tools/migrate.roc -- plan add_tags` (`--drop`, `--rename posts.title=headline`, `--rename-table posts=articles`) | `Sql.plan(snapshot, schema)`: the next file (`0002_add_tags.sql`), the new snapshot, and `Migrations.roc` written again with the file in it |
+| Review | Read the `-- warning:` lines; give each value that a `-- reify: edit` line asks for, and remove the line | `Sql.migration(name, text)` refuses a file that still has an edit line |
 | CI | `roc test` of the snapshot check (below) | Fails when the schema has a change that no file has |
 | Deploy | At start: `conn.migrate!(files)`, then `conn.verify!(schema)` | The files that the database does not have, in order, each section in one transaction, with a checksummed history in `_reify_sql_migration` |
+
+## The migration tool
+
+`MigrateCli.main!(args, tool)` (in the basic-cli adapters, `cli_sql.MigrateCli`) is the whole tool. An app's `migrate.roc` gives it the folder of the snapshot and the files, the module that lists them (`Migrations.roc`, which the tool writes), the schema, that module's snapshot and files, and `connect!`, which makes the connection from the arguments after `up` or `verify`:
+
+<!-- snippet: examples/tasks/migrate.roc#tool -->
+```roc
+# The snapshot check: CI fails when the schema has a change that no file has.
+expect Sql.check(Migrations.snapshot, Tasks.schema).is_ok()
+expect Migrations.all.is_ok()
+
+main! = |args| MigrateCli.main!(
+	args,
+	{
+		folder: "examples/tasks/db",
+		module_file: "examples/tasks/Migrations.roc",
+		schema: Tasks.schema,
+		snapshot: Migrations.snapshot,
+		files: Migrations.files,
+		connect!: |rest| match rest {
+			[path] => {
+				db = Sqlite.open!(Path.unix(path), {}).map_err(Str.inspect)?
+				Sql.connect!(SqliteCli.driver(db)).map_err(Str.inspect)
+			}
+			_ => Err("`up` and `verify` take the database file: up tasks.sqlite")
+		},
+	},
+)
+```
+
+| Command | What it does |
+| --- | --- |
+| `plan NAME` (`--drop`, `--rename t.from=to`, `--rename-table old=new`) | Writes `<folder>/migrations/NAME.sql` and the new `<folder>/schema.sql`, then writes `Migrations.roc` again with the file in it. A `NAME` that does not start with a digit gets the next number: `plan add_tags` after `0001_init` writes `0002_add_tags.sql` |
+| `check` | Exits 1 when the schema has a change that no file has, or when `Migrations.roc` does not list the folder's files |
+| `files` | Writes `Migrations.roc` again from the folder's files, after you remove or rename one by hand |
+| `squash NAME` | One file in the place of all of them: planned from an empty database, its header names the files it replaces, and they are removed. A database that applied all of them records it and does not run it; an empty database runs it. It refuses while the snapshot is not the schema, or while a `KeepData` file kept a table or a column (plan a `--drop` file first). Statements written by hand in the old files (a plugin's setup, an edit) are not in it: copy them over before you commit |
+| `up ARGS..` | `connect!(ARGS)`, then the files the database does not have, then `verify!`: what a `KeepData` file kept and what `verify!` cannot compare are printed, other drift exits 1 |
+| `verify ARGS..` | The same, without applying a file |
+
+Roc reads no folder at build time (a file import names one file), so the list of files is code: `Migrations.roc` imports the snapshot and each file, and gives `snapshot`, `files` and `all` (the files parsed), which the app applies at start. The tool writes it; do not edit it. It imports the package as `sql`, and `folder` is inside the module's folder. To start an app, make an empty `db/schema.sql` and a `Migrations.roc` as the tool writes it with no file (`files = []`), then run `plan init`.
 
 ## The CI snapshot check
 

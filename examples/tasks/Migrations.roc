@@ -1,12 +1,11 @@
+# Written by the migration tool (MigrateCli: `plan`, `files`, `squash`);
+# do not edit. The snapshot and the migration files of db/, for the tool
+# and for the app, which applies them at start.
 import sql.Sql
 import "db/schema.sql" as snapshot_text : Str
 import "db/migrations/0001_init.sql" as m_0001_init : Str
 import "db/migrations/0002_tags_and_refs.sql" as m_0002_tags_and_refs : Str
 
-## The migration files of the tasks app and its snapshot, shared by
-## `migrate.roc` (which writes them) and `cli.roc` (which applies them at
-## start). After `migrate.roc -- plan`, add the new file here twice: as an
-## `import` and in `files`.
 Migrations :: [].{
 
 	## The snapshot: the DDL text of the schema that the files make.
