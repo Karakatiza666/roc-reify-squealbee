@@ -3836,7 +3836,7 @@ read_list = |nullable, replies| match replies {
 # pattern `Ok([first, ..])`: that form makes `roc build` (088b758) crash
 # with SIGSEGV in `boxy_lowering` for a PostgreSQL chain whose lambda captures
 # a value (Phase 14, agent F).
-read_head :List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound]), Sql.Error) where [row.Sql.Readable]
+read_head : List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound]), Sql.Error) where [row.Sql.Readable]
 read_head = |nullable, replies| match replies {
 	[reply] =>
 		match Decode.rows(reply, nullable) {
