@@ -313,8 +313,8 @@ bouncer! = |base| {
 	var $out = []
 	match (PgCli.driver({ ..base, application_name: "via-bouncer", settings: [("search_path", "b_schema, public")] }).acquire!)({}) {
 		Ok(c) => {
-			for k in [1, 2, 3] {
-				$out = $out.append(equal("PgBouncer: statement ${k.to_str()} has application_name, TimeZone, search_path", one!(c, "SELECT current_setting('application_name'), current_setting('TimeZone'), current_setting('search_path')"), Ok([[Text("via-bouncer"), Text("UTC"), Text("b_schema, public")]])))
+			for k in ["1", "2", "3"] {
+				$out = $out.append(equal("PgBouncer: statement ${k} has application_name, TimeZone, search_path", one!(c, "SELECT current_setting('application_name'), current_setting('TimeZone'), current_setting('search_path')"), Ok([[Text("via-bouncer"), Text("UTC"), Text("b_schema, public")]])))
 			}
 			match (c.begin!)("BEGIN") {
 				Ok(p) => {

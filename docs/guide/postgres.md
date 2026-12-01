@@ -108,17 +108,17 @@ Everything else is `Err(InvalidUrl(why))`, where `why` names the part: another q
 
 ## Behind PgBouncer
 
-PgBouncer in transaction pooling mode (`pool_mode = transaction`) gives each transaction, or each statement outside one, any server connection of its pool. The driver's own session parameters are startup parameters that PgBouncer tracks, so every server connection gets them. Checked with PgBouncer 1.26.1 in transaction mode in front of PostgreSQL 15, except where the row says "from PgBouncer's documentation":
+PgBouncer in transaction pooling mode (`pool_mode = transaction`) gives each transaction, or each statement outside one, any server connection of its pool. The driver's own session parameters are startup parameters that PgBouncer tracks, so every server connection gets them. The rows marked "checked" ran with PgBouncer 1.26.1 in transaction mode in front of PostgreSQL 15 (`scripts/pg_bouncer.sh` and `adapters/postgres/tests/driver.roc`); the others are from PgBouncer's documentation:
 
-| Item | Rule |
-| --- | --- |
-| `TimeZone`, `client_encoding`, `DateStyle`, `application_name` | Tracked by PgBouncer: they hold on every server connection |
-| `statement_timeout` | PgBouncer refuses a startup parameter it does not know (`unsupported startup parameter: statement_timeout`). Leave the option out and set it on the role (`ALTER ROLE app SET statement_timeout = '30s'`), or name it in `track_extra_parameters` (PgBouncer 1.20+) |
-| `search_path` and other `settings` | Refused the same way, unless PgBouncer names them in `track_extra_parameters` (1.20+; for example `track_extra_parameters = search_path`); else set them on the role |
-| `SET` in a plugin's `on_connect` | Reaches one server connection only: use `SET LOCAL` inside a transaction, or the role |
-| Migrations | Connect directly to PostgreSQL, not through PgBouncer: the runner holds a session advisory lock between its transactions (from PgBouncer's documentation: session state is not kept in transaction mode) |
-| Busy guard | Works: the Sync of the probe and the next statement are each a unit for PgBouncer |
-| TLS to a remote server | A PgBouncer on `127.0.0.1` with `server_tls_sslmode = verify-full` is a TLS tunnel for the driver (from PgBouncer's documentation) |
+| Item | Rule | Source |
+| --- | --- | --- |
+| `TimeZone`, `application_name` (and `client_encoding`, `DateStyle`) | Tracked by PgBouncer: they hold on every statement | Checked |
+| `statement_timeout` | PgBouncer refuses a startup parameter it does not track: `Server(Other({ code: "08P01", message: "unsupported startup parameter: statement_timeout" }))`. Leave the option out and set it on the role (`ALTER ROLE app SET statement_timeout = '30s'`) | Checked (the refusal) |
+| `search_path` and other `settings` | Refused the same way, unless PgBouncer names them in `track_extra_parameters` (1.20+; for example `track_extra_parameters = search_path`), or set them on the role | Checked (`search_path` tracked, `lock_timeout` refused) |
+| Busy guard | Works: a transaction keeps its server connection, and the probe reports it | Checked |
+| `SET` in a plugin's `on_connect` | Reaches one server connection only: use `SET LOCAL` inside a transaction, or the role | Documentation |
+| Migrations | Connect directly to PostgreSQL, not through PgBouncer: the runner holds a session advisory lock between its transactions, and transaction mode keeps no session state | Documentation |
+| TLS to a remote server | A PgBouncer on `127.0.0.1` with `server_tls_sslmode = verify-full` is a TLS tunnel for the driver | Documentation |
 
 ## SCRAM passwords
 
