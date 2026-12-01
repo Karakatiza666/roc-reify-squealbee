@@ -1290,7 +1290,8 @@ sequences = |p, t| match p.identity {
 ## table with an explicit index, or one that another table's foreign key
 ## references, every `ALTER` fails but `SET`/`DROP DEFAULT` and `ADD COLUMN`
 ## of a nullable column; constraints cannot be added or dropped; a key,
-## foreign key or CHECK column keeps its type; identity is a sequence default. `old`
+## foreign key or CHECK column keeps its type; identity is a sequence default;
+## a new NOT NULL column with a clock default fails on a keyed table. `old`
 ## is the snapshot after the renames. A copy of a referenced table is
 ## refused by `copy_of`.
 needs_copy : Migrate.Plan, Migrate.Model, Migrate.Table, Bool -> Bool
@@ -1317,7 +1318,11 @@ needs_copy = |p, old, n, drop| match old.tables.find_first(|o| o.name == n.name)
 		touched = not_default or added.any(|c| c.not_null) or (drop and !gone.is_empty()) or (!drop and gone.any(loose))
 		was_renamed = p.renames.any(|r| r.table == n.name) or p.table_renames.any(|r| r.to == n.name)
 		blocked = old.indexes.any(|i| i.table == n.name) or !referencing(old, n.name).is_empty()
-		constraints_changed or checks_changed or identity_changed or key_type or gone_key or (blocked and (touched or was_renamed))
+		# DuckDB 2.0.1 fills a new NOT NULL column with a clock default as an
+		# update, then fails on the table's key: "Cannot create index with
+		# outstanding updates".
+		clock_added = added.any(|c| c.not_null and !constant_default(c.default))
+		constraints_changed or checks_changed or identity_changed or key_type or gone_key or clock_added or (blocked and (touched or was_renamed))
 	}
 }
 
@@ -1416,6 +1421,23 @@ with_default = |text| match text.split_first(" NOT NULL") {
 	Err(_) => "${text} DEFAULT (NULL)"
 }
 
+## Whether a column's `DEFAULT (..)` text (or no default) is a constant: a
+## literal text, number, blob, `NULL`, `TRUE` or `FALSE`, as `Def.default`
+## writes them. A function call, such as the clock of `Def.default_now`, is not.
+constant_default : Str -> Bool
+constant_default = |text| {
+	inner = text.drop_prefix("DEFAULT (").drop_suffix(")")
+	if text == "" {
+		Bool.True
+	} else {
+		match inner.to_utf8() {
+			['\'', ..] | ['X', '\'', ..] | ['-', ..] => Bool.True
+			[b, ..] if b >= '0' and b <= '9' => Bool.True
+			_ => inner == "NULL" or inner == "TRUE" or inner == "FALSE"
+		}
+	}
+}
+
 ## SQLite: `ADD COLUMN`, `DROP COLUMN` where SQLite allows them, else the
 ## rebuild of 05 §9.5.
 rebuilt : Dialect.Renderer, Migrate.Table, Migrate.Table, Bool, List(Migrate.Index) -> Changes
@@ -1429,7 +1451,9 @@ rebuilt = |r, o, n, drop, staying| {
 		q = quote(c.name)
 		c.identity or o.constraints.any(|k| k.text.contains(q)) or staying.any(|i| i.table == o.name and i.text.contains(q))
 	}
-	addable = |c| !c.identity and (!c.not_null or c.default != "")
+	# SQLite's `ADD COLUMN` takes a constant default only: a clock default
+	# (`Def.default_now`) is a rebuild.
+	addable = |c| !c.identity and (!c.not_null or c.default != "") and constant_default(c.default)
 	needs = !changed.is_empty() or constraints_changed or o.strict != n.strict or added_columns.any(|c| !addable(c)) or (drop and gone_columns.any(used)) or (!drop and gone_columns.any(loose))
 	dropped_warnings = gone_columns.map(|c| Dropped("${n.name}.${c.name}"))
 	if !needs {
@@ -1598,3 +1622,9 @@ table_drift = |catalog, t, live, index_names| {
 	strict = if (reports.strict and live.strict != t.strict) [Strict({ table: t.name, expected: t.strict })] else []
 	missing.concat(extra).concat(differ).concat(keys).concat(index_missing).concat(index_extra).concat(strict)
 }
+
+# SQLite adds a column with a constant default in place, and rebuilds the
+# table for a clock default, which `ADD COLUMN` refuses ("Cannot add a column
+# with non-constant default").
+expect constant_default("") and constant_default("DEFAULT ('a''b')") and constant_default("DEFAULT (-1.5)") and constant_default("DEFAULT (0)") and constant_default("DEFAULT (X'00')") and constant_default("DEFAULT (NULL)")
+expect !constant_default("DEFAULT (strftime('%Y-%m-%dT%H:%M:%f000Z', 'now'))") and !constant_default("DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))")

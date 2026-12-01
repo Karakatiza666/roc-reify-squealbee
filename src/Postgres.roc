@@ -46,11 +46,34 @@ Postgres :: {}.{
 			{ prim: Code.prim(Postgres.Timestamptz.is_lte), name: "Postgres.Timestamptz.is_lte", lower: ordered(Le, Bool.False) },
 			{ prim: Code.prim(Postgres.Timestamptz.is_gt), name: "Postgres.Timestamptz.is_gt", lower: ordered(Lt, Bool.True) },
 			{ prim: Code.prim(Postgres.Timestamptz.is_gte), name: "Postgres.Timestamptz.is_gte", lower: ordered(Le, Bool.True) },
+			{ prim: Code.prim(Postgres.ilike), name: "Postgres.ilike", lower: |l| Ok(Call({ name: "ilike", args: l.args, distinct: Bool.False })) },
+			{ prim: Code.prim(Postgres.now_tz), name: "Postgres.now_tz", lower: |_| Ok(Call({ name: "now", args: [], distinct: Bool.False })) },
 		],
 		# Timestamps are read and written in UTC (05 §8.1).
 		on_connect: ["SET TimeZone = 'UTC'"],
 		classify: Dialect.postgres_classify,
 	}
+
+	## `text ILIKE pattern`: a match that ignores case by the database's
+	## locale (Unicode letters too, unlike `with_ascii_lowercased`), in a
+	## lambda of `filter_with` or `select_with`. `%` and `_` in `pattern` are
+	## wildcards, and a backslash escapes them: a user's search text goes
+	## through `Postgres.like_escaped` first, outside the lambda.
+	##
+	## pattern = "%${Postgres.like_escaped(q)}%"
+	## Sql.from(users).filter_with(|s, u| Postgres.ilike(s, u.name, pattern))
+	ilike : Sql.Scope(Sql.Db(d, { postgres : {}, ..c })), Str, Str -> Bool
+
+	## The text with each backslash, `%` and `_` escaped, so that `ilike`
+	## matches it literally.
+	like_escaped : Str -> Str
+	like_escaped = |text| text.replace_each("\\", "\\\\").replace_each("%", "\\%").replace_each("_", "\\_")
+
+	## The database clock as a `Postgres.Timestamptz` (`now()`, the time the
+	## transaction started), in a lambda that gets a `Sql.Scope`, on
+	## PostgreSQL and DuckDB. The session is in UTC, so its offset is 0.
+	## `Sql.now` gives a `Sql.Timestamp`.
+	now_tz : Sql.Scope(Sql.Db(d, c)) -> Postgres.Timestamptz
 
 	## The `BEGIN` of `conn.transaction!` (05 §6.3): the isolation level and
 	## `READ ONLY` go on `BEGIN` itself (`SET TRANSACTION` must come first, so
@@ -177,6 +200,11 @@ Postgres :: {}.{
 		..Dialect.standard,
 		expr: |r, e| match e {
 			InSlot(i) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("("), r.expr(i.value)?, Dialect.Pieces.text(" = ANY("), r.expr(Slot({ at: i.at, ty: ArrayOf(i.item) }))?, Dialect.Pieces.text("))")]))
+			# A `TIMESTAMP` in UTC, whatever the session's time zone (05 §8.1):
+			# `CURRENT_TIMESTAMP` alone is a `TIMESTAMPTZ`.
+			Keyword(CurrentTimestamp) => Ok(Dialect.Pieces.text("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')"))
+			# `Postgres.ilike`.
+			Call({ name: "ilike", args: [x, p], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("("), r.expr(x)?, Dialect.Pieces.text(" ILIKE "), r.expr(p)?, Dialect.Pieces.text(")")]))
 			_ => (Dialect.standard.expr)(r, e)
 		},
 	}

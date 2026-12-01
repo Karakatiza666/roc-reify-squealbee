@@ -203,6 +203,8 @@ Mssql :: {}.{
 			# UTF-8 bytes (03 R131): the collation only names the code page of the cast.
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("DATALENGTH(CAST("), r.expr(x)?, t(" COLLATE Latin1_General_100_CI_AS_SC_UTF8 AS VARCHAR(MAX)))")]))
 			# The sequence of an identity column (19 G36).
+			# `CHARINDEX` finds no empty text; Roc's `contains("")` holds.
+			Call({ name: "strpos", args: [x, p], distinct: Bool.False }) => Ok(cat([t("(CASE WHEN DATALENGTH("), r.expr(p)?, t(") = 0 THEN 1 ELSE CHARINDEX("), r.expr(p)?, t(", "), r.expr(x)?, t(") END)")]))
 			Call({ name: "nextval", args: [Literal(Text(seq))], distinct: Bool.False }) => Ok(cat([t("NEXT VALUE FOR "), r.ident(seq)?]))
 			Aggregate(a) => aggregate(r, a)
 			# `SUM` of an `INT` overflows at 2^31 and `AVG` of integers truncates: the value is cast first (19 G3).

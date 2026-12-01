@@ -15,7 +15,10 @@
 ##   in double precision. Comparisons of `F32` are kept.
 ## - `Dec` multiplication: `NUMERIC` keeps every digit of the product, Roc
 ##   rounds it to 18 decimals.
-## - `with_ascii_uppercased` and friends: locale-dependent on PostgreSQL (05 §8.5).
+## - `upper` and `lower` of SQL: locale-dependent on PostgreSQL and Unicode on
+##   MySQL (05 §8.5). `with_ascii_lowercased` and `with_ascii_uppercased` map
+##   only `A` to `Z`, as Roc does, through `translate` (or `REPLACE`): never
+##   the engine's `lower` or `upper`.
 ## - `Str` ordering: Roc has none.
 ##
 ## The table is a compile-time constant: only the translator reads it, and the
@@ -49,6 +52,20 @@ Builtins :: {}.{
 		Concat,
 		StartsWith,
 		EndsWith,
+
+		## `Str.contains`: a position test, never `LIKE` (whose `%` and `_` are
+		## patterns).
+		StrContains,
+
+		## `Str.with_ascii_lowercased`, `with_ascii_uppercased`: only `A` to `Z`
+		## change, as in Roc, on every dialect.
+		AsciiCase([Lower, Upper]),
+
+		## `Str.caseless_ascii_equals`: both sides with `A` to `Z` lowered.
+		CaselessEq,
+
+		## `Sql.now`: the database clock, in UTC (`Ast.Keyword(CurrentTimestamp)`).
+		Now,
 
 		## `Str.count_utf8_bytes`.
 		ByteLen,
@@ -108,6 +125,10 @@ Builtins :: {}.{
 		{ prim: Code.prim(Str.starts_with), form: StartsWith },
 		{ prim: Code.prim(Str.ends_with), form: EndsWith },
 		{ prim: Code.prim(Str.count_utf8_bytes), form: ByteLen },
+		{ prim: Code.prim(Str.contains), form: StrContains },
+		{ prim: Code.prim(Str.with_ascii_lowercased), form: AsciiCase(Lower) },
+		{ prim: Code.prim(Str.with_ascii_uppercased), form: AsciiCase(Upper) },
+		{ prim: Code.prim(Str.caseless_ascii_equals), form: CaselessEq },
 		{ prim: Code.prim(Str.is_empty), form: StrIsEmpty },
 		{ prim: Code.prim(Try.is_eq), form: Eq },
 		{ prim: Code.prim(Try.is_ok), form: IsOk },

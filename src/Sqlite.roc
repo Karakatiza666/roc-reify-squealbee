@@ -112,6 +112,12 @@ Sqlite :: {}.{
 			# Before 3.43 SQLite has no `octet_length`, and it has no `right`.
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("length(CAST("), r.expr(x)?, Dialect.Pieces.text(" AS BLOB))")]))
 			Call({ name: "right", args: [x, n], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("substr("), r.expr(x)?, Dialect.Pieces.text(", -("), r.expr(n)?, Dialect.Pieces.text("))")]))
+			Call({ name: "strpos", args: [x, p], distinct: Bool.False }) => r.expr(Call({ name: "instr", args: [x, p], distinct: Bool.False }))
+			# No `translate`; `lower` and `upper` would follow an ICU build's locale.
+			Call({ name: "translate", args: [x, Literal(Text(from)), Literal(Text(to))], distinct: Bool.False }) => r.expr(Dialect.translated(x, from, to))
+			# The package's fixed-width text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`):
+			# `%f` has milliseconds, so the microseconds are `000`.
+			Keyword(CurrentTimestamp) => Ok(Dialect.Pieces.text("strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')"))
 			_ => (Dialect.standard.expr)(r, e)
 		},
 		sql_type: |r, ty| match ty {

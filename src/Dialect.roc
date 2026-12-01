@@ -559,6 +559,19 @@ Dialect :: {}.{
 	standard : Dialect.Compiler
 	standard = { stmt: std_stmt, expr: std_expr, source: std_source, sql_type: std_sql_type, ddl: std_ddl }
 
+	## `translate(s, from, to)` with two literal texts, as nested
+	## `replace(.., 'A', 'a')` calls, for an engine with no `translate`
+	## (SQLite, MySQL). Each pair of characters is one call; `replace` is
+	## exact (case-sensitive) on both.
+	translated : Ast.Expr, Str, Str -> Ast.Expr
+	translated = |s, from, to| {
+		pairs = List.map2(from.to_utf8(), to.to_utf8(), |a, b| (a, b))
+		pairs.fold(
+			s,
+			|acc, (a, b)| Call({ name: "replace", args: [acc, Literal(Text(Str.from_utf8([a]) ?? "")), Literal(Text(Str.from_utf8([b]) ?? ""))], distinct: Bool.False }),
+		)
+	}
+
 	## The sequence of an identity column on a dialect with
 	## `Migrations.identity: Sequence` (03 R116): `<table>_<column>_seq`. The
 	## schema, the plan and the dialect's compiler name it the same way.
