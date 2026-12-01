@@ -197,17 +197,19 @@ answer = |result| match result {
 	Err(e) => failed(e)
 }
 
+# snippet: unique
 ## A unique key, a check or a foreign key is the client's fault: 409.
 failed : Sql.Error -> (U16, Str)
-failed = |e| match e {
-	# The key's name says which value is taken (Shop.roc: `unique` and `unique_index`).
-	Server(Unique({ constraint: "customers_email_unique" })) => (409, problem("the email is taken"))
-	Server(Unique({ constraint: "products_barcode_unique" })) => (409, problem("the barcode is taken"))
-	Server(Unique(_)) => (409, problem("a value that must be unique is taken"))
-	Server(ForeignKey) => (409, problem("no such row"))
-	Server(Check) => (409, problem("a value is out of range"))
+failed = |e| match (Sql.unique_columns(Shop.schema, e), e) {
+	# Which key of the schema the value repeats (Shop.roc: `unique` and `unique_index`).
+	(Ok({ table: "customers", columns: ["email"] }), _) => (409, problem("the email is taken"))
+	(Ok({ table: "products", columns: ["barcode"] }), _) => (409, problem("the barcode is taken"))
+	(_, Server(Unique(_))) => (409, problem("a value that must be unique is taken"))
+	(_, Server(ForeignKey)) => (409, problem("no such row"))
+	(_, Server(Check)) => (409, problem("a value is out of range"))
 	_ => (500, problem(Str.inspect(e)))
 }
+# snippet end: unique
 
 problem : Str -> Str
 problem = |text| Json.to_str({ error: text })
@@ -239,3 +241,5 @@ expect param("page=2&x=1")("page") == "2"
 expect param("page=2&x=1")("y") == ""
 expect failed(Server(Unique({ constraint: "" }))) == (409, "{\"error\":\"a value that must be unique is taken\"}")
 expect failed(Server(Unique({ constraint: "customers_email_unique" }))) == (409, "{\"error\":\"the email is taken\"}")
+expect failed(Server(Unique({ constraint: "products_barcode_unique" }))) == (409, "{\"error\":\"the barcode is taken\"}")
+expect failed(Server(Unique({ constraint: "products_sku_unique" }))) == (409, "{\"error\":\"a value that must be unique is taken\"}")

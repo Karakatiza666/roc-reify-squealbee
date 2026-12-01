@@ -154,7 +154,7 @@ main! = |args| {
 		Err(e) => return fail!("cannot connect: ${Str.inspect(e)}")
 	}
 	mig_failed = match Migrations.run_all!(mig_conn, Migrations.lite_versions, Migrations.lite_queries, Bool.True, report!) {
-		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.lite_shapes_create, Migrations.lite_shapes, "sqlite", Migrations.named_drift, report!)
+		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.lite_shapes_create, Migrations.lite_shapes, "sqlite", Migrations.named_drift, report!) + Migrations.uniques!(mig_conn, Migrations.lite_uniques_create, Migrations.lite_uniques, Bool.True, report!)
 		Err(e) => return fail!("a migration check could not run: ${e}")
 	}
 	mig_conn.close!()
@@ -245,7 +245,7 @@ postgres! = |{}| {
 		Err(e) => return fail!("cannot connect: ${Str.inspect(e)}")
 	}
 	mig_failed = match Migrations.run_all!(mig_conn, Migrations.pg_versions, Migrations.pg_queries, Bool.False, report!) {
-		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.pg_shapes_create, Migrations.pg_shapes, "postgres", Migrations.named_drift, report!)
+		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.pg_shapes_create, Migrations.pg_shapes, "postgres", Migrations.named_drift, report!) + Migrations.uniques!(mig_conn, Migrations.pg_uniques_create, Migrations.pg_uniques, Bool.True, report!)
 		Err(e) => return fail!("a PostgreSQL migration check could not run: ${e}")
 	}
 	mig_conn.close!()
@@ -286,7 +286,7 @@ duckdb! = |{}| {
 		Err(e) => return fail!("cannot connect: ${Str.inspect(e)}")
 	}
 	mig_failed = match Migrations.run_duck!(mig_conn, report!) {
-		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.duck_shapes_create, Migrations.duck_shapes, "duckdb", Migrations.duck_drift, report!)
+		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.duck_shapes_create, Migrations.duck_shapes, "duckdb", Migrations.duck_drift, report!) + Migrations.uniques!(mig_conn, Migrations.duck_uniques_create, Migrations.duck_uniques, Bool.False, report!)
 		Err(e) => return fail!("a DuckDB migration check could not run: ${e}")
 	}
 	mig_conn.close!()
@@ -327,7 +327,7 @@ mysql! = |{}| {
 		Err(e) => return fail!("cannot connect: ${Str.inspect(e)}")
 	}
 	mig_failed = match Migrations.run_my!(mig_conn, report!) {
-		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.my_shapes_create, Migrations.my_shapes, "mysql", Migrations.named_drift, report!)
+		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.my_shapes_create, Migrations.my_shapes, "mysql", Migrations.named_drift, report!) + Migrations.uniques!(mig_conn, Migrations.my_uniques_create, Migrations.my_uniques, Bool.True, report!)
 		Err(e) => return fail!("a MySQL migration check could not run: ${e}")
 	}
 	mig_conn.close!()
@@ -368,7 +368,7 @@ mssql! = |{}| {
 		Err(e) => return fail!("cannot connect: ${Str.inspect(e)}")
 	}
 	mig_failed = match Migrations.run_ms!(mig_conn, report!) {
-		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.ms_shapes_create, Migrations.ms_shapes, "mssql", Migrations.named_drift, report!)
+		Ok(n) => n + Migrations.exprs!(mig_conn, Migrations.ms_shapes_create, Migrations.ms_shapes, "mssql", Migrations.named_drift, report!) + Migrations.uniques!(mig_conn, Migrations.ms_uniques_create, Migrations.ms_uniques, Bool.True, report!)
 		Err(e) => return fail!("a SQL Server migration check could not run: ${e}")
 	}
 	mig_conn.close!()

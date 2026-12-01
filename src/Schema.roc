@@ -423,7 +423,96 @@ Schema :: {}.{
 		ordered = by_references(tables)?
 		Ok(ordered.join_map(|t| t.pre_texts.append(t.create_text)).concat(ordered.join_map(|t| t.index_texts)))
 	}
+
+	## The key of the tables that a unique violation names (03 R270), as
+	## `Dialect.ServerError`'s `Unique` carries it: the names this package
+	## gives (`<t>_pkey`, `<t>_<columns>_unique`: PostgreSQL, SQL Server,
+	## MySQL), MySQL's `<t>.PRIMARY`, or SQLite's columns (`<t>.<a>, <t>.<b>`).
+	## A name that PostgreSQL cut at 63 bytes matches the name it starts.
+	## `""` (DuckDB, 03 R137) is `Unnamed`; a name of no key of the tables is
+	## `NotInSchema` with it.
+	unique_key : List(Schema.Table), Str -> Try({ table : Str, columns : List(Str) }, [Unnamed, NotInSchema(Str)])
+	unique_key = |tables, reported| {
+		if reported.is_empty() {
+			return Err(Unnamed)
+		}
+		keys = tables.join_map(keys_of)
+		match keys.find_first(|k| k.names.any(|n| n == reported or cut_name(n, reported))) {
+			Ok(k) => Ok({ table: k.table, columns: k.columns })
+			Err(_) =>
+				match sqlite_columns(reported) {
+					Ok((on, cols)) =>
+						match keys.find_first(|k| k.table == on and same_set(k.columns, cols)) {
+							Ok(k) => Ok({ table: k.table, columns: k.columns })
+							Err(_) => Err(NotInSchema(reported))
+						}
+					Err(_) => Err(NotInSchema(reported))
+				}
+		}
+	}
 }
+
+## The unique keys of a table with the names an engine may report: the
+## primary key, each `unique`, each `unique_index`.
+keys_of : Schema.Table -> List({ table : Str, columns : List(Str), names : List(Str) })
+keys_of = |t| {
+	constraints = match t.create {
+		CreateTable(c) => c.constraints
+		_ => []
+	}
+	from_table = constraints.keep_oks(
+		|k| match k {
+			PrimaryKey(cols) => Ok({ table: t.name, columns: cols, names: ["${t.name}_pkey", "${t.name}.PRIMARY"] })
+			Unique(u) => Ok({ table: t.name, columns: u.columns, names: [u.name] })
+			_ => Err(NotAKey)
+		},
+	)
+	from_indexes = t.indexes.keep_oks(
+		|x| match x {
+			CreateIndex(i) if i.unique => {
+				cols = i.keys.keep_oks(
+					|k| match k {
+						Column(c) => Ok(c.name)
+						_ => Err(NotAColumn)
+					},
+				)
+				Ok({ table: t.name, columns: cols, names: [i.name] })
+			}
+			_ => Err(NotAKey)
+		},
+	)
+	from_table.concat(from_indexes)
+}
+
+## Whether `reported` is `name` cut where PostgreSQL cuts a name (63 bytes,
+## at a character's start).
+cut_name : Str, Str -> Bool
+cut_name = |name, reported| {
+	n = reported.count_utf8_bytes()
+	name.count_utf8_bytes() > 63 and n >= 60 and n <= 63 and name.starts_with(reported)
+}
+
+## SQLite's `t.a, t.b`: the table and the columns.
+sqlite_columns : Str -> Try((Str, List(Str)), [NotColumns])
+sqlite_columns = |text| {
+	pairs = text.split_on(", ").map_try(
+		|p| match p.split_first(".") {
+			Ok(x) if !x.before.is_empty() and !x.after.is_empty() => Ok((x.before, x.after))
+			_ => Err(NotColumns)
+		},
+	)?
+	match pairs.first() {
+		Ok((on, _)) if pairs.all(|(tb, _)| tb == on) => Ok((on, pairs.map(|(_, c)| c)))
+		_ => Err(NotColumns)
+	}
+}
+
+expect sqlite_columns("users.email") == Ok(("users", ["email"]))
+expect sqlite_columns("pairs.a, pairs.b") == Ok(("pairs", ["a", "b"]))
+expect sqlite_columns("pairs.a, other.b").is_err()
+expect sqlite_columns("users_email_unique").is_err()
+expect cut_name("${Str.repeat("a", 70)}_unique", Str.repeat("a", 63))
+expect !cut_name("t_a_unique", "t_a")
 
 ## The tables in an order where each comes after the tables it references
 ## (03 R12): at each step the first table of the list, among those not yet
