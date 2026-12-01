@@ -4,24 +4,46 @@ import sql.Sql
 ## a post with its author and its comments in one statement. The comments
 ## come newest first (`sort_by_reversed`); a post with no comment has `[]`;
 ## the text has quotes, a tab, non-ASCII and a character outside the BMP; a
-## nullable field is absent and present; a Bool column is read whole. Run on
-## PostgreSQL (`cli pg`), DuckDB (`cli duck`), MySQL (`cli my`) and SQL
-## Server (`cli ms`), each on a fresh database.
+## nullable field is absent and present; a Bool column is read whole. Run by
+## tests/e2e/nested.roc on DuckDB, MySQL and SQL Server through their relays.
 Nested :: [].{
 
 	Outcome : { name : Str, problem : Try({}, Str) }
 
+	## The statements of the checks, for one database type. Build them in a
+	## top-level constant for each type (`Nested.stmts({})`), so that they are
+	## rendered while the compiler runs and the translator stays out of the
+	## program (05 §14.2).
+	Stmts(db) : {
+		create : Sql.Prepared(db, {}),
+		authors : Sql.Prepared(db, Sql.Written),
+		posts : Sql.Prepared(db, Sql.Written),
+		comments : Sql.Prepared(db, Sql.Written),
+		pages : Sql.Prepared(db, List(Page)),
+		bodies : Sql.Prepared(db, List({ id : I64, bodies : List(Str) })),
+	}
+
+	stmts : {} -> Nested.Stmts(Sql.Db(d, c)) where [d.Sql.Dialect]
+	stmts = |{}| {
+		create: Sql.create([authors({}).define().primary_key(|a| a.id).done(), posts({}).define().primary_key(|p| p.id).done(), comments({}).define().primary_key(|c| c.id).done()]),
+		authors: Sql.insert_many(authors({}), author_rows).ready(),
+		posts: Sql.insert_many(posts({}), post_rows).ready(),
+		comments: Sql.insert_many(comments({}), comment_rows).ready(),
+		pages: pages({}),
+		bodies: bodies(1),
+	}
+
 	## Creates the tables, writes the rows and reads them back nested. The
 	## result is the number of checks that failed.
-	run_all! : Sql.Conn(Sql.Db(d, c)), (Nested.Outcome => {}) => Try(U64, Sql.Error) where [d.Sql.Dialect]
-	run_all! = |conn, report!| {
-		_ = conn.run!(Sql.create([authors({}).define().primary_key(|a| a.id).done(), posts({}).define().primary_key(|p| p.id).done(), comments({}).define().primary_key(|c| c.id).done()]))?
-		_ = conn.run!(Sql.insert_many(authors({}), author_rows).ready())?
-		_ = conn.run!(Sql.insert_many(posts({}), post_rows).ready())?
-		_ = conn.run!(Sql.insert_many(comments({}), comment_rows).ready())?
+	run_all! : Sql.Conn(db), Nested.Stmts(db), (Nested.Outcome => {}) => Try(U64, Sql.Error)
+	run_all! = |conn, s, report!| {
+		_ = conn.run!(s.create)?
+		_ = conn.run!(s.authors)?
+		_ = conn.run!(s.posts)?
+		_ = conn.run!(s.comments)?
 		outcomes = [
-			equal("nested: posts with their author and comments, newest comment first", conn.run!(pages({})), Ok(want)),
-			equal("nested: one post's comment bodies", conn.run!(bodies(1)), Ok([{ id: 1, bodies: ["🐦 bird", "say \"hi\"\tthere"] }])),
+			equal("nested: posts with their author and comments, newest comment first", conn.run!(s.pages), Ok(want)),
+			equal("nested: one post's comment bodies", conn.run!(s.bodies), Ok([{ id: 1, bodies: ["🐦 bird", "say \"hi\"\tthere"] }])),
 		]
 		var $failed = 0
 		for o in outcomes {
