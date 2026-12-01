@@ -15,9 +15,9 @@ The dialect `Sqlite` writes SQL for SQLite 3.37 and newer. Its database type is 
 | Upsert of literal rows of two shapes | A literal multi-row `on_conflict` whose rows leave out different `?:` fields would be two statements, so a key repeated across them would be applied in turn. It stops the build: `an upsert whose rows become more than one statement; give the rows as a list has no form on sqlite` (03 R176). `on_conflict_ignore` (`DO NOTHING`) is not refused: two statements keep the first row, as one does | Give the rows as a list that the program captures (`insert_many(t, rows)`, checked when it runs), or give every row the same fields |
 | `on_conflict_ignore` with a repeated key | The first row is kept, with no error, as on PostgreSQL | Nothing |
 | Isolation levels | None: SQLite is serialisable, so `isolation` is ignored. `transaction!` starts with `BEGIN IMMEDIATE` (the write lock), or the `sqlite_mode` you give. A read-only transaction is `BEGIN DEFERRED` with `PRAGMA query_only` on | Nothing |
-| Busy | `SQLITE_BUSY` (5) is `Server(Busy)` and `SQLITE_BUSY_SNAPSHOT` (517) is `Server(BusySnapshot)`: `transaction!` retries both | Set a `busy_timeout` when you open the database |
+| Busy | `SQLITE_BUSY` (5) is `Server(Busy(_))` and `SQLITE_BUSY_SNAPSHOT` (517) is `Server(BusySnapshot(_))`: `transaction!` retries both | Set a `busy_timeout` when you open the database |
 | The outer `Conn` in a transaction body | Not refused yet on `SqliteCli` and `SqliteServer` ([Transactions](transactions.md#do-not-use-the-outer-conn-in-the-body)) | Use `tx.run!` in the body |
-| Errors | 2067 and 1555 are `Unique` (the constraint is the text after `UNIQUE constraint failed: `, such as `users.email`), 787 `ForeignKey` (and 1811 for a `RESTRICT` action), 275 `Check`, 1299 `NotNull` | Nothing |
+| Errors | 2067 and 1555 are `Unique` (the constraint is the text after `UNIQUE constraint failed: `, such as `users.email`), 787 `ForeignKey` (and 1811 for a `RESTRICT` action; SQLite names no constraint, so its `constraint` is `""`), 275 `Check` (its `constraint` is the name after `CHECK constraint failed: `), 1299 `NotNull` (its `column` is the column after the table, `email` of `users.email`). The `info` has `code` and `message` only | Nothing |
 
 ## Migrations
 

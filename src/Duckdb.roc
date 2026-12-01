@@ -86,27 +86,28 @@ Duckdb :: {}.{
 	## `Unique` has `""` (03 R137).
 	classify : Dialect.ServerFailure -> Dialect.ServerError
 	classify = |f| {
+		info = Dialect.info_of(f)
 		code = f.code.with_ascii_lowercased()
 		text = f.message.with_ascii_lowercased()
 		if code == "constraint error" {
 			if text.contains("duplicate key") {
-				Unique({ constraint: "" })
+				Unique({ constraint: "", info })
 			} else if text.contains("foreign key") {
-				ForeignKey
+				ForeignKey({ constraint: "", info })
 			} else if text.contains("check constraint") {
-				Check
+				Check({ constraint: "", info })
 			} else if text.contains("not null") {
-				NotNull
+				NotNull({ column: "", info })
 			} else {
-				Other(f)
+				Other(info)
 			}
 		} else if code == "transactioncontext error" and text.contains("failed to commit") and text.contains("duplicate key") {
 			# Two transactions that insert one key: the second COMMIT fails (20 Q-12.2.2).
-			Unique({ constraint: "" })
+			Unique({ constraint: "", info })
 		} else if code == "transactioncontext error" and text.contains("conflict") {
-			Serialization
+			Serialization({ info: info })
 		} else {
-			Other(f)
+			Other(info)
 		}
 	}
 
@@ -634,11 +635,43 @@ expect Duckdb.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only
 expect Duckdb.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.True }).begin == "BEGIN TRANSACTION READ ONLY"
 
 # Classification by message text, case ignored (20 F-12.0.12, 03 R137).
-expect Duckdb.classify({ code: "Constraint Error", message: "Duplicate key \"id: 1\" violates primary key constraint." }) == Unique({ constraint: "" })
-expect Duckdb.classify({ code: "Constraint Error", message: "PRIMARY KEY or UNIQUE constraint violation: duplicate key \"1, a\"" }) == Unique({ constraint: "" })
-expect Duckdb.classify({ code: "Constraint Error", message: "Violates foreign key constraint because key \"id: 99\" does not exist in the referenced table" }) == ForeignKey
-expect Duckdb.classify({ code: "Constraint Error", message: "CHECK constraint failed on table \"e\" with expression CHECK((c > 0))" }) == Check
-expect Duckdb.classify({ code: "Constraint Error", message: "NOT NULL constraint failed: e.n" }) == NotNull
-expect Duckdb.classify({ code: "TransactionContext Error", message: "Failed to commit: PRIMARY KEY or UNIQUE constraint violation: duplicate key \"3\"" }) == Unique({ constraint: "" })
-expect Duckdb.classify({ code: "TransactionContext Error", message: "Conflict on update!" }) == Serialization
-expect Duckdb.classify({ code: "TransactionContext Error", message: "Current transaction is aborted (please ROLLBACK)" }) == Other({ code: "TransactionContext Error", message: "Current transaction is aborted (please ROLLBACK)" })
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "Constraint Error", message: "Duplicate key \"id: 1\" violates primary key constraint." }
+	Duckdb.classify(f) == Unique({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "Constraint Error", message: "PRIMARY KEY or UNIQUE constraint violation: duplicate key \"1, a\"" }
+	Duckdb.classify(f) == Unique({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "Constraint Error", message: "Violates foreign key constraint because key \"id: 99\" does not exist in the referenced table" }
+	Duckdb.classify(f) == ForeignKey({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "Constraint Error", message: "CHECK constraint failed on table \"e\" with expression CHECK((c > 0))" }
+	Duckdb.classify(f) == Check({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "Constraint Error", message: "NOT NULL constraint failed: e.n" }
+	Duckdb.classify(f) == NotNull({ column: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "TransactionContext Error", message: "Failed to commit: PRIMARY KEY or UNIQUE constraint violation: duplicate key \"3\"" }
+	Duckdb.classify(f) == Unique({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "TransactionContext Error", message: "Conflict on update!" }
+	Duckdb.classify(f) == Serialization({ info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "TransactionContext Error", message: "Current transaction is aborted (please ROLLBACK)" }
+	Duckdb.classify(f) == Other(Dialect.info_of(f))
+}

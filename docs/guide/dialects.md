@@ -68,7 +68,7 @@ main! = |_args| {
 }
 ```
 
-A driver must give every error that the engine reports as `Server({ code, message })`, with the engine's own code (SQLSTATE, the error number, or DuckDB's error type): the dialect's `classify` reads it, `transaction!` retries by it, and a dialect with `error_aborts` needs it (below). An error of the connection itself is `Connection`, `Timeout` or `Protocol`.
+A driver must give every error that the engine reports as `Server({ code, message })`, with the engine's own code (SQLSTATE, the error number, or DuckDB's error type), and any other field of `Dialect.ServerFailure` that the engine gives (`detail`, `hint`, `position`, `table`, `column`, `constraint`, ..: each is optional): the dialect's `classify` reads it (`Dialect.info_of(failure)` is the `info` that each class carries), `transaction!` retries by it, and a dialect with `error_aborts` needs it (below). An error of the connection itself is `Connection`, `Timeout` or `Protocol`.
 
 ## A dialect of your own
 

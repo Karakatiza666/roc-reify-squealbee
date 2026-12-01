@@ -51,6 +51,10 @@ The driver sends the password as its UTF-8 bytes and does not apply SASLprep. Us
 
 After any `Connection` error from the stream (a read or a write failed, or timed out with no answer to the cancel request), the session is out of step with the server: the next statement can read the reply of the last one. Do not use that `Conn` again. Let it go and connect again. A server error (`Server(..)`) and a `Timeout` are different: the session stays usable.
 
+## Server errors
+
+The drivers keep every field of the server's ErrorResponse that an app can act on: `detail`, `hint`, `position`, `context`, `schema`, `table`, `column`, `data_type` and `constraint`, besides the SQLSTATE and the message. `e.info()` gives them, and `e.to_str()` writes them one to a line ([Errors](errors.md#what-the-server-said)). The message is the server's own text, in the server's language (`lc_messages`); the names are in their fields, so `Unique`, `ForeignKey` and `Check` carry the constraint's name and `NotNull` the column in any language.
+
 ## Statement timeouts and cancel requests
 
 There are two limits. The first is the server's, and it is the one to set:

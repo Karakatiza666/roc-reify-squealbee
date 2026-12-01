@@ -258,7 +258,7 @@ Migrations :: [].{
 			$state = { snapshot: x.snapshot, files: x.files }
 			more = after_step!(conn, q, i, Bool.False, $state.files)?
 			# 03 R153: the CHECK on the column whose type changed still holds.
-			checked = if (i == 3) [equal("v4: the CHECK on the changed column holds", conn.run!(add_headline(1, "neg", -1)).map_ok(|_| {}), Err(Server(Check)))] else []
+			checked = if (i == 3) [equal("v4: the CHECK on the changed column holds", conn.run!(add_headline(1, "neg", -1)).map_ok(|_| {}).map_err(brief), Err("Server(Check)"))] else []
 			keyed = ms_unique_index!(conn, i)
 			for o in x.outcomes.concat(more).concat(checked).concat(keyed) {
 				report!(o)
@@ -313,7 +313,7 @@ Migrations :: [].{
 			$state = { snapshot: x.snapshot, files: x.files }
 			more = after_step!(conn, q, i, Bool.False, $state.files)?
 			# 03 R153: the CHECK on the column whose type changed still holds.
-			checked = if (i == 3) [equal("v4: the CHECK on the changed column holds", conn.run!(add_headline(1, "neg", -1)).map_ok(|_| {}), Err(Server(Check)))] else []
+			checked = if (i == 3) [equal("v4: the CHECK on the changed column holds", conn.run!(add_headline(1, "neg", -1)).map_ok(|_| {}).map_err(brief), Err("Server(Check)"))] else []
 			for o in x.outcomes.concat(more).concat(checked) {
 				report!(o)
 				if o.problem.is_err() {
@@ -642,14 +642,14 @@ ms_unique_index! = |conn, i| match i {
 		[
 			equal("v11: two rows without the unique_index key", (dee, eve), (Ok({}), Ok({}))),
 			equal("v11: a row with the key", first, Ok({})),
-			equal("v11: a repeated key is refused with the index's name", again, Err(Server(Unique({ constraint: "members_phone_unique" })))),
+			equal("v11: a repeated key is refused with the index's name", again.map_err(brief), Err("Server(Unique({ constraint: \"members_phone_unique\" }))")),
 		]
 	}
 	11 => {
 		email = conn.run!(add_member("ann2", "ann@x")).map_ok(|_| {})
 		phone = conn.run!(add_member_phone("hal", "hal@x", "555")).map_ok(|_| {})
 		[
-			equal("v12: a repeated email is refused with the key's name", email, Err(Server(Unique({ constraint: "members_email_unique" })))),
+			equal("v12: a repeated email is refused with the key's name", email.map_err(brief), Err("Server(Unique({ constraint: \"members_email_unique\" }))")),
 			equal("v12: the plain index of phone takes a repeated phone", phone, Ok({})),
 		]
 	}
@@ -788,7 +788,7 @@ duck_after! = |conn, i| match i {
 		_ = conn.run!(duck_add_post).map_err(Str.inspect)?
 		Ok([
 			equal("d8: the copied table keeps its ids, and its sequence goes on", conn.run!(duck_posts), Ok([(1, "hello"), (2, "world"), (3, "again")])),
-			equal("d8: the new CHECK of the copy holds", conn.run!(duck_add_big).map_ok(|_| {}), Err(Server(Check))),
+			equal("d8: the new CHECK of the copy holds", conn.run!(duck_add_big).map_ok(|_| {}).map_err(brief), Err("Server(Check)")),
 		])
 	}
 	_ => Ok([])
@@ -824,7 +824,7 @@ after_step! = |conn, q, i, sqlite, files| match i {
 	5 => {
 		refused = conn.run!(q.delete_ann)
 		Ok([
-			equal("v6: the changed foreign key refuses a delete", refused.map_ok(|_| {}), Err(Server(ForeignKey))),
+			equal("v6: the changed foreign key refuses a delete", refused.map_ok(|_| {}).map_err(brief), Err("Server(ForeignKey)")),
 			equal("v6: the new nullable key column is absent", conn.run!(q.reviewers), Ok([Err(Null), Err(Null)])),
 		])
 	}
@@ -843,7 +843,7 @@ after_step! = |conn, q, i, sqlite, files| match i {
 	8 =>
 		Ok([
 			equal("v9: the renamed tables keep their rows", (conn.run!(q.article_headlines), conn.run!(q.member_names)), (Ok(["hello"]), Ok(["ann", "bob"]))),
-			equal("v9: the foreign key follows the renamed parent", conn.run!(q.delete_member_ann).map_ok(|_| {}), Err(Server(ForeignKey))),
+			equal("v9: the foreign key follows the renamed parent", conn.run!(q.delete_member_ann).map_ok(|_| {}).map_err(brief), Err("Server(ForeignKey)")),
 		])
 	9 =>
 		Ok([
@@ -1196,4 +1196,21 @@ quoted_name : Str -> Str
 quoted_name = |s| match s.drop_prefix("CREATE TABLE ").split_first(" (") {
 	Ok(parts) => parts.before
 	Err(_) => ""
+}
+
+## An error as 0.0.1's `Str.inspect` wrote it: a server error's class and key
+## without the rest of what the server said, which differs by engine.
+brief : Sql.Error -> Str
+brief = |e| match e {
+	Server(Unique({ constraint, .. })) => "Server(Unique({ constraint: ${Str.inspect(constraint)} }))"
+	Server(ForeignKey(_)) => "Server(ForeignKey)"
+	Server(Check(_)) => "Server(Check)"
+	Server(NotNull(_)) => "Server(NotNull)"
+	Server(Serialization(_)) => "Server(Serialization)"
+	Server(Deadlock(_)) => "Server(Deadlock)"
+	Server(Busy(_)) => "Server(Busy)"
+	Server(BusySnapshot(_)) => "Server(BusySnapshot)"
+	Server(LockNotAvailable(_)) => "Server(LockNotAvailable)"
+	Server(Other(i)) => "Server(Other({ code: ${Str.inspect(i.code)}, message: ${Str.inspect(i.message)} }))"
+	_ => Str.inspect(e)
 }

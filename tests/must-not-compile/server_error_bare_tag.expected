@@ -1,0 +1,9 @@
+server_error_bare_tag.roc:13:2
+errors: 2
+The first pattern in this match is incompatible.
+Server(Unique({ constraint }))
+Hint: This record is missing the field: info
+server_error_bare_tag.roc:19:2
+Server(ForeignKey)
+RolledBack, Server([ForeignKey])
+These can never match!

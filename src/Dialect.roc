@@ -690,31 +690,85 @@ Dialect :: {}.{
 	## `tag` is the command tag: PostgreSQL answers the `COMMIT` of an aborted transaction with `ROLLBACK`.
 	Reply : { rows : List(Dialect.Row), affected : U64, tag : Str }
 
-	## What the server said, before classification.
-	ServerFailure : { code : Str, message : Str }
+	## What the server said, as a driver gives it, before classification.
+	## `code` and `message` are required; a driver gives the other fields it
+	## has (the PostgreSQL drivers give every one, from the ErrorResponse).
+	## `position` is the 1-based character in the statement's text.
+	ServerFailure : {
+		code : Str,
+		message : Str,
+		detail ?: Str,
+		hint ?: Str,
+		position ?: U64,
+		context ?: Str,
+		schema ?: Str,
+		table ?: Str,
+		column ?: Str,
+		data_type ?: Str,
+		constraint ?: Str,
+	}
 
-	## A server error, classified from SQLSTATE or SQLite's extended result codes.
+	## Everything the server said about an error, as the app reads it
+	## (`Sql.Error.info`, and the `info` of each `ServerError` class): a
+	## field that the engine or the driver did not give is "" (`position` 0).
+	## `position` is the 1-based character in the statement's text
+	## (PostgreSQL's `P`).
+	ServerInfo : {
+		code : Str,
+		message : Str,
+		detail : Str,
+		hint : Str,
+		position : U64,
+		context : Str,
+		schema : Str,
+		table : Str,
+		column : Str,
+		data_type : Str,
+		constraint : Str,
+	}
+
+	## The info of a failure, with "" and 0 for what the driver left out.
+	info_of : Dialect.ServerFailure -> Dialect.ServerInfo
+	info_of = |f| {
+		code: f.code,
+		message: f.message,
+		detail: f.?detail ?? "",
+		hint: f.?hint ?? "",
+		position: f.?position ?? 0,
+		context: f.?context ?? "",
+		schema: f.?schema ?? "",
+		table: f.?table ?? "",
+		column: f.?column ?? "",
+		data_type: f.?data_type ?? "",
+		constraint: f.?constraint ?? "",
+	}
+
+	## A server error, classified from SQLSTATE, SQLite's extended result
+	## codes or the engine's error number. Every class carries `info`, all
+	## that the server said; a pattern names the fields it reads and ends
+	## with `..` (`Unique({ constraint, .. })`), so that a field added later
+	## does not break it.
 	##
-	## `Unique({ constraint })` names the key that a write repeated, as the
-	## engine gives it: PostgreSQL, MySQL and SQL Server give the constraint's
-	## or the unique index's name (`users_email_unique`), MySQL its primary
-	## key as `users.PRIMARY` (03 R271); SQLite gives its columns
+	## `Unique({ constraint, .. })` names the key that a write repeated, as
+	## the engine gives it: PostgreSQL, MySQL and SQL Server give the
+	## constraint's or the unique index's name (`users_email_unique`), MySQL
+	## its primary key as `users.PRIMARY` (03 R271); SQLite gives its columns
 	## (`users.email`); DuckDB names none, so it is `""` (03 R137).
 	## `Sql.unique_columns` maps each to the schema's table and columns.
-	## PostgreSQL's name is the last double-quoted name of the message; the
-	## drivers of this package put the ErrorResponse's constraint field (`n`)
-	## there when the server's language quotes it otherwise.
+	## `ForeignKey` and `Check` name the constraint, `NotNull` the column,
+	## where the engine says them (PostgreSQL always; SQLite a check's name
+	## and a column; the others `""` for now).
 	ServerError : [
-		Unique({ constraint : Str }),
-		ForeignKey,
-		Check,
-		NotNull,
-		Serialization,
-		Deadlock,
-		Busy,
-		BusySnapshot,
-		LockNotAvailable,
-		Other(Dialect.ServerFailure),
+		Unique({ constraint : Str, info : Dialect.ServerInfo }),
+		ForeignKey({ constraint : Str, info : Dialect.ServerInfo }),
+		Check({ constraint : Str, info : Dialect.ServerInfo }),
+		NotNull({ column : Str, info : Dialect.ServerInfo }),
+		Serialization({ info : Dialect.ServerInfo }),
+		Deadlock({ info : Dialect.ServerInfo }),
+		Busy({ info : Dialect.ServerInfo }),
+		BusySnapshot({ info : Dialect.ServerInfo }),
+		LockNotAvailable({ info : Dialect.ServerInfo }),
+		Other(Dialect.ServerInfo),
 	]
 
 	## `InTransaction`: the connection is pinned by a transaction that is still
@@ -746,36 +800,58 @@ Dialect :: {}.{
 
 	## SQLite's classification (05 §10.1), from the extended result code that a
 	## driver puts in `code` (`2067` is `SQLITE_CONSTRAINT_UNIQUE`), and from
-	## the message for the constraint's name. Public, so a driver of another
-	## SQLite-like engine can use it.
+	## the message for the constraint's name: a unique key's columns
+	## (`UNIQUE constraint failed: users.email`), a check's name (`CHECK
+	## constraint failed: age_positive`), a NOT NULL column (`NOT NULL
+	## constraint failed: users.email` gives `email`). A foreign key failure
+	## names nothing (`""`). Public, so a driver of another SQLite-like
+	## engine can use it.
 	sqlite_classify : Dialect.ServerFailure -> Dialect.ServerError
-	sqlite_classify = |f| match f.code {
-		"2067" | "1555" => Unique({ constraint: f.message.drop_prefix("UNIQUE constraint failed: ") })
-		"787" => ForeignKey
-		# SQLITE_CONSTRAINT_TRIGGER: a RESTRICT foreign key action refuses with it (15 F-8.7).
-		"1811" if f.message.starts_with("FOREIGN KEY") => ForeignKey
-		"275" => Check
-		"1299" => NotNull
-		"5" => Busy
-		"517" => BusySnapshot
-		_ => Other(f)
+	sqlite_classify = |f| {
+		info = Dialect.info_of(f)
+		match f.code {
+			"2067" | "1555" => Unique({ constraint: f.message.drop_prefix("UNIQUE constraint failed: "), info })
+			"787" => ForeignKey({ constraint: "", info })
+			# SQLITE_CONSTRAINT_TRIGGER: a RESTRICT foreign key action refuses with it (15 F-8.7).
+			"1811" if f.message.starts_with("FOREIGN KEY") => ForeignKey({ constraint: "", info })
+			"275" => Check({ constraint: after_prefix(f.message, "CHECK constraint failed: "), info })
+			"1299" => NotNull({ column: after_dot(after_prefix(f.message, "NOT NULL constraint failed: ")), info })
+			"5" => Busy({ info: info })
+			"517" => BusySnapshot({ info: info })
+			_ => Other(info)
+		}
 	}
 
-	## PostgreSQL's classification (05 §10.1), from SQLSTATE. A unique key's
-	## name is the last double-quoted name of the message (`duplicate key
-	## value violates unique constraint "users_email_unique"`), or `""`.
+	## PostgreSQL's classification (05 §10.1), from SQLSTATE. A key's or a
+	## check's name is the field `constraint` (the ErrorResponse's `n`); for a
+	## driver that leaves it out, a unique key's name is the last
+	## double-quoted name of the message (`duplicate key value violates
+	## unique constraint "users_email_unique"`), or `""`. `NotNull`'s column
+	## is the field `column` (`c`).
 	postgres_classify : Dialect.ServerFailure -> Dialect.ServerError
-	postgres_classify = |f| match f.code {
-		"23505" => Unique({ constraint: last_quoted(f.message) })
-		"23503" => ForeignKey
-		"23514" => Check
-		"23502" => NotNull
-		"40001" => Serialization
-		"40P01" => Deadlock
-		"55P03" => LockNotAvailable
-		_ => Other(f)
+	postgres_classify = |f| {
+		info = Dialect.info_of(f)
+		named = if (info.constraint.is_empty()) last_quoted(f.message) else info.constraint
+		match f.code {
+			"23505" => Unique({ constraint: named, info })
+			"23503" => ForeignKey({ constraint: info.constraint, info })
+			"23514" => Check({ constraint: info.constraint, info })
+			"23502" => NotNull({ column: info.column, info })
+			"40001" => Serialization({ info: info })
+			"40P01" => Deadlock({ info: info })
+			"55P03" => LockNotAvailable({ info: info })
+			_ => Other(info)
+		}
 	}
 }
+
+## The text after `prefix`, or "" when `text` does not start with it.
+after_prefix : Str, Str -> Str
+after_prefix = |text, prefix| if (text.starts_with(prefix)) text.drop_prefix(prefix) else ""
+
+## The text after the last `.`, or all of it.
+after_dot : Str -> Str
+after_dot = |text| text.split_on(".").last() ?? text
 
 ## The last text between two double quotes, or "".
 last_quoted : Str -> Str
@@ -793,6 +869,29 @@ expect last_quoted("duplicate key value violates unique constraint \"users_email
 expect last_quoted("doppelter Schlüsselwert verletzt Unique-Constraint »k« (constraint \"k\")") == "k"
 expect last_quoted("no name") == ""
 expect last_quoted("an odd \" quote") == ""
+
+# The classifiers fill each class's payload from the failure.
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "23503", message: "insert or update on table \"books\" violates foreign key constraint \"books_author_fkey\"", detail: "Key (author)=(5) is not present in table \"authors\".", constraint: "books_author_fkey", table: "books" }
+	Dialect.postgres_classify(f) == ForeignKey({ constraint: "books_author_fkey", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "23505", message: "duplicate key value violates unique constraint \"k\"" }
+	Dialect.postgres_classify(f) == Unique({ constraint: "k", info: Dialect.info_of(f) })
+}
+expect Dialect.postgres_classify({ code: "23505", message: "doppelter Schlüsselwert verletzt Unique-Constraint »k«", constraint: "k" }) == Unique({ constraint: "k", info: Dialect.info_of({ code: "23505", message: "doppelter Schlüsselwert verletzt Unique-Constraint »k«", constraint: "k" }) })
+expect Dialect.postgres_classify({ code: "23514", message: "m", constraint: "age_positive" }) == Check({ constraint: "age_positive", info: Dialect.info_of({ code: "23514", message: "m", constraint: "age_positive" }) })
+expect Dialect.postgres_classify({ code: "23502", message: "m", column: "email" }) == NotNull({ column: "email", info: Dialect.info_of({ code: "23502", message: "m", column: "email" }) })
+expect Dialect.postgres_classify({ code: "40P01", message: "deadlock detected", detail: "Process 1 waits" }) == Deadlock({ info: Dialect.info_of({ code: "40P01", message: "deadlock detected", detail: "Process 1 waits" }) })
+expect Dialect.postgres_classify({ code: "42601", message: "syntax error", position: 8 }) == Other({ ..Dialect.info_of({ code: "42601", message: "syntax error" }), position: 8 })
+expect Dialect.info_of({ code: "1", message: "m" }) == { code: "1", message: "m", detail: "", hint: "", position: 0, context: "", schema: "", table: "", column: "", data_type: "", constraint: "" }
+expect Dialect.sqlite_classify({ code: "275", message: "CHECK constraint failed: age_positive" }) == Check({ constraint: "age_positive", info: Dialect.info_of({ code: "275", message: "CHECK constraint failed: age_positive" }) })
+expect Dialect.sqlite_classify({ code: "1299", message: "NOT NULL constraint failed: users.email" }) == NotNull({ column: "email", info: Dialect.info_of({ code: "1299", message: "NOT NULL constraint failed: users.email" }) })
+expect Dialect.sqlite_classify({ code: "787", message: "FOREIGN KEY constraint failed" }) == ForeignKey({ constraint: "", info: Dialect.info_of({ code: "787", message: "FOREIGN KEY constraint failed" }) })
+expect Dialect.sqlite_classify({ code: "2067", message: "UNIQUE constraint failed: users.email" }) == Unique({ constraint: "users.email", info: Dialect.info_of({ code: "2067", message: "UNIQUE constraint failed: users.email" }) })
+expect Dialect.sqlite_classify({ code: "5", message: "database is locked" }) == Busy({ info: Dialect.info_of({ code: "5", message: "database is locked" }) })
 
 # ---------------------------------------------------------------------------
 # The standard compiler. Private: dialects reach it through `Dialect.standard`.

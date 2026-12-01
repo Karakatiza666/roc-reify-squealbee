@@ -59,7 +59,7 @@ BankPg :: [].{
 				tx.run!(open("ann", 1))
 			},
 		)
-		$outcomes = $outcomes.append(equal("a server error rolls back", dup.map_ok(|_| {}).map_err(Str.inspect), Err("Db(Server(Unique({ constraint: \"accounts_owner_unique\" })))")))
+		$outcomes = $outcomes.append(equal("a server error rolls back", dup.map_ok(|_| {}).map_err(tx_brief), Err("Db(Server(Unique({ constraint: \"accounts_owner_unique\" })))")))
 
 		# PostgreSQL aborts a transaction at a failed statement: a body that
 		# goes on and returns Ok is answered ROLLBACK at COMMIT.
@@ -143,7 +143,7 @@ BankPg :: [].{
 				tx.run!(add_to("kim", 1))
 			},
 		)
-		$outcomes = $outcomes.append(equal("retries exhausted", exhausted.map_ok(|_| {}).map_err(Str.inspect), Err("TooManyRetries(Server(Serialization))")))
+		$outcomes = $outcomes.append(equal("retries exhausted", exhausted.map_ok(|_| {}).map_err(tx_brief), Err("TooManyRetries(Server(Serialization))")))
 		$outcomes = $outcomes.append(equal("after the retries: only the other session's changes", conn.run!(balance_of("kim")), Ok([42])))
 
 		seen = conn.transaction!(
@@ -307,3 +307,27 @@ balances = |{}| Sql.from(accounts).filter(|a| a.owner != "kim").select(|a| { own
 
 owners : {} -> Sql.Prepared(BankPg.Pg, List(Str))
 owners = |{}| Sql.from(accounts).filter(|a| a.owner != "kim").select(|a| { owner: a.owner }).order_by(|r| r.owner, Asc).ready().map(|rows| rows.map(|r| r.owner))
+
+## An error as 0.0.1's `Str.inspect` wrote it: a server error's class and key
+## without the rest of what the server said, which differs by engine.
+brief : Sql.Error -> Str
+brief = |e| match e {
+	Server(Unique({ constraint, .. })) => "Server(Unique({ constraint: ${Str.inspect(constraint)} }))"
+	Server(ForeignKey(_)) => "Server(ForeignKey)"
+	Server(Check(_)) => "Server(Check)"
+	Server(NotNull(_)) => "Server(NotNull)"
+	Server(Serialization(_)) => "Server(Serialization)"
+	Server(Deadlock(_)) => "Server(Deadlock)"
+	Server(Busy(_)) => "Server(Busy)"
+	Server(BusySnapshot(_)) => "Server(BusySnapshot)"
+	Server(LockNotAvailable(_)) => "Server(LockNotAvailable)"
+	Server(Other(i)) => "Server(Other({ code: ${Str.inspect(i.code)}, message: ${Str.inspect(i.message)} }))"
+	_ => Str.inspect(e)
+}
+
+## A transaction's error, with `brief` for the database's.
+tx_brief = |e| match e {
+	Db(d) => "Db(${brief(d)})"
+	TooManyRetries(d) => "TooManyRetries(${brief(d)})"
+	_ => Str.inspect(e)
+}

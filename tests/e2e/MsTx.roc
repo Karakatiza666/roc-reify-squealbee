@@ -51,7 +51,7 @@ MsTx :: [].{
 				Ok(caught.map_ok(|_| {}))
 			},
 		)
-		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on, Ok(Err(Db(Server(Unique({ constraint: "accounts_owner_unique" })))))))
+		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on.map_ok(|r| r.map_err(tx_brief)), Ok(Err("Db(Server(Unique({ constraint: \"accounts_owner_unique\" })))"))))
 		$out = $out.append(equal("the rows of the body are kept, the failed row is not", conn.run!(owners({})), Ok(["ann", "bob", "cy", "dee", "zed"])))
 
 		# A savepoint: `atomic()` inside a transaction rolls back its own writes only.
@@ -159,3 +159,27 @@ bump = |name| Sql.update(counters, |c| c.name == name, |c| { ..c, n: c.n + 1 }).
 
 count_of : Str -> Sql.Prepared(MsTx.Ms, List(I64))
 count_of = |name| Sql.from(counters).filter(|c| c.name == name).select(|c| c.n).ready()
+
+## An error as 0.0.1's `Str.inspect` wrote it: a server error's class and key
+## without the rest of what the server said, which differs by engine.
+brief : Sql.Error -> Str
+brief = |e| match e {
+	Server(Unique({ constraint, .. })) => "Server(Unique({ constraint: ${Str.inspect(constraint)} }))"
+	Server(ForeignKey(_)) => "Server(ForeignKey)"
+	Server(Check(_)) => "Server(Check)"
+	Server(NotNull(_)) => "Server(NotNull)"
+	Server(Serialization(_)) => "Server(Serialization)"
+	Server(Deadlock(_)) => "Server(Deadlock)"
+	Server(Busy(_)) => "Server(Busy)"
+	Server(BusySnapshot(_)) => "Server(BusySnapshot)"
+	Server(LockNotAvailable(_)) => "Server(LockNotAvailable)"
+	Server(Other(i)) => "Server(Other({ code: ${Str.inspect(i.code)}, message: ${Str.inspect(i.message)} }))"
+	_ => Str.inspect(e)
+}
+
+## A transaction's error, with `brief` for the database's.
+tx_brief = |e| match e {
+	Db(d) => "Db(${brief(d)})"
+	TooManyRetries(d) => "TooManyRetries(${brief(d)})"
+	_ => Str.inspect(e)
+}
