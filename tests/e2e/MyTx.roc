@@ -47,7 +47,7 @@ MyTx :: [].{
 				Ok(caught.map_ok(|_| {}))
 			},
 		)
-		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on, Ok(Err(Server(Unique({ constraint: "accounts_owner_unique" }))))))
+		$out = $out.append(equal("a body that catches a unique violation goes on and commits", went_on, Ok(Err(Db(Server(Unique({ constraint: "accounts_owner_unique" })))))))
 		$out = $out.append(equal("the rows of the body are kept, the failed row is not", conn.run!(owners({})), Ok(["ann", "bob", "cy", "dee"])))
 
 		# A savepoint: `atomic()` inside a transaction rolls back its own writes only.

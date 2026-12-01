@@ -108,7 +108,7 @@ Bank :: [].{
 				Ok(failed.map_ok(|_| {}).map_err(Str.inspect))
 			},
 		)
-		$outcomes = $outcomes.append(equal("a split write is undone to its savepoint", split.map_err(Str.inspect), Ok(Err("Server(Unique({ constraint: \"accounts.owner\" }))"))))
+		$outcomes = $outcomes.append(equal("a split write is undone to its savepoint", split.map_err(Str.inspect), Ok(Err("Db(Server(Unique({ constraint: \"accounts.owner\" })))"))))
 		$outcomes = $outcomes.append(equal("a split write: neither statement kept, the rest committed", conn.run!(owners({})), Ok(["ann", "bob", "dee", "eve", "fay", "ivy"])))
 
 		# A read-only transaction.

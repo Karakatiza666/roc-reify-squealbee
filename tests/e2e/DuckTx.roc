@@ -82,7 +82,7 @@ DuckTx :: [].{
 				Ok(caught.map_ok(|_| {}).map_err(Str.inspect))
 			},
 		)
-		$out = $out.append(equal("an error before the statement runs: the transaction commits", extra.map_err(Str.inspect), Ok(Err("Server(Other({ code: \"Invalid Input Error\", message: \"cannot bind parameter 1 of 0\" }))"))))
+		$out = $out.append(equal("an error before the statement runs: the transaction commits", extra.map_err(Str.inspect), Ok(Err("Db(Server(Other({ code: \"Invalid Input Error\", message: \"cannot bind parameter 1 of 0\" })))"))))
 		$out = $out.append(equal("the rows kept are those the result says", conn.run!(owners({})), Ok(["ann", "bob", "eve", "fay"])))
 
 		# No savepoints on DuckDB (03 R119): `atomic()` runs inline, and its
