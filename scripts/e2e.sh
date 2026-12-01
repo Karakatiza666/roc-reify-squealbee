@@ -41,6 +41,7 @@ mkdir -p "$out"
 # The nested-list checks through an engine relay (tests/e2e/nested.roc), built once.
 build_nested() {
 	[ -n "${nested_built:-}" ] && return 0
+	[ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/nested" ] && return 0
 	roc_capped build tests/e2e/nested.roc --output="$out/nested" >"$out/nested.build.log" 2>&1 || {
 		cat "$out/nested.build.log"
 		exit 1
@@ -74,7 +75,10 @@ roc_capped build tests/search/cli.roc --output="$out/search" >"$out/search.build
 	exit 1
 }
 fi
-[ -n "${E2E_BUILD_ONLY:-}" ] && exit 0
+if [ -n "${E2E_BUILD_ONLY:-}" ]; then
+	build_nested
+	exit 0
+fi
 if [ "$#" = 0 ]; then
 	if e2e_part cli; then
 	echo "# basic-cli 0.28.1"

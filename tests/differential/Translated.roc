@@ -88,6 +88,9 @@ Translated :: {}.{
 		ordered("one_dynamic_page", "one_row", [pg(search(paging(1)).ready_one()), duck(search(paging(1)).ready_one()), my(search(paging(1)).ready_one()), ms(search(paging(1)).ready_one()), lite(search(paging(1)).ready_one())], searched(paging(1))),
 		both("value_totals", "one_row", [pg(q_value_totals({})), duck(q_value_totals({})), my(q_value_totals({})), ms(q_value_totals({})), lite(q_value_totals({}))], [totals_out(people_rows)]),
 		both("value_totals_empty", "one_row", [pg(q_value_totals_empty(99)), duck(q_value_totals_empty(99)), my(q_value_totals_empty(99)), ms(q_value_totals_empty(99)), lite(q_value_totals_empty(99))], [totals_out(people_rows.keep_if(|p| p.id > 99))]),
+	]
+
+	# -------------------------------------------------------------------
 	# Nested lists (03 R250): another table's rows read into a list field of
 	# each row, as one JSON array per row, in the order of `sort_by`;
 	# compared with plain Roc over the fixture lists. A team with no people
