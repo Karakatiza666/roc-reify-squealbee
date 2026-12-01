@@ -1150,7 +1150,7 @@ drift_table = |d| match d {
 
 ## The drift on the shapes' tables.
 shape_drift : List(Sql.Drift) -> List(Sql.Drift)
-shape_drift = |ds| ds.keep_if(|d| ["shape_teams", "shape_kinds", "gauges", "shape_docs"].contains(drift_table(d)))
+shape_drift = |ds| ds.keep_if(|d| ["shape_teams", "shape_kinds", "gauges", "shape_docs", "shape_stamps"].contains(drift_table(d)))
 
 ## A drift of defaults and checks by its kind and name; other drift as its text.
 kind_of : Sql.Drift -> Try(Str, [NotDrift])
