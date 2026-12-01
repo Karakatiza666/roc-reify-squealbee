@@ -6,6 +6,7 @@ package
 		Batch,
 		Bind,
 		Builtins,
+		Canon,
 		Clock,
 		Decode,
 		Dialect,

@@ -550,19 +550,26 @@ Sql :: {}.{
 	## `verify!`'s drift split by the snapshot (03 R76): `kept` is each
 	## `ExtraTable` or `ExtraColumn` that `Sql.check(..).pending_drops` lists
 	## (what a `KeepData` file kept: in the database, not in the schema), and
-	## `other` is the rest. A deploy step prints the first and fails on the
-	## second.
+	## each `ExtraCheck` that reads a kept column; `not_compared` is each
+	## `NotCompared` (a default or check text that `verify!` cannot read,
+	## 03 R222), which is not drift; `other` is the rest. A deploy step prints
+	## the first two and fails on the third.
 	##
 	## agreed = Sql.check(snapshot, schema)?
 	## split = Sql.kept_drift(conn.verify!(schema)?, agreed.pending_drops)
-	kept_drift : List(Sql.Drift), List(Str) -> { kept : List(Sql.Drift), other : List(Sql.Drift) }
+	kept_drift : List(Sql.Drift), List(Str) -> { kept : List(Sql.Drift), not_compared : List(Sql.Drift), other : List(Sql.Drift) }
 	kept_drift = |drift, pending| {
 		is_kept = |d| match d {
 			ExtraTable(t) => pending.contains(t)
 			ExtraColumn(c) => pending.contains("${c.table}.${c.column}")
+			ExtraCheck(k) => k.columns.any(|c| pending.contains("${k.table}.${c}"))
 			_ => Bool.False
 		}
-		{ kept: drift.keep_if(is_kept), other: drift.drop_if(is_kept) }
+		is_note = |d| match d {
+			NotCompared(_) => Bool.True
+			_ => Bool.False
+		}
+		{ kept: drift.keep_if(is_kept), not_compared: drift.keep_if(is_note), other: drift.drop_if(|d| is_kept(d) or is_note(d)) }
 	}
 
 	## A calendar date: `DATE` on PostgreSQL, `TEXT` (`YYYY-MM-DD`) on SQLite
@@ -1147,6 +1154,74 @@ Sql :: {}.{
 			Err(e) => Err(Unsupported(e.message()))
 		}
 		Prepared.(Code.Bound.of(Box.box(payload)))
+	}
+
+	## The escape hatch (05 §2.2, §3.13): SQL text that you write, with its
+	## values bound as parameters, and a typed result. The name `Unchecked`
+	## shows at each place that uses it, so a reviewer sees where no type
+	## checks the text.
+	##
+	## ```roc
+	## adults : Sql.Prepared(Lite, List({ id : I64, name : Str }))
+	## adults = Sql.Unchecked.query("SELECT id, name FROM users WHERE age >= ${Int(18)}")
+	## ```
+	##
+	## Each `${..}` is a value (a `Dialect.Param`: `Int`, `Text`, `Real`,
+	## `Bool`, `Bytes`, `Null`), never text: it becomes the dialect's own
+	## placeholder (`$1`, `?1`, `?`, `@p1`) and is bound when the statement
+	## runs. The rows decode into the result type as a builder's rows do: a
+	## column of the reply for each field, by name.
+	Unchecked :: {}.{
+
+		## One piece of an unchecked statement: SQL text, sent as it is, or a
+		## value, bound as a parameter.
+		Piece : [Text(Str), Value(Dialect.Param)]
+
+		## The text of an unchecked statement and its values, in order. A string
+		## literal is one (`"VACUUM"`), and so is an interpolated one, whose
+		## `${..}` are values (`Dialect.Param`), not text. `pieces` makes one
+		## from a list, for text that the program builds.
+		Raw :: List(Sql.Unchecked.Piece).{
+
+			from_quote : Str -> Try(Sql.Unchecked.Raw, [BadQuotedBytes(Str)])
+			from_quote = |text| Ok(Raw.([Text(text)]))
+
+			from_interpolation : List(Str) -> Try((Iter(Dialect.Param) -> Sql.Unchecked.Raw), [InvalidInterpolation(Str)])
+			from_interpolation = |segments| Ok(|values| Raw.(interleaved(segments, values.fold([], |acc, v| acc.append(v)))))
+
+			## The pieces, in order.
+			to_pieces : Sql.Unchecked.Raw -> List(Sql.Unchecked.Piece)
+			to_pieces = |Raw.(ps)| ps
+		}
+
+		## An unchecked statement from its pieces: `Text` is written into the
+		## statement as it is, so text that comes from outside the program
+		## must never be a `Text` piece; give it as a `Value`.
+		pieces : List(Sql.Unchecked.Piece) -> Sql.Unchecked.Raw
+		pieces = |ps| Raw.(ps)
+
+		## A statement that returns rows, each read as a `row`: a record whose
+		## fields name the columns of the reply, as a builder's rows are read.
+		## A column that is missing or does not fit its field is a `Decode`
+		## error when the statement runs.
+		query : Sql.Unchecked.Raw -> Sql.Prepared(Sql.Db(d, c), List(row)) where [d.Sql.Dialect, row.Sql.Readable]
+		query = |raw| {
+			D : d
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			x = unchecked_step((D.sql_config({}).spec().placeholder), raw.to_pieces(), result_columns(ty))
+			Prepared.(Code.Bound.of(Box.box(Ok({ steps: [x.step], pre: x.pre, read: read_list, nullable: Decode.nullable_columns(ty), atomic: Bool.False, batches: [] }))))
+		}
+
+		## A statement that returns no rows, such as DDL or maintenance: the
+		## result is how many rows it changed, as the engine counts them.
+		execute : Sql.Unchecked.Raw -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
+		execute = |raw| {
+			D : d
+			x = unchecked_step((D.sql_config({}).spec().placeholder), raw.to_pieces(), [])
+			Prepared.(Code.Bound.of(Box.box(Ok({ steps: [x.step], pre: x.pre, read: read_written_of, nullable: [], atomic: Bool.False, batches: [] }))))
+		}
 	}
 
 	# -----------------------------------------------------------------------
@@ -2343,10 +2418,14 @@ Sql :: {}.{
 
 		## The differences between a schema and the live database (05 §9.6):
 		## missing and extra tables, columns and indexes, a column whose type
-		## or nullability differs, primary, unique and foreign keys, and
-		## SQLite's `STRICT`. It reads the catalog (`pg_catalog`; SQLite's
-		## `pragma_table_list`, `pragma_table_xinfo`, `pragma_foreign_key_list`
-		## and `pragma_index_list`). Defaults and checks are not compared. A
+		## or nullability differs, primary, unique and foreign keys, SQLite's
+		## `STRICT`, column defaults and `CHECK`s. It reads the catalog
+		## (`pg_catalog`; SQLite's `pragma_table_list`, `pragma_table_xinfo`,
+		## `pragma_foreign_key_list`, `pragma_index_list` and `sqlite_schema`;
+		## `information_schema` or `sys` on the others). Defaults and checks
+		## are compared in a canonical form, since each engine stores them
+		## rewritten; a text it cannot read is `NotCompared`, which
+		## `Sql.kept_drift` keeps apart from the drift (03 R220 to R222). A
 		## column or table that a `KeepData` file kept is reported as extra.
 		## For CI after the files are applied, and as a start-up check.
 		verify! : Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), Sql.Error)
@@ -2452,6 +2531,10 @@ Sql :: {}.{
 		## Also a missing extra.
 		Bind({ slot : U64, message : Str }),
 		Connection(Str),
+
+		## A time limit: the PostgreSQL drivers give it for SQLSTATE 57014 (a
+		## statement timeout or a cancel request), after which the session is
+		## usable; the migration runner, for a lock that another runner holds.
 		Timeout(Str),
 		Protocol(Str),
 		Busy([InTransaction, Pool]),
@@ -3656,6 +3739,82 @@ read_empty = |_, _| Ok([])
 ## `Sql.read_written` as a payload's decoder.
 read_written_of : List(Str), List(Dialect.Reply) -> Try(Sql.Written, Sql.Error)
 read_written_of = |_, replies| Sql.read_written(replies)
+
+# ---------------------------------------------------------------------------
+# `Sql.Unchecked` (05 §3.13). Run-time code, not generic over the dialect: the
+# statement is the pieces' text with the dialect's placeholder for each value.
+
+## The pieces of an interpolated literal: each segment's text, then the value
+## that follows it.
+interleaved : List(Str), List(Dialect.Param) -> List(Sql.Unchecked.Piece)
+interleaved = |segments, values| {
+	var $out = []
+	var $i = 0
+	for s in segments {
+		if !s.is_empty() {
+			$out = $out.append(Text(s))
+		}
+		match values.get($i) {
+			Ok(v) => {
+				$out = $out.append(Value(v))
+			}
+			Err(_) => {}
+		}
+		$i = $i + 1
+	}
+	$out
+}
+
+## One step from the pieces: their text, a placeholder for each value
+## (numbered from 1 in order, or the dialect's one positional form), and the
+## values as `Pre` inputs, so that `then`, `all` and `atomic` rebase them as
+## they rebase any other statement's.
+unchecked_step : (U64 -> Str), List(Sql.Unchecked.Piece), List(Str) -> { step : Sql.Step, pre : List(Code.Value) }
+unchecked_step = |placeholder, pieces, columns| {
+	var $sql = ""
+	var $plan = []
+	var $pre = []
+	for p in pieces {
+		match p {
+			Text(text) => {
+				$sql = Str.concat($sql, text)
+			}
+			Value(v) => {
+				k = $pre.len()
+				$sql = Str.concat($sql, placeholder(k))
+				ty = match v {
+					Bytes(_) => Bytes
+					_ => Text
+				}
+				$plan = $plan.append({ from: Pre(k), ty })
+				$pre = $pre.append(param_value(v))
+			}
+		}
+	}
+	{ step: { sql: $sql, plan: $plan, columns }, pre: $pre }
+}
+
+## A parameter as the input value that `Bind.param` turns back into it. A
+## `Typed` value is bound as its text.
+param_value : Dialect.Param -> Code.Value
+param_value = |p| match p {
+	Null => Absent
+	Bool(b) => Bool(b)
+	Int(n) => Int(n.to_i128())
+	Real(f) => Frac(f)
+	Text(s) => Str(s)
+	Bytes(bs) => List(bs.map(|b| Int(b.to_i128())))
+	Typed(x) => Str(x.text)
+}
+
+## The names of a result's columns, for the request: a record's fields, a
+## tuple's places, or `value` for one value. A request with none returns no rows.
+result_columns : Code.Ty -> List(Str)
+result_columns = |ty| match ty {
+	Record(fields) => fields.map(|f| f.name)
+	Tuple(items) => items.map_with_index(|_, i| i.to_str())
+	_ => ["value"]
+}
 
 ## A payload with its own inputs moved to `pre` (`Input(k)` becomes
 ## `Pre(k)` after the earlier ones), so it can be rebuilt at run time.

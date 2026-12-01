@@ -1,6 +1,7 @@
 # The checks of roc-postgres-wire on a PostgreSQL server, with no other
 # package: basic-cli's `Tcp` gives the byte stream, `PgWire` speaks the
-# protocol. scripts/engines.sh builds and runs it.
+# protocol. scripts/engines.sh builds and runs it. It also checks a statement
+# timeout and a cancel request (each waits about 1 s).
 #
 # Server: PGHOST (default 127.0.0.1), PGPORT (5432), PGUSER (postgres, a
 # superuser that logs in with trust or PGPASSWORD). With PG_AUTH=1 (the
@@ -21,6 +22,7 @@ import pf.OsStr
 import pf.Tcp
 import pf.Duration
 import pf.Random
+import pf.Sleep
 import pg.PgWire
 import pg.Md5
 
@@ -78,6 +80,8 @@ run! = |{}| {
 	$checks = $checks.append(equal("20,000 rows", many.map_ok(|r| (r.rows.len(), r.rows.last() ?? [])), Ok((20000, [Text("20000")]))))
 	PgWire.terminate!(s)
 
+	$checks = $checks.concat(cancel!(target)?)
+
 	if auth {
 		$checks = $checks.concat(auth!(target)?)
 	} else {
@@ -129,6 +133,36 @@ auth! = |target| {
 	Ok($out)
 }
 
+## A statement timeout of the login, and a cancel request on a second stream:
+## each ends `pg_sleep(5)` with 57014, and the session goes on.
+cancel! : Target => Try(List(Check), Str)
+cancel! = |target| {
+	var $out = []
+	login : PgWire.Login
+	login = { user: target.user, database: "postgres", password: target.password, nonce: "" }
+	timed = open!(target, { ..login, statement_timeout: 1000 }).map_err(|e| "cannot log in: ${Str.inspect(e)}")?
+	slow = PgWire.execute!(timed, "SELECT pg_sleep(5)", []).map_err(|e| (code_of(e), message_of(e)))
+	$out = $out.append(equal("statement_timeout: a longer statement ends with 57014", slow, Err(("57014", "canceling statement due to statement timeout"))))
+	$out = $out.append(equal("statement_timeout: the session goes on", PgWire.execute!(timed, "SELECT 1", []).map_ok(|r| r.rows), Ok([[Text("1")]])))
+	PgWire.terminate!(timed)
+
+	(s, key) = open_keyed!(target, login).map_err(|e| "cannot log in: ${Str.inspect(e)}")?
+	$out = $out.append(equal("the key names the session's process", PgWire.execute!(s, "SELECT pg_backend_pid()", []).map_ok(|r| r.rows), Ok([[Text(key.process.to_str())]])))
+	PgWire.send_execute!(s, "SELECT pg_sleep(5)", []).map_err(|e| "send: ${Str.inspect(e)}")?
+	# Let the statement start: a cancel request that comes first does nothing.
+	_ = Sleep.millis!(500)
+	sent = match connect!(target) {
+		Ok(other) => PgWire.cancel!(other, key).map_err(|e| Str.inspect(e))
+		Err(e) => Err(Str.inspect(e))
+	}
+	$out = $out.append(equal("a cancel request is sent on a second stream", sent, Ok({})))
+	canceled = PgWire.receive!(s).map_err(|e| (code_of(e), message_of(e)))
+	$out = $out.append(equal("a cancel request ends the statement with 57014", canceled, Err(("57014", "canceling statement due to user request"))))
+	$out = $out.append(equal("after a cancel, the session goes on", PgWire.execute!(s, "SELECT 2", []).map_ok(|r| r.rows), Ok([[Text("2")]])))
+	PgWire.terminate!(s)
+	Ok($out)
+}
+
 ## Logs in, reads `current_user`, and ends the session.
 login! : Target, PgWire.Login => Try(List(List(PgWire.Value)), PgWire.Error)
 login! = |target, login| {
@@ -141,27 +175,43 @@ login! = |target, login| {
 ## A TCP stream with a started session. The SCRAM nonce is 24 hex digits
 ## from the operating system's entropy (the `nonce` field is replaced).
 open! : Target, PgWire.Login => Try(PgWire.Transport, PgWire.Error)
-open! = |target, login| {
-	tcp = match Tcp.connect!(target.host, target.port, { connect_timeout: Duration.seconds(10), io_timeout: Duration.seconds(120) }) {
-		Ok(c) => c
-		Err(e) => return Err(Io("cannot connect to ${target.host}:${target.port.to_str()}: ${Str.inspect(e)}"))
-	}
-	stream = {
-		read!: |n| tcp.read_exactly!(n).map_err(|e| Str.inspect(e)),
-		write!: |bytes| tcp.write_bytes!(bytes).map_err(|e| Str.inspect(e)),
-	}
+open! = |target, login| open_keyed!(target, login).map_ok(|(stream, _)| stream)
+
+## As `open!`, with the session's key.
+open_keyed! : Target, PgWire.Login => Try((PgWire.Transport, PgWire.Key), PgWire.Error)
+open_keyed! = |target, login| {
+	stream = connect!(target)?
 	var $bytes = []
 	for _ in [1, 2] {
 		n = Random.seed_u64!() ? |_| Io("no random seed for the SCRAM nonce")
 		$bytes = $bytes.concat(List.repeat(0, 8).map_with_index(|_, k| n.shr_zf_wrap((8 * k).to_u8_wrap()).to_u8_wrap()))
 	}
-	_ = PgWire.startup!(stream, { ..login, nonce: Md5.to_hex($bytes.take_first(12)) })?
-	Ok(stream)
+	started = PgWire.startup_with_key!(stream, { ..login, nonce: Md5.to_hex($bytes.take_first(12)) })?
+	Ok((stream, started.key))
+}
+
+## A TCP stream to the server, with no session yet.
+connect! : Target => Try(PgWire.Transport, PgWire.Error)
+connect! = |target| {
+	tcp = match Tcp.connect!(target.host, target.port, { connect_timeout: Duration.seconds(10), io_timeout: Duration.seconds(120) }) {
+		Ok(c) => c
+		Err(e) => return Err(Io("cannot connect to ${target.host}:${target.port.to_str()}: ${Str.inspect(e)}"))
+	}
+	Ok({
+		read!: |n| tcp.read_exactly!(n).map_err(|e| Str.inspect(e)),
+		write!: |bytes| tcp.write_bytes!(bytes).map_err(|e| Str.inspect(e)),
+	})
 }
 
 code_of : PgWire.Error -> Str
 code_of = |e| match e {
 	Server(f) => f.code
+	_ => Str.inspect(e)
+}
+
+message_of : PgWire.Error -> Str
+message_of = |e| match e {
+	Server(f) => f.message
 	_ => Str.inspect(e)
 }
 

@@ -200,11 +200,15 @@ Mssql :: {}.{
 			# Character counts in UTF-16 units, as `SUBSTRING` and `RIGHT` count; `LEN` drops trailing spaces (19 G16).
 			Call({ name: "length", args: [x], distinct: Bool.False }) => Ok(cat([t("(DATALENGTH("), r.expr(x)?, t(") / 2)")]))
 			Call({ name: "substr", args: [x, a, n], distinct: Bool.False }) => Ok(cat([t("SUBSTRING("), r.expr(x)?, t(", "), r.expr(a)?, t(", "), r.expr(n)?, t(")")]))
+			# `CHARINDEX` with the binary collation (03 R115) matches trailing spaces
+			# too, but gives 0 for the empty needle: that one is found at 1.
+			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => {
+				needle = r.expr(y)?
+				Ok(cat([t("(CASE WHEN DATALENGTH("), needle, t(") = 0 THEN 1 ELSE CHARINDEX("), needle, t(", "), r.expr(x)?, t(") END)")]))
+			}
 			# UTF-8 bytes (03 R131): the collation only names the code page of the cast.
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("DATALENGTH(CAST("), r.expr(x)?, t(" COLLATE Latin1_General_100_CI_AS_SC_UTF8 AS VARCHAR(MAX)))")]))
 			# The sequence of an identity column (19 G36).
-			# `CHARINDEX` finds no empty text; Roc's `contains("")` holds.
-			Call({ name: "strpos", args: [x, p], distinct: Bool.False }) => Ok(cat([t("(CASE WHEN DATALENGTH("), r.expr(p)?, t(") = 0 THEN 1 ELSE CHARINDEX("), r.expr(p)?, t(", "), r.expr(x)?, t(") END)")]))
 			Call({ name: "nextval", args: [Literal(Text(seq))], distinct: Bool.False }) => Ok(cat([t("NEXT VALUE FOR "), r.ident(seq)?]))
 			Aggregate(a) => aggregate(r, a)
 			# `SUM` of an `INT` overflows at 2^31 and `AVG` of integers truncates: the value is cast first (19 G3).
@@ -1127,9 +1131,10 @@ type_text = "LOWER(CASE WHEN y.name IN (N'nvarchar', N'nchar') THEN y.name + N'(
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT t.name AS [table] FROM sys.tables AS t WHERE t.is_ms_shipped = 0 ORDER BY t.name", ["table"]),
-	rows_request("SELECT t.name AS [table], c.name AS [column], ${type_text} AS [type], CAST(1 - c.is_nullable AS BIT) AS [not_null], CAST(0 AS BIT) AS [identity] FROM sys.columns AS c JOIN sys.tables AS t ON t.object_id = c.object_id JOIN sys.types AS y ON y.user_type_id = c.user_type_id WHERE t.is_ms_shipped = 0 ORDER BY t.name, c.column_id", ["table", "column", "type", "not_null", "identity"]),
+	rows_request("SELECT t.name AS [table], c.name AS [column], ${type_text} AS [type], CAST(1 - c.is_nullable AS BIT) AS [not_null], CAST(0 AS BIT) AS [identity], COALESCE(d.definition, N'') AS [default] FROM sys.columns AS c JOIN sys.tables AS t ON t.object_id = c.object_id JOIN sys.types AS y ON y.user_type_id = c.user_type_id LEFT JOIN sys.default_constraints AS d ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id WHERE t.is_ms_shipped = 0 ORDER BY t.name, c.column_id", ["table", "column", "type", "not_null", "identity", "default"]),
 	rows_request("SELECT t.name AS [table], CASE WHEN k.type = 'PK' THEN N'PRIMARY KEY' ELSE N'UNIQUE' END AS [kind], k.name AS [name], STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY ic.key_ordinal) AS [columns], N'' AS [ref_table], N'' AS [ref_columns], N'' AS [on_delete] FROM sys.key_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id JOIN sys.index_columns AS ic ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id GROUP BY t.name, k.type, k.name UNION ALL SELECT t.name, N'FOREIGN KEY', f.name, STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(rt.name), STRING_AGG(rc.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(REPLACE(f.delete_referential_action_desc, N'_', N' ')) FROM sys.foreign_keys AS f JOIN sys.tables AS t ON t.object_id = f.parent_object_id JOIN sys.tables AS rt ON rt.object_id = f.referenced_object_id JOIN sys.foreign_key_columns AS fc ON fc.constraint_object_id = f.object_id JOIN sys.columns AS c ON c.object_id = fc.parent_object_id AND c.column_id = fc.parent_column_id JOIN sys.columns AS rc ON rc.object_id = fc.referenced_object_id AND rc.column_id = fc.referenced_column_id GROUP BY t.name, f.name ORDER BY 1, 3", ["table", "kind", "name", "columns", "ref_table", "ref_columns", "on_delete"]),
 	rows_request("SELECT t.name AS [table], i.name AS [name] FROM sys.indexes AS i JOIN sys.tables AS t ON t.object_id = i.object_id WHERE i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.type > 0 AND t.is_ms_shipped = 0 ORDER BY 1, 2", ["table", "name"]),
+	rows_request("SELECT t.name AS [table], k.name AS [name], k.definition AS [check] FROM sys.check_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id WHERE t.is_ms_shipped = 0 ORDER BY 1, 2", ["table", "name", "check"]),
 ]
 
 live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
@@ -1138,6 +1143,7 @@ live_tables = |replies| {
 	columns = rows(1)
 	keys = rows(2)
 	indexes = rows(3)
+	checks = rows(4)
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
@@ -1146,7 +1152,8 @@ live_tables = |replies| {
 			{
 				name,
 				strict: Bool.False,
-				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False }),
+				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False, default: Dialect.cell_text(x, "default") }),
+				checks: mine(checks).map(|x| { name: Dialect.cell_text(x, "name"), text: Dialect.cell_text(x, "check") }),
 				keys: mine(keys).map(
 					|x| {
 						kind = match Dialect.cell_text(x, "kind") {
@@ -1246,6 +1253,7 @@ expect {
 		and sql(out(Cast({ value: Aggregate({ name: "avg", args: [col("a")], distinct: Bool.False, filter: Err(None) }), to: Double }))) == "SELECT CAST(avg(CAST([t1].[a] AS FLOAT)) AS FLOAT) AS [v] FROM [t] AS [t1]"
 		and sql(out(Call({ name: "||", args: [col("a"), col("b")], distinct: Bool.False }))) == "SELECT CONCAT([t1].[a], [t1].[b]) AS [v] FROM [t] AS [t1]"
 		and sql(out(Call({ name: "length", args: [col("a")], distinct: Bool.False }))) == "SELECT (DATALENGTH([t1].[a]) / 2) AS [v] FROM [t] AS [t1]"
+		and sql(out(Call({ name: "strpos", args: [col("a"), Slot({ at: 0, ty: Text })], distinct: Bool.False }))) == "SELECT (CASE WHEN DATALENGTH(@p1 COLLATE Latin1_General_100_BIN2) = 0 THEN 1 ELSE CHARINDEX(@p1 COLLATE Latin1_General_100_BIN2, [t1].[a]) END) AS [v] FROM [t] AS [t1]"
 		and sql(out(Call({ name: "octet_length", args: [col("a")], distinct: Bool.False }))) == "SELECT DATALENGTH(CAST([t1].[a] COLLATE Latin1_General_100_CI_AS_SC_UTF8 AS VARCHAR(MAX))) AS [v] FROM [t] AS [t1]"
 		and sql(out(Keyword(CurrentTimestamp))) == "SELECT SYSUTCDATETIME() AS [v] FROM [t] AS [t1]"
 }

@@ -1,6 +1,6 @@
 # The PostgreSQL checks on basic-webserver (05 §15 Phase 10b): the
 # transactions of `BankPg.run_all!`, its deadlock, the migrations of
-# `Migrations.run_all!` and the platform's stream limit, through the driver
+# `Migrations.run_all!`, the platform's stream limit and a statement timeout, through the driver
 # of adapters/basic-webserver (`PgServer`), in `init!`, on the server of
 # PGHOST and PGPORT (user PGUSER, password PGPASSWORD). The program prints
 # one line per check and exits (0 when all pass) without serving.
@@ -115,7 +115,9 @@ check! = || {
 	report!(large)
 	limit = limit_check!(base)
 	report!(limit)
-	failed = tx_failed + dl_failed + mig_failed + (if (large.problem.is_err()) 1 else 0) + (if (limit.problem.is_err()) 1 else 0)
+	timeout = timeout_check!(base)
+	report!(timeout)
+	failed = tx_failed + dl_failed + mig_failed + (if (large.problem.is_err()) 1 else 0) + (if (limit.problem.is_err()) 1 else 0) + (if (timeout.problem.is_err()) 1 else 0)
 	if (failed == 0) say!("all basic-webserver PostgreSQL checks passed", 0) else say!("${failed.to_str()} basic-webserver PostgreSQL checks failed", 1)
 }
 
@@ -192,6 +194,27 @@ limit_check! = |base| {
 	for c in $open {
 		(c.release!)({})
 	}
+	{ name, problem }
+}
+
+## `statement_timeout`: the server ends `pg_sleep(5)` after 1 s; the driver
+## gives `Timeout`, and the session goes on.
+timeout_check! : PgServer.Config => { name : Str, problem : Try({}, Str) }
+timeout_check! = |base| {
+	name = "statement_timeout: a longer statement is Timeout, and the session goes on"
+	c = match (PgServer.driver({ ..base, statement_timeout: 1000 }).acquire!)({}) {
+		Ok(x) => x
+		Err(e) => return { name, problem: Err("cannot connect: ${Str.inspect(e)}") }
+	}
+	read! = |text| (c.execute!)({ sql: text, params: [], columns: [], returns_rows: Bool.True }).map_ok(|r| r.rows.map(|row| row.map(|x| x.cell)))
+	slow = read!("SELECT pg_sleep(5)")
+	after = read!("SELECT 1")
+	(c.release!)({})
+	problem =
+		match (slow, after) {
+			(Err(Timeout("canceling statement due to statement timeout (SQLSTATE 57014)")), Ok([[Int(1)]])) => Ok({})
+			_ => Err("slow: ${Str.inspect(slow)}, after: ${Str.inspect(after)}")
+		}
 	{ name, problem }
 }
 

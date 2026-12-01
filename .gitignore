@@ -8,3 +8,4 @@ __pycache__/
 /.release/
 # The database of examples/tasks/cli.roc, run from the repository root.
 /tasks.sqlite
+.claude/worktrees/

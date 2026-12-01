@@ -59,7 +59,7 @@ BankPg :: [].{
 				tx.run!(open("ann", 1)).map_err(|e| Db(e))
 			},
 		)
-		$outcomes = $outcomes.append(equal("a server error rolls back", dup.map_ok(|_| {}).map_err(Str.inspect), Err("Db(Server(Unique({ constraint: \"\" })))")))
+		$outcomes = $outcomes.append(equal("a server error rolls back", dup.map_ok(|_| {}).map_err(Str.inspect), Err("Db(Server(Unique({ constraint: \"accounts_owner_unique\" })))")))
 
 		# PostgreSQL aborts a transaction at a failed statement: a body that
 		# goes on and returns Ok is answered ROLLBACK at COMMIT.

@@ -14,7 +14,7 @@ Read these before you use the package.
 | No TLS | Every byte is plain text on the network. Use it only on the same host, on a private network that you control, or through a local TLS tunnel (see "No TLS" below) |
 | Login methods | SCRAM-SHA-256 by default. `md5` and cleartext only when you name them in `allow` |
 | No SASLprep | With SCRAM, use an ASCII password (see "Login") |
-| No cancel, no timeout | The package cannot cancel a running statement. Set `statement_timeout` on the server |
+| Cancel and timeout | `statement_timeout` in the login makes the server end a long statement (SQLSTATE 57014). `cancel!` sends a cancel request, on a second stream that your code opens. The package has no clock: a client-side timeout is your platform's read timeout (see "Timeouts") |
 | Text format only | Parameters and results are text. You parse each value from its text |
 | One statement at a time | The unnamed statement and portal, parsed for each call. No statement cache, no pipelining of several statements |
 
@@ -67,18 +67,21 @@ In your app, import the package from its release URL in place of `"../src/main.r
 
 | Function | What it does |
 | --- | --- |
-| `PgWire.startup!(stream, login)` | StartupMessage, the login, until the first ReadyForQuery. Sets `client_encoding` UTF8 and `DateStyle` ISO |
+| `PgWire.startup!(stream, login)` | StartupMessage, the login, until the first ReadyForQuery. Sets `client_encoding` UTF8 and `DateStyle` ISO, and `statement_timeout` when the login has it |
+| `PgWire.startup_with_key!(stream, login)` | The same, and returns `{ status, key }`: the session's BackendKeyData, which `cancel!` needs |
 | `PgWire.execute!(stream, sql, params)` | One statement with the extended protocol (Parse, Bind, Describe, Execute, Sync). Returns columns, rows, the command tag and the transaction status |
 | `PgWire.send_execute!`, `PgWire.receive!` | The two halves of `execute!`, so that a statement can wait on one session while you use another |
 | `PgWire.simple!(stream, text)` | A text of one or more statements with the simple protocol. The result is the last statement's |
 | `PgWire.status!(stream)` | A Sync alone: `Idle`, `InTransaction` or `Failed` |
 | `PgWire.terminate!(stream)` | Ends the session |
+| `PgWire.cancel!(other, key)` | Sends a CancelRequest for the session with `key` on `other`, a new stream to the same server. The server closes `other` |
 
 | Type | Value |
 | --- | --- |
 | `PgWire.Transport` | `{ read! : U64 => Try(List(U8), Str), write! : List(U8) => Try({}, Str) }`. `read!(n)` reads exactly `n` bytes, or fails |
 | `PgWire.Value` | `Null` or `Text(Str)` |
-| `PgWire.Login` | `{ user, database, password, nonce, allow ?: List(PgWire.Method) }` |
+| `PgWire.Login` | `{ user, database, password, nonce, allow ?: List(PgWire.Method), statement_timeout ?: U64 }`. `statement_timeout` is in milliseconds; absent or 0, the server's setting holds |
+| `PgWire.Key` | `{ process : U32, secret : U32 }`, the BackendKeyData. Zero when the server sent none |
 | `PgWire.Error` | `Server(ServerError)` (SQLSTATE `code`, `message`, `detail`, `constraint`), `Io(Str)`, `Protocol(Str)`, `Auth(Str)` |
 
 A server error comes after its ReadyForQuery, so the session stays usable. After an `Io` error the session is out of step: close the stream and open a new one.
@@ -110,20 +113,21 @@ The package never sends `SSLRequest`, and no platform `Tcp` has TLS.
 
 ## Timeouts
 
-The package has no cancel request and no timeout of its own. A statement runs until the server ends it. Set a limit on the server, for example:
+There are two ways to end a statement that runs too long.
 
-```sql
-ALTER ROLE app SET statement_timeout = '30s';
-```
+- The server's timeout. Give the login `statement_timeout: 30_000` (milliseconds). The package sends it as a parameter of the StartupMessage, so the session starts with it and it costs no round trip. A statement that runs longer ends with `Server` error 57014 (`canceling statement due to statement timeout`), and the session stays usable. A role's setting does the same: `ALTER ROLE app SET statement_timeout = '30s'`.
+- A cancel request. `startup_with_key!` returns the session's key. When your code decides to stop a statement (for example, a read of the stream timed out), open a second stream to the same server and call `PgWire.cancel!(other, key)`. Then read the first stream again: `receive!` ends with 57014 (`canceling statement due to user request`), or with the statement's result when it ended first, and the session stays usable.
 
-Your platform's stream can also have a read timeout (basic-cli: `io_timeout` of `Tcp.connect!`).
+The package has no clock. The read timeout is your platform's: on basic-cli, `io_timeout` of `Tcp.connect!` or `Connection.with_timeout`. A basic-cli read that times out takes no bytes, so you can read again after the cancel request. On another platform, check that a timed-out read loses nothing before you read again; if it can, close the stream instead.
+
+A cancel request that comes after the statement ended can stop the next statement of the session, if one has started by then. PostgreSQL's own clients have the same limit.
 
 ## Tests
 
 | Command | What it checks | Needs |
 | --- | --- | --- |
 | `scripts/test.sh` | Format; `roc check` and the expects of the package (messages, MD5, SCRAM-SHA-256 with the RFC 7677 vectors); the engine app and the README's examples compile; each Roc block of this README is the same text as its file | The compiler |
-| `scripts/engines.sh` | `tests/wire.roc` on a server: parameters and rows, SQLSTATE, the session after an error, the simple protocol, the transaction status, `COMMIT` of a failed transaction, 20,000 rows, and each login method with a right and a wrong password and the allow-list | A PostgreSQL 15 server at `PGHOST`, `PGPORT` (`PGUSER` a superuser) |
+| `scripts/engines.sh` | `tests/wire.roc` on a server: parameters and rows, SQLSTATE, the session after an error, the simple protocol, the transaction status, `COMMIT` of a failed transaction, 20,000 rows, `statement_timeout` and a cancel request (each ends `pg_sleep(5)` with 57014, and the session goes on), and each login method with a right and a wrong password and the allow-list | A PostgreSQL 15 server at `PGHOST`, `PGPORT` (`PGUSER` a superuser) |
 
 For the login checks, the server's `pg_hba.conf` needs these lines before the others (or set `PG_AUTH=0` to skip them):
 

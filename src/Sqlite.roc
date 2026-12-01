@@ -9,6 +9,7 @@
 import Sql
 import Dialect
 import Ast
+import Canon
 
 Sqlite :: {}.{
 
@@ -77,7 +78,8 @@ Sqlite :: {}.{
 		}
 
 	## The catalog that `verify!` reads (05 §9.6): `pragma_table_list`,
-	## `pragma_table_xinfo`, `pragma_foreign_key_list` and `pragma_index_list`.
+	## `pragma_table_xinfo`, `pragma_foreign_key_list` and `pragma_index_list`,
+	## and the `CHECK`s of each `CREATE TABLE` text in `sqlite_schema`.
 	## Column types are compared as the snapshot writes them; the catalog
 	## shows `STRICT` and no identity (an identity column is the rowid).
 	catalog : Dialect.Catalog
@@ -112,7 +114,8 @@ Sqlite :: {}.{
 			# Before 3.43 SQLite has no `octet_length`, and it has no `right`.
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("length(CAST("), r.expr(x)?, Dialect.Pieces.text(" AS BLOB))")]))
 			Call({ name: "right", args: [x, n], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("substr("), r.expr(x)?, Dialect.Pieces.text(", -("), r.expr(n)?, Dialect.Pieces.text("))")]))
-			Call({ name: "strpos", args: [x, p], distinct: Bool.False }) => r.expr(Call({ name: "instr", args: [x, p], distinct: Bool.False }))
+			# No `strpos`: `instr` counts characters and finds the empty needle at 1.
+			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("instr("), r.expr(x)?, Dialect.Pieces.text(", "), r.expr(y)?, Dialect.Pieces.text(")")]))
 			# No `translate`; `lower` and `upper` would follow an ICU build's locale.
 			Call({ name: "translate", args: [x, Literal(Text(from)), Literal(Text(to))], distinct: Bool.False }) => r.expr(Dialect.translated(x, from, to))
 			# The package's fixed-width text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`):
@@ -268,9 +271,10 @@ rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.Tru
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT \"name\" AS \"table\", \"strict\" AS \"strict\" FROM pragma_table_list WHERE \"schema\" = 'main' AND \"type\" = 'table' AND \"name\" NOT LIKE 'sqlite_%' ORDER BY 1", ["table", "strict"]),
-	rows_request("SELECT m.\"name\" AS \"table\", c.\"name\" AS \"column\", c.\"type\" AS \"type\", c.\"notnull\" AS \"not_null\", c.\"pk\" AS \"pk\" FROM sqlite_schema AS m, pragma_table_xinfo(m.\"name\") AS c WHERE m.\"type\" = 'table' AND m.\"name\" NOT LIKE 'sqlite_%' ORDER BY m.\"name\", c.\"cid\"", ["table", "column", "type", "not_null", "pk"]),
+	rows_request("SELECT m.\"name\" AS \"table\", c.\"name\" AS \"column\", c.\"type\" AS \"type\", c.\"notnull\" AS \"not_null\", c.\"pk\" AS \"pk\", c.\"dflt_value\" AS \"default\" FROM sqlite_schema AS m, pragma_table_xinfo(m.\"name\") AS c WHERE m.\"type\" = 'table' AND m.\"name\" NOT LIKE 'sqlite_%' ORDER BY m.\"name\", c.\"cid\"", ["table", "column", "type", "not_null", "pk", "default"]),
 	rows_request("SELECT m.\"name\" AS \"table\", f.\"id\" AS \"id\", f.\"seq\" AS \"seq\", f.\"table\" AS \"ref_table\", f.\"from\" AS \"from\", f.\"to\" AS \"to\", f.\"on_delete\" AS \"on_delete\" FROM sqlite_schema AS m, pragma_foreign_key_list(m.\"name\") AS f WHERE m.\"type\" = 'table' ORDER BY 1, 2, 3", ["table", "id", "seq", "ref_table", "from", "to", "on_delete"]),
 	rows_request("SELECT m.\"name\" AS \"table\", l.\"name\" AS \"name\", l.\"origin\" AS \"origin\", i.\"name\" AS \"column\" FROM sqlite_schema AS m, pragma_index_list(m.\"name\") AS l, pragma_index_info(l.\"name\") AS i WHERE m.\"type\" = 'table' ORDER BY 1, 2, i.\"seqno\"", ["table", "name", "origin", "column"]),
+	rows_request("SELECT \"name\" AS \"table\", \"sql\" AS \"sql\" FROM sqlite_schema WHERE \"type\" = 'table' AND \"name\" NOT LIKE 'sqlite_%' ORDER BY 1", ["table", "sql"]),
 ]
 
 ## The live tables of the replies of `catalog_requests`: the primary key from
@@ -282,6 +286,7 @@ live_tables = |replies| {
 	columns = rows(1)
 	keys = rows(2)
 	indexes = rows(3)
+	texts = rows(4)
 	distinct = |xs| xs.fold([], |acc, x| if (acc.contains(x)) acc else acc.append(x))
 	rows(0).map(
 		|tr| {
@@ -305,12 +310,23 @@ live_tables = |replies| {
 			{
 				name,
 				strict: Dialect.cell_bool(tr, "strict"),
-				columns: cols.map(|r| { name: Dialect.cell_text(r, "column"), ty: Dialect.cell_text(r, "type"), not_null: Dialect.cell_bool(r, "not_null"), identity: Bool.False }),
+				columns: cols.map(|r| { name: Dialect.cell_text(r, "column"), ty: Dialect.cell_text(r, "type"), not_null: Dialect.cell_bool(r, "not_null"), identity: Bool.False, default: Dialect.cell_text(r, "default") }),
+				checks: mine(texts).join_map(|r| table_checks(name, Dialect.cell_text(r, "sql"))),
 				keys: pk.concat(uniques).concat(fks),
 				indexes: index_names.keep_if(|i| made_by(i, "c")),
 			}
 		},
 	)
+}
+
+## The checks of a table's `CREATE TABLE` text. A column's check with no
+## name gets the name PostgreSQL would give it, `<table>_<column>_check`. A
+## text the reader cannot split is one check of the whole text, which
+## `verify!` reports as not compared (03 R222).
+table_checks : Str, Str -> List(Dialect.LiveCheck)
+table_checks = |table, sql| match Canon.table_checks(sql) {
+	Ok(found) => found.map(|c| { name: if (c.name == "" and c.column != "") "${table}_${c.column}_check" else c.name, text: c.text })
+	Err(_) => [{ name: "", text: sql }]
 }
 
 is_json : Ast.SqlType -> Bool
@@ -369,6 +385,8 @@ expect Sqlite.Json1.sql_config({}).capabilities() == ["sqlite", "returning", "on
 expect sql(read(And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) }), Compare({ op: Gt, left: col("b"), right: Slot({ at: 0, ty: BigInt }) })]))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE ((?1 < \"t1\".\"a\") AND (\"t1\".\"c\" = ?1) AND (\"t1\".\"b\" > ?2))"
 
 # The null-safe form is `IS`.
+# `Str.contains` is `instr`: SQLite has no `strpos`.
+expect sql(read(Compare({ op: Lt, left: Literal(Int(0)), right: Call({ name: "strpos", args: [col("a"), col("c")], distinct: Bool.False }) }))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (0 < instr(\"t1\".\"a\", \"t1\".\"c\"))"
 expect sql(read(Not(Compare({ op: MaybeEq, left: col("a"), right: col("c") })))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (NOT (\"t1\".\"a\" IS \"t1\".\"c\"))"
 
 # Literals: booleans are 1 and 0, bytes are X''.

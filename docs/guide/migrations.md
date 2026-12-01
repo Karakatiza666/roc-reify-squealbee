@@ -34,7 +34,7 @@ expect migrations.is_ok()
 
 `Sql.check(snapshot, schema)` passes when the snapshot is the schema. A column or table that a `KeepData` file kept (it is in the database and in the snapshot, but no longer in the schema) is not drift: `check` gives it in `pending_drops`, and the next `--drop` plan removes it. Any other difference fails the check and names the statements.
 
-At start, the app applies the files and compares the database with the schema. Print what `KeepData` kept; stop on other drift:
+At start, the app applies the files and compares the database with the schema. Print what `KeepData` kept and what `verify!` could not compare; stop on other drift:
 
 <!-- snippet: docs/guide/snippets/snapshot_check.roc#start -->
 ```roc
@@ -50,10 +50,29 @@ start! = |conn, log!| {
 	if !split.kept.is_empty() {
 		log!("kept, not in the schema: ${Str.inspect(split.kept)}")
 	}
+	if !split.not_compared.is_empty() {
+		log!("not compared: ${Str.inspect(split.not_compared)}")
+	}
 	if (split.other.is_empty()) Ok({}) else Err(Drift(split.other))
 }
 
 ```
+
+## What `verify!` compares
+
+`conn.verify!(schema)` reads the live catalog and gives a `List(Sql.Drift)`; `[]` means the database is the schema. It compares tables, columns (type and `NOT NULL`), primary, unique and foreign keys, indexes, SQLite's `STRICT`, each column's default and each `CHECK`.
+
+Each engine stores a default or a check rewritten: PostgreSQL adds casts and writes `IN (..)` as `= ANY (ARRAY[..])`, SQL Server writes `IN` as `OR` and puts each literal in parentheses, MySQL writes `NOT (a = b)` as `a <> b` and puts a charset before each string. So `verify!` reads both texts, the schema's and the catalog's, into one canonical form and compares those: casts dropped, `BETWEEN` as two comparisons, the items of `AND`, `OR` and `IN` in one order. It reads literals, column names, comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `IS NULL`, arithmetic, casts, the current time, and the functions `coalesce`, `lower`, `upper`, `length`, `abs`, `trim`, `json_valid` and `ISJSON`. A text outside that is not compared: `verify!` gives `NotCompared` for it, never drift.
+
+| Drift | Meaning |
+| --- | --- |
+| `DefaultChanged({ table, column, expected, found })` | The column's default differs (`""`: no default). `DEFAULT NULL` is no default. The default of an identity column is not compared |
+| `CheckChanged({ table, name, expected, found })` | A check of the schema has a different text in the database under the same name |
+| `CheckMissing({ table, name, check })` | A check of the schema is not in the database |
+| `ExtraCheck({ table, name, check, columns })` | A check in the database is not in the schema. `columns` are the columns it reads |
+| `NotCompared({ table, what, text })` | `verify!` cannot read `text`, so it did not compare that default or check. Not drift. When the database has a check `verify!` cannot read, a check of the schema that it does not find is `NotCompared` too, not `CheckMissing` |
+
+Checks are matched by their text, not by their name: DuckDB names a check after its column, and a renamed table keeps the old names on MySQL and SQL Server. A column's check has the name `<table>_<column>_check`. `Sql.kept_drift(drift, pending_drops)` splits the list three ways: `kept` (what a `KeepData` file kept, and a check that reads a kept column), `not_compared`, and `other`, the drift to stop on.
 
 ## SQLite on basic-webserver
 

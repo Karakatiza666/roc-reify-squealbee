@@ -49,17 +49,28 @@ The driver sends the password as its UTF-8 bytes and does not apply SASLprep. Us
 
 ## After a `Connection` error, let the `Conn` go
 
-After any `Connection` error from the stream (a read or a write failed, or timed out), the session is out of step with the server: the next statement can read the reply of the last one. Do not use that `Conn` again. Let it go and connect again. A server error (`Server(..)`) is different: the session stays usable.
+After any `Connection` error from the stream (a read or a write failed, or timed out with no answer to the cancel request), the session is out of step with the server: the next statement can read the reply of the last one. Do not use that `Conn` again. Let it go and connect again. A server error (`Server(..)`) and a `Timeout` are different: the session stays usable.
 
-## No cancel and no statement timeout
+## Statement timeouts and cancel requests
 
-The driver cannot cancel a running statement and has no timeout of its own. Set a limit on the server:
+There are two limits. The first is the server's, and it is the one to set:
 
-```sql
-ALTER ROLE app SET statement_timeout = '30s';
+| Option | Where it acts | What happens |
+| --- | --- | --- |
+| `statement_timeout` (ms) | The server: the driver sends it as a parameter of the login, so it costs no round trip. Both drivers | A longer statement ends with `Timeout("canceling statement due to statement timeout (SQLSTATE 57014)")`. The session goes on. In a transaction, the transaction fails as at any error, and `transaction!` rolls it back |
+| `cancel_after` (ms, `PgCli` only; default 120,000) | The driver: the longest wait for a read of the stream | The driver sends a cancel request on a second TCP connection and waits 10 s more. The statement ends with `Timeout("canceling statement due to user request (SQLSTATE 57014)")`, and the session goes on. With no answer, `Connection`: let the `Conn` go |
+| (none) on `PgServer` | basic-webserver's own timeout of 30 s on each read | As `cancel_after`, after 30 s, and the driver reads once more for 30 s |
+
+<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_timeout -->
+```roc
+# The server ends a statement after 30 s; the driver sends a cancel request when a read waits 60 s.
+timed : PgCli.Config
+timed = { host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password, statement_timeout: 30_000, cancel_after: 60_000 }
 ```
 
-A statement over the limit fails with `Server(Other({ code: "57014", .. }))`. On basic-cli, `PgCli` also has a stream timeout of 120 s on each read and write.
+Make `cancel_after` longer than `statement_timeout`, and on basic-webserver keep `statement_timeout` under 30 s: then the server's limit acts first, and the cancel request is the net under it. A role's setting is the same limit for every session of the role: `ALTER ROLE app SET statement_timeout = '30s'`. A migration tool that runs long `CREATE INDEX` statements needs a config with a longer limit, or none.
+
+`Timeout` comes from SQLSTATE 57014 (`query_canceled`), so a statement that an administrator cancels (`pg_cancel_backend`) is `Timeout` too. A cancel request that reaches the server just after the statement ended can stop the next statement of the session, if one started by then; PostgreSQL's own clients have the same limit.
 
 ## The busy guard costs one round trip
 

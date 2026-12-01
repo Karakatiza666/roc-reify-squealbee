@@ -654,15 +654,17 @@ line = |c, target| {
 	fields = [
 		"\"case\":${js(c.name)}",
 		"\"target\":${js(target)}",
-		"\"setup\":${json_list(
-			(
-				match c.schema {
-					Keys => keys_setup(target)
-					Stamps => stamps_setup(target)
-					Main => setup(target)
-				}
-			).map(js),
-		)}",
+		"\"setup\":${
+			json_list(
+				(
+					match c.schema {
+						Keys => keys_setup(target)
+						Stamps => stamps_setup(target)
+						Main => setup(target)
+					}
+				).map(js),
+			)
+		}",
 		"\"steps\":${json_list(steps.map(step_json))}",
 		"\"refused\":${if (c.refused == "") "null" else js(c.refused)}",
 		"\"expect_objects\":${json_list(c.want)}",

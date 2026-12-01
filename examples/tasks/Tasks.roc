@@ -67,7 +67,7 @@ Tasks :: [].{
 	finish = |id| Sql.update(tasks, |t| t.id == id and !t.done, |t| { ..t, done: Bool.True }).returning(|t| t.title).ready()
 
 	## The filters of `list`, each one optional.
-	Filter : { project : Try(I64, [None]), open : Bool, due_by : Try(Sql.Date, [None]), starts : Try(Str, [None]), sort : [Urgent, Due, Newest], page : U64 }
+	Filter : { project : Try(I64, [None]), open : Bool, due_by : Try(Sql.Date, [None]), title_has : Try(Str, [None]), sort : [Urgent, Due, Newest], page : U64 }
 
 	page_size : U64
 	page_size = 3
@@ -86,7 +86,7 @@ Tasks :: [].{
 			Ok(day) => by_open.filter(due_by(day))
 			Err(_) => by_open
 		}
-		by_words = match f.starts {
+		by_words = match f.title_has {
 			Ok(text) => by_due.filter(titled(text))
 			Err(_) => by_due
 		}
@@ -191,8 +191,10 @@ is_due_by = |t, day| match t.?due {
 	Err(_) => Bool.False
 }
 
+## A title with the text anywhere in it, case and all: `instr` on SQLite,
+## never `LIKE`, so `%` and `_` are only themselves.
 titled : Str -> Sql.Clause(Tasks.Lite, Tasks.Task)
-titled = |text| tasks.clause(|t| t.title.starts_with(text))
+titled = |text| tasks.clause(|t| t.title.contains(text))
 
 by_priority : Sql.Order(Tasks.Lite, Tasks.Task)
 by_priority = tasks.order(|t| t.priority)

@@ -13,6 +13,7 @@
 import Sql
 import Dialect
 import Ast
+import Canon
 
 Mysql :: {}.{
 
@@ -190,7 +191,8 @@ Mysql :: {}.{
 			# `LENGTH` counts bytes on MySQL (19 G16).
 			Call({ name: "length", args: [x], distinct: Bool.False }) => Ok(cat([t("CHAR_LENGTH("), r.expr(x)?, t(")")]))
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("LENGTH("), r.expr(x)?, t(")")]))
-			Call({ name: "strpos", args: [x, p], distinct: Bool.False }) => Ok(cat([t("INSTR("), r.expr(x)?, t(", "), r.expr(p)?, t(")")]))
+			# No `strpos`; `INSTR` follows the operands' collation, binary here (03 R115).
+			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => Ok(cat([t("INSTR("), r.expr(x)?, t(", "), r.expr(y)?, t(")")]))
 			# No `translate`; `LOWER` and `UPPER` map every letter of Unicode.
 			Call({ name: "translate", args: [x, Literal(Text(from)), Literal(Text(to))], distinct: Bool.False }) => r.expr(Dialect.translated(x, from, to))
 			Aggregate(a) => aggregate(r, a)
@@ -885,9 +887,10 @@ rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.Tru
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT TABLE_NAME AS `table` FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1", ["table"]),
-	rows_request("SELECT TABLE_NAME AS `table`, COLUMN_NAME AS `column`, COLUMN_TYPE AS `type`, IS_NULLABLE = 'NO' AS `not_null`, EXTRA LIKE '%auto_increment%' AS `identity` FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION", ["table", "column", "type", "not_null", "identity"]),
+	rows_request("SELECT TABLE_NAME AS `table`, COLUMN_NAME AS `column`, COLUMN_TYPE AS `type`, IS_NULLABLE = 'NO' AS `not_null`, EXTRA LIKE '%auto_increment%' AS `identity`, COALESCE(COLUMN_DEFAULT, '') AS `default`, EXTRA LIKE '%DEFAULT_GENERATED%' AS `expression` FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION", ["table", "column", "type", "not_null", "identity", "default", "expression"]),
 	rows_request("SELECT c.TABLE_NAME AS `table`, c.CONSTRAINT_TYPE AS `kind`, c.CONSTRAINT_NAME AS `name`, GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ',') AS `columns`, COALESCE(MAX(k.REFERENCED_TABLE_NAME), '') AS `ref_table`, COALESCE(GROUP_CONCAT(k.REFERENCED_COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ','), '') AS `ref_columns`, COALESCE(MAX(f.DELETE_RULE), '') AS `on_delete` FROM information_schema.TABLE_CONSTRAINTS AS c JOIN information_schema.KEY_COLUMN_USAGE AS k ON k.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.CONSTRAINT_NAME = c.CONSTRAINT_NAME LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS AS f ON f.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND f.TABLE_NAME = c.TABLE_NAME AND f.CONSTRAINT_NAME = c.CONSTRAINT_NAME WHERE c.TABLE_SCHEMA = DATABASE() AND c.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') GROUP BY c.TABLE_NAME, c.CONSTRAINT_TYPE, c.CONSTRAINT_NAME ORDER BY 1, 3", ["table", "kind", "name", "columns", "ref_table", "ref_columns", "on_delete"]),
 	rows_request("SELECT DISTINCT s.TABLE_NAME AS `table`, s.INDEX_NAME AS `name` FROM information_schema.STATISTICS AS s WHERE s.TABLE_SCHEMA = DATABASE() AND s.INDEX_NAME <> 'PRIMARY' AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS AS c WHERE c.TABLE_SCHEMA = s.TABLE_SCHEMA AND c.TABLE_NAME = s.TABLE_NAME AND c.CONSTRAINT_NAME = s.INDEX_NAME) ORDER BY 1, 2", ["table", "name"]),
+	rows_request("SELECT t.TABLE_NAME AS `table`, c.CONSTRAINT_NAME AS `name`, c.CHECK_CLAUSE AS `check` FROM information_schema.CHECK_CONSTRAINTS AS c JOIN information_schema.TABLE_CONSTRAINTS AS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND t.CONSTRAINT_TYPE = 'CHECK' WHERE c.CONSTRAINT_SCHEMA = DATABASE() ORDER BY 1, 2", ["table", "name", "check"]),
 ]
 
 live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
@@ -896,6 +899,7 @@ live_tables = |replies| {
 	columns = rows(1)
 	keys = rows(2)
 	indexes = rows(3)
+	checks = rows(4)
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
@@ -904,7 +908,8 @@ live_tables = |replies| {
 			{
 				name,
 				strict: Bool.False,
-				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Dialect.cell_bool(x, "identity") }),
+				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Dialect.cell_bool(x, "identity"), default: default_text(Dialect.cell_text(x, "default"), Dialect.cell_bool(x, "expression")) }),
+				checks: mine(checks).map(|x| { name: Dialect.cell_text(x, "name"), text: Canon.mysql_text(Dialect.cell_text(x, "check")) }),
 				keys: mine(keys).map(
 					|x| {
 						kind = match Dialect.cell_text(x, "kind") {
@@ -920,6 +925,20 @@ live_tables = |replies| {
 		},
 	)
 }
+
+## A column's default as an expression (03 R223): `COLUMN_DEFAULT` of an
+## expression default (`DEFAULT (..)`, which the package writes) is MySQL's
+## escaped text; that of a literal default is the bare value, a number as it
+## is and any other value as a string.
+default_text : Str, Bool -> Str
+default_text = |value, expression|
+	if expression or value == "" {
+		Canon.mysql_text(value)
+	} else if value.to_utf8().all(|b| (b >= '0' and b <= '9') or b == '.' or b == '-') {
+		value
+	} else {
+		"'${value.replace_each("'", "''")}'"
+	}
 
 ## A snapshot type as `COLUMN_TYPE` writes it: lower case, no collation.
 catalog_type : Str -> Str
@@ -999,6 +1018,7 @@ expect {
 		and out(Call({ name: "||", args: [col("a"), col("b")], distinct: Bool.False })) == "SELECT CONCAT(`t1`.`a`, `t1`.`b`) AS `v` FROM `t` AS `t1`"
 		and out(Call({ name: "length", args: [col("a")], distinct: Bool.False })) == "SELECT CHAR_LENGTH(`t1`.`a`) AS `v` FROM `t` AS `t1`"
 		and out(Call({ name: "octet_length", args: [col("a")], distinct: Bool.False })) == "SELECT LENGTH(`t1`.`a`) AS `v` FROM `t` AS `t1`"
+		and out(Call({ name: "strpos", args: [col("a"), col("b")], distinct: Bool.False })) == "SELECT INSTR(`t1`.`a`, `t1`.`b`) AS `v` FROM `t` AS `t1`"
 		and out(Keyword(CurrentTimestamp)) == "SELECT UTC_TIMESTAMP(6) AS `v` FROM `t` AS `t1`"
 }
 

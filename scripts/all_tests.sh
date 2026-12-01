@@ -12,11 +12,22 @@
 # (scripts/ci_local.sh, the CI matrix). The end-to-end reads of Phase 4 run here
 # on the platforms' own SQLite (scripts/e2e.sh: they need the compiler and the
 # platforms), and on the other SQLite builds in scripts/ci_local.sh.
+#
+# PARTS="core apps mnc drivers e2e e2e-server docs" runs only the named parts (default: all
+# of them). Locally each part fits in one capped job of at most 600 s, where the
+# whole run does not.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 cd "$REPO"
+# part NAME: true when the part NAME runs (PARTS unset runs every part).
+part() {
+	[ -z "${PARTS:-}" ] && return 0
+	case " $PARTS " in *" $1 "*) return 0 ;; esac
+	return 1
+}
 
 "$ROC" version
+if part core; then
 # Formatting of the package, the examples, the tests and the proposal's programs.
 # The design prototype (proto/) and the probes that run against it
 # (tests/*/proto/) are kept as they ran in 05, and are not formatted.
@@ -70,6 +81,8 @@ roc_capped check tests/migrate/main.roc
 roc_capped test tests/migrate/main.roc
 roc_capped tests/migrate/main.roc >"$TMPDIR/migrate_plans.txt"
 diff "$TMPDIR/migrate_plans.txt" tests/expected/migrate_plans.txt
+fi
+if part apps; then
 # Every example app at the top of examples/, and the programs of the tests that
 # print a golden output (the two-dialect migration tool of tests/snapshot/, and
 # tests/types/), must check, pass its expects and print its golden output (a
@@ -90,8 +103,12 @@ done
 for f in tests/must-compile/*.roc; do
 	roc_capped test "$f"
 done
+fi
+if part mnc; then
 # Programs that must not compile, and their controls.
 python3 -I tests/must_not_compile.py "$ROC"
+fi
+if part drivers; then
 # The plugins and the toy dialect outside the package (Phase 9, external/): its
 # own checks, as its repository's CI runs them. CI runs them in the job
 # `external` (SKIP_EXTERNAL=1 in the job `test`).
@@ -129,7 +146,14 @@ roc_capped check tests/e2e/server_pg.roc
 roc_capped check tests/e2e/serve_pg.roc
 roc_capped check tests/e2e/race.roc
 roc_capped check tests/search/cli.roc
-scripts/e2e.sh
+fi
+if part e2e; then
+E2E_PARTS=cli scripts/e2e.sh
+fi
+if part e2e-server; then
+E2E_PARTS=server scripts/e2e.sh
+fi
+if part docs; then
 # The user docs (05 §15.1, the snippet rule): each Roc block of README.md and
 # docs/guide/ is a file under docs/guide/snippets/ or a cut of one, and the
 # quoted messages of the error catalogue are those of the must-not-compile
@@ -147,8 +171,9 @@ grep '\.sh$' "$TMPDIR/snippets.txt" | while read -r f; do bash -n "$f"; done
 # The snapshot check (03 Q4): every app's `expect Sql.check(..)`, and a schema
 # change with no file must fail it.
 scripts/snapshot_check.sh
+fi
 # The release-build budget: slow, so only on request.
 if [ "${BUILD_BUDGET:-0}" = 1 ]; then
 	scripts/build_budget.sh
 fi
-echo "all tests passed"
+echo "all tests passed${PARTS:+ (parts: $PARTS)}"

@@ -36,3 +36,5 @@ DuckDB changes a table in place only where it can. A table that has an explicit 
 | A new index | `CREATE INDEX` |
 
 DuckDB DDL is transactional, so each section runs in a transaction.
+
+`verify!` reads defaults from `duckdb_columns()` and checks from `duckdb_constraints()`. DuckDB names each check after its column (`<table>_<column>_check`), not with the name of the schema, so a changed named check is a `CheckMissing` and an `ExtraCheck`, not a `CheckChanged` ([Migrations](migrations.md#what-verify-compares)).

@@ -145,6 +145,34 @@ others_popular = |ids, min|
 expect others_popular([1, 2], 3).checked().is_ok()
 # snippet end: combine
 
+# snippet: unchecked
+## SQL text of your own. Each `${..}` is a value, bound as a parameter;
+## the rows decode into the annotated record type.
+Count : { author : I64, posts : I64 }
+
+prolific : I64 -> Sql.Prepared(Pg, List(Count))
+prolific = |min| Sql.Unchecked.query("SELECT author, COUNT(*) AS posts FROM posts GROUP BY author HAVING COUNT(*) >= ${Int(min)}")
+
+## A statement with no rows: the result is the count of changed rows.
+reindex : Sql.Prepared(Pg, Sql.Written)
+reindex = Sql.Unchecked.execute("REINDEX TABLE posts")
+
+expect prolific(3).to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT author, COUNT(*) AS posts FROM posts GROUP BY author HAVING COUNT(*) >= $1"])
+expect prolific(3).params() == Ok([[Int(3)]])
+# snippet end: unchecked
+
+# snippet: unchecked_pieces
+## Text that the program builds: give each part as a piece. A `Text` piece
+## is sent as it is, so it must never hold text from outside the program.
+by_column : Bool, Str -> Sql.Prepared(Pg, List(Author))
+by_column = |by_name, value| {
+	column = if (by_name) "name" else "CAST(id AS TEXT)"
+	Sql.Unchecked.query(Sql.Unchecked.pieces([Text("SELECT id, name FROM authors WHERE ${column} = "), Value(Text(value))]))
+}
+
+expect by_column(Bool.True, "Ann").to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT id, name FROM authors WHERE name = $1"])
+# snippet end: unchecked_pieces
+
 main! = |_args| {
 	echo!(Str.inspect(top_posts(10, 5).to_sql()))
 	echo!(Str.inspect(by_author(1).to_sql()))

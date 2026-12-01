@@ -241,14 +241,22 @@ Dialect :: {}.{
 
 	## A table as the live catalog shows it (05 §9.6). `ty` is the catalog's
 	## type text; `identity` and `strict` count only where `Catalog.reports`
-	## says the catalog shows them.
+	## says the catalog shows them. `default` is the expression of the
+	## column's default as the catalog stores it, "" when it has none;
+	## `checks` are the table's `CHECK` constraints (03 R220).
 	LiveTable : {
 		name : Str,
 		strict : Bool,
-		columns : List({ name : Str, ty : Str, not_null : Bool, identity : Bool }),
+		columns : List({ name : Str, ty : Str, not_null : Bool, identity : Bool, default : Str }),
 		keys : List(Dialect.LiveKey),
 		indexes : List(Str),
+		checks : List(Dialect.LiveCheck),
 	}
+
+	## A `CHECK` constraint of a live table: its name ("" when the catalog
+	## has none) and its expression as the catalog stores it, without
+	## `CHECK`.
+	LiveCheck : { name : Str, text : Str }
 
 	## A primary, unique or foreign key of a live table. `on_delete` is the
 	## action's SQL words (`NO ACTION`, `CASCADE`, ..); "" for the others.
@@ -641,6 +649,14 @@ Dialect :: {}.{
 	ServerFailure : { code : Str, message : Str }
 
 	## A server error, classified from SQLSTATE or SQLite's extended result codes.
+	##
+	## `Unique({ constraint })` names the key that a write repeated, as the
+	## engine gives it: PostgreSQL, MySQL and SQL Server give the constraint's
+	## or the unique index's name (`users_email_unique`); SQLite gives its
+	## columns (`users.email`); DuckDB names none, so it is `""` (03 R137).
+	## PostgreSQL's name is the last double-quoted name of the message; the
+	## drivers of this package put the ErrorResponse's constraint field (`n`)
+	## there when the server's language quotes it otherwise.
 	ServerError : [
 		Unique({ constraint : Str }),
 		ForeignKey,
@@ -698,10 +714,12 @@ Dialect :: {}.{
 		_ => Other(f)
 	}
 
-	## PostgreSQL's classification (05 §10.1), from SQLSTATE.
+	## PostgreSQL's classification (05 §10.1), from SQLSTATE. A unique key's
+	## name is the last double-quoted name of the message (`duplicate key
+	## value violates unique constraint "users_email_unique"`), or `""`.
 	postgres_classify : Dialect.ServerFailure -> Dialect.ServerError
 	postgres_classify = |f| match f.code {
-		"23505" => Unique({ constraint: "" })
+		"23505" => Unique({ constraint: last_quoted(f.message) })
 		"23503" => ForeignKey
 		"23514" => Check
 		"23502" => NotNull
@@ -711,6 +729,23 @@ Dialect :: {}.{
 		_ => Other(f)
 	}
 }
+
+## The last text between two double quotes, or "".
+last_quoted : Str -> Str
+last_quoted = |text| {
+	parts = text.split_on("\"")
+	n = parts.len()
+	if n >= 3 and n % 2 == 1 {
+		parts.get(n - 2) ?? ""
+	} else {
+		""
+	}
+}
+
+expect last_quoted("duplicate key value violates unique constraint \"users_email_unique\"") == "users_email_unique"
+expect last_quoted("doppelter Schlüsselwert verletzt Unique-Constraint »k« (constraint \"k\")") == "k"
+expect last_quoted("no name") == ""
+expect last_quoted("an odd \" quote") == ""
 
 # ---------------------------------------------------------------------------
 # The standard compiler. Private: dialects reach it through `Dialect.standard`.

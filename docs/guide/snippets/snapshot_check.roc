@@ -37,6 +37,9 @@ start! = |conn, log!| {
 	if !split.kept.is_empty() {
 		log!("kept, not in the schema: ${Str.inspect(split.kept)}")
 	}
+	if !split.not_compared.is_empty() {
+		log!("not compared: ${Str.inspect(split.not_compared)}")
+	}
 	if (split.other.is_empty()) Ok({}) else Err(Drift(split.other))
 }
 

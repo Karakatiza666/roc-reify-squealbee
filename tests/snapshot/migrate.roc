@@ -156,10 +156,11 @@ up! = |path| {
 }
 
 ## What `up` says after `verify!` (03 R76): what `KeepData` kept is printed and
-## passes; any other drift fails.
-deployed : { kept : List(Sql.Drift), other : List(Sql.Drift) } -> Try(List(Str), Str)
+## passes, and so is a default or check that `verify!` cannot read (03 R222);
+## any other drift fails.
+deployed : { kept : List(Sql.Drift), not_compared : List(Sql.Drift), other : List(Sql.Drift) } -> Try(List(Str), Str)
 deployed = |split| {
-	kept = split.kept.map(|d| "kept (KeepData): ${Sql.drift_text(d)}")
+	kept = split.kept.map(|d| "kept (KeepData): ${Sql.drift_text(d)}").concat(split.not_compared.map(Sql.drift_text))
 	if !split.other.is_empty() {
 		Err(Str.join_with(kept.append("the database differs from the schema:").concat(split.other.map(Sql.drift_text)), "\n"))
 	} else {
@@ -171,6 +172,9 @@ expect deployed(Sql.kept_drift([], [])) == Ok(["the database is the schema"])
 expect deployed(Sql.kept_drift([ExtraColumn({ table: "posts", column: "title" }), ExtraTable("old")], ["posts.title", "old"])).map_ok(|ls| ls.len()) == Ok(3)
 expect deployed(Sql.kept_drift([ExtraColumn({ table: "posts", column: "title" })], [])).is_err()
 expect deployed(Sql.kept_drift([MissingTable("tags"), ExtraTable("old")], ["old"])).is_err()
+expect deployed(Sql.kept_drift([NotCompared({ table: "posts", what: "the default of `title`", text: "x ~~ y" })], [])).map_ok(|ls| ls.len()) == Ok(2)
+expect deployed(Sql.kept_drift([ExtraCheck({ table: "posts", name: "posts_title_check", check: "length(title) > 0", columns: ["title"] })], ["posts.title"])).is_ok()
+expect deployed(Sql.kept_drift([DefaultChanged({ table: "posts", column: "score", expected: "0", found: "1" })], ["posts.title"])).is_err()
 
 say! : Str => Try({}, Str)
 say! = |line| Stdout.line!(line).map_err(Str.inspect)

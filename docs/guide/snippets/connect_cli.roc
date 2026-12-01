@@ -60,6 +60,12 @@ main! = |_args| {
 	legacy = { host: "127.0.0.1", port: 5432, user: "old", database: "app", password: password, allow: [Scram, Md5] }
 	# snippet end: postgres
 	_ = legacy
+	# snippet: postgres_timeout
+	# The server ends a statement after 30 s; the driver sends a cancel request when a read waits 60 s.
+	timed : PgCli.Config
+	timed = { host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password, statement_timeout: 30_000, cancel_after: 60_000 }
+	# snippet end: postgres_timeout
+	_ = timed
 	Stdout.line!("notes on PostgreSQL: ${Str.inspect(count)}")?
 	Ok({})
 }

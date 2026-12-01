@@ -66,7 +66,7 @@ run! = |file, command| {
 }
 
 usage : Str
-usage = "usage: [--db FILE] add TITLE [--project P] [--priority 0-3] [--due YYYY-MM-DD] [--tag LABEL].. [--ref KEY] | done ID | list [--project P] [--open] [--due-by YYYY-MM-DD] [--starts TEXT] [--sort urgent|due|newest] [--page N] | tagged LABEL | next | stats | check"
+usage = "usage: [--db FILE] add TITLE [--project P] [--priority 0-3] [--due YYYY-MM-DD] [--tag LABEL].. [--ref KEY] | done ID | list [--project P] [--open] [--due-by YYYY-MM-DD] [--title TEXT] [--sort urgent|due|newest] [--page N] | tagged LABEL | next | stats | check"
 
 ## Opens the database, applies the migration files that it does not have,
 ## and checks that it is the schema. On basic-cli, with one connection, the
@@ -79,7 +79,8 @@ open! = |file| {
 	conn = Sql.connect!(SqliteCli.driver(db)).map_err(Str.inspect)?
 	files = Migrations.all.map_err(Str.inspect)?
 	_ = conn.migrate!(files).map_err(Str.inspect)?
-	drift = conn.verify!(Tasks.schema).map_err(Str.inspect)?
+	# A default or check that `verify!` cannot read is not drift (`kept_drift`).
+	drift = conn.verify!(Tasks.schema).map_ok(|ds| Sql.kept_drift(ds, []).other).map_err(Str.inspect)?
 	if drift.is_empty() {
 		Ok(conn)
 	} else {
@@ -198,7 +199,7 @@ list! = |conn, rest| {
 filter_of : List(Str) -> Try((Try(Str, [None]), Tasks.Filter), Str)
 filter_of = |rest| {
 	var $project = Err(None)
-	var $f = { project: Err(None), open: Bool.False, due_by: Err(None), starts: Err(None), sort: Urgent, page: 0 }
+	var $f = { project: Err(None), open: Bool.False, due_by: Err(None), title_has: Err(None), sort: Urgent, page: 0 }
 	var $rest = rest
 	while !$rest.is_empty() {
 		match $rest {
@@ -214,8 +215,8 @@ filter_of = |rest| {
 				$f = { ..$f, due_by: Ok(Sql.Date.from_str(d) ? |_| "a date is YYYY-MM-DD: ${d}") }
 				$rest = more
 			}
-			["--starts", s, .. as more] => {
-				$f = { ..$f, starts: Ok(s) }
+			["--title", s, .. as more] => {
+				$f = { ..$f, title_has: Ok(s) }
 				$rest = more
 			}
 			["--sort", s, .. as more] => {
@@ -305,14 +306,15 @@ check! = |conn| {
 	projects = conn.run!(Tasks.project_count)
 	home = conn.run!(Tasks.project_id("home")) ?? []
 	home_id = home.first() ?? 0
-	all = { project: Err(None), open: Bool.False, due_by: Err(None), starts: Err(None), sort: Newest, page: 0 }
+	all = { project: Err(None), open: Bool.False, due_by: Err(None), title_has: Err(None), sort: Newest, page: 0 }
 	urgent_home = conn.run!(Tasks.list({ ..all, project: Ok(home_id), open: Bool.True, sort: Urgent }))
 	newest = conn.run!(Tasks.list(all))
 	second = conn.run!(Tasks.list({ ..all, page: 1 }))
 	finished = conn.run!(Tasks.finish(3))
 	finished_again = conn.run!(Tasks.finish(3))
 	due_soon = conn.run!(Tasks.list({ ..all, open: Bool.True, due_by: Ok(date("2026-12-01")), sort: Due }))
-	starting = conn.run!(Tasks.list({ ..all, starts: Ok("Re") }))
+	starting = conn.run!(Tasks.list({ ..all, title_has: Ok("PR") }))
+	lower_the = conn.run!(Tasks.list({ ..all, title_has: Ok("the") }))
 	more_tags = conn.run!(Tasks.tag(5, ["code", "urgent"]))
 	reviews = conn.run!(Tasks.tagged("review"))
 	next = conn.run!(Tasks.next_per_project({}))
@@ -329,7 +331,8 @@ check! = |conn| {
 		equal("done: RETURNING the title", finished.map_err(Str.inspect), Ok(["Fix the bike"])),
 		equal("done again: no open task", finished_again.map_err(Str.inspect), Ok([])),
 		equal("list: open tasks due by a day", ids(due_soon), Ok(([1], 1))),
-		equal("list: titles that start with a text", ids(starting), Ok(([5], 1))),
+		equal("list: titles that contain a text", ids(starting), Ok(([5], 1))),
+		equal("list: a text in the middle of titles", ids(lower_the), Ok(([4, 3, 1], 3))),
 		equal("the upsert changed the title", starting.map_ok(|p| p.rows.map(|t| t.title)).map_err(Str.inspect), Ok(["Review PR 7 again"])),
 		equal("tag: a label that the task has is skipped", more_tags.map_ok(|w| w.affected).map_err(Str.inspect), Ok(1)),
 		equal("tagged: a subquery on the labels", reviews.map_ok(|ts| ts.map(|t| t.id)).map_err(Str.inspect), Ok([5])),

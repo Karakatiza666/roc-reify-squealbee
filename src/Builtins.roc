@@ -53,8 +53,8 @@ Builtins :: {}.{
 		StartsWith,
 		EndsWith,
 
-		## `Str.contains`: a position test, never `LIKE` (whose `%` and `_` are
-		## patterns).
+		## `Str.contains`: `0 < strpos(s, p)`, the dialect's search function
+		## (never `LIKE`, whose `%` and `_` are patterns).
 		StrContains,
 
 		## `Str.with_ascii_lowercased`, `with_ascii_uppercased`: only `A` to `Z`
@@ -124,8 +124,8 @@ Builtins :: {}.{
 		{ prim: Code.prim(Str.concat), form: Concat },
 		{ prim: Code.prim(Str.starts_with), form: StartsWith },
 		{ prim: Code.prim(Str.ends_with), form: EndsWith },
-		{ prim: Code.prim(Str.count_utf8_bytes), form: ByteLen },
 		{ prim: Code.prim(Str.contains), form: StrContains },
+		{ prim: Code.prim(Str.count_utf8_bytes), form: ByteLen },
 		{ prim: Code.prim(Str.with_ascii_lowercased), form: AsciiCase(Lower) },
 		{ prim: Code.prim(Str.with_ascii_uppercased), form: AsciiCase(Upper) },
 		{ prim: Code.prim(Str.caseless_ascii_equals), form: CaselessEq },

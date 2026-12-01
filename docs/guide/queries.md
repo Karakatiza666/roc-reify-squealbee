@@ -146,6 +146,30 @@ feed_titles = |reader| Sql.from(posts).filter(|p| visible_to(p, reader)).order_b
 
 A function that takes the query and the value and adds the filter itself (`|q, id| q.filter(|p| p.author == id)`) does not compile: `reified function captures a value`, `The chain ends in a value of type Sql.Query(..)`. The lambda's capture can only be bound by a chain that ends in a finished statement (`ready()`), a `Clause`, an `Order` or a `Dynamic` in the same function, and this chain ends in a `Query`. A function of the query with no run-time value compiles, but puts the translator in the program (see [Shared bases](#shared-bases)). For pieces chosen when the program runs, use clauses (next section).
 
+## Functions in lambdas
+
+A lambda may call these Roc functions; each one gives the answer Roc gives on every engine (the differential suite runs each one on all five). Any other function is refused at the build (`translation refused`, see [errors](errors.md#refused-translations)).
+
+| Roc | SQL |
+| --- | --- |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | `=`, `NOT (.. = ..)`, `<`, `<=`. `==` on absent values keeps Roc's meaning: two absent values are equal |
+| `and`, `or`, `!` | `AND`, `OR`, `NOT` |
+| `+`, `-`, `*`, unary `-` on integers and floats; `to_f64` of an integer | The same; `CAST(.. AS DOUBLE PRECISION)` |
+| `"${a}-${b}"`, `Str.concat` | `\|\|` (`CONCAT` on MySQL and SQL Server) |
+| `s.starts_with(p)`, `s.ends_with(p)` | The start or the end of `s`, cut to the length of `p`, `= p` |
+| `s.contains(p)` | `0 < strpos(s, p)`: `instr` on SQLite and MySQL, `CHARINDEX` on SQL Server. Never `LIKE`: a `%` or `_` in `p` is only itself. Case counts, and the empty text is in every text |
+| `s.with_ascii_lowercased()`, `s.with_ascii_uppercased()`, `a.caseless_ascii_equals(b)` | `translate(s, 'AB..Z', 'ab..z')` (nested `replace` on SQLite and MySQL): only `A` to `Z` change ([Text search](#text-search)) |
+| `Sql.now(s)` | The database clock in UTC ([The database clock](#the-database-clock)) |
+| `s.count_utf8_bytes()`, `s.is_empty()` | `octet_length(s)` (each engine's form), `s = ''` |
+| `x ?? d`, `is_ok`, `is_err`, `map_ok` on a nullable value | `COALESCE`, `IS NOT NULL`, `IS NULL`, `CASE` |
+| `xs.contains(x)`, `len`, `sum`, `map`, `keep_if`, `any`, `is_empty` on a captured list, a table's `rows(s)` or a group's rows | `IN`, `EXISTS`, aggregates |
+
+A text function takes a `Str`, so a nullable value is unwrapped first: `(u.?bio ?? "").contains("x")`, or `Sql.null(u.?bio).map_ok(|b| b.contains("x"))`, which stays absent where `bio` is.
+
+Refused: `//`, `%` and `/` (division by zero differs between engines), the engine's own case changes such as `upper` and `lower` (locale-dependent; the ASCII mappings above are the portable form), `Dec` multiplication and `F32` arithmetic (the engines keep other digits).
+
+Text compares by code point, case and accent exact, on every engine (binary collations on MySQL and SQL Server). On SQL Server, `==`, `starts_with` and `ends_with` ignore trailing spaces ([SQL Server](mssql.md)); `contains` does not.
+
 ## Run-time values
 
 Rule: a function that returns `Prepared`, `Clause`, `Order` or `Dynamic` takes its run-time values only as captures of its lambdas, or as the value of `limit` and `offset`. In `top_posts` above, `min` is a capture and `n` is the value of `limit`.
@@ -199,6 +223,68 @@ others_popular = |ids, min|
 # A dynamic statement renders when the program runs: `checked` is its error, if any.
 expect others_popular([1, 2], 3).checked().is_ok()
 ```
+
+## Raw SQL: `Sql.Unchecked`
+
+For a statement that the typed API cannot write, write the SQL text yourself. `Sql.Unchecked.query(text)` gives a `Prepared` whose rows decode into the result type, and `Sql.Unchecked.execute(text)` a `Prepared` of a statement with no rows (DDL, maintenance), whose result is the count of changed rows (`Sql.Written`). Run them as any statement: `conn.run!(..)`, `tx.run!(..)` in a transaction, `then`, `all`, `atomic`. They work on every dialect and every driver. The name `Unchecked` shows at each use, so a reviewer sees where no type checks the text.
+
+<!-- snippet: docs/guide/snippets/queries.roc#unchecked -->
+```roc
+## SQL text of your own. Each `${..}` is a value, bound as a parameter;
+## the rows decode into the annotated record type.
+Count : { author : I64, posts : I64 }
+
+prolific : I64 -> Sql.Prepared(Pg, List(Count))
+prolific = |min| Sql.Unchecked.query("SELECT author, COUNT(*) AS posts FROM posts GROUP BY author HAVING COUNT(*) >= ${Int(min)}")
+
+## A statement with no rows: the result is the count of changed rows.
+reindex : Sql.Prepared(Pg, Sql.Written)
+reindex = Sql.Unchecked.execute("REINDEX TABLE posts")
+
+expect prolific(3).to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT author, COUNT(*) AS posts FROM posts GROUP BY author HAVING COUNT(*) >= $1"])
+expect prolific(3).params() == Ok([[Int(3)]])
+```
+
+The text is a string literal. Each `${..}` in it is a value, a `Dialect.Param`: `Int(n)`, `Text(s)`, `Real(f)`, `Bool(b)`, `Bytes(bs)` or `Null`. It becomes the dialect's own placeholder, and its value is bound when the statement runs:
+
+| Dialect | Placeholders |
+| --- | --- |
+| PostgreSQL, DuckDB | `$1`, `$2`, .. |
+| SQLite | `?1`, `?2`, .. |
+| MySQL | `?` |
+| SQL Server | `@p1`, `@p2`, .. |
+
+A `Str` in a `${..}` is a type error (`Str` against `Dialect.Param`), and so is a `Str` given as the whole text: neither can paste text into the statement. For text that the program builds, such as a column chosen from a fixed list, give the parts with `Sql.Unchecked.pieces`. A `Text(s)` piece is sent as it is, and a `Value(param)` piece is bound:
+
+<!-- snippet: docs/guide/snippets/queries.roc#unchecked_pieces -->
+```roc
+## Text that the program builds: give each part as a piece. A `Text` piece
+## is sent as it is, so it must never hold text from outside the program.
+by_column : Bool, Str -> Sql.Prepared(Pg, List(Author))
+by_column = |by_name, value| {
+	column = if (by_name) "name" else "CAST(id AS TEXT)"
+	Sql.Unchecked.query(Sql.Unchecked.pieces([Text("SELECT id, name FROM authors WHERE ${column} = "), Value(Text(value))]))
+}
+
+expect by_column(Bool.True, "Ann").to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT id, name FROM authors WHERE name = $1"])
+```
+
+What is checked, and what is not:
+
+| Part | Checked | When |
+| --- | --- | --- |
+| A value is bound, never written into the text | Yes | Build: a `Str` value or text is a type error |
+| The result type can be decoded (`Sql.Readable`) | Yes | Build |
+| The statement and the connection have one database type | Yes | Build, as for any `Prepared` |
+| The SQL text: its syntax, its tables and columns, the dialect | No | Run: a `Server(..)` error |
+| The columns of the reply against the fields of the result type | No | Run: a `Decode` error that names the column (see [errors](errors.md#run-time-errors)) |
+| The number of values against the placeholders the text expects | No | Each `${..}` is one placeholder, so they agree unless the text writes a placeholder of its own |
+
+The rows are read as a builder's rows are: each field of the record reads the column of its name (write `AS name` for an expression), a `Try(a, [Null])` field reads `NULL` as `Err(Null)`, and the conversions are the same (see [types](types.md)). A column of the reply that the type does not name is ignored.
+
+On PostgreSQL the placeholders have no type, so the server infers each one from where it stands, as for any parameter. Where it cannot (`SELECT ${Int(1)} AS n` is read as text), write a cast in the text: `${Int(1)}::bigint`. A `Typed` value is bound as its text.
+
+A raw SQL expression inside a lambda of a typed query (`Sql.Unchecked.expr`) is not built: write the whole statement with `Sql.Unchecked.query`.
 
 ## Types
 
