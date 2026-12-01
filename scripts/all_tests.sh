@@ -146,6 +146,7 @@ roc_capped check tests/e2e/server_pg.roc
 roc_capped check tests/e2e/serve_pg.roc
 roc_capped check tests/e2e/race.roc
 roc_capped check tests/e2e/uniques.roc
+roc_capped check tests/e2e/numeric.roc
 roc_capped check tests/e2e/nested.roc
 roc_capped check tests/search/cli.roc
 fi

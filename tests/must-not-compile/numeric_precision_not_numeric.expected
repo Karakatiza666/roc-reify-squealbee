@@ -1,0 +1,3 @@
+numeric_precision_not_numeric.roc:16:1
+compile time crash
+schema refused: the table `orders`: `numeric` is for a `Sql.Numeric` column; the column `rate` is not one

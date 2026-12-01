@@ -147,6 +147,19 @@ Decode :: {}.{
 			}
 		}
 
+		## The text of an exact number (`Sql.Numeric`): `NUMERIC` as text
+		## (PostgreSQL), or an integer. A real is refused: its digits are not exact.
+		parse_decimal_text : Decode.Format, Decode.State -> Try({ value : Str, rest : Decode.State }, Decode.Problem)
+		parse_decimal_text = |_, state| {
+			t = take(state)?
+			match t.cell {
+				Text(x) => Ok({ value: x, rest: t.rest })
+				Typed(x) => Ok({ value: x.text, rest: t.rest })
+				Int(i) => Ok({ value: i.to_str(), rest: t.rest })
+				other => Err(wrong(t.name, "an exact number (a Sql.Numeric)", other))
+			}
+		}
+
 		## `Ok` when the value here is SQL `NULL`: for an outer-joined row its
 		## `__present` column, otherwise its own column.
 		parse_null : Decode.Format, Decode.State -> Try(Decode.State, Decode.Problem)

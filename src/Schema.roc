@@ -30,6 +30,9 @@ Schema :: {}.{
 		checks : List({ name : Str, test : Ast.Expr }),
 		refs : List(Schema.Ref),
 		indexes : List(List(Ast.Expr)),
+
+		## The precision and scale of `Sql.Numeric` columns (`Def.numeric`, 03 R298).
+		numerics : List({ column : Str, precision : U16, scale : U16 }),
 		problems : List(Str),
 	}
 
@@ -70,7 +73,7 @@ Schema :: {}.{
 
 	## The start of a definition.
 	draft : Str, Code.Ty, Code.Ty -> Schema.Draft
-	draft = |name, row, new| { table: name, row, new, identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], problems: [] }
+	draft = |name, row, new| { table: name, row, new, identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], problems: [] }
 
 	## The columns a key names: one column, or a record or tuple of columns.
 	columns_of : Translate.Ev, Str -> Try(List(Str), Str)
@@ -163,6 +166,40 @@ Schema :: {}.{
 		}
 	}
 
+	## The columns with the precision and scale that `Def.numeric` gives a
+	## `Sql.Numeric` column (`NUMERIC(p, s)`; PostgreSQL's limits: a precision
+	## from 1 to 1000, a scale from 0 to the precision).
+	with_numerics : List(Ast.ColumnDef), List({ column : Str, precision : U16, scale : U16 }) -> Try(List(Ast.ColumnDef), Str)
+	with_numerics = |columns, numerics| {
+		for x in numerics {
+			if numerics.keep_if(|y| y.column == x.column).len() > 1 {
+				return Err("the column `${x.column}` has more than one `numeric`")
+			}
+			match columns.find_first(|c| c.name == x.column) {
+				Ok(c) =>
+					match c.ty {
+						Numeric(n) if n.precision == 0 => {}
+						_ => return Err("`numeric` is for a `Sql.Numeric` column; the column `${x.column}` is not one")
+					}
+				Err(_) => return Err("`numeric` names the column `${x.column}`, which the row type does not have")
+			}
+			if x.precision == 0 or x.precision > 1000 {
+				return Err("`numeric` on the column `${x.column}`: the precision ${x.precision.to_str()} is not from 1 to 1000")
+			}
+			if x.scale > x.precision {
+				return Err("`numeric` on the column `${x.column}`: the scale ${x.scale.to_str()} is above the precision ${x.precision.to_str()}; NUMERIC(p, s) has p digits, s of them after the point")
+			}
+		}
+		Ok(
+			columns.map(
+				|c| match numerics.find_first(|x| x.column == c.name) {
+					Ok(x) => { ..c, ty: Numeric({ precision: x.precision, scale: x.scale }) }
+					Err(_) => c
+				},
+			),
+		)
+	}
+
 	## Checks a definition (05 §4.2) and builds its statements, rendered for
 	## the dialect. `Err` names the first problem.
 	##
@@ -180,7 +217,7 @@ Schema :: {}.{
 		}
 		row_fields = record_fields(d.row).map_err(|why| "the row type: ${why}")?
 		new_fields = record_fields(d.new).map_err(|why| "the insert type: ${why}")?
-		columns = row_fields.map_try(|f| Schema.column(f, types))?
+		columns = Schema.with_numerics(row_fields.map_try(|f| Schema.column(f, types))?, d.numerics)?
 
 		# Names equal with ASCII letters lowered are one name on MySQL, SQL
 		# Server and DuckDB: refused on every dialect (03 R126).

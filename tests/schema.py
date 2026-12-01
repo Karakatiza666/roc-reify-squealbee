@@ -54,7 +54,7 @@ REFUSALS = {
         'unique': ['violates unique constraint'],
         'fk': ['violates foreign key constraint'],
         'check': ['violates check constraint'],
-        'range': ['out of range', 'violates check constraint'],
+        'range': ['out of range', 'violates check constraint', 'numeric field overflow'],
         'type': ['invalid input syntax', 'out of range', 'is of type'],
         'json': ['invalid input syntax for type json'],
     },

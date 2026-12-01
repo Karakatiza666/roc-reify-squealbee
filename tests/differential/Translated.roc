@@ -42,6 +42,7 @@ Translated :: {}.{
 		.concat(Translated.one_row)
 		.concat(Translated.text_and_clock)
 		.concat(Translated.nested)
+		.concat(Translated.numerics)
 
 	# -------------------------------------------------------------------
 	# Dynamic statements (05 §3.8, §4.7; Phase 6): a search whose clauses are
@@ -177,6 +178,31 @@ Translated :: {}.{
 		both("timestamptz_lte_captured", "column_types", [pg(q_tz_lte(tz_probe)), duck(q_tz_lte(tz_probe))], zoned_rows.keep_if(|r| r.at <= tz_probe).map(|r| { id: r.id })),
 		both("timestamptz_nullable_eq", "column_types", [pg(q_tz_seen(tz_epoch)), duck(q_tz_seen(tz_epoch))], zoned_rows.keep_if(|r| r.seen == Ok(tz_epoch)).map(|r| { id: r.id })),
 		both("timestamptz_in_output", "column_types", [pg(q_tz_out(tz_probe)), duck(q_tz_out(tz_probe))], zoned_rows.map(|r| tz_out(r, tz_probe))),
+	]
+
+	# -------------------------------------------------------------------
+	# `Sql.Numeric` (03 R298, R299; Phase 15): PostgreSQL only, on the fixture
+	# `numeric`. The arithmetic of a lambda as the database runs it equals the
+	# same lambda as plain Roc (`Decimal`), compared as exact text, so the
+	# scale of each result is checked too: `max(s1, s2)` for `+` and `-`,
+	# `s1 + s2` for `*`, and ties of `round_to` away from zero.
+
+	numerics : List(Case.Tr)
+	numerics = [
+		num_case("numeric_read", [pg(q_num_read({}))], amount_rows.map(|r| num_out(r, |x| x.a))),
+		num_case("numeric_plus", [pg(q_num_plus({}))], amount_rows.map(|r| num_out(r, num_plus))),
+		num_case("numeric_minus", [pg(q_num_minus({}))], amount_rows.map(|r| num_out(r, num_minus))),
+		num_case("numeric_times", [pg(q_num_times({}))], amount_rows.map(|r| num_out(r, num_times))),
+		num_case("numeric_negate", [pg(q_num_negate({}))], amount_rows.map(|r| num_out(r, num_negate))),
+		num_case("numeric_round_2", [pg(q_num_round_2({}))], amount_rows.map(|r| num_out(r, num_round_2))),
+		num_case("numeric_round_0", [pg(q_num_round_0({}))], amount_rows.map(|r| num_out(r, num_round_0))),
+		num_case("numeric_mixed", [pg(q_num_mixed({}))], amount_rows.map(|r| num_out(r, num_mixed))),
+		num_case("numeric_round_captured", [pg(q_num_round(1))], amount_rows.map(|r| num_out(r, |x| x.b.round_to(1)))),
+		num_case("numeric_times_captured", [pg(q_num_scaled(dn("1.10")))], amount_rows.map(|r| num_out(r, |x| num_scaled(x, dn("1.10"))))),
+		num_case("numeric_eq_captured", [pg(q_num_eq(dn("1.5")))], amount_rows.keep_if(|r| r.a == dn("1.5")).map(|r| { id: r.id })),
+		num_case("numeric_lt_captured", [pg(q_num_lt(dn("-0.004")))], amount_rows.keep_if(|r| r.a < dn("-0.004")).map(|r| { id: r.id })),
+		num_case("numeric_gte_captured", [pg(q_num_gte(dn("2.50")))], amount_rows.keep_if(|r| r.a >= dn("2.50")).map(|r| { id: r.id })),
+		num_case("numeric_nullable_eq", [pg(q_num_c(dn("1.5")))], amount_rows.keep_if(|r| r.c == Ok(dn("1.5"))).map(|r| { id: r.id })),
 	]
 
 	# -------------------------------------------------------------------
@@ -791,6 +817,80 @@ later_out : Dated, Sql.Date -> { id : I64, later : Bool, same_seen : Bool }
 later_out = |r, d| { id: r.id, later: r.day > d, same_seen: r.seen == Ok(d) }
 
 q_later = |d| Sql.from(dated({})).select(|r| later_out(r, d)).ready()
+
+## The fixture table `amounts` (`numeric`, PostgreSQL only): `NUMERIC`
+## values with several scales, a 60-digit value, 30 places, a negative zero,
+## and ties of rounding with both signs.
+Amount : { id : I64, a : Sql.Numeric, b : Sql.Numeric, c : Try(Sql.Numeric, [Null]) }
+
+amounts : {} -> Sql.Table(db, Amount, Amount)
+amounts = |{}| Sql.table("amounts")
+
+dn : Str -> Sql.Numeric
+dn = |text| Sql.Numeric.from_str(text) ?? crash "a numeric"
+
+amount_rows : List(Amount)
+amount_rows = [
+	{ id: 1, a: dn("1.50"), b: dn("2.25"), c: Ok(dn("1.5")) },
+	{ id: 2, a: dn("-0.005"), b: dn("3"), c: Err(Null) },
+	{ id: 3, a: dn("123456789012345678901234567890123456789012345678901234567890"), b: dn("0.000000000000000000000000000001"), c: Ok(dn("-7")) },
+	{ id: 4, a: dn("-0.00"), b: dn("0"), c: Ok(dn("0.000")) },
+	{ id: 5, a: dn("2.5"), b: dn("-2.5"), c: Err(Null) },
+	{ id: 6, a: dn("-1.005"), b: dn("1.005"), c: Ok(dn("-1.005")) },
+	{ id: 7, a: dn("999999999999999999999.999999999999999999"), b: dn("-0.15"), c: Ok(dn("1.50")) },
+]
+
+## A case on the fixture `numeric`, compared as exact text (tests/differential.py).
+num_case : Str, List(Case.R), List(a) -> Case.Tr where [a.Encoding.Json.Encodable(err)]
+num_case = |name, renders, rows| { ..both(name, "numeric", renders, rows), fixture: "numeric" }
+
+## A row's id and one number of it, as text.
+num_out : Amount, (Amount -> Sql.Numeric) -> { id : I64, v : Str }
+num_out = |r, f| { id: r.id, v: f(r).to_str() }
+
+num_plus = |r| r.a + r.b
+
+num_minus = |r| r.a - r.b
+
+num_times = |r| r.a * r.b
+
+num_negate = |r| -r.a
+
+num_round_2 = |r| r.a.round_to(2)
+
+num_round_0 = |r| r.a.round_to(0)
+
+num_mixed = |r| (r.a * r.b).round_to(3) - -r.b
+
+num_scaled = |r, k| r.a * k
+
+q_num_read = |{}| Sql.from(amounts({})).select(|r| { id: r.id, v: r.a }).ready()
+
+q_num_plus = |{}| Sql.from(amounts({})).select(|r| { id: r.id, v: num_plus(r) }).ready()
+
+q_num_minus = |{}| Sql.from(amounts({})).select(|r| { id: r.id, v: num_minus(r) }).ready()
+
+q_num_times = |{}| Sql.from(amounts({})).select(|r| { id: r.id, v: num_times(r) }).ready()
+
+q_num_negate = |{}| Sql.from(amounts({})).select(|r| { id: r.id, v: num_negate(r) }).ready()
+
+q_num_round_2 = |{}| Sql.from(amounts({})).select(|r| { id: r.id, v: num_round_2(r) }).ready()
+
+q_num_round_0 = |{}| Sql.from(amounts({})).select(|r| { id: r.id, v: num_round_0(r) }).ready()
+
+q_num_mixed = |{}| Sql.from(amounts({})).select(|r| { id: r.id, v: num_mixed(r) }).ready()
+
+q_num_round = |places| Sql.from(amounts({})).select(|r| { id: r.id, v: r.b.round_to(places) }).ready()
+
+q_num_scaled = |k| Sql.from(amounts({})).select(|r| { id: r.id, v: num_scaled(r, k) }).ready()
+
+q_num_eq = |k| Sql.from(amounts({})).filter(|r| r.a == k).select(|r| { id: r.id }).ready()
+
+q_num_lt = |k| Sql.from(amounts({})).filter(|r| r.a < k).select(|r| { id: r.id }).ready()
+
+q_num_gte = |k| Sql.from(amounts({})).filter(|r| r.a >= k).select(|r| { id: r.id }).ready()
+
+q_num_c = |k| Sql.from(amounts({})).filter(|r| r.c == Ok(k)).select(|r| { id: r.id }).ready()
 
 ## The fixture table `zoned` (PostgreSQL only): `TIMESTAMPTZ` columns, written
 ## with several offsets; rows 1 and 2 are one instant.

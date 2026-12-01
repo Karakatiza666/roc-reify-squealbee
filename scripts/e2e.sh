@@ -59,7 +59,7 @@ e2e_part() {
 }
 # E2E_NO_BUILD=1 reuses the cli and search binaries already in .tmp/e2e/, so
 # that one job builds them (`E2E_BUILD_ONLY=1 scripts/e2e.sh x`) and each
-# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli server http
+# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric server http
 # race" (default all) splits the LIBRARY `postgres` the same way.
 pg_part() {
 	[ -z "${E2E_PG_PARTS:-}" ] && return 0
@@ -119,6 +119,15 @@ else
 			"$CAPPED" 4G 120 "$out/cli" pg
 			echo "# unique keys, PostgreSQL"
 			"$CAPPED" 2G 60 "$out/uniques" pg
+			fi
+			# `Sql.Numeric` (03 R298; tests/e2e/numeric.roc, an app of its own).
+			if pg_part numeric; then
+			roc_capped build tests/e2e/numeric.roc --output="$out/numeric" >"$out/numeric.build.log" 2>&1 || {
+				cat "$out/numeric.build.log"
+				exit 1
+			}
+			echo "# exact decimals, PostgreSQL"
+			"$CAPPED" 2G 60 "$out/numeric"
 			fi
 			# The same checks through the basic-webserver driver (PgServer,
 			# Phase 10b), and its limit of 64 streams.

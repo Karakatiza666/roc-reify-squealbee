@@ -557,6 +557,11 @@ Dialect :: {}.{
 		apply = |RowTransform.(t), row| (t.apply)(row)
 	}
 
+	## What a dialect without a `NUMERIC` of any precision refuses: a
+	## `Sql.Numeric` column or value without `Def.numeric` (03 R298, R309).
+	numeric_refused : Str
+	numeric_refused = "a `Sql.Numeric` without `Def.numeric` (an exact decimal of any precision; only PostgreSQL has it yet)"
+
 	## A plugin that adds only a capability: start from it and set the other fields.
 	## `{ ..Dialect.plugin("tenancy", "tenancy"), extras: [..], transforms: [..] }`
 	plugin : Str, Str -> Dialect.Plugin
@@ -1389,6 +1394,8 @@ std_sql_type = |r, ty| match ty {
 	BigInt => Ok(t("BIGINT"))
 	Real => Ok(t("REAL"))
 	Double => Ok(t("DOUBLE PRECISION"))
+	# Precision 0 is `Sql.Numeric` without `Def.numeric`: any precision (03 R298).
+	Numeric(n) if n.precision == 0 => Ok(t("NUMERIC"))
 	Numeric(n) => Ok(t("NUMERIC(${n.precision.to_str()}, ${n.scale.to_str()})"))
 	Text => Ok(t("TEXT"))
 	Varchar(n) => Ok(t("VARCHAR(${n.to_str()})"))
