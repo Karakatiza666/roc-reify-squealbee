@@ -123,6 +123,16 @@ run! = |{}| {
 		}
 	}
 
+	$checks = $checks.concat(session!(base))
+	match Env.var_str!(OsStr.from_str("PG_BOUNCER_PORT")) {
+		Ok(port) => {
+			$checks = $checks.concat(bouncer!({ ..base, port: U16.from_str(port) ?? 0 }))
+		}
+		Err(_) => {
+			_ = Stdout.line!("skip  PgBouncer (PG_BOUNCER_PORT unset)")
+		}
+	}
+
 	if auth {
 		$checks = $checks.concat(auth!(base)?)
 	} else {
@@ -183,6 +193,14 @@ auth! = |base| {
 			Err(e) => Err(code_of(e))
 		}
 		$out = $out.append(equal("${method}: a wrong password is refused (28P01)", bad, Err("28P01")))
+		required = match (PgCli.driver({ ..login, password: "reify-pw", require_password: Bool.True }).acquire!)({}) {
+			Ok(c) => {
+				(c.release!)({})
+				Ok({})
+			}
+			Err(e) => Err(e)
+		}
+		$out = $out.append(equal("${method}: require_password logs in when the server asks for a password", required, Ok({})))
 	}
 	# 03 R92: with no `allow`, only SCRAM-SHA-256 is answered; the password is never sent.
 	for (user, method) in [("sqlb_md5", "md5"), ("sqlb_clear", "cleartext password")] {
@@ -207,6 +225,119 @@ auth! = |base| {
 	}
 	$out = $out.append(equal("SCRAM-SHA-256: a refused password that is not ASCII names SASLprep (03 R85)", hint, Err("hint")))
 	Ok($out)
+}
+
+## The session config (03 R292 to R296): `application_name` and `settings`
+## at login, `TimeZone` UTC over a database whose own setting differs,
+## refused settings, a URL, `require_password` against trust, a byte 0.
+session! : PgCli.Config => List(Check)
+session! = |base| {
+	var $out = []
+	configured = { ..base, application_name: "reify-c-check", settings: [("search_path", "reify_c, public"), ("lock_timeout", "4s")] }
+	match (PgCli.driver(configured).acquire!)({}) {
+		Ok(c) => {
+			$out = $out.append(equal("settings: search_path", one!(c, "SHOW search_path"), Ok([[Text("reify_c, public")]])))
+			$out = $out.append(equal("settings: lock_timeout", one!(c, "SHOW lock_timeout"), Ok([[Text("4s")]])))
+			$out = $out.append(equal("application_name in pg_stat_activity", one!(c, "SELECT application_name FROM pg_stat_activity WHERE pid = pg_backend_pid()"), Ok([[Text("reify-c-check")]])))
+			(c.release!)({})
+		}
+		Err(e) => {
+			$out = $out.append(("settings", Err(Str.inspect(e))))
+		}
+	}
+	# TimeZone is a startup parameter: it wins over the database's own setting (03 R293).
+	match (PgCli.driver(base).acquire!)({}) {
+		Ok(admin) => {
+			_ = one!(admin, "DROP DATABASE IF EXISTS reify_tz")
+			_ = one!(admin, "CREATE DATABASE reify_tz")
+			_ = one!(admin, "ALTER DATABASE reify_tz SET TimeZone = 'Europe/Berlin'")
+			(admin.release!)({})
+		}
+		Err(e) => {
+			$out = $out.append(("TimeZone setup", Err(Str.inspect(e))))
+		}
+	}
+	zone = match (PgCli.driver({ ..base, database: "reify_tz" }).acquire!)({}) {
+		Ok(c) => {
+			r = one!(c, "SHOW TimeZone")
+			(c.release!)({})
+			r
+		}
+		Err(e) => Err(e)
+	}
+	$out = $out.append(equal("TimeZone UTC from the login, over the database's Europe/Berlin", zone, Ok([[Text("UTC")]])))
+	refused = (PgCli.driver({ ..base, settings: [("TimeZone", "Europe/Berlin")] }).acquire!)({}).map_ok(|_| {})
+	$out = $out.append(equal("a setting the driver owns is refused", refused, Err(Connection("the setting \"TimeZone\" is not allowed: the driver sets UTC, which the package's timestamps need"))))
+	unknown = (PgCli.driver({ ..base, settings: [("no_such_setting", "1")] }).acquire!)({}).map_ok(|_| {}).map_err(code_of)
+	$out = $out.append(equal("a setting the server does not know fails the login (42704)", unknown, Err("42704")))
+	# A URL.
+	url = "postgresql://${base.user}:${base.password}@${base.host}:${base.port.to_str()}/postgres?application_name=from-url&options=-c%20search_path%3Durl_schema%20-c%20statement_timeout%3D2s&sslmode=disable"
+	from_url = match PgCli.from_url(url) {
+		Ok(config) =>
+			match (PgCli.driver(config).acquire!)({}) {
+				Ok(c) => {
+					r = one!(c, "SELECT current_setting('search_path'), current_setting('statement_timeout'), application_name FROM pg_stat_activity WHERE pid = pg_backend_pid()")
+					(c.release!)({})
+					r.map_err(|e| Str.inspect(e))
+				}
+				Err(e) => Err(Str.inspect(e))
+			}
+		Err(e) => Err(Str.inspect(e))
+	}
+	$out = $out.append(equal("a connection from a URL", from_url, Ok([[Text("url_schema"), Text("2s"), Text("from-url")]])))
+	# require_password: this server logs the superuser in with trust.
+	trust = (PgCli.driver({ ..base, require_password: Bool.True }).acquire!)({}).map_ok(|_| {})
+	$out = $out.append(equal("require_password refuses a trust login", trust, Err(Connection("authentication failed: the server let this login in with no password (trust), and the login requires one (`require_password`)"))))
+	# A byte 0: refused before any byte is sent.
+	nul_user = (PgCli.driver({ ..base, user: "postgres\u(0)options" }).acquire!)({}).map_ok(|_| {})
+	$out = $out.append(equal("a byte 0 in the user", nul_user, Err(Connection("the user contains the byte 0"))))
+	match PgCli.open!(base) {
+		Ok(s) => {
+			$out = $out.append(equal("a byte 0 in a statement is Protocol, and nothing is sent", PgWire.execute!(s, "SELECT 1\u(0); SELECT 2", []).map_ok(|r| r.rows), Err(Protocol("the statement text contains the byte 0"))))
+			$out = $out.append(equal("the session goes on after it", PgWire.execute!(s, "SELECT 3", []).map_ok(|r| r.rows), Ok([[Text("3")]])))
+			$out = $out.append(equal("a byte 0 in a simple-protocol text", PgWire.simple!(s, "SELECT 1\u(0)").map_ok(|r| r.rows), Err(Protocol("the statement text contains the byte 0"))))
+			PgWire.terminate!(s)
+		}
+		Err(e) => {
+			$out = $out.append(("open!", Err(Str.inspect(e))))
+		}
+	}
+	$out
+}
+
+## Through PgBouncer in transaction mode (PG_BOUNCER_PORT; scripts/pg_bouncer.sh
+## starts it with `track_extra_parameters = search_path`): the tracked
+## parameters on every statement, an untracked one refused, the busy guard.
+bouncer! : PgCli.Config => List(Check)
+bouncer! = |base| {
+	var $out = []
+	match (PgCli.driver({ ..base, application_name: "via-bouncer", settings: [("search_path", "b_schema, public")] }).acquire!)({}) {
+		Ok(c) => {
+			for k in [1, 2, 3] {
+				$out = $out.append(equal("PgBouncer: statement ${k.to_str()} has application_name, TimeZone, search_path", one!(c, "SELECT current_setting('application_name'), current_setting('TimeZone'), current_setting('search_path')"), Ok([[Text("via-bouncer"), Text("UTC"), Text("b_schema, public")]])))
+			}
+			match (c.begin!)("BEGIN") {
+				Ok(p) => {
+					$out = $out.append(equal("PgBouncer: the busy guard refuses an unpinned statement in a transaction", one!(c, "SELECT 2"), Err(InTransaction)))
+					$out = $out.append(equal("PgBouncer: the pinned connection runs it", pinned_one!(p, "SELECT 2"), Ok([[Int(2)]])))
+					_ = pinned_one!(p, "COMMIT")
+					$out = $out.append(equal("PgBouncer: after COMMIT, an unpinned statement runs", one!(c, "SELECT 3"), Ok([[Int(3)]])))
+				}
+				Err(e) => {
+					$out = $out.append(("PgBouncer: begin!", Err(Str.inspect(e))))
+				}
+			}
+			(c.release!)({})
+		}
+		Err(e) => {
+			$out = $out.append(("PgBouncer: connect", Err(Str.inspect(e))))
+		}
+	}
+	timeout = (PgCli.driver({ ..base, statement_timeout: 1000 }).acquire!)({}).map_ok(|_| {}).map_err(|e| Str.inspect(e))
+	$out = $out.append(("PgBouncer: statement_timeout is refused as a startup parameter: ${Str.inspect(timeout)}", if (timeout.is_err()) Ok({}) else Err("it logged in")))
+	untracked = (PgCli.driver({ ..base, settings: [("lock_timeout", "4s")] }).acquire!)({}).map_ok(|_| {}).map_err(|e| Str.inspect(e))
+	$out = $out.append(("PgBouncer: an untracked setting is refused: ${Str.inspect(untracked)}", if (untracked.is_err()) Ok({}) else Err("it logged in")))
+	$out
 }
 
 ## `statement_timeout` and `cancel_after`: each ends `pg_sleep(5)` after

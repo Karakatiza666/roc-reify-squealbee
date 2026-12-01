@@ -124,6 +124,8 @@ legacy : PgCli.Config
 legacy = { host: "127.0.0.1", port: 5432, user: "old", database: "app", password: password, allow: [Scram, Md5] }
 ```
 
+A config can also come from a connection URL such as `DATABASE_URL` (`postgresql://app:secret@127.0.0.1:5432/app`): `PgCli.from_url(url)` and `PgServer.from_url(url)` ([From a URL](postgres.md#from-a-url)).
+
 On basic-webserver, see [basic-webserver](basic-webserver.md).
 
 ## Notes on this compiler

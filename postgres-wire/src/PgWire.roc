@@ -48,8 +48,14 @@ PgWire :: [].{
 	## `statement_timeout` (milliseconds) is sent as the session's
 	## `statement_timeout`: the server cancels a statement that runs longer,
 	## with SQLSTATE 57014, and the session stays usable. Absent or 0, the
-	## server's own setting holds.
-	Login : { user : Str, database : Str, password : Str, nonce : Str, allow ?: List(PgWire.Method), statement_timeout ?: U64 }
+	## server's own setting holds. `settings` are more run-time parameters,
+	## sent after the fixed ones in their order (`("application_name", "app")`,
+	## `("search_path", "app, public")`); the names that `PgWire` sets itself
+	## (`user`, `database`, `client_encoding`, `DateStyle`,
+	## `statement_timeout`) and `replication` are refused with `Protocol`.
+	## `require_password` refuses a server that lets the login in with no
+	## password (`trust`), with `Auth`.
+	Login : { user : Str, database : Str, password : Str, nonce : Str, allow ?: List(PgWire.Method), statement_timeout ?: U64, settings ?: List((Str, Str)), require_password ?: Bool }
 
 	## The BackendKeyData of a session: the process id and the secret key
 	## that a cancel request names. Zero when the server sent none.
@@ -59,7 +65,8 @@ PgWire :: [].{
 	Started : { status : PgWire.Status, key : PgWire.Key }
 
 	## Opens the session: startup, authentication, until the first ReadyForQuery.
-	## `client_encoding` is UTF8 and `DateStyle` is ISO.
+	## `client_encoding` is UTF8 and `DateStyle` is ISO. A byte 0 in a name or
+	## value of the login is `Protocol`, before any byte is sent.
 	startup! : PgWire.Transport, PgWire.Login => Try(PgWire.Status, PgWire.Error)
 	startup! = |stream, login| PgWire.startup_with_key!(stream, login).map_ok(|s| s.status)
 
@@ -68,9 +75,10 @@ PgWire :: [].{
 	startup_with_key! : PgWire.Transport, PgWire.Login => Try(PgWire.Started, PgWire.Error)
 	startup_with_key! = |stream, login| {
 		allow = login.?allow ?? [Scram]
-		timeout = login.?statement_timeout ?? 0
-		extra = if (timeout > 0) [("statement_timeout", timeout.to_str())] else []
-		send!(stream, startup_body(login.user, login.database, extra))?
+		require_password = login.?require_password ?? Bool.False
+		send!(stream, PgWire.startup_of(login)?)?
+		# True once the server asked for a password in any form.
+		var $asked = Bool.False
 		var $scram = Err(NotStarted)
 		var $key = { process: 0, secret: 0 }
 		var $budget = 1000
@@ -78,16 +86,19 @@ PgWire :: [].{
 			$budget = $budget - 1
 			(kind, body) = read_message!(stream)?
 			match PgWire.decode(kind, body)? {
-				AuthOk => {}
+				AuthOk => PgWire.trusted(require_password, $asked)?
 				AuthCleartext => {
+					$asked = Bool.True
 					allowed(allow, Cleartext, "cleartext password")?
 					send!(stream, PgWire.password_message(login.password))?
 				}
 				AuthMd5(salt) => {
+					$asked = Bool.True
 					allowed(allow, Md5, "md5")?
 					send!(stream, PgWire.password_message(Md5.password(login.user, login.password, salt)))?
 				}
 				AuthSasl(mechanisms) => {
+					$asked = Bool.True
 					allowed(allow, Scram, "SCRAM-SHA-256")?
 					if !mechanisms.contains("SCRAM-SHA-256") {
 						return Err(Auth("the server offers no SASL mechanism this client has: ${Str.join_with(mechanisms, ", ")}"))
@@ -135,9 +146,13 @@ PgWire :: [].{
 		PgWire.receive!(stream)
 	}
 
-	## Sends one statement (Parse, Bind, Describe, Execute, Sync) and does not wait.
+	## Sends one statement (Parse, Bind, Describe, Execute, Sync) and does not
+	## wait. A byte 0 in the text is `Protocol`, and nothing is sent.
 	send_execute! : PgWire.Transport, Str, List(PgWire.Value) => Try({}, PgWire.Error)
-	send_execute! = |stream, sql, params| send!(stream, PgWire.extended(sql, params))
+	send_execute! = |stream, sql, params| {
+		PgWire.nul_free("statement text", sql)?
+		send!(stream, PgWire.extended(sql, params))
+	}
 
 	## Reads the messages of one statement until ReadyForQuery. A server
 	## error is returned after its ReadyForQuery, so the session stays usable.
@@ -174,9 +189,11 @@ PgWire :: [].{
 	}
 
 	## Runs a text of one or more statements with the simple protocol. The
-	## result is the last statement's; the first error stops the text.
+	## result is the last statement's; the first error stops the text. A byte
+	## 0 in the text is `Protocol`, and nothing is sent.
 	simple! : PgWire.Transport, Str => Try(PgWire.Reply, PgWire.Error)
 	simple! = |stream, text| {
+		PgWire.nul_free("statement text", text)?
 		send!(stream, PgWire.message('Q', cstr(text)))?
 		PgWire.receive!(stream)
 	}
@@ -243,6 +260,50 @@ PgWire :: [].{
 		execute = PgWire.message('E', cstr("").concat(be32(0)))
 		parse.concat(bind).concat(describe).concat(execute).concat(PgWire.message('S', []))
 	}
+
+	## `Protocol("the <what> contains the byte 0")` when `text` has the byte 0,
+	## which would end the string early in a message (a shorter statement, or
+	## a startup parameter of the text's choosing).
+	nul_free : Str, Str -> Try({}, PgWire.Error)
+	nul_free = |what, text| if (text.to_utf8().contains(0)) Err(Protocol("the ${what} contains the byte 0")) else Ok({})
+
+	## The StartupMessage of a login: `user`, `database`, `client_encoding`,
+	## `DateStyle`, `statement_timeout` when given, then `settings` in order.
+	## `Protocol` for a byte 0, an empty name, or a name that `PgWire` sets.
+	startup_of : PgWire.Login -> Try(List(U8), PgWire.Error)
+	startup_of = |login| {
+		PgWire.nul_free("user", login.user)?
+		PgWire.nul_free("database", login.database)?
+		PgWire.nul_free("password", login.password)?
+		timeout = login.?statement_timeout ?? 0
+		extra = if (timeout > 0) [("statement_timeout", timeout.to_str())] else []
+		settings = login.?settings ?? []
+		for (name, value) in settings {
+			PgWire.nul_free("name of a startup parameter", name)?
+			PgWire.nul_free("value of the startup parameter \"${name}\"", value)?
+			if name.is_empty() {
+				return Err(Protocol("a startup parameter has an empty name"))
+			}
+			lower = name.with_ascii_lowercased()
+			if ["user", "database", "client_encoding", "datestyle", "statement_timeout"].contains(lower) {
+				return Err(Protocol("the startup parameter \"${name}\" is set by PgWire itself (`statement_timeout` with its field)"))
+			}
+			if lower == "replication" {
+				return Err(Protocol("the startup parameter \"replication\" starts the replication protocol, which PgWire does not speak"))
+			}
+		}
+		Ok(startup_body(login.user, login.database, extra.concat(settings)))
+	}
+
+	## The answer to AuthenticationOk: with `require_password`, a server that
+	## asked for no password (`trust`) is refused.
+	trusted : Bool, Bool -> Try({}, PgWire.Error)
+	trusted = |require_password, asked|
+		if require_password and !asked {
+			Err(Auth("the server let this login in with no password (trust), and the login requires one (`require_password`)"))
+		} else {
+			Ok({})
+		}
 
 	## One backend message, by its type byte.
 	decode : U8,
@@ -476,3 +537,24 @@ expect allowed([Scram], Md5, "md5").is_err()
 expect allowed([Scram, Md5], Md5, "md5") == Ok({})
 expect sasl_hint({ code: "28P01", message: "m", detail: "", constraint: "" }, Bool.True, "pässword").message.contains("SASLprep")
 expect sasl_hint({ code: "28P01", message: "m", detail: "", constraint: "" }, Bool.True, "password").message == "m"
+
+# Settings go after the fixed parameters and the statement timeout, in order.
+expect {
+	login : PgWire.Login
+	login = { user: "u", database: "d", password: "", nonce: "", statement_timeout: 1000, settings: [("application_name", "app"), ("search_path", "a, b")] }
+	tail = cstr("statement_timeout").concat(cstr("1000")).concat(cstr("application_name")).concat(cstr("app")).concat(cstr("search_path")).concat(cstr("a, b")).append(0)
+	PgWire.startup_of(login).map_ok(|bytes| bytes.drop_first(61)) == Ok(tail)
+}
+expect PgWire.startup_of({ user: "u", database: "d", password: "", nonce: "" }) == Ok(PgWire.startup_message("u", "d"))
+# A byte 0 would end the user early and start a parameter of the text's choosing.
+expect PgWire.startup_of({ user: "a\u(0)options", database: "d", password: "", nonce: "" }) == Err(Protocol("the user contains the byte 0"))
+expect PgWire.startup_of({ user: "u", database: "d", password: "", nonce: "", settings: [("search_path", "a\u(0)b")] }) == Err(Protocol("the value of the startup parameter \"search_path\" contains the byte 0"))
+expect PgWire.startup_of({ user: "u", database: "d", password: "", nonce: "", settings: [("", "x")] }) == Err(Protocol("a startup parameter has an empty name"))
+expect PgWire.startup_of({ user: "u", database: "d", password: "", nonce: "", settings: [("DateStyle", "SQL")] }).is_err()
+expect PgWire.startup_of({ user: "u", database: "d", password: "", nonce: "", settings: [("replication", "true")] }).is_err()
+expect PgWire.nul_free("statement text", "SELECT 1\u(0); DROP TABLE t") == Err(Protocol("the statement text contains the byte 0"))
+expect PgWire.nul_free("statement text", "SELECT 'ü'") == Ok({})
+# `require_password`: AuthenticationOk before any password request is refused.
+expect PgWire.trusted(Bool.True, Bool.False).is_err()
+expect PgWire.trusted(Bool.True, Bool.True) == Ok({})
+expect PgWire.trusted(Bool.False, Bool.False) == Ok({})

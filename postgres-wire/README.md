@@ -67,20 +67,22 @@ In your app, import the package from its release URL in place of `"../src/main.r
 
 | Function | What it does |
 | --- | --- |
-| `PgWire.startup!(stream, login)` | StartupMessage, the login, until the first ReadyForQuery. Sets `client_encoding` UTF8 and `DateStyle` ISO, and `statement_timeout` when the login has it |
+| `PgWire.startup!(stream, login)` | StartupMessage, the login, until the first ReadyForQuery. Sets `client_encoding` UTF8 and `DateStyle` ISO, `statement_timeout` when the login has it, then the login's `settings` in order. With `require_password`, a server that lets the login in with no password (`trust`) is refused with `Auth` |
 | `PgWire.startup_with_key!(stream, login)` | The same, and returns `{ status, key }`: the session's BackendKeyData, which `cancel!` needs |
 | `PgWire.execute!(stream, sql, params)` | One statement with the extended protocol (Parse, Bind, Describe, Execute, Sync). Returns columns, rows, the command tag and the transaction status |
 | `PgWire.send_execute!`, `PgWire.receive!` | The two halves of `execute!`, so that a statement can wait on one session while you use another |
 | `PgWire.simple!(stream, text)` | A text of one or more statements with the simple protocol. The result is the last statement's |
 | `PgWire.status!(stream)` | A Sync alone: `Idle`, `InTransaction` or `Failed` |
 | `PgWire.terminate!(stream)` | Ends the session |
+| `PgWire.nul_free(what, text)` | `Protocol("the <what> contains the byte 0")` when `text` has the byte 0. `execute!`, `send_execute!`, `simple!` and the login check their texts with it before they send anything: a byte 0 would end a string of the message early |
+| `PgWire.startup_of(login)` | The bytes of the StartupMessage, or the `Protocol` error of the login's checks (a byte 0, an empty setting name, a name that `PgWire` sets itself, `replication`) |
 | `PgWire.cancel!(other, key)` | Sends a CancelRequest for the session with `key` on `other`, a new stream to the same server. The server closes `other` |
 
 | Type | Value |
 | --- | --- |
 | `PgWire.Transport` | `{ read! : U64 => Try(List(U8), Str), write! : List(U8) => Try({}, Str) }`. `read!(n)` reads exactly `n` bytes, or fails |
 | `PgWire.Value` | `Null` or `Text(Str)` |
-| `PgWire.Login` | `{ user, database, password, nonce, allow ?: List(PgWire.Method), statement_timeout ?: U64 }`. `statement_timeout` is in milliseconds; absent or 0, the server's setting holds |
+| `PgWire.Login` | `{ user, database, password, nonce, allow ?: List(PgWire.Method), statement_timeout ?: U64, settings ?: List((Str, Str)), require_password ?: Bool }`. `statement_timeout` is in milliseconds; absent or 0, the server's setting holds. `settings` are more startup parameters (`("application_name", "app")`, `("search_path", "app, public")`); `user`, `database`, `client_encoding`, `DateStyle`, `statement_timeout` and `replication` are refused with `Protocol` |
 | `PgWire.Key` | `{ process : U32, secret : U32 }`, the BackendKeyData. Zero when the server sent none |
 | `PgWire.Error` | `Server(ServerError)` (SQLSTATE `code`, `message`, `detail`, `constraint`), `Io(Str)`, `Protocol(Str)`, `Auth(Str)` |
 
@@ -92,7 +94,7 @@ A server error comes after its ReadyForQuery, so the session stays usable. After
 
 | Method in `pg_hba.conf` | Default | With `allow: [Scram, Md5]` or `[Scram, Cleartext]` |
 | --- | --- | --- |
-| `trust` | Logs in (no password request) | Logs in |
+| `trust` | Logs in (no password request); refused with `require_password: Bool.True` | Logs in; refused with `require_password: Bool.True` |
 | `scram-sha-256` | Logs in | Logs in |
 | `md5` | Refused: `Auth("the server asks for md5 authentication, which this login does not allow ..")` | Logs in |
 | `password` (cleartext) | Refused the same way | Logs in |

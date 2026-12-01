@@ -66,6 +66,19 @@ main! = |_args| {
 	timed = { host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password, statement_timeout: 30_000, cancel_after: 60_000 }
 	# snippet end: postgres_timeout
 	_ = timed
+	# snippet: postgres_settings
+	# The session's schemas and lock limit, its name in pg_stat_activity, and no login without a password.
+	worker : PgCli.Config
+	worker = { host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password, application_name: "shop-worker", settings: [("search_path", "shop, public"), ("lock_timeout", "5s")], require_password: Bool.True }
+	# snippet end: postgres_settings
+	_ = worker
+	# snippet: postgres_url
+	# DATABASE_URL=postgresql://app:secret@127.0.0.1:5432/app?application_name=shop&options=-c%20search_path%3Dshop
+	url = Env.var_str!(OsStr.from_str("DATABASE_URL")) ?? "postgresql://app@127.0.0.1/app"
+	from_url : PgCli.Config
+	from_url = PgCli.from_url(url) ? |e| Config(e)
+	# snippet end: postgres_url
+	_ = from_url
 	Stdout.line!("notes on PostgreSQL: ${Str.inspect(count)}")?
 	Ok({})
 }

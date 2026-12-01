@@ -51,7 +51,7 @@ run! = |{}| {
 	target = target!({})
 	auth = (Env.var_str!(OsStr.from_str("PG_AUTH")) ?? "1") != "0"
 	s = open!(target, { user: target.user, database: "postgres", password: target.password, nonce: "", allow: [Scram, Md5, Cleartext] }).map_err(|e| "cannot log in: ${Str.inspect(e)}")?
-	var $checks = []
+	var $checks = scripted!({})
 
 	# The extended protocol: text parameters both ways, NULL, column names.
 	values = PgWire.execute!(s, "SELECT $1::int8 + 1 AS a, $2::text AS b, $3::text AS c", [Text("41"), Null, Text("Zoë ✓")])
@@ -201,6 +201,37 @@ connect! = |target| {
 		read!: |n| tcp.read_exactly!(n).map_err(|e| Str.inspect(e)),
 		write!: |bytes| tcp.write_bytes!(bytes).map_err(|e| Str.inspect(e)),
 	})
+}
+
+## Checks on a scripted stream, with no server. The stream's `write!` fails,
+## so `Io("written")` shows that a byte was sent; its `read!` answers every
+## header with AuthenticationOk.
+scripted! : {} => List(Check)
+scripted! = |{}| {
+	refusing : PgWire.Transport
+	refusing = { read!: |_| Err("read"), write!: |_| Err("written") }
+	trusting : PgWire.Transport
+	trusting = {
+		read!: |n| if (n == 5) Ok(['R', 0, 0, 0, 8]) else Ok([0, 0, 0, 0]),
+		write!: |_| Ok({}),
+	}
+	login : PgWire.Login
+	login = { user: "u", database: "d", password: "pw", nonce: "n" }
+	[
+		equal("a byte 0 in the user: Protocol, nothing written", PgWire.startup!(refusing, { ..login, user: "a\u(0)options" }), Err(Protocol("the user contains the byte 0"))),
+		equal("a byte 0 in a setting: Protocol, nothing written", PgWire.startup!(refusing, { ..login, settings: [("search_path", "a\u(0)")] }), Err(Protocol("the value of the startup parameter \"search_path\" contains the byte 0"))),
+		equal("a clean login is written", PgWire.startup!(refusing, login), Err(Io("written"))),
+		equal("a byte 0 in a statement: Protocol, nothing written", PgWire.execute!(refusing, "SELECT 1\u(0)", []).map_ok(|_| {}), Err(Protocol("the statement text contains the byte 0"))),
+		equal("a byte 0 in a simple-protocol text: Protocol, nothing written", PgWire.simple!(refusing, "SELECT 1\u(0)").map_ok(|_| {}), Err(Protocol("the statement text contains the byte 0"))),
+		equal("require_password: AuthenticationOk first is refused", PgWire.startup!(trusting, { ..login, require_password: Bool.True }).map_ok(|_| {}), Err(Auth("the server let this login in with no password (trust), and the login requires one (`require_password`)"))),
+		(
+			"without require_password, AuthenticationOk first is accepted",
+			match PgWire.startup!(trusting, login) {
+				Err(Auth(why)) => Err(why)
+				_ => Ok({})
+			},
+		),
+	]
 }
 
 code_of : PgWire.Error -> Str
