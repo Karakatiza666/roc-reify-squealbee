@@ -23,7 +23,7 @@ Each session starts with `SET time_zone = '+00:00'` and `SET NAMES utf8mb4 COLLA
 | Identifiers | 64 characters at most. A longer name stops the build; the package never cuts it | Use shorter table, column and constraint names |
 | Foreign key actions | `ON DELETE SET DEFAULT` has no form: the build stops | Use `SetNull`, `Cascade`, `Restrict` or `NoAction` |
 | Partial index | No form: rendering it is an error | Index the whole table |
-| Errors | 1062 is `Unique` (with the key name), 1451 and 1452 `ForeignKey`, 3819 `Check`, 1048 and 1364 `NotNull`, 1213 `Deadlock` (and `transaction!` retries it), 1205 and 3572 `LockNotAvailable` | Nothing |
+| Errors | 1062 is `Unique` (with the key name; the primary key as `<table>.PRIMARY`), 1451 and 1452 `ForeignKey`, 3819 `Check`, 1048 and 1364 `NotNull`, 1213 `Deadlock` (and `transaction!` retries it), 1205 and 3572 `LockNotAvailable` | Nothing |
 | An error in a transaction | A failed statement does not end the transaction. A body that catches the error and goes on commits the other writes | Return the error from the body to roll back |
 | Savepoints | `tx.savepoint!` and `atomic()` inside a transaction use `SAVEPOINT` | Nothing |
 | Read-only transaction | `SET TRANSACTION READ ONLY`; a write is error 1792 | Nothing |

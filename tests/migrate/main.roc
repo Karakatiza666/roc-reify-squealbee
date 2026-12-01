@@ -602,3 +602,68 @@ expect {
 	}
 	keyed.len() == 3 and ["id", "email", "team"].all(|n| keyed.contains(n))
 }
+
+# Which key of the schema a unique violation names (03 R270, R271): the
+# engines' names for the package's keys map to the table and its columns.
+UqPerson : { id : I64, email : Str, badge ?: Str }
+
+NewUqPerson : { email : Str, badge ?: Str }
+
+UqPair : { a : I64, b : I64, x : Str, y : Str }
+
+uq_people : {} -> Sql.Table(db, UqPerson, NewUqPerson)
+uq_people = |{}| Sql.table("uq_people")
+
+uq_pairs : {} -> Sql.Table(db, UqPair, UqPair)
+uq_pairs = |{}| Sql.table("uq_pairs")
+
+uq_person_def = |{}| uq_people({}).define().identity(|p| p.id).unique(|p| p.email).unique_index(|p| p.?badge).done()
+
+uq_pair_def = |{}| uq_pairs({}).define().primary_key(|p| (p.a, p.b)).unique(|p| (p.y, p.x)).done()
+
+uq_pg : List(Sql.Defined(Pg))
+uq_pg = [uq_person_def({}), uq_pair_def({})]
+
+uq_lite : List(Sql.Defined(Lite))
+uq_lite = [uq_person_def({}), uq_pair_def({})]
+
+uq_duck : List(Sql.Defined(Duck))
+uq_duck = [uq_person_def({}), uq_pair_def({})]
+
+uq_my : List(Sql.Defined(My))
+uq_my = [uq_person_def({}), uq_pair_def({})]
+
+uq_ms : List(Sql.Defined(Ms))
+uq_ms = [uq_person_def({}), uq_pair_def({})]
+
+uq : List(Sql.Defined(db)), Str -> Try({ table : Str, columns : List(Str) }, [NotUnique, Unnamed, NotInSchema(Str)])
+uq = |schema, name| Sql.unique_columns(schema, Server(Unique({ constraint: name })))
+
+key : Str, List(Str) -> Try({ table : Str, columns : List(Str) }, [NotUnique, Unnamed, NotInSchema(Str)])
+key = |table, columns| Ok({ table, columns })
+
+# PostgreSQL and SQL Server: the constraint's or the index's name.
+expect uq(uq_pg, "uq_people_email_unique") == key("uq_people", ["email"])
+expect uq(uq_pg, "uq_people_badge_unique") == key("uq_people", ["badge"])
+expect uq(uq_pg, "uq_people_pkey") == key("uq_people", ["id"])
+expect uq(uq_pg, "uq_pairs_pkey") == key("uq_pairs", ["a", "b"])
+expect uq(uq_pg, "uq_pairs_y_x_unique") == key("uq_pairs", ["y", "x"])
+expect uq(uq_ms, "uq_people_badge_unique") == key("uq_people", ["badge"])
+expect uq(uq_ms, "uq_pairs_pkey") == key("uq_pairs", ["a", "b"])
+# MySQL: the name, and the primary key with its table.
+expect uq(uq_my, "uq_people_email_unique") == key("uq_people", ["email"])
+expect uq(uq_my, "uq_pairs.PRIMARY") == key("uq_pairs", ["a", "b"])
+expect uq(uq_my, "uq_people.PRIMARY") == key("uq_people", ["id"])
+# SQLite: the columns, in the key's order or not.
+expect uq(uq_lite, "uq_people.email") == key("uq_people", ["email"])
+expect uq(uq_lite, "uq_people.badge") == key("uq_people", ["badge"])
+expect uq(uq_lite, "uq_people.id") == key("uq_people", ["id"])
+expect uq(uq_lite, "uq_pairs.a, uq_pairs.b") == key("uq_pairs", ["a", "b"])
+expect uq(uq_lite, "uq_pairs.x, uq_pairs.y") == key("uq_pairs", ["y", "x"])
+# DuckDB names no key (03 R137); a key the schema does not have; not a unique error.
+expect uq(uq_duck, "") == Err(Unnamed)
+expect uq(uq_pg, "uq_people_name_index") == Err(NotInSchema("uq_people_name_index"))
+expect uq(uq_lite, "uq_people.email, uq_people.badge") == Err(NotInSchema("uq_people.email, uq_people.badge"))
+expect uq(uq_lite, "uq_pairs.a") == Err(NotInSchema("uq_pairs.a"))
+expect Sql.unique_columns(uq_pg, NotFound) == Err(NotUnique)
+expect Sql.unique_columns(uq_pg, Server(ForeignKey)) == Err(NotUnique)

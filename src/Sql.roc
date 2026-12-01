@@ -572,6 +572,32 @@ Sql :: {}.{
 		{ kept: drift.keep_if(is_kept), not_compared: drift.keep_if(is_note), other: drift.drop_if(|d| is_kept(d) or is_note(d)) }
 	}
 
+	## Which key of `schema` a unique violation is about (03 R270): the table
+	## and the columns of the primary key, `unique` or `unique_index` that a
+	## `Server(Unique({ constraint }))` names, the same on every dialect. It
+	## reads the names that the package gives keys in DDL (`<t>_pkey`,
+	## `<t>_<columns>_unique`), MySQL's `<t>.PRIMARY` and SQLite's
+	## `<t>.<column>` list. DuckDB names no key (03 R137): `Unnamed`. A key
+	## that the schema does not define, such as an index made by hand, is
+	## `NotInSchema` with the engine's name; another error is `NotUnique`.
+	##
+	## ```roc
+	## match Sql.unique_columns(Shop.schema, e) {
+	## 	Ok({ table: "customers", columns: ["email"] }) => (409, "the email is taken")
+	## 	_ => (500, "")
+	## }
+	## ```
+	unique_columns : List(Sql.Defined(db)), Sql.Error -> Try({ table : Str, columns : List(Str) }, [NotUnique, Unnamed, NotInSchema(Str)])
+	unique_columns = |defs, e| match e {
+		Server(Unique(u)) =>
+			match Schema.unique_key(defs.map(|Defined.(t)| t), u.constraint) {
+				Ok(k) => Ok(k)
+				Err(Unnamed) => Err(Unnamed)
+				Err(NotInSchema(n)) => Err(NotInSchema(n))
+			}
+		_ => Err(NotUnique)
+	}
+
 	## A calendar date: `DATE` on PostgreSQL, `TEXT` (`YYYY-MM-DD`) on SQLite
 	## (05 §8.3). Years 1 to 9999 of the proleptic Gregorian calendar.
 	##

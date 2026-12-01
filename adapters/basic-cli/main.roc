@@ -1,7 +1,9 @@
 # The drivers of roc-reify-squealbee for basic-cli (05 §11): SQLite over the
-# platform's `Sqlite` module, PostgreSQL over its `Tcp` (postgres-wire/).
+# platform's `Sqlite` module, PostgreSQL over its `Tcp` (postgres-wire/); and
+# the migration tool of an app (MigrateCli).
 package
 	[
+		MigrateCli,
 		PgCli,
 		SqliteCli,
 	]

@@ -639,8 +639,10 @@ Dialect :: {}.{
 	##
 	## `Unique({ constraint })` names the key that a write repeated, as the
 	## engine gives it: PostgreSQL, MySQL and SQL Server give the constraint's
-	## or the unique index's name (`users_email_unique`); SQLite gives its
-	## columns (`users.email`); DuckDB names none, so it is `""` (03 R137).
+	## or the unique index's name (`users_email_unique`), MySQL its primary
+	## key as `users.PRIMARY` (03 R271); SQLite gives its columns
+	## (`users.email`); DuckDB names none, so it is `""` (03 R137).
+	## `Sql.unique_columns` maps each to the schema's table and columns.
 	## PostgreSQL's name is the last double-quoted name of the message; the
 	## drivers of this package put the ErrorResponse's constraint field (`n`)
 	## there when the server's language quotes it otherwise.

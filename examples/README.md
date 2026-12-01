@@ -17,18 +17,18 @@ Run each one from the repository root. `roc` is the `reify` fork's compiler (see
 
 ## Migrations
 
-Each app has its own migration tool and its own `db/` folder: `db/schema.sql` is the snapshot (the DDL text of the schema that the files make), `db/migrations/` the numbered files that the tool wrote. `Migrations.roc` lists the files; both the tool and the app import it. Each app has two files, so that the second shows a change to a schema that has data: new columns (the shop's `stock` with a default and a check, a nullable column with a `unique_index` in each app), new indexes, and in `tasks/` a new table.
+Each app has its own migration tool, `migrate.roc` (about 30 lines: `MigrateCli` of the basic-cli adapters with the app's schema, files and connection), and its own `db/` folder: `db/schema.sql` is the snapshot (the DDL text of the schema that the files make), `db/migrations/` the numbered files that the tool wrote. `Migrations.roc` lists the files; the tool writes it, and both the tool and the app import it. Each app has two files, so that the second shows a change to a schema that has data: new columns (the shop's `stock` with a default and a check, a nullable column with a `unique_index` in each app), new indexes, and in `tasks/` a new table.
 
 To change a schema, change the row types and the definitions in `Shop.roc` or `Tasks.roc`, then:
 
 ```sh
 roc examples/tasks/migrate.roc -- check                   # exit 1: the schema has changes that no file has
-roc examples/tasks/migrate.roc -- plan 0003_due_times     # writes db/migrations/0003_due_times.sql and db/schema.sql
+roc examples/tasks/migrate.roc -- plan due_times          # writes db/migrations/0003_due_times.sql, db/schema.sql and Migrations.roc
 roc examples/tasks/migrate.roc -- up tasks.sqlite         # applies the files that the database does not have
 roc test examples/tasks/migrate.roc                       # the snapshot check, for CI
 ```
 
-Read the file that `plan` wrote, then add it to `Migrations.roc` as the tool says. `plan` takes `--drop`, `--rename table.from=to` and `--rename-table old=new`; see the [migrations guide](../docs/guide/migrations.md). The shop's tool is the same, and its `up` logs in to PostgreSQL with `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` (default `shop`).
+Read the file that `plan` wrote. `plan` takes `--drop`, `--rename table.from=to` and `--rename-table old=new`; see the [migrations guide](../docs/guide/migrations.md). The tool also has `verify` (compare only), `files` (write `Migrations.roc` again) and `squash`. The shop's tool is the same, and its `up` logs in to PostgreSQL with `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` (default `shop`).
 
 ## The engines
 

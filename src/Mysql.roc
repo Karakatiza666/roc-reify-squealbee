@@ -340,12 +340,16 @@ cat = |ps| Dialect.Pieces.concat(ps)
 idents : Dialect.Renderer, List(Str) -> Try(Dialect.Pieces, Dialect.RenderError)
 idents = |r, names| Ok(Dialect.Pieces.join(names.map_try(|n| r.ident(n))?, ", "))
 
-## The key's name of error 1062: `for key 'users.users_email_key'` gives `users_email_key`.
+## The key's name of error 1062: `for key 'users.users_email_key'` gives
+## `users_email_key`; the primary key, `for key 'users.PRIMARY'`, keeps its
+## table: `users.PRIMARY`.
 key_name : Str -> Str
 key_name = |message| match message.split_last("for key '") {
 	Ok(parts) => {
 		inner = parts.after.drop_suffix("'")
 		match inner.split_first(".") {
+			# `PRIMARY` names no table: the primary key keeps its table (03 R271).
+			Ok(x) if x.after == "PRIMARY" => inner
 			Ok(x) => x.after
 			Err(_) => inner
 		}
@@ -1134,6 +1138,7 @@ expect Mysql.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only:
 
 # Classification by error number (19 §2.8).
 expect Mysql.classify({ code: "1062", message: "Duplicate entry 'a' for key 'users.users_email_key'" }) == Unique({ constraint: "users_email_key" })
+expect Mysql.classify({ code: "1062", message: "Duplicate entry '1' for key 'users.PRIMARY'" }) == Unique({ constraint: "users.PRIMARY" })
 expect Mysql.classify({ code: "1213", message: "Deadlock found when trying to get lock; try restarting transaction" }) == Deadlock
 expect Mysql.classify({ code: "1205", message: "Lock wait timeout exceeded" }) == LockNotAvailable
 expect Mysql.classify({ code: "3572", message: "Statement aborted because lock(s) could not be acquired immediately and NOWAIT is set." }) == LockNotAvailable

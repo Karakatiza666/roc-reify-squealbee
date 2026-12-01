@@ -118,7 +118,7 @@ You can run the config checks from a test or a tool, with no schema list: `Sql.c
 
 | Error | When it comes | What to do |
 | --- | --- | --- |
-| `Server(Unique({ constraint }))`, `ForeignKey`, `Check`, `NotNull` | The database refused a write. `constraint` names the key: the constraint's or the unique index's name on PostgreSQL (`customers_email_unique`), MySQL and SQL Server; the columns on SQLite (`customers.email`); `""` on DuckDB | Show the user a message; the statement did nothing. Match `constraint` to say which value is taken (`examples/shop/server.roc`) |
+| `Server(Unique({ constraint }))`, `ForeignKey`, `Check`, `NotNull` | The database refused a write. `constraint` names the key as the engine does: the constraint's or the unique index's name on PostgreSQL (`customers_email_unique`), MySQL (its primary key as `customers.PRIMARY`) and SQL Server; the columns on SQLite (`customers.email`); `""` on DuckDB | Show the user a message; the statement did nothing. `Sql.unique_columns(schema, e)` says which key of the schema it is, the same on every engine ([below](#which-key-a-unique-error-is-about)) |
 | `Server(Serialization)`, `Deadlock`, `Busy`, `BusySnapshot` | A conflict with another session (SQL Server: 3960 and 1205). Inside `transaction!` these are retried | Outside a transaction, try again or use `transaction!` |
 | `Server(LockNotAvailable)` | PostgreSQL `55P03`: a lock with `NOWAIT` or a `lock_timeout`. MySQL 1205 (a lock wait timeout) and 3572 (`NOWAIT`); SQL Server 1222 (a lock timeout). None of them is retried | Try again later |
 | `Server(Other({ code, message }))` | Any other server error, with its SQLSTATE or SQLite code | Read `code` |
@@ -146,3 +146,32 @@ You can run the config checks from a test or a tool, with no schema list: `Sql.c
 | `NotFound` | A read function of your own (`Sql.from_ast(stmt, read)`) found no value | Handle it in that function |
 
 `TooManyRetries(e)` is the last conflict after `retries` more runs of the body (default 3).
+
+### Which key a unique error is about
+
+`Sql.unique_columns(schema, e)` maps a `Server(Unique(..))` to the table and the columns of the schema's key: the primary key, a `unique` or a `unique_index`. It reads the names that the package gives keys in DDL (`<table>_pkey`, `<table>_<columns>_unique`), MySQL's `<table>.PRIMARY` and SQLite's column list, so one `match` works on every engine:
+
+<!-- snippet: examples/shop/server.roc#unique -->
+```roc
+## A unique key, a check or a foreign key is the client's fault: 409.
+failed : Sql.Error -> (U16, Str)
+failed = |e| match (Sql.unique_columns(Shop.schema, e), e) {
+	# Which key of the schema the value repeats (Shop.roc: `unique` and `unique_index`).
+	(Ok({ table: "customers", columns: ["email"] }), _) => (409, problem("the email is taken"))
+	(Ok({ table: "products", columns: ["barcode"] }), _) => (409, problem("the barcode is taken"))
+	(_, Server(Unique(_))) => (409, problem("a value that must be unique is taken"))
+	(_, Server(ForeignKey)) => (409, problem("no such row"))
+	(_, Server(Check)) => (409, problem("a value is out of range"))
+	_ => (500, problem(Str.inspect(e)))
+}
+
+```
+
+| Result | When |
+| --- | --- |
+| `Ok({ table, columns })` | The key of the schema, its columns in the order of its definition |
+| `Err(Unnamed)` | DuckDB: its message names no constraint, and its key text holds the repeated values, which the error does not carry (03 R137). Tell the keys apart before the write (a read of the value), or give a table one unique key |
+| `Err(NotInSchema(name))` | A key that the schema does not define, such as an index made by hand, or one that keeps an old table's name after a table rename on MySQL or SQL Server (which do not rename constraints) |
+| `Err(NotUnique)` | Another error |
+
+A PostgreSQL name longer than 63 bytes is cut by the server; `unique_columns` matches the cut name to the schema's.

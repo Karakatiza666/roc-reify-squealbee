@@ -16,6 +16,14 @@
 # column that no file has, must fail `roc test`, and its `check` command must
 # exit 1 and name the statement.
 #
+# Then the migration tool of the adapters (MigrateCli, 03 R275), on a copy of
+# examples/tasks/: a schema change fails `check`; `plan notes` writes
+# 0003_notes.sql, the snapshot and Migrations.roc (formatted, and the app's
+# `roc test` passes); `up` applies three files; `squash all` writes one file
+# that replaces them, and removes them; `up` on the old database runs nothing,
+# on a new one the squashed file; a file that Migrations.roc does not list
+# fails `check`, and `files` lists it.
+#
 # Usage: ROC=/path/to/roc scripts/snapshot_check.sh
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
@@ -71,3 +79,58 @@ grep -q 'ALTER TABLE "tags" ADD COLUMN "note" TEXT' "$teeth/check.log" || {
 }
 echo "snapshot check: a schema change with no file fails (roc test and the check command)"
 rm -rf "$teeth"
+
+# The migration tool (MigrateCli) on a copy of examples/tasks/.
+tool="$REPO/.tmp/migrate-tool"
+rm -rf "$tool"
+mkdir -p "$tool/examples"
+ln -s "$REPO/src" "$tool/src"
+ln -s "$REPO/adapters" "$tool/adapters"
+ln -s "$REPO/postgres-wire" "$tool/postgres-wire"
+cp -r "$REPO/examples/tasks" "$tool/examples/tasks"
+rm -f "$tool/examples/tasks/"*.sqlite
+fail() {
+	echo "snapshot check: FAIL: the migration tool: $1" >&2
+	exit 1
+}
+# run LOG ARGS..: the built tool from the copy's root.
+run() {
+	local log="$1"
+	shift
+	(cd "$tool" && "$CAPPED" 2G 60 "$tool/migrate" "$@") >"$tool/$log" 2>&1
+}
+build_tool() {
+	roc_capped build "$tool/examples/tasks/migrate.roc" --output="$tool/migrate" >"$tool/build.log" 2>&1 || {
+		cat "$tool/build.log"
+		fail "the tool does not build"
+	}
+}
+sed -i -e 's/^\tProject : { id : I64, name : Str }$/\tProject : { id : I64, name : Str, note ?: Str }/' -e 's/^\tNewProject : { name : Str }$/\tNewProject : { name : Str, note ?: Str }/' "$tool/examples/tasks/Tasks.roc"
+grep -q 'note ?: Str' "$tool/examples/tasks/Tasks.roc" || fail "could not change the schema (examples/tasks/Tasks.roc changed?)"
+build_tool
+run check0.log check && { cat "$tool/check0.log"; fail "check passed a schema change with no file"; }
+run plan.log plan notes || { cat "$tool/plan.log"; fail "plan failed"; }
+[ -f "$tool/examples/tasks/db/migrations/0003_notes.sql" ] || { cat "$tool/plan.log"; fail "plan did not write 0003_notes.sql"; }
+grep -q 'import "db/migrations/0003_notes.sql" as m_0003_notes : Str' "$tool/examples/tasks/Migrations.roc" && grep -q '("0003_notes", m_0003_notes),' "$tool/examples/tasks/Migrations.roc" || { cat "$tool/examples/tasks/Migrations.roc"; fail "plan did not list the file in Migrations.roc"; }
+"$ROC" fmt --check "$tool/examples/tasks/Migrations.roc" >/dev/null || fail "the written Migrations.roc is not formatted"
+roc_capped test "$tool/examples/tasks/migrate.roc" >"$tool/test.log" 2>&1 || { cat "$tool/test.log"; fail "roc test fails after plan"; }
+build_tool
+run check1.log check || { cat "$tool/check1.log"; fail "check fails after plan"; }
+run up1.log up old.sqlite || { cat "$tool/up1.log"; fail "up failed"; }
+grep -q '^ran \["0001_init", "0002_tags_and_refs", "0003_notes"\], ' "$tool/up1.log" || { cat "$tool/up1.log"; fail "up did not run the three files"; }
+run squash.log squash all || { cat "$tool/squash.log"; fail "squash failed"; }
+[ "$(cd "$tool/examples/tasks/db/migrations" && echo *.sql)" = "0004_all.sql" ] || fail "squash left $(cd "$tool/examples/tasks/db/migrations" && echo *.sql)"
+head -1 "$tool/examples/tasks/db/migrations/0004_all.sql" | grep -q ' replaces 0001_init 0002_tags_and_refs 0003_notes$' || fail "the squashed file does not name the files it replaces"
+build_tool
+run check2.log check || { cat "$tool/check2.log"; fail "check fails after squash"; }
+run up2.log up old.sqlite || { cat "$tool/up2.log"; fail "up after squash failed on the old database"; }
+grep -q '^ran \[\], recorded \["0004_all"\], ' "$tool/up2.log" || { cat "$tool/up2.log"; fail "up after squash did not record the squashed file on the old database"; }
+run up3.log up new.sqlite || { cat "$tool/up3.log"; fail "up after squash failed on a new database"; }
+grep -q '^ran \["0004_all"\], ' "$tool/up3.log" && grep -q '^the database is the schema$' "$tool/up3.log" || { cat "$tool/up3.log"; fail "up after squash did not run the squashed file on a new database"; }
+cp "$tool/examples/tasks/db/migrations/0004_all.sql" "$tool/examples/tasks/db/migrations/0005_stray.sql"
+run check3.log check && { cat "$tool/check3.log"; fail "check passed a file that Migrations.roc does not list"; }
+grep -q 'the folder has 0004_all, 0005_stray' "$tool/check3.log" || { cat "$tool/check3.log"; fail "check does not name the folder's files"; }
+run files.log files || { cat "$tool/files.log"; fail "files failed"; }
+grep -q '("0005_stray", m_0005_stray),' "$tool/examples/tasks/Migrations.roc" || fail "files did not list the folder's files"
+echo "snapshot check: the migration tool plans, lists, squashes and applies (MigrateCli)"
+rm -rf "$tool"
