@@ -1,0 +1,4 @@
+unchecked_text_value.roc:13:74
+type mismatch
+Str
+But you are trying to use it as: Dialect.Param
