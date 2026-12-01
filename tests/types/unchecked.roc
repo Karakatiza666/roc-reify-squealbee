@@ -112,3 +112,5 @@ nan : Sql.Prepared(Lite, Sql.Written)
 nan = Sql.Unchecked.execute("UPDATE t SET f = ${Real(0.0 / 0.0)}")
 
 expect nan.params().is_err()
+
+main! = |_args| Ok({})
