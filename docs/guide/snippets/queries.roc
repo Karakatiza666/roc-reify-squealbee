@@ -68,6 +68,83 @@ expect match latest_per_author.to_sql() {
 }
 # snippet end: distinct_on
 
+Event : { id : I64, name : Str, at : Sql.Timestamp, seen : Sql.Timestamp }
+
+NewEvent : { name : Str, at ?: Sql.Timestamp, seen ?: Sql.Timestamp }
+
+events : Sql.Table(Pg, Event, NewEvent)
+events = Sql.table("events")
+
+# snippet: clock
+## `at` and `seen` take the database clock when an insert leaves them out.
+event_def : Sql.Defined(Pg)
+event_def = events.define().identity(|e| e.id).default_now(|e| e.at).default_now(|e| e.seen).done()
+
+## The events that have happened, by the database clock.
+past : Sql.Prepared(Pg, List(Str))
+past = Sql.from(events).filter_with(|s, e| e.at <= Sql.now(s)).select(|e| e.name).ready()
+
+## One event seen now.
+mark_seen : I64 -> Sql.Prepared(Pg, Sql.Written)
+mark_seen = |id| Sql.update_with(events, |_, e| e.id == id, |s, e| { ..e, seen: Sql.now(s) }).ready()
+
+# A `TIMESTAMP` in UTC, whatever the session's time zone.
+expect match past.to_sql() {
+	Ok([step]) => step.sql.contains("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')")
+	_ => Bool.False
+}
+# snippet end: clock
+
+# snippet: search
+## A case-insensitive search of the ASCII letters, on every dialect: only `A`
+## to `Z` change, as in Roc (`É` stays `É`).
+search : Str -> Sql.Prepared(Pg, List(Str))
+search = |text| Sql.from(authors).filter(|a| a.name.with_ascii_lowercased().contains(text.with_ascii_lowercased())).select(|a| a.name).ready()
+
+## PostgreSQL's `ILIKE`: the case of every letter, by the database's locale.
+## The caller builds the pattern: `like_escaped` makes `%` and `_` of the
+## text literal.
+search_pg : Str -> Sql.Prepared(Pg, List(Str))
+search_pg = |pattern| Sql.from(authors).filter_with(|s, a| Postgres.ilike(s, a.name, pattern)).select(|a| a.name).ready()
+
+expect search_pg("%${Postgres.like_escaped("50%_off")}%").to_sql().is_ok()
+# snippet end: search
+
+# snippet: pieces
+## A reusable condition: a row function that takes the run-time value as an
+## argument. It has no SQL of its own; each statement calls it in its lambda.
+visible_to : Post, I64 -> Bool
+visible_to = |p, reader| p.score > 0 or p.author == reader
+
+feed : I64 -> Sql.Prepared(Pg, List(Post))
+feed = |reader| Sql.from(posts).filter(|p| visible_to(p, reader)).ready()
+
+feed_titles : I64 -> Sql.Prepared(Pg, List(Str))
+feed_titles = |reader| Sql.from(posts).filter(|p| visible_to(p, reader)).order_by(|p| p.id, Desc).select(|p| p.title).ready()
+
+# Refused: a function of a query that captures its value has no place to
+# bind it ("reified function captures a value").
+#   mine = |q, id| q.filter(|p| p.author == id)
+# snippet end: pieces
+
+# snippet: combine
+written_by : I64 -> Sql.Clause(Pg, Post)
+written_by = |id| posts.clause(|p| p.author == id)
+
+popular : I32 -> Sql.Clause(Pg, Post)
+popular = |min| posts.clause(|p| p.score >= min)
+
+## The popular posts of none of the authors `ids`.
+others_popular : List(I64), I32 -> Sql.Prepared(Pg, List(Post))
+others_popular = |ids, min|
+	posts.dynamic()
+		.filter(Sql.Clause.all_of([Sql.Clause.negated(Sql.Clause.any_of(ids.map(written_by))), popular(min)]))
+		.ready()
+
+# A dynamic statement renders when the program runs: `checked` is its error, if any.
+expect others_popular([1, 2], 3).checked().is_ok()
+# snippet end: combine
+
 # snippet: unchecked
 ## SQL text of your own. Each `${..}` is a value, bound as a parameter;
 ## the rows decode into the annotated record type.

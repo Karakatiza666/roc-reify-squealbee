@@ -40,6 +40,7 @@ Translated :: {}.{
 		.concat(Translated.dynamic)
 		.concat(Translated.paged)
 		.concat(Translated.one_row)
+		.concat(Translated.text_and_clock)
 
 	# -------------------------------------------------------------------
 	# Dynamic statements (05 §3.8, §4.7; Phase 6): a search whose clauses are
@@ -87,6 +88,38 @@ Translated :: {}.{
 		ordered("one_dynamic_page", "one_row", [pg(search(paging(1)).ready_one()), duck(search(paging(1)).ready_one()), my(search(paging(1)).ready_one()), ms(search(paging(1)).ready_one()), lite(search(paging(1)).ready_one())], searched(paging(1))),
 		both("value_totals", "one_row", [pg(q_value_totals({})), duck(q_value_totals({})), my(q_value_totals({})), ms(q_value_totals({})), lite(q_value_totals({}))], [totals_out(people_rows)]),
 		both("value_totals_empty", "one_row", [pg(q_value_totals_empty(99)), duck(q_value_totals_empty(99)), my(q_value_totals_empty(99)), ms(q_value_totals_empty(99)), lite(q_value_totals_empty(99))], [totals_out(people_rows.keep_if(|p| p.id > 99))]),
+	]
+
+	# -------------------------------------------------------------------
+	# Phase 14: the ASCII case mappings and the caseless
+	# compare (only `A` to `Z` change, as in Roc: never the engine's `lower`
+	# or `upper`, so `ë`, `Å` and `Ë` stay); the database clock (`Sql.now`,
+	# `Postgres.now_tz`) against fixed times on both sides of now; `ilike`;
+	# and the clause combinators `all_of` and `negated`.
+
+	text_and_clock : List(Case.Tr)
+	text_and_clock = [
+		both("ascii_case_out", "builtin", [pg(q_cased({})), duck(q_cased({})), my(q_cased({})), ms(q_cased({})), lite(q_cased({}))], people_rows.map(cased_out)),
+		both("ascii_lower_captured", "builtin", [pg(q_lower_eq("ANN")), duck(q_lower_eq("ANN")), my(q_lower_eq("ANN")), ms(q_lower_eq("ANN")), lite(q_lower_eq("ANN"))], people_rows.keep_if(|p| keep_lower_eq(p, "ANN")).map(id_name)),
+		both("ascii_lower_non_ascii", "builtin", [pg(q_lower_eq("ÅLFA")), duck(q_lower_eq("ÅLFA")), my(q_lower_eq("ÅLFA")), ms(q_lower_eq("ÅLFA")), lite(q_lower_eq("ÅLFA"))], people_rows.keep_if(|p| keep_lower_eq(p, "ÅLFA")).map(id_name)),
+		both("caseless_equals", "builtin", [pg(q_caseless("ZOë ✓")), duck(q_caseless("ZOë ✓")), my(q_caseless("ZOë ✓")), ms(q_caseless("ZOë ✓")), lite(q_caseless("ZOë ✓"))], people_rows.keep_if(|p| p.name.caseless_ascii_equals("ZOë ✓")).map(id_name)),
+		both("caseless_equals_non_ascii", "builtin", [pg(q_caseless("ZOË ✓")), duck(q_caseless("ZOË ✓")), my(q_caseless("ZOË ✓")), ms(q_caseless("ZOË ✓")), lite(q_caseless("ZOË ✓"))], people_rows.keep_if(|p| p.name.caseless_ascii_equals("ZOË ✓")).map(id_name)),
+		both("caseless_search", "builtin", [pg(q_search("AN")), duck(q_search("AN")), my(q_search("AN")), ms(q_search("AN")), lite(q_search("AN"))], people_rows.keep_if(|p| keep_search(p, "AN")).map(id_name)),
+		both("caseless_search_non_ascii", "builtin", [pg(q_search("ÅL")), duck(q_search("ÅL")), my(q_search("ÅL")), ms(q_search("ÅL")), lite(q_search("ÅL"))], people_rows.keep_if(|p| keep_search(p, "ÅL")).map(id_name)),
+		# The clock: the fixture's times are before now but one, in 2038.
+		both("now_filter", "clock", [pg(q_now_past({})), duck(q_now_past({})), my(q_now_past({})), ms(q_now_past({})), lite(q_now_past({}))], dated_rows.keep_if(|r| r.id != 2).map(|r| { id: r.id })),
+		both("now_in_output", "clock", [pg(q_now_out({})), duck(q_now_out({})), my(q_now_out({})), ms(q_now_out({})), lite(q_now_out({}))], dated_rows.map(|r| { id: r.id, past: r.id != 2 })),
+		both("now_tz_filter", "clock", [pg(q_now_tz({})), duck(q_now_tz({}))], zoned_rows.keep_if(|r| r.id != 4).map(|r| { id: r.id })),
+		# `Postgres.ilike`: case by the database; `%` and `_` of the escaped text are literal.
+		both("ilike_any_case", "dialect_fn", [pg(q_ilike("%A%"))], people_rows.keep_if(|p| p.name.with_ascii_lowercased().contains("a")).map(id_name)),
+		both("ilike_escaped", "dialect_fn", [pg(q_ilike("%${Postgres.like_escaped("n_")}%"))], empty_names),
+		both("ilike_unescaped", "dialect_fn", [pg(q_ilike("%n_%"))], people_rows.keep_if(|p| p.name.starts_with("ann")).map(id_name)),
+		# `all_of` and `negated` (05 §3.13): `negated` keeps Roc's `!`, so a
+		# row with no team is in "not team 1".
+		both("negated_nullable", "dynamic", [pg(q_negated(1).ready()), duck(q_negated(1).ready()), my(q_negated(1).ready()), ms(q_negated(1).ready()), lite(q_negated(1).ready())], card_rows.keep_if(|c| !keep_team(c, 1))),
+		both("all_of_two", "dynamic", [pg(q_all_of(3).ready()), duck(q_all_of(3).ready()), my(q_all_of(3).ready()), ms(q_all_of(3).ready()), lite(q_all_of(3).ready())], card_rows.keep_if(|c| keep_min(c, 3) and !keep_prefix(c, "a"))),
+		both("all_of_empty", "dynamic", [pg(q_all_of_empty({}).ready()), duck(q_all_of_empty({}).ready()), my(q_all_of_empty({}).ready()), ms(q_all_of_empty({}).ready()), lite(q_all_of_empty({}).ready())], card_rows),
+		both("negated_any_of", "dynamic", [pg(q_none_of([1, 3]).ready()), duck(q_none_of([1, 3]).ready()), my(q_none_of([1, 3]).ready()), ms(q_none_of([1, 3]).ready()), lite(q_none_of([1, 3]).ready())], card_rows.keep_if(|c| !(keep_team(c, 1) or keep_team(c, 3)))),
 	]
 
 	# -------------------------------------------------------------------
@@ -787,6 +820,43 @@ contains_out : Person, Str -> { id : I64, found : Bool, nick_found : Try(Bool, [
 contains_out = |p, needle| { id: p.id, found: p.name.contains(needle), nick_found: Sql.null(p.?nick).map_ok(|n| n.contains("a")) }
 
 q_contains_out = |needle| Sql.from(people({})).select(|p| contains_out(p, needle)).ready()
+
+cased_out : Person -> { id : I64, up : Str, low : Str }
+cased_out = |p| { id: p.id, up: p.name.with_ascii_uppercased(), low: "ÉA${p.name.with_ascii_uppercased()}".with_ascii_lowercased() }
+
+q_cased = |{}| Sql.from(people({})).select(cased_out).ready()
+
+keep_lower_eq : Person, Str -> Bool
+keep_lower_eq = |p, q| p.name == q.with_ascii_lowercased()
+
+q_lower_eq = |q| Sql.from(people({})).filter(|p| keep_lower_eq(p, q)).select(id_name).ready()
+
+q_caseless = |q| Sql.from(people({})).filter(|p| p.name.caseless_ascii_equals(q)).select(id_name).ready()
+
+## A case-insensitive search for ASCII letters.
+keep_search : Person, Str -> Bool
+keep_search = |p, q| p.name.with_ascii_lowercased().contains(q.with_ascii_lowercased())
+
+q_search = |q| Sql.from(people({})).filter(|p| keep_search(p, q)).select(id_name).ready()
+
+q_ilike = |pattern| Sql.from(people({})).filter_with(|s, p| Postgres.ilike(s, p.name, pattern)).select(id_name).ready()
+
+empty_names : List({ id : I64, name : Str })
+empty_names = []
+
+q_now_past = |{}| Sql.from(dated({})).filter_with(|s, r| r.at < Sql.now(s)).select(|r| { id: r.id }).ready()
+
+q_now_out = |{}| Sql.from(dated({})).select_with(|s, r| { id: r.id, past: r.at <= Sql.now(s) }).ready()
+
+q_now_tz = |{}| Sql.from(zoned({})).filter_with(|s, r| r.at < Postgres.now_tz(s)).select(|r| { id: r.id }).ready()
+
+q_negated = |t| cards({}).dynamic().filter(Sql.Clause.negated(in_team(t)))
+
+q_all_of = |m| cards({}).dynamic().filter(Sql.Clause.all_of([at_least(m), Sql.Clause.negated(prefixed("a"))]))
+
+q_all_of_empty = |{}| cards({}).dynamic().filter(Sql.Clause.all_of([]))
+
+q_none_of = |ts| cards({}).dynamic().filter(Sql.Clause.negated(Sql.Clause.any_of(ts.map(in_team))))
 
 bytes_out : Person -> { id : I64, n : U64 }
 bytes_out = |p| { id: p.id, n: p.name.count_utf8_bytes() }

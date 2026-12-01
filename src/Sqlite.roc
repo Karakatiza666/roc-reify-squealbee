@@ -116,6 +116,11 @@ Sqlite :: {}.{
 			Call({ name: "right", args: [x, n], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("substr("), r.expr(x)?, Dialect.Pieces.text(", -("), r.expr(n)?, Dialect.Pieces.text("))")]))
 			# No `strpos`: `instr` counts characters and finds the empty needle at 1.
 			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => Ok(Dialect.Pieces.concat([Dialect.Pieces.text("instr("), r.expr(x)?, Dialect.Pieces.text(", "), r.expr(y)?, Dialect.Pieces.text(")")]))
+			# No `translate`; `lower` and `upper` would follow an ICU build's locale.
+			Call({ name: "translate", args: [x, Literal(Text(from)), Literal(Text(to))], distinct: Bool.False }) => r.expr(Dialect.translated(x, from, to))
+			# The package's fixed-width text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`):
+			# `%f` has milliseconds, so the microseconds are `000`.
+			Keyword(CurrentTimestamp) => Ok(Dialect.Pieces.text("strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')"))
 			_ => (Dialect.standard.expr)(r, e)
 		},
 		sql_type: |r, ty| match ty {

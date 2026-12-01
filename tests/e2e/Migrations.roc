@@ -489,31 +489,31 @@ Migrations :: [].{
 	# Defaults and checks in `verify!` (03 R220 to R223).
 
 	pg_shapes : List(Sql.Defined(Migrations.Pg))
-	pg_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({})]
+	pg_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({}), shape_stamp_def({})]
 
 	pg_shapes_create : Sql.Prepared(Migrations.Pg, {})
 	pg_shapes_create = Sql.create(Migrations.pg_shapes)
 
 	lite_shapes : List(Sql.Defined(Migrations.Lite))
-	lite_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({})]
+	lite_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_stamp_def({})]
 
 	lite_shapes_create : Sql.Prepared(Migrations.Lite, {})
 	lite_shapes_create = Sql.create(Migrations.lite_shapes)
 
 	duck_shapes : List(Sql.Defined(Migrations.Duck))
-	duck_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({})]
+	duck_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({}), shape_stamp_def({})]
 
 	duck_shapes_create : Sql.Prepared(Migrations.Duck, {})
 	duck_shapes_create = Sql.create(Migrations.duck_shapes)
 
 	my_shapes : List(Sql.Defined(Migrations.My))
-	my_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({})]
+	my_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({}), shape_stamp_def({})]
 
 	my_shapes_create : Sql.Prepared(Migrations.My, {})
 	my_shapes_create = Sql.create(Migrations.my_shapes)
 
 	ms_shapes : List(Sql.Defined(Migrations.Ms))
-	ms_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({})]
+	ms_shapes = [shape_team_def({}), shape_kinds_def({}), gauge_def({}), shape_doc_def({}), shape_stamp_def({})]
 
 	ms_shapes_create : Sql.Prepared(Migrations.Ms, {})
 	ms_shapes_create = Sql.create(Migrations.ms_shapes)
@@ -1093,6 +1093,18 @@ shape_kinds = |{}| Sql.table("shape_kinds")
 gauges : {} -> Sql.Table(db, Gauge, NewGauge)
 gauges = |{}| Sql.table("gauges")
 
+## A column with the clock as its default (`Def.default_now`, G4): each
+## engine gives the default back in its own form, and `verify!` reads them
+## all as the clock.
+ShapeStamp : { id : I64, at : Sql.Timestamp }
+
+NewShapeStamp : { at ?: Sql.Timestamp }
+
+shape_stamps : {} -> Sql.Table(db, ShapeStamp, NewShapeStamp)
+shape_stamps = |{}| Sql.table("shape_stamps")
+
+shape_stamp_def = |{}| shape_stamps({}).define().identity(|x| x.id).default_now(|x| x.at).done()
+
 shape_docs : {} -> Sql.Table(db, ShapeDoc, NewShapeDoc)
 shape_docs = |{}| Sql.table("shape_docs")
 
@@ -1138,7 +1150,7 @@ drift_table = |d| match d {
 
 ## The drift on the shapes' tables.
 shape_drift : List(Sql.Drift) -> List(Sql.Drift)
-shape_drift = |ds| ds.keep_if(|d| ["shape_teams", "shape_kinds", "gauges", "shape_docs"].contains(drift_table(d)))
+shape_drift = |ds| ds.keep_if(|d| ["shape_teams", "shape_kinds", "gauges", "shape_docs", "shape_stamps"].contains(drift_table(d)))
 
 ## A drift of defaults and checks by its kind and name; other drift as its text.
 kind_of : Sql.Drift -> Try(Str, [NotDrift])

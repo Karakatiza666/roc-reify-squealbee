@@ -873,6 +873,10 @@ form = |cx, which, vals, ty| match (which, vals) {
 	# `octet_length`; SQLite (before 3.43) writes `length(CAST(s AS BLOB))`.
 	(ByteLen, [s]) => Ok(S(Call({ name: "octet_length", args: [required(s)?], distinct: Bool.False })))
 	(StrIsEmpty, [s]) => Ok(S(Compare({ op: Eq, left: required(s)?, right: Literal(Text("")) })))
+	(AsciiCase(to), [s]) => Ok(S(ascii_case(required(s)?, to)))
+	(CaselessEq, [a, b]) => Ok(S(Compare({ op: Eq, left: ascii_case(required(a)?, Lower), right: ascii_case(required(b)?, Lower) })))
+	# The witness only steers the type checker: no value reaches SQL.
+	(Now, [_]) => Ok(S(Keyword(CurrentTimestamp)))
 	(IsOk, [v]) =>
 		match v {
 			N(e) => Ok(S(Not(IsNull(e))))
@@ -994,6 +998,19 @@ form = |cx, which, vals, ty| match (which, vals) {
 	(Window(w), [_, OverV(o), v]) if w.takes_value => window(w.name, [ex(v)?], o, w.nullable)
 	(SumOver, [_, OverV(o), v]) => summed(Window({ call: Call({ name: "sum", args: [ex(v)?], distinct: Bool.False }), over: o }), ty).map_ok(|e| S(e))
 	_ => Err(fail("this call has no SQL form with these arguments"))
+}
+
+## `translate(s, 'AB..Z', 'ab..z')`: only the 26 ASCII letters change, as in
+## Roc, whatever the engine's locale (05 §8.5). SQLite and MySQL, which have
+## no `translate`, write it as nested `REPLACE`s.
+ascii_case : Ast.Expr, [Lower, Upper] -> Ast.Expr
+ascii_case = |s, to| {
+	upper = Literal(Text("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+	lower = Literal(Text("abcdefghijklmnopqrstuvwxyz"))
+	match to {
+		Lower => Call({ name: "translate", args: [s, upper, lower], distinct: Bool.False })
+		Upper => Call({ name: "translate", args: [s, lower, upper], distinct: Bool.False })
+	}
 }
 
 window : Str, List(Ast.Expr), Ast.WindowSpec, Bool -> Try(Translate.Ev, Fail)

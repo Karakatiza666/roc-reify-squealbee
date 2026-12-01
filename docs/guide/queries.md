@@ -27,7 +27,8 @@ top_posts = |min, n|
 | `limit(n)`, `offset(n)` | Bound parameters |
 | `select(\|r\| { .. })` | The result type: a record, a tuple or one value |
 | `group_by(\|r\| key).aggregate(\|key, rows\| { .. })`, `totals(\|rows\| ..)` | Aggregates: `rows.len()`, `rows.map(..).sum()`, `Sql.max_of`, `min_of`, `avg_of`, `count_distinct`, `keep_if`, `any` |
-| `filter_with(\|s, r\| other.rows(s).any(..))` | Subqueries. `rows` needs the scope `s`, so a table of another database is a type error |
+| `filter_with(\|s, r\| other.rows(s).any(..))` | Subqueries. `rows` needs the scope `s`, so a table of another database is a type error. The scope also reads the database clock: `Sql.now(s)` (below) |
+| `s.contains(t)`, `with_ascii_lowercased()`, `with_ascii_uppercased()`, `caseless_ascii_equals(t)` | Text search on every dialect; never `LIKE` (below) |
 | `distinct()`, `distinct_on(\|r\| key, Asc)` | `SELECT DISTINCT`; `DISTINCT ON (key)`, one row for each key (see below) |
 | `union`, `union_all`, `intersect`, `except` | Set operations |
 | `ready()` | The finished statement: `Sql.Prepared(db, List(row))` |
@@ -93,6 +94,89 @@ expect match latest_per_author.to_sql() {
 
 On the other engines, the same rows come from a window function: number the rows of each key with `Sql.row_number` over a window partitioned by the key, read the query with `Sql.from_query`, and keep the rows numbered 1.
 
+## The database clock
+
+`Sql.now(s)` is the database's clock, in UTC, as a `Sql.Timestamp`: the time the statement started (on PostgreSQL and DuckDB, the time its transaction started). It needs the scope `s`, so it is read in a lambda that gets one: `filter_with`, `select_with`, `clause_with` and `update_with` (an `update` whose two lambdas get the scope too). `Def.default_now(|r| r.column)` makes the clock a column's default: an insert that leaves the column out (a `?:` field of the insert type) gets the time of the insert.
+
+<!-- snippet: docs/guide/snippets/queries.roc#clock -->
+```roc
+## `at` and `seen` take the database clock when an insert leaves them out.
+event_def : Sql.Defined(Pg)
+event_def = events.define().identity(|e| e.id).default_now(|e| e.at).default_now(|e| e.seen).done()
+
+## The events that have happened, by the database clock.
+past : Sql.Prepared(Pg, List(Str))
+past = Sql.from(events).filter_with(|s, e| e.at <= Sql.now(s)).select(|e| e.name).ready()
+
+## One event seen now.
+mark_seen : I64 -> Sql.Prepared(Pg, Sql.Written)
+mark_seen = |id| Sql.update_with(events, |_, e| e.id == id, |s, e| { ..e, seen: Sql.now(s) }).ready()
+
+# A `TIMESTAMP` in UTC, whatever the session's time zone.
+expect match past.to_sql() {
+	Ok([step]) => step.sql.contains("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')")
+	_ => Bool.False
+}
+```
+
+| Dialect | `Sql.now(s)` | Stored as |
+| --- | --- | --- |
+| PostgreSQL | `(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`, microseconds | `TIMESTAMP` |
+| SQLite | `strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')`, milliseconds (the last three digits are `000`) | `TEXT` in the package's fixed-width form ([types](types.md)) |
+| DuckDB | `CAST(now() AT TIME ZONE 'UTC' AS TIMESTAMP)`, microseconds | `TIMESTAMP` |
+| MySQL | `UTC_TIMESTAMP(6)`, microseconds | `DATETIME(6)` |
+| SQL Server | `SYSUTCDATETIME()` | `DATETIME2(6)` |
+
+None of them reads the session's time zone. `Postgres.now_tz(s)` is the same clock as a `Postgres.Timestamptz` (`now()`), on PostgreSQL and DuckDB.
+
+A migration that adds a NOT NULL column with `default_now` to a table with rows gives the old rows the time of the migration. SQLite's `ADD COLUMN` takes a constant default only, so there the plan rebuilds the table; DuckDB 2.0.1 fails to add such a column to a table with a key ("Cannot create index with outstanding updates"), so there the plan copies the table.
+
+## Text search
+
+`contains`, `with_ascii_lowercased`, `with_ascii_uppercased` and `caseless_ascii_equals` have a SQL form on every dialect, with Roc's meaning: only the ASCII letters `A` to `Z` change case, so `"É"` stays `"É"` and `"ß"` stays `"ß"`. The package writes `translate(s, 'AB..Z', 'ab..z')` (nested `REPLACE` on SQLite and MySQL), never the engine's `lower` or `upper`, whose result depends on the locale (PostgreSQL), on an ICU build (SQLite) or on Unicode (MySQL). `contains` is a position test (`strpos`, `instr`, `CHARINDEX`), never `LIKE`, so `%` and `_` in the text are plain characters.
+
+For a search that ignores the case of every letter, PostgreSQL has `Postgres.ilike(s, text, pattern)` (`ILIKE`, by the database's locale; a type error on the other dialects). Its pattern has wildcards: put a user's text through `Postgres.like_escaped` first, in the caller of the statement function. A value computed inside the statement function from a captured value becomes part of the lambda's description, and `like_escaped` has no SQL form (`` `Str.replace_each` has no SQL form ``).
+
+<!-- snippet: docs/guide/snippets/queries.roc#search -->
+```roc
+## A case-insensitive search of the ASCII letters, on every dialect: only `A`
+## to `Z` change, as in Roc (`É` stays `É`).
+search : Str -> Sql.Prepared(Pg, List(Str))
+search = |text| Sql.from(authors).filter(|a| a.name.with_ascii_lowercased().contains(text.with_ascii_lowercased())).select(|a| a.name).ready()
+
+## PostgreSQL's `ILIKE`: the case of every letter, by the database's locale.
+## The caller builds the pattern: `like_escaped` makes `%` and `_` of the
+## text literal.
+search_pg : Str -> Sql.Prepared(Pg, List(Str))
+search_pg = |pattern| Sql.from(authors).filter_with(|s, a| Postgres.ilike(s, a.name, pattern)).select(|a| a.name).ready()
+
+expect search_pg("%${Postgres.like_escaped("50%_off")}%").to_sql().is_ok()
+```
+
+## Reusable pieces
+
+A condition that several statements share, with a run-time value in it, is a plain row function that takes the value as an argument. Each statement writes its own lambda and calls the function inside it: the translator reads the function's body as part of the lambda, and the value is a capture of the statement's own chain, so it is bound as a parameter. A function of the row alone works the same way (`filter(visible)`), and so does one over an open record (`{ score : I32, ..r } -> Bool`), which fits every row type with that field.
+
+<!-- snippet: docs/guide/snippets/queries.roc#pieces -->
+```roc
+## A reusable condition: a row function that takes the run-time value as an
+## argument. It has no SQL of its own; each statement calls it in its lambda.
+visible_to : Post, I64 -> Bool
+visible_to = |p, reader| p.score > 0 or p.author == reader
+
+feed : I64 -> Sql.Prepared(Pg, List(Post))
+feed = |reader| Sql.from(posts).filter(|p| visible_to(p, reader)).ready()
+
+feed_titles : I64 -> Sql.Prepared(Pg, List(Str))
+feed_titles = |reader| Sql.from(posts).filter(|p| visible_to(p, reader)).order_by(|p| p.id, Desc).select(|p| p.title).ready()
+
+# Refused: a function of a query that captures its value has no place to
+# bind it ("reified function captures a value").
+#   mine = |q, id| q.filter(|p| p.author == id)
+```
+
+A function that takes the query and the value and adds the filter itself (`|q, id| q.filter(|p| p.author == id)`) does not compile: `reified function captures a value`, `The chain ends in a value of type Sql.Query(..)`. The lambda's capture can only be bound by a chain that ends in a finished statement (`ready()`), a `Clause`, an `Order` or a `Dynamic` in the same function, and this chain ends in a `Query`. A function of the query with no run-time value compiles, but puts the translator in the program (see [Shared bases](#shared-bases)). For pieces chosen when the program runs, use clauses (next section).
+
 ## Functions in lambdas
 
 A lambda may call these Roc functions; each one gives the answer Roc gives on every engine (the differential suite runs each one on all five). Any other function is refused at the build (`translation refused`, see [errors](errors.md#refused-translations)).
@@ -105,13 +189,15 @@ A lambda may call these Roc functions; each one gives the answer Roc gives on ev
 | `"${a}-${b}"`, `Str.concat` | `\|\|` (`CONCAT` on MySQL and SQL Server) |
 | `s.starts_with(p)`, `s.ends_with(p)` | The start or the end of `s`, cut to the length of `p`, `= p` |
 | `s.contains(p)` | `0 < strpos(s, p)`: `instr` on SQLite and MySQL, `CHARINDEX` on SQL Server. Never `LIKE`: a `%` or `_` in `p` is only itself. Case counts, and the empty text is in every text |
+| `s.with_ascii_lowercased()`, `s.with_ascii_uppercased()`, `a.caseless_ascii_equals(b)` | `translate(s, 'AB..Z', 'ab..z')` (nested `replace` on SQLite and MySQL): only `A` to `Z` change ([Text search](#text-search)) |
+| `Sql.now(s)` | The database clock in UTC ([The database clock](#the-database-clock)) |
 | `s.count_utf8_bytes()`, `s.is_empty()` | `octet_length(s)` (each engine's form), `s = ''` |
 | `x ?? d`, `is_ok`, `is_err`, `map_ok` on a nullable value | `COALESCE`, `IS NOT NULL`, `IS NULL`, `CASE` |
 | `xs.contains(x)`, `len`, `sum`, `map`, `keep_if`, `any`, `is_empty` on a captured list, a table's `rows(s)` or a group's rows | `IN`, `EXISTS`, aggregates |
 
 A text function takes a `Str`, so a nullable value is unwrapped first: `(u.?bio ?? "").contains("x")`, or `Sql.null(u.?bio).map_ok(|b| b.contains("x"))`, which stays absent where `bio` is.
 
-Refused: `//`, `%` and `/` (division by zero differs between engines), `with_ascii_uppercased` and other case changes (locale-dependent), `Dec` multiplication and `F32` arithmetic (the engines keep other digits).
+Refused: `//`, `%` and `/` (division by zero differs between engines), the engine's own case changes such as `upper` and `lower` (locale-dependent; the ASCII mappings above are the portable form), `Dec` multiplication and `F32` arithmetic (the engines keep other digits).
 
 Text compares by code point, case and accent exact, on every engine (binary collations on MySQL and SQL Server). On SQL Server, `==`, `starts_with` and `ends_with` ignore trailing spaces ([SQL Server](mssql.md)); `contains` does not.
 
@@ -145,6 +231,29 @@ titles_by_author = |id| Sql.from(posts).filter(|p| p.author == id and p.score > 
 When the program decides at run time which filters a statement has (a search form), make each condition a value with `table.clause(|r| ..)` and each sort key with `table.order(|r| ..)`. The compiler translates each one; the program puts them together with `table.dynamic().filter(clause).order(key, Desc).limit(n).ready()`. `examples/tasks/Tasks.roc` (`list`) is a complete example.
 
 A clause that captures a name bound by a `match` pattern is refused: write the clause in a helper function that takes the value as an argument.
+
+Clauses combine: `Sql.Clause.any_of(clauses)` holds when one of them holds (`OR`; `any_of([])` holds for no row), `Sql.Clause.all_of(clauses)` when all of them hold (`AND`; `all_of([])` holds for every row), and `Sql.Clause.negated(clause)` where the clause does not. `negated` keeps Roc's `!`, so `negated(t.clause(|p| p.team == Ok(1)))` keeps the rows with no team. Each clause keeps its own captured values.
+
+A dynamic statement is put together when the program runs, so a clause of another query is an error then, not at build time. `p.checked()` gives that error before anything is sent (`Ok(p)` when the statement is sound): call it in a test, or once at start.
+
+<!-- snippet: docs/guide/snippets/queries.roc#combine -->
+```roc
+written_by : I64 -> Sql.Clause(Pg, Post)
+written_by = |id| posts.clause(|p| p.author == id)
+
+popular : I32 -> Sql.Clause(Pg, Post)
+popular = |min| posts.clause(|p| p.score >= min)
+
+## The popular posts of none of the authors `ids`.
+others_popular : List(I64), I32 -> Sql.Prepared(Pg, List(Post))
+others_popular = |ids, min|
+	posts.dynamic()
+		.filter(Sql.Clause.all_of([Sql.Clause.negated(Sql.Clause.any_of(ids.map(written_by))), popular(min)]))
+		.ready()
+
+# A dynamic statement renders when the program runs: `checked` is its error, if any.
+expect others_popular([1, 2], 3).checked().is_ok()
+```
 
 ## Raw SQL: `Sql.Unchecked`
 

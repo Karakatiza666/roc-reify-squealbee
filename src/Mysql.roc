@@ -193,6 +193,8 @@ Mysql :: {}.{
 			Call({ name: "octet_length", args: [x], distinct: Bool.False }) => Ok(cat([t("LENGTH("), r.expr(x)?, t(")")]))
 			# No `strpos`; `INSTR` follows the operands' collation, binary here (03 R115).
 			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => Ok(cat([t("INSTR("), r.expr(x)?, t(", "), r.expr(y)?, t(")")]))
+			# No `translate`; `LOWER` and `UPPER` map every letter of Unicode.
+			Call({ name: "translate", args: [x, Literal(Text(from)), Literal(Text(to))], distinct: Bool.False }) => r.expr(Dialect.translated(x, from, to))
 			Aggregate(a) => aggregate(r, a)
 			Cast(c) => Ok(cat([t("CAST("), r.expr(c.value)?, t(" AS "), cast_type(r, c.to)?, t(")")]))
 			# Not the session time zone (19 §4).

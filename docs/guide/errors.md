@@ -43,6 +43,9 @@ Each row of the build tables has a program in `tests/must-not-compile/` (or `ext
 | A dialect type with no config | `does not have a method named sql_config` | Give the type `sql_config : {} -> Sql.Config` | `tests/must-not-compile/not_a_dialect.roc` |
 | A `Str` as a value of an unchecked statement (`${name}` in `Sql.Unchecked.query("..")`) | `type mismatch`, then `Str` and `But you are trying to use it as: Dialect.Param` | Say how the value binds: `${Text(name)}` ([queries](queries.md#raw-sql-sqlunchecked)) | `tests/must-not-compile/unchecked_text_value.roc` |
 | A `Str` as the whole text of an unchecked statement | `This argument has the type: Str` and `But the function needs the first argument to be: Sql.Unchecked.Raw` | Write a string literal, or give text that the program builds as pieces: `Sql.Unchecked.pieces([Text(..), Value(..)])` | `tests/must-not-compile/unchecked_str_statement.roc` |
+| `Postgres.ilike` in a query of another dialect | `type mismatch` and `This record is missing the field: postgres` | Use `with_ascii_lowercased().contains(..)`, which every dialect has ([queries](queries.md#text-search)) | `tests/must-not-compile/ilike_sqlite.roc` |
+| `default_now` on a column that is not a `Sql.Timestamp` | `type mismatch` and `But default_now needs the first argument to be:` | Give the clock default to a `Sql.Timestamp` column | `tests/must-not-compile/default_now_not_timestamp.roc` |
+| A function that takes a query and a run-time value and filters with it (`\|q, id\| q.filter(\|p\| p.author == id)`) | `reified function captures a value` and `The chain ends in a value of type Sql.Query(Pg, Post), which is neither.` | Make the piece a row function that takes the value (`mine : Post, I64 -> Bool`) and call it in each statement's own lambda (`filter(\|p\| mine(p, id))`), or use a `Clause` ([Reusable pieces](queries.md#reusable-pieces)) | `tests/must-not-compile/fragment_capture.roc` |
 
 ## Refused translations
 

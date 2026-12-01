@@ -930,6 +930,20 @@ Sql :: {}.{
 			Err(e) => Err(e)
 		}
 
+		## The statement itself, or the error that `run!` would return before
+		## it sends anything: a refusal on the run-time path (a `Dynamic`
+		## statement, whose clauses are joined when the program runs), or
+		## captured insert rows that cannot be written out. For a test or a check at
+		## start: `expect search(form).checked().is_ok()`.
+		checked : Prepared(db, out) -> Try(Prepared(db, out), Sql.Error)
+		checked = |p| {
+			Prepared.(b) = p
+			match Box.unbox(b.value()) {
+				Ok(payload) => expanded(payload, b.inputs()).map_ok(|_| p)
+				Err(e) => Err(e)
+			}
+		}
+
 		## The values of each step's placeholders, in order, bound as `run!` binds
 		## them (05 §4.6), with no connection. A value a transform asks for
 		## (`with_extra`) is not here, so a statement that needs one is a `Bind`
@@ -1069,39 +1083,22 @@ Sql :: {}.{
 		## (Roc's `List.any`, so `any_of([])` holds for no row). Each keeps its
 		## own inputs.
 		any_of : List(Sql.Clause(db, row)) -> Sql.Clause(db, row)
-		any_of = |clauses| {
-			var $held = []
-			var $exprs = []
-			var $shape = ""
-			var $having = Bool.False
-			var $problem = Ok({})
-			for item in clauses {
-				Clause.(c) = item
-				match Box.unbox(c.value()) {
-					Ok(body) => {
-						if $exprs.is_empty() {
-							$shape = body.shape
-							$having = body.having
-						} else if body.shape != $shape {
-							$problem = Err("Sql.Clause.any_of: the clauses were written over different queries")
-						} else if body.having != $having {
-							$problem = Err("Sql.Clause.any_of: a condition over groups and a condition over rows cannot be one OR")
-						}
-						$exprs = $exprs.append(Shift.expr(body.expr, $held.len()))
-						$held = $held.concat(body.held).concat(c.inputs())
-					}
-					Err(why) => {
-						$problem = Err(why)
-					}
-				}
-			}
-			expr = match $exprs {
-				[] => Literal(Bool(Bool.False))
-				[one] => one
-				_ => Or($exprs)
-			}
-			body = match $problem {
-				Ok(_) => Ok({ expr, having: $having, shape: $shape, held: $held })
+		any_of = |clauses| Clause.(Code.Bound.of(Box.box(clauses_joined(clauses, Any))))
+
+		## One condition that holds when every one of `clauses` holds: their
+		## `AND` (Roc's `List.all`, so `all_of([])` holds for every row). Each
+		## keeps its own inputs.
+		all_of : List(Sql.Clause(db, row)) -> Sql.Clause(db, row)
+		all_of = |clauses| Clause.(Code.Bound.of(Box.box(clauses_joined(clauses, All))))
+
+		## The condition that holds where `clause` does not: Roc's `!`, so
+		## a test of an absent value keeps Roc's meaning (05 §5.4):
+		## `negated(t.clause(|p| p.team == Ok("red")))` holds for a row with
+		## no team.
+		negated : Sql.Clause(db, row) -> Sql.Clause(db, row)
+		negated = |Clause.(c)| {
+			body = match Box.unbox(c.value()) {
+				Ok(b) => Ok({ ..b, expr: Not(b.expr), held: b.held.concat(c.inputs()) })
 				Err(why) => Err(why)
 			}
 			Clause.(Code.Bound.of(Box.box(body)))
@@ -1928,6 +1925,23 @@ Sql :: {}.{
 		Update.(updated(cfg, tbl.name(), "t1", Err(None), filter, sets))
 	}
 
+	## `update` with the `Sql.Scope` of the statement in both lambdas, for
+	## what only the database knows: `Sql.now(s)` and a table's `rows(s)`.
+	##
+	## touch = |id| Sql.update_with(posts, |_, p| p.id == id, |s, p| { ..p, edited: Sql.now(s) })
+	update_with : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> Bool)), Bind.Format), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> row)), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	update_with = |tbl, test, patch| {
+		D : d
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		cfg = D.sql_config({})
+		ty = Code.ty_of(proxy)
+		env = env_for(cfg)
+		filter = Translate.lowered(test, env, [Translate.witness, Translate.row("t1", tbl.name())])
+		sets = patch_of(patch, Translate.lowered(patch, env, [Translate.witness, Translate.row_fields(ty, "t1")]), ty, "t1", "")
+		Update.(updated(cfg, tbl.name(), "t1", Err(None), filter, sets))
+	}
+
 	## `UPDATE .. FROM`: each row of the table and a row of `other` for which
 	## `test` holds; the row becomes what `patch` returns, reading both. When
 	## several rows of `other` match one row, the engine uses one of them.
@@ -2150,6 +2164,15 @@ Sql :: {}.{
 	## to plugin functions). No value of it exists outside reified code.
 	Scope(db) :: {}
 
+	## The database clock, in UTC: `filter_with(|s, e| e.at <= Sql.now(s))`.
+	## It is the time the statement started (on PostgreSQL and DuckDB, the
+	## time its transaction started), read by the database, never by the
+	## program: `CURRENT_TIMESTAMP` in UTC with the precision of
+	## `Sql.Timestamp` (microseconds; milliseconds on SQLite). A lambda that
+	## gets a `Sql.Scope` can read it: `filter_with`, `select_with`,
+	## `clause_with`, `update_with`. A column's default is `Def.default_now`.
+	now : Sql.Scope(db) -> Sql.Timestamp
+
 	## A window: `Sql.over(w).partition(p.author).order_desc(p.score)`. A key
 	## that may be absent is placed as `order_by` places it (03 R3);
 	## `order_asc_nulls(k, NullsLast)` and `order_desc_nulls(k, NullsFirst)`
@@ -2211,6 +2234,7 @@ Sql :: {}.{
 		{ prim: Code.prim(Sql.lag), form: Window({ name: "lag", takes_value: Bool.True, nullable: Bool.True }) },
 		{ prim: Code.prim(Sql.lead), form: Window({ name: "lead", takes_value: Bool.True, nullable: Bool.True }) },
 		{ prim: Code.prim(Sql.sum_over), form: SumOver },
+		{ prim: Code.prim(Sql.now), form: Now },
 	]
 
 	## What the translator reads: the builtins' forms and `Sql`'s.
@@ -2710,6 +2734,25 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 			(Ok([one]), Ok(e)) => SqlDef.({ ..d, draft: { ..d.draft, defaults: d.draft.defaults.append({ column: one, value: e }) } })
 			(Ok(_), Ok(_)) => SqlDef.(def_problem(d, "a `default` is for one column"))
 			(Err(why), _) | (_, Err(why)) => SqlDef.(def_problem(d, why))
+		}
+	}
+
+	## The column's default is the database clock when the row is written:
+	## `.default_now(|p| p.created_at)` gives `DEFAULT (CURRENT_TIMESTAMP)` in
+	## UTC, written in each dialect's form (`Sql.now`). An insert that leaves
+	## the column out (a `?:` field of the insert type, or a field it does not
+	## have) gets the time of the insert.
+	default_now : Sql.Def(db, row, new), Code(row -> Sql.Timestamp) -> Sql.Def(db, row, new)
+	default_now = |SqlDef.(d), path| {
+		env = stored_env(d.cfg, "a `default_now`")
+		column = match Translate.lowered(path, env, [Translate.row("", d.draft.table)]) {
+			Ok(v) => Schema.columns_of(v, "the column of a `default_now`")
+			Err(why) => Err(why)
+		}
+		match column {
+			Ok([one]) => SqlDef.({ ..d, draft: { ..d.draft, defaults: d.draft.defaults.append({ column: one, value: Keyword(CurrentTimestamp) }) } })
+			Ok(_) => SqlDef.(def_problem(d, "a `default_now` is for one column"))
+			Err(why) => SqlDef.(def_problem(d, why))
 		}
 	}
 
@@ -3298,8 +3341,8 @@ source_shape = |s| match s {
 ## dialect cannot render (a list parameter without `json1`, `ORDER BY` a
 ## constant). So a dynamic statement's parts are refused where they are
 ## written, while the compiler runs (05 §4.8), and not when the program runs.
-checked : Sql.Build, Code.Ty -> {}
-checked = |b, ty| {
+build_checked : Sql.Build, Code.Ty -> {}
+build_checked = |b, ty| {
 	stmt = match body_of(b, ty) {
 		Ok(s) => s
 		Err(why) => crash "translation refused: ${why}"
@@ -3316,7 +3359,7 @@ clause_built = |b, ty, t| {
 		Ok(Ok(x)) => x
 		Ok(Err(why)) | Err(why) => crash "translation refused: ${why}"
 	}
-	checked(add_filter(b, t), ty)
+	build_checked(add_filter(b, t), ty)
 	having = b.grouped or Translate.has_aggregate(e)
 	Clause.(Code.Bound.of(Box.box(Ok({ expr: e, having, shape: shape_of(b, ty), held: [] }))))
 }
@@ -3335,7 +3378,7 @@ order_built = |b, ty, t, placement| {
 		Ok(os) => os
 		Err(why) => crash "translation refused: ${why}"
 	}
-	checked(add_order(b, t, Asc, placement), ty)
+	build_checked(add_order(b, t, Asc, placement), ty)
 	Order.(Code.Bound.of(Box.box({ asc, desc, shape: shape_of(b, ty) })))
 }
 
@@ -3346,7 +3389,7 @@ dynamic_built = |b, ty| {
 		Ok(_) => crash "translation refused: a dynamic statement starts from a read"
 		Err(why) => crash "translation refused: ${why}"
 	}
-	checked(b, ty)
+	build_checked(b, ty)
 	Dynamic.(Code.Bound.of(Box.box({ start: Box.box({ base: Select(sel), shape: shape_of(b, ty), nullable: Decode.nullable_columns(ty) }), held: [], parts: [] })))
 }
 
@@ -3719,6 +3762,61 @@ conflict_target = |code, t| {
 				Err(_) => Translate.refuse(code, why)
 			}
 		Err(e) => Err(e)
+	}
+}
+
+## The clauses of `any_of` (`OR`) or `all_of` (`AND`) as one clause body:
+## each one's inputs follow the ones before it, and its slots are shifted
+## past them. The clauses must be over the same query, and all over rows or
+## all over groups.
+clauses_joined : List(Sql.Clause(db, row)), [Any, All] -> Try(Sql.ClauseBody, Str)
+clauses_joined = |clauses, how| {
+	(name, word) = match how {
+		Any => ("any_of", "OR")
+		All => ("all_of", "AND")
+	}
+	var $held = []
+	var $exprs = []
+	var $shape = ""
+	var $having = Bool.False
+	var $problem = Ok({})
+	for item in clauses {
+		Clause.(c) = item
+		match Box.unbox(c.value()) {
+			Ok(body) => {
+				if $exprs.is_empty() {
+					$shape = body.shape
+					$having = body.having
+				} else if body.shape != $shape {
+					$problem = Err("Sql.Clause.${name}: the clauses were written over different queries")
+				} else if body.having != $having {
+					$problem = Err("Sql.Clause.${name}: a condition over groups and a condition over rows cannot be one ${word}")
+				}
+				$exprs = $exprs.append(Shift.expr(body.expr, $held.len()))
+				$held = $held.concat(body.held).concat(c.inputs())
+			}
+			Err(why) => {
+				$problem = Err(why)
+			}
+		}
+	}
+	expr = match how {
+		Any =>
+			match $exprs {
+				[] => Literal(Bool(Bool.False))
+				[one] => one
+				_ => Or($exprs)
+			}
+		All =>
+			match $exprs {
+				[] => Literal(Bool(Bool.True))
+				[one] => one
+				_ => And($exprs)
+			}
+	}
+	match $problem {
+		Ok(_) => Ok({ expr, having: $having, shape: $shape, held: $held })
+		Err(why) => Err(why)
 	}
 }
 
