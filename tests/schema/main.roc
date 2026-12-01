@@ -239,8 +239,8 @@ stamp_def = |{}| stamps({}).define().identity(|x| x.id).default_now(|x| x.at).do
 ## The statements of a plan from the snapshot of `before` to `after`, in order.
 planned : List(Sql.Defined(Sql.Db(d, c))), List(Sql.Defined(Sql.Db(d, c))) -> Steps where [d.Sql.Dialect]
 planned = |before, after| match Sql.plan(Sql.schema_text(before), after) {
-	Ok(p) => p.statements(KeepData).join().map(|sql| { sql, plan: [], columns: [] })
-	Err(_) => [{ sql: "PLAN ERROR", plan: [], columns: [] }]
+	Ok(p) => p.statements(KeepData).join().map(|sql| { sql, plan: [], columns: [], kind: Write })
+	Err(_) => [{ sql: "PLAN ERROR", plan: [], columns: [], kind: Write }]
 }
 
 pg_stamps0 : List(Sql.Defined(Pg))
@@ -336,8 +336,8 @@ lite_json_stmt = |s| Sql.from_ast(s, no_read)
 steps_of : Try(List(Sql.Step), Sql.Error) -> Steps
 steps_of = |t| match t {
 	Ok(xs) => xs
-	Err(Unsupported(why)) => [{ sql: "RENDER ERROR: ${why}", plan: [], columns: [] }]
-	Err(_) => [{ sql: "RENDER ERROR", plan: [], columns: [] }]
+	Err(Unsupported(why)) => [{ sql: "RENDER ERROR: ${why}", plan: [], columns: [], kind: Write }]
+	Err(_) => [{ sql: "RENDER ERROR", plan: [], columns: [], kind: Write }]
 }
 
 ## Hand-built statements for one target.
@@ -457,7 +457,7 @@ touch_stamps = |{}| Sql.update_with(stamps({}), |sc, x| x.at <= Sql.now(sc), |sc
 stamps_read : Read
 stamps_read = {
 	pg: written("postgres", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(pg_stamps0, pg_stamps)).concat(written("postgres", [ins("stamps", ["note"], [[Text("new")]])])).concat(pg(q_stamps({}))).concat(pg(touch_stamps({}))).concat(pg(q_stamps({}))),
-	lite: written("sqlite", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(lite_stamps0, lite_stamps)).concat(Migrate.swap("stamps").map(|sql| { sql, plan: [], columns: [] })).concat(written("sqlite", [ins("stamps", ["note"], [[Text("new")]])])).concat(lite(q_stamps({}))).concat(lite(touch_stamps({}))).concat(lite(q_stamps({}))),
+	lite: written("sqlite", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(lite_stamps0, lite_stamps)).concat(Migrate.swap("stamps").map(|sql| { sql, plan: [], columns: [], kind: Write })).concat(written("sqlite", [ins("stamps", ["note"], [[Text("new")]])])).concat(lite(q_stamps({}))).concat(lite(touch_stamps({}))).concat(lite(q_stamps({}))),
 	lite_json: [],
 	duck: written("duckdb", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(duck_stamps0, duck_stamps)).concat(written("duckdb", [ins("stamps", ["note"], [[Text("new")]])])).concat(duck(q_stamps({}))).concat(duck(touch_stamps({}))).concat(duck(q_stamps({}))),
 	my: written("mysql", [ins("stamps", ["note"], [[Text("old")]])]).concat(planned(my_stamps0, my_stamps)).concat(written("mysql", [ins("stamps", ["note"], [[Text("new")]])])).concat(my(q_stamps({}))).concat(my(touch_stamps({}))).concat(my(q_stamps({}))),

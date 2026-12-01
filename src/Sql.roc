@@ -323,7 +323,7 @@ Sql :: {}.{
 	create : List(Sql.Defined(db)) -> Sql.Prepared(db, {})
 	create = |defs| {
 		payload = match Schema.statements(defs.map(|Defined.(t)| t)) {
-			Ok(texts) => Ok({ steps: texts.map(|text| { sql: text, plan: [], columns: [] }), pre: [], read: read_unit, nullable: [], atomic: Bool.True, batches: [] })
+			Ok(texts) => Ok({ steps: texts.map(|text| { sql: text, plan: [], columns: [], kind: Write }), pre: [], read: read_unit, nullable: [], atomic: Bool.True, batches: [] })
 			Err(why) => Err(Unsupported("schema refused: ${why}"))
 		}
 		Prepared.(Code.Bound.of(Box.box(payload)))
@@ -902,8 +902,13 @@ Sql :: {}.{
 	Slot : { from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }
 
 	## One statement: its finished text for the one dialect, its placeholders in
-	## order, and the names of its result columns (empty when it returns no rows).
-	Step : { sql : Str, plan : List(Sql.Slot), columns : List(Str) }
+	## order, the names of its result columns (empty when it returns no rows),
+	## and its kind: `Read` (a `SELECT` or a set operation of the builder),
+	## `Write` (every other statement, and `Sql.Unchecked.query` and `execute`,
+	## whose text the package cannot see into) or `Script`
+	## (`Sql.Unchecked.script`). The runner sends a sequence of reads in one
+	## round trip where the driver can (03 R286, R287).
+	Step : { sql : Str, plan : List(Sql.Slot), columns : List(Str), kind : [Read, Write, Script] }
 
 	## What a `Prepared` holds: its steps, the inputs that sequencing fixed
 	## (`pre`), the decoder of the replies and the nullable columns it reads
@@ -978,8 +983,12 @@ Sql :: {}.{
 		inputs : Prepared(db, out) -> List(Code.Value)
 		inputs = |Prepared.(b)| b.inputs()
 
-		## Two statements, one request: the first's result and the second's
-		## (05 §3.9, §6.2). Each keeps its own text.
+		## Two statements: the first's result and the second's (05 §3.9,
+		## §6.2). Each keeps its own text. When both only read, they go in one
+		## round trip where the driver can (PostgreSQL: one flight, one
+		## snapshot). With a write they run one after the other, so the first
+		## stays done when the second fails; add `.atomic()` for all or
+		## nothing, which is also one round trip on PostgreSQL.
 		then : Prepared(db, a), Prepared(db, b) -> Prepared(db, (a, b))
 		then = |Prepared.(x), Prepared.(y)| {
 			both = match (Box.unbox(x.value()), Box.unbox(y.value())) {
@@ -989,9 +998,11 @@ Sql :: {}.{
 			Prepared.(Code.Bound.of(Box.box(both)))
 		}
 
-		## The steps in one transaction: `BEGIN`, the steps, `COMMIT`; any
-		## failure rolls all of them back (05 §3.9). A sequence that holds an
-		## atomic statement runs in one transaction as a whole.
+		## The steps in one transaction: any failure rolls all of them back
+		## (05 §3.9). A sequence that holds an atomic statement runs in one
+		## transaction as a whole. With a driver that has `run_all!`
+		## (PostgreSQL) the steps go in one round trip, as one implicit
+		## transaction; else the runner sends `BEGIN`, the steps, `COMMIT`.
 		atomic : Prepared(db, out) -> Prepared(db, out)
 		atomic = |Prepared.(x)| Prepared.(Code.Bound.of(Box.box(Box.unbox(x.value()).map_ok(|p| { ..settled(p, x.inputs()), atomic: Bool.True }))))
 
@@ -1012,8 +1023,10 @@ Sql :: {}.{
 		)
 	}
 
-	## Several statements of one result type, one request: each one's result,
-	## in order (05 §3.9).
+	## Several statements of one result type: each one's result, in order
+	## (05 §3.9). As with `then`, statements that all only read go in one
+	## round trip where the driver can; with a write they run one after the
+	## other (`.atomic()` for all or nothing).
 	all : List(Sql.Prepared(db, a)) -> Sql.Prepared(db, List(a))
 	all = |items| {
 		empty : Try(Sql.Payload(List(a)), Sql.Error)
@@ -1270,6 +1283,38 @@ Sql :: {}.{
 			x = unchecked_step((D.sql_config({}).spec().placeholder), raw.to_pieces(), result_columns(ty))
 			Prepared.(Code.Bound.of(Box.box(Ok({ steps: [x.step], pre: x.pre, read: read_list, nullable: Decode.nullable_columns(ty), atomic: Bool.False, batches: [] }))))
 		}
+
+		## The text of a script: a string literal, which has no `${..}` (a
+		## script has no values), or `Script.from_text(text)` for a text the
+		## program reads, such as a fixture file. Never give it text that came
+		## from a user.
+		Script :: Str.{
+
+			from_quote : Str -> Try(Sql.Unchecked.Script, [BadQuotedBytes(Str)])
+			from_quote = |text| Ok(Script.(text))
+
+			## A script from a text the program has, such as a fixture file it read.
+			from_text : Str -> Sql.Unchecked.Script
+			from_text = |text| Script.(text)
+
+			## The text, as it is sent.
+			to_text : Sql.Unchecked.Script -> Str
+			to_text = |Script.(text)| text
+		}
+
+		## A text of several statements separated by `;`, sent as it is with no
+		## values (PostgreSQL's simple protocol: the server splits it, so a `;`
+		## in a string or a function body is safe). For seeds, fixtures and
+		## dumps. Outside a transaction the statements are one implicit
+		## transaction unless the text has its own `BEGIN` and `COMMIT`. A
+		## driver whose connection has no `script!` gives `Unsupported`.
+		##
+		## ```roc
+		## seed : Sql.Prepared(Pg, {})
+		## seed = Sql.Unchecked.script("INSERT INTO tags VALUES ('a;b'); INSERT INTO tags VALUES ('c')")
+		## ```
+		script : Sql.Unchecked.Script -> Sql.Prepared(Sql.Db(d, c), {}) where [d.Sql.Dialect]
+		script = |text| Prepared.(Code.Bound.of(Box.box(Ok({ steps: [{ sql: text.to_text(), plan: [], columns: [], kind: Script }], pre: [], read: read_unit, nullable: [], atomic: Bool.False, batches: [] }))))
 
 		## A statement that returns no rows, such as DDL or maintenance: the
 		## result is how many rows it changed, as the engine counts them.
@@ -2363,6 +2408,14 @@ Sql :: {}.{
 		## code does not spell the name: `Tenancy.scoped(conn, tenant_id)`.
 		with_extra : Conn(db), Str, Dialect.Param -> Conn(db)
 		with_extra = |Conn.(c), name, value| Conn.({ ..c, extras: c.extras.drop_if(|x| x.name == name).append({ name, value }) })
+
+		## Checks that the connection is alive and not inside a transaction:
+		## `Ok({})`, `Err(Busy(InTransaction))` when its session is in one, or
+		## the error of the connection (`Connection(..)` after it was lost).
+		## With the driver's `status!` (PostgreSQL: one Sync) no statement
+		## runs; other drivers run `SELECT 1`. For a health check.
+		ping! : Conn(db) => Try({}, Sql.Error)
+		ping! = |Conn.(c)| conn_ping!(c)
 
 		## Gives the connection back to the driver.
 		close! : Conn(db) => {}
@@ -3952,7 +4005,7 @@ write_ready = |w, nullable, read| match w.err {
 			(Captured(c), Insert(x)) =>
 				match Render.template(w.cfg.spec(), w.cfg.plugins(), w.cfg.tables(), x, { source: Input(c.source), many: c.many, fields: c.fields }) {
 					Ok(t) => {
-						step = { sql: "", plan: [], columns: t.result_columns }
+						step = { sql: "", plan: [], columns: t.result_columns, kind: Write }
 						Prepared.(Code.Bound.of(Box.box(Ok({ steps: [step], pre: [], read, nullable, atomic: Bool.False, batches: [{ step: 0, template: t }] }))))
 					}
 					Err(e) => crash "translation refused: ${e.message()}"
@@ -4089,7 +4142,7 @@ unchecked_step = |placeholder, pieces, columns| {
 			}
 		}
 	}
-	{ step: { sql: $sql, plan: $plan, columns }, pre: $pre }
+	{ step: { sql: $sql, plan: $plan, columns, kind: Write }, pre: $pre }
 }
 
 ## A parameter as the input value that `Bind.param` turns back into it. A
@@ -4332,6 +4385,10 @@ requests_of : List({ name : Str, value : Dialect.Param }), Facts, Sql.Payload(ou
 requests_of = |extras, facts, p, inputs| {
 	var $out = []
 	for step in p.steps {
+		# A NUL ends a C string: the server would see a shorter statement (03 R291).
+		if step.sql.contains("\u(0)") {
+			return Err(Unsupported("the statement text contains the byte 0"))
+		}
 		match Bind.plan(step.plan, { inputs, pre: p.pre, extras, lists: facts.lists }) {
 			Ok(params) => {
 				$out = $out.append({ sql: step.sql, params, columns: step.columns, returns_rows: !step.columns.is_empty() })
@@ -4350,8 +4407,24 @@ run_payload! = |c, p, inputs| {
 	# `max_params`) is all or nothing: the whole request runs in one
 	# transaction (12 F-5.5).
 	split = x.counts.any(|n| n > 1)
-	replies = if (x.payload.atomic or split) run_atomic!(c, requests)? else run_each!(c.connection.execute!, c.facts.classify, requests)?
+	kinds = x.payload.steps.map(|step| step.kind)
+	replies = if (x.payload.atomic or split) run_atomic!(c, requests, kinds)? else run_sequence!(c, requests, kinds)?
 	(p.read)(p.nullable, regrouped(rows_transformed(replies, c.facts.rows), x.counts))
+}
+
+## `Conn.ping!`: the driver's `status!`, else `SELECT 1`.
+conn_ping! : ConnState => Try({}, Sql.Error)
+conn_ping! = |c| match c.connection.?status! {
+	Ok(status!) =>
+		match status!({}) {
+			Ok(Idle) => Ok({})
+			Ok(_) => Err(Busy(InTransaction))
+			Err(e) => Err(driver_error(e, c.facts.classify))
+		}
+	Err(_) => {
+		_ = run_each!(c.connection.execute!, c.facts.classify, [{ sql: "SELECT 1", params: [], columns: [], returns_rows: Bool.True }])?
+		Ok({})
+	}
 }
 
 ## A payload inside a transaction (`tx.run!`): the same requests on the
@@ -4362,7 +4435,8 @@ tx_payload! = |t, p, inputs| {
 	x = expanded(p, inputs)?
 	requests = requests_of(t.extras, t.facts, x.payload, x.inputs)?
 	split = x.counts.any(|n| n > 1)
-	replies = if (x.payload.atomic or split) sp_run!(t, requests)? else run_each!(t.pinned.execute!, t.facts.classify, requests)?
+	kinds = x.payload.steps.map(|step| step.kind)
+	replies = if (x.payload.atomic or split) sp_run!(t, requests, kinds)? else tx_sequence!(t, requests, kinds)?
 	(p.read)(p.nullable, regrouped(rows_transformed(replies, t.facts.rows), x.counts))
 }
 
@@ -4453,22 +4527,118 @@ run_each! = |execute!, classify, requests| {
 	Ok($replies)
 }
 
-## The requests in one transaction (05 §6.3): `BEGIN` (the dialect's text),
-## each request, `COMMIT`. A failure sends `ROLLBACK` and is the result; a
-## `COMMIT` that the server answers with the tag `ROLLBACK` is `RolledBack`.
-run_atomic! : ConnState, List(Dialect.Request) => Try(List(Dialect.Reply), Sql.Error)
-run_atomic! = |c, requests| {
+## What a step is: a read, a write, or a script (`Sql.Step.kind`).
+StepKind : [Read, Write, Script]
+
+## A driver's optional `script!`.
+ScriptFn : Try((Str => Try({}, Dialect.DriverError)), [MissingField])
+
+is_script : StepKind -> Bool
+is_script = |k| match k {
+	Script => Bool.True
+	_ => Bool.False
+}
+
+is_read : StepKind -> Bool
+is_read = |k| match k {
+	Read => Bool.True
+	_ => Bool.False
+}
+
+## The reply of a script: no rows, nothing counted.
+script_reply : Dialect.Reply
+script_reply = { rows: [], affected: 0, tag: "" }
+
+## A script on a driver whose connection has no `script!` (03 R289).
+no_script : Sql.Error
+no_script = Unsupported("this driver cannot run a script: its connection has no `script!`")
+
+## One request: a script through the driver's `script!`, any other through `execute!`.
+run_one! : (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), ScriptFn, StepKind, Dialect.Request => Try(Dialect.Reply, [Driver(Dialect.DriverError), NoScript])
+run_one! = |execute!, script, kind, r| match kind {
+	Script =>
+		match script {
+			Ok(script!) => script!(r.sql).map_ok(|_| script_reply).map_err(|e| Driver(e))
+			Err(_) => Err(NoScript)
+		}
+	_ => execute!(r).map_err(|e| Driver(e))
+}
+
+## Each request in turn, a script through `script!`; the first failure ends the run.
+run_steps! : (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), ScriptFn, (Dialect.ServerFailure -> Dialect.ServerError), List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+run_steps! = |execute!, script, classify, requests, kinds| {
+	var $replies = []
+	var $i = 0
+	for r in requests {
+		match run_one!(execute!, script, kinds.get($i) ?? Write, r) {
+			Ok(reply) => {
+				$replies = $replies.append(reply)
+			}
+			Err(Driver(e)) => return Err(driver_error(e, classify))
+			Err(NoScript) => return Err(no_script)
+		}
+		$i = $i + 1
+	}
+	Ok($replies)
+}
+
+## A flight's failure as the error of its step alone (03 R285: the index is dropped).
+flight_error : Dialect.StepFailure, (Dialect.ServerFailure -> Dialect.ServerError) -> Sql.Error
+flight_error = |f, classify| driver_error(f.error, classify)
+
+## Whether a sequence that is not `atomic()` goes in one flight: two or more
+## steps, all of them reads (03 R286). A sequence with a write runs step by
+## step, so an earlier write stays when a later step fails.
+flies : List(StepKind) -> Bool
+flies = |kinds| kinds.len() >= 2 and kinds.all(is_read)
+
+## A sequence that is not `atomic()`, on an unpinned connection: reads in one
+## `run_all!` where the driver has it, else each request in turn.
+run_sequence! : ConnState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+run_sequence! = |c, requests, kinds| match c.connection.?run_all! {
+	Ok(all!) if flies(kinds) => all!(requests).map_err(|f| flight_error(f, c.facts.classify))
+	_ => run_steps!(c.connection.execute!, c.connection.?script!, c.facts.classify, requests, kinds)
+}
+
+## The same in a transaction, on its pinned connection.
+tx_sequence! : TxState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+tx_sequence! = |t, requests, kinds| match t.pinned.?run_all! {
+	Ok(all!) if flies(kinds) => all!(requests).map_err(|f| flight_error(f, t.facts.classify))
+	_ => run_steps!(t.pinned.execute!, t.pinned.?script!, t.facts.classify, requests, kinds)
+}
+
+## The requests in one transaction (05 §6.3). With the driver's `run_all!`,
+## one call: the driver's unit is the transaction (PostgreSQL: one implicit
+## transaction, one round trip). Else, or when a step is a script: `BEGIN`
+## (the dialect's text), each request, `COMMIT`. A failure sends `ROLLBACK`
+## and is the result; a `COMMIT` that the server answers with the tag
+## `ROLLBACK` is `RolledBack`.
+run_atomic! : ConnState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+run_atomic! = |c, requests, kinds| match c.connection.?run_all! {
+	Ok(all!) if !kinds.any(is_script) and !requests.is_empty() => all!(requests).map_err(|f| flight_error(f, c.facts.classify))
+	_ => run_begun!(c, requests, kinds)
+}
+
+## `BEGIN`, each request, `COMMIT`.
+run_begun! : ConnState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+run_begun! = |c, requests, kinds| {
 	pinned = match (c.connection.begin!)(c.facts.begin) {
 		Ok(x) => x
 		Err(e) => return Err(driver_error(e, c.facts.classify))
 	}
 	var $replies = []
+	var $i = 0
 	for r in requests {
-		match (pinned.execute!)(r) {
+		match run_one!(pinned.execute!, pinned.?script!, kinds.get($i) ?? Write, r) {
 			Ok(reply) => {
 				$replies = $replies.append(reply)
+				$i = $i + 1
 			}
-			Err(e) => {
+			Err(NoScript) => {
+				_ = (pinned.execute!)(plain("ROLLBACK"))
+				return Err(no_script)
+			}
+			Err(Driver(e)) => {
 				_ = (pinned.execute!)(plain("ROLLBACK"))
 				return Err(driver_error(e, c.facts.classify))
 			}
@@ -4613,25 +4783,31 @@ sp_name = |t| "sp_${(t.depth + 1).to_str()}"
 ## down. With `NoSavepoints` no statement: the level runs inline.
 sp_open! : TxState => Try(TxState, Sql.Error)
 sp_open! = |t| {
-	text = match t.facts.savepoints {
-		Standard => ["SAVEPOINT ${sp_name(t)}"]
-		SaveTransaction => ["SAVE TRANSACTION ${sp_name(t)}"]
-		NoSavepoints => []
-	}
-	_ = run_each!(t.pinned.execute!, t.facts.classify, text.map(plain))?
+	_ = run_each!(t.pinned.execute!, t.facts.classify, sp_open_text(t).map(plain))?
 	Ok({ ..t, depth: t.depth + 1 })
+}
+
+## The statement of `sp_open!`, if the dialect has one.
+sp_open_text : TxState -> List(Str)
+sp_open_text = |t| match t.facts.savepoints {
+	Standard => ["SAVEPOINT ${sp_name(t)}"]
+	SaveTransaction => ["SAVE TRANSACTION ${sp_name(t)}"]
+	NoSavepoints => []
 }
 
 ## `RELEASE SAVEPOINT sp_N` of the level `t` is at. SQL Server releases
 ## nothing: its savepoint ends with the transaction.
 sp_release! : TxState => Try({}, Sql.Error)
 sp_release! = |t| {
-	text = match t.facts.savepoints {
-		Standard => ["RELEASE SAVEPOINT sp_${t.depth.to_str()}"]
-		SaveTransaction | NoSavepoints => []
-	}
-	_ = run_each!(t.pinned.execute!, t.facts.classify, text.map(plain))?
+	_ = run_each!(t.pinned.execute!, t.facts.classify, sp_release_text(t).map(plain))?
 	Ok({})
+}
+
+## The statement of `sp_release!`, if the dialect has one.
+sp_release_text : TxState -> List(Str)
+sp_release_text = |t| match t.facts.savepoints {
+	Standard => ["RELEASE SAVEPOINT sp_${t.depth.to_str()}"]
+	SaveTransaction | NoSavepoints => []
 }
 
 ## `ROLLBACK TO SAVEPOINT sp_N`, then `RELEASE SAVEPOINT sp_N`: the level's
@@ -4653,11 +4829,35 @@ sp_undo! = |t| {
 }
 
 ## The requests of an all-or-nothing payload inside a transaction: in a
-## savepoint, undone when one fails (14 F-7.5).
-sp_run! : TxState, List(Dialect.Request) => Try(List(Dialect.Reply), Sql.Error)
-sp_run! = |t, requests| {
+## savepoint, undone when one fails (14 F-7.5). With the pinned connection's
+## `run_all!` (and no script among them), the savepoint, the requests and its
+## release are one flight; a failed request is undone as below (one more
+## round trip, on failure only).
+sp_run! : TxState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+sp_run! = |t, requests, kinds| match t.pinned.?run_all! {
+	Ok(all!) if !kinds.any(is_script) and !requests.is_empty() => {
+		inner = { ..t, depth: t.depth + 1 }
+		opening = sp_open_text(t)
+		flight = opening.map(plain).concat(requests).concat(sp_release_text(inner).map(plain))
+		match all!(flight) {
+			Ok(replies) => Ok(replies.sublist({ start: opening.len(), len: requests.len() }))
+			Err(f) => {
+				# A failed `SAVEPOINT` or release leaves nothing to undo, as on the step-by-step path.
+				if f.step >= opening.len() and f.step < opening.len() + requests.len() {
+					sp_undo!(inner)
+				}
+				Err(flight_error(f, t.facts.classify))
+			}
+		}
+	}
+	_ => sp_steps!(t, requests, kinds)
+}
+
+## `sp_run!` one request at a time.
+sp_steps! : TxState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+sp_steps! = |t, requests, kinds| {
 	inner = sp_open!(t)?
-	match run_each!(inner.pinned.execute!, inner.facts.classify, requests) {
+	match run_steps!(inner.pinned.execute!, inner.pinned.?script!, inner.facts.classify, requests, kinds) {
 		Ok(replies) => {
 			sp_release!(inner)?
 			Ok(replies)

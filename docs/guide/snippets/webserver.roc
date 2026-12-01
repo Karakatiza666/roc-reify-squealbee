@@ -77,6 +77,26 @@ unavailable = |e| {
 
 # snippet end: respond
 
+# snippet: health
+## A health check: the database answers, and the session is not in a
+## transaction. On PostgreSQL `ping!` is one Sync, with no statement.
+health! : PgServer.Config => Try(Server.Outcome, _)
+health! = |config| {
+	conn : Sql.Conn(Pg)
+	conn = match Sql.connect!(PgServer.driver(config)) {
+		Ok(c) => c
+		Err(e) => return unavailable(e)
+	}
+	alive = conn.ping!()
+	conn.close!()
+	match alive {
+		Ok({}) => text(200, "ok")
+		Err(e) => text(503, Str.inspect(e))
+	}
+}
+
+# snippet end: health
+
 text : U16, Str -> Try(Server.Outcome, _)
 text = |status, body| Ok(Server.respond(Response.from_status(status).with_body(body.to_utf8())))
 

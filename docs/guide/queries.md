@@ -326,6 +326,37 @@ others_popular = |ids, min|
 expect others_popular([1, 2], 3).checked().is_ok()
 ```
 
+## Sequences and round trips
+
+`then`, `Sql.all`, `ready_paged()` and `atomic()` put statements in one `Prepared`. Each statement keeps its own text and its own result. What the runner sends depends on the steps and on the driver: a driver with `run_all!` (the PostgreSQL drivers of this package) sends several statements in one write, a flight, and reads their replies together.
+
+| Sequence | PostgreSQL drivers (`run_all!`) | Other drivers |
+| --- | --- | --- |
+| One statement | 2 round trips: the busy guard's Sync, then the statement ([PostgreSQL](postgres.md#the-busy-guard-costs-one-round-trip)) | 1 |
+| Two or more reads (`then`, `all`, `ready_paged()`) | 2 round trips for any number, and one snapshot: the page and its count agree | One per statement |
+| A sequence with a write, not `atomic()` | Step by step, 2 round trips each: a step that fails leaves the earlier writes done | One per statement, same meaning |
+| `atomic()`, or an insert written as several statements | 2 round trips: one implicit transaction, all kept or none | `BEGIN`, each statement, `COMMIT` |
+| `atomic()` inside `tx.run!` | 1 round trip: `SAVEPOINT`, the statements, `RELEASE`; one more to undo on failure | One per statement, in a savepoint |
+| A script (`Sql.Unchecked.script`) | Alone, with the simple protocol; inside `atomic()`, between `BEGIN` and `COMMIT` | `Unsupported` without the driver's `script!` |
+
+A read is a `SELECT` or a set operation of the builder (row locks included). `Sql.Unchecked.query` counts as a write: the package cannot see what its text does. A failure inside a flight is the error of the step that failed, the same as when it runs alone.
+
+<!-- snippet: docs/guide/snippets/queries.roc#sequences -->
+```roc
+## Two reads: one round trip on PostgreSQL, and one snapshot, so the
+## two lists agree. (`Sql.Unchecked.query` counts as a write.)
+authors_and_posts : Sql.Prepared(Pg, (List(Author), List(Post)))
+authors_and_posts = Sql.from(authors).ready().then(Sql.from(posts).ready())
+
+## A write, then a read: two round trips, and the write stays when the read
+## fails. `.atomic()` makes them all or nothing, in one round trip.
+renamed : I64, Str -> Sql.Prepared(Pg, (Sql.Written, List(Author)))
+renamed = |id, name| Sql.update(authors, |a| a.id == id, |a| { ..a, name: name }).ready().then(Sql.from(authors).ready()).atomic()
+
+expect authors_and_posts.to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Read, Read])
+expect renamed(1, "Ann").to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Write, Read])
+```
+
 ## Raw SQL: `Sql.Unchecked`
 
 For a statement that the typed API cannot write, write the SQL text yourself. `Sql.Unchecked.query(text)` gives a `Prepared` whose rows decode into the result type, and `Sql.Unchecked.execute(text)` a `Prepared` of a statement with no rows (DDL, maintenance), whose result is the count of changed rows (`Sql.Written`). Run them as any statement: `conn.run!(..)`, `tx.run!(..)` in a transaction, `then`, `all`, `atomic`. They work on every dialect and every driver. The name `Unchecked` shows at each use, so a reviewer sees where no type checks the text.
@@ -387,6 +418,27 @@ The rows are read as a builder's rows are: each field of the record reads the co
 On PostgreSQL the placeholders have no type, so the server infers each one from where it stands, as for any parameter. Where it cannot (`SELECT ${Int(1)} AS n` is read as text), write a cast in the text: `${Int(1)}::bigint`. A `Typed` value is bound as its text.
 
 A raw SQL expression inside a lambda of a typed query (`Sql.Unchecked.expr`) is not built: write the whole statement with `Sql.Unchecked.query`.
+
+### Scripts
+
+`Sql.Unchecked.script(text)` sends a text of several statements as it is, with no values: seeds, fixtures, dumps. On PostgreSQL it is the simple protocol: the server splits the text, so a `;` inside a string or a function body is safe. Outside a transaction the statements are one implicit transaction (a failure keeps none of them) unless the text has its own `BEGIN` and `COMMIT`. The result is `{}`. The text is a string literal with no `${..}`, or `Sql.Unchecked.Script.from_text(text)` for a text the program reads, such as a fixture file; never text from a user.
+
+<!-- snippet: docs/guide/snippets/queries.roc#script -->
+```roc
+## A seed: several statements in one text, sent as it is. A `;` inside a
+## string is safe: the server splits the text. A script has no values, so a
+## `${..}` in its literal is a type error.
+seed : Sql.Prepared(Pg, {})
+seed = Sql.Unchecked.script("INSERT INTO authors (name) VALUES ('Ann; the first'); INSERT INTO authors (name) VALUES ('Bo')")
+
+## A fixture file that the program read: `Script.from_text`. Never text from a user.
+fixture : Str -> Sql.Prepared(Pg, {})
+fixture = |text| Sql.Unchecked.script(Sql.Unchecked.Script.from_text(text))
+
+expect seed.to_sql().map_ok(|steps| steps.map(|s| (s.sql, s.kind))) == Ok([("INSERT INTO authors (name) VALUES ('Ann; the first'); INSERT INTO authors (name) VALUES ('Bo')", Script)])
+```
+
+A driver needs `script!` for it (the PostgreSQL drivers have it); on the SQLite drivers of this package a script is ``Unsupported("this driver cannot run a script: its connection has no `script!`")`` and nothing is sent ([errors](errors.md#run-time-errors)). A statement text that holds the byte 0 is refused before it is sent, on every driver.
 
 ## Types
 

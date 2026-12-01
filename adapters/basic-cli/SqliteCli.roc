@@ -26,6 +26,7 @@ SqliteCli :: [].{
 	## The driver of one open database.
 	driver : Sqlite.Db -> Dialect.Driver
 	driver = |db| {
+		connection : Dialect.Connection
 		connection = {
 			execute!: |request| execute!(db, request),
 			begin!: |text| {

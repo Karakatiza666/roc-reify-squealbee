@@ -399,7 +399,7 @@ expect Sql.config_of(users).capabilities() == ["postgres", "returning", "row_loc
 expect sql(read([{ alias: "id", value: col("id") }], And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Gt, left: Slot({ at: 0, ty: Text }), right: col("b") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) })]))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (($1::BIGINT < \"t1\".\"a\") AND ($2::TEXT > \"t1\".\"b\") AND (\"t1\".\"c\" = $1::BIGINT))"
 expect {
 	plan = prepared(read([{ alias: "id", value: col("id") }], And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Eq, left: Extra({ name: "tenant", ty: BigInt }), right: col("b") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) })]))).to_sql()
-	plan == Ok([{ sql: "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (($1::BIGINT < \"t1\".\"a\") AND ($2::BIGINT = \"t1\".\"b\") AND (\"t1\".\"c\" = $1::BIGINT))", plan: [{ from: Input(1), ty: BigInt }, { from: Extra("tenant"), ty: BigInt }], columns: ["id"] }])
+	plan == Ok([{ sql: "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (($1::BIGINT < \"t1\".\"a\") AND ($2::BIGINT = \"t1\".\"b\") AND (\"t1\".\"c\" = $1::BIGINT))", plan: [{ from: Input(1), ty: BigInt }, { from: Extra("tenant"), ty: BigInt }], columns: ["id"], kind: Read }])
 }
 
 # Null lowering in the pipeline: MaybeEq is `=` in a filter, null-safe under NOT.

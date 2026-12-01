@@ -72,6 +72,7 @@ In your app, import the package from its release URL in place of `"../src/main.r
 | `PgWire.execute!(stream, sql, params)` | One statement with the extended protocol (Parse, Bind, Describe, Execute, Sync). Returns columns, rows, the command tag and the transaction status |
 | `PgWire.send_execute!`, `PgWire.receive!` | The two halves of `execute!`, so that a statement can wait on one session while you use another |
 | `PgWire.simple!(stream, text)` | A text of one or more statements with the simple protocol. The result is the last statement's |
+| `PgWire.pipeline!(stream, statements)` | Several statements (`{ sql, params }`) in one write: Parse, Bind, Describe, Execute for each, then one Sync. Outside a transaction block they are one implicit transaction. A reply per statement, or `{ index, error }` of the first that failed (the server skips the rest) |
 | `PgWire.status!(stream)` | A Sync alone: `Idle`, `InTransaction` or `Failed` |
 | `PgWire.terminate!(stream)` | Ends the session |
 | `PgWire.nul_free(what, text)` | `Protocol("the <what> contains the byte 0")` when `text` has the byte 0. `execute!`, `send_execute!`, `simple!` and the login check their texts with it before they send anything: a byte 0 would end a string of the message early |

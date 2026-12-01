@@ -169,9 +169,17 @@ The package's own tests run on such a database. A `COLLATE "C"` on each text col
 
 A statement that does not come through a transaction's `tx` first sends a Sync alone and reads the session's transaction status. When the session is in a transaction, the statement fails with `Busy(InTransaction)` (see [transactions](transactions.md#do-not-use-the-outer-conn-in-the-body)). The probe costs one more round trip, about 50 µs on localhost. A statement inside a transaction sends no probe.
 
+There is one probe for each flight, not for each statement: an `atomic()` payload, or a sequence of reads, is the probe and one flight, 2 round trips for any number of statements ([queries](queries.md#sequences-and-round-trips)). A script is the probe and one simple-protocol Query.
+
+## `ping!`
+
+`conn.ping!()` checks that the session is alive and not inside a transaction: `Ok({})`, `Err(Busy(InTransaction))`, or the error of the stream (`Connection(..)` after the server ended the session). On these drivers it is one Sync, with no statement; on a driver without `status!` it runs `SELECT 1`. It is a method of `Conn` only, not of `Tx`. For a health endpoint, see [basic-webserver](basic-webserver.md#a-health-check).
+
 ## A driver of your own
 
 A driver is a record of effects, `Dialect.Driver`: `acquire!` opens a connection, `shutdown!` ends the driver, and `sleep!` waits about `ms` milliseconds. The package works without `sleep!`, but a PostgreSQL driver must give it: the migration runner waits with it between tries of its advisory lock (every 50 ms, up to 10 minutes). Without it, the runner tries again at once, with no wait, and uses a CPU core while another runner holds the lock.
+
+A connection (`Dialect.Connection`) has three optional fields; without them the runner falls back: `run_all!` (several requests in one round trip; without it `BEGIN`, each request, `COMMIT`), `script!` (a text of several statements; without it a script is `Unsupported`) and `status!` (the session's transaction status; without it `ping!` runs `SELECT 1`). A transaction's `Dialect.Pinned` has `run_all!` and `script!` too. Give each connection and pinned record that you build its type, as a named value: `connection : Dialect.Connection`, and inside `begin!` `pinned : Dialect.Pinned`. Without the annotation the record's type has no optional fields, and putting it in a `Dialect.Driver` is a type error ("This record has no run_all! field"). A record written directly as the result of a function whose annotation names the type is not always enough: name the inner `Pinned` too.
 
 <!-- snippet: docs/guide/snippets/driver.roc#driver -->
 ```roc

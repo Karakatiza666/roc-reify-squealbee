@@ -777,20 +777,47 @@ Dialect :: {}.{
 	## `Busy(InTransaction)` (14 F-7.1).
 	DriverError : [Server(Dialect.ServerFailure), Connection(Str), Timeout(Str), Protocol(Str), InTransaction]
 
+	## A failure inside `run_all!`: the index of the request that failed
+	## (from 0), and why.
+	StepFailure : { step : U64, error : Dialect.DriverError }
+
 	## A connection held inside a transaction that `begin!` started: the
 	## runner sends the transaction's statements, then `COMMIT` or
 	## `ROLLBACK`, through `execute!`.
-	Pinned : { execute! : Dialect.Request => Try(Dialect.Reply, Dialect.DriverError) }
+	##
+	## - `run_all!` (optional): runs the requests inside the open
+	##   transaction, in one round trip where the engine can; it stops at the
+	##   first failure, after which the transaction is aborted as after any
+	##   failed statement.
+	## - `script!` (optional): runs a text of several statements as it is,
+	##   with no values (`Sql.Unchecked.script`).
+	Pinned : {
+		execute! : Dialect.Request => Try(Dialect.Reply, Dialect.DriverError),
+		run_all! ?: List(Dialect.Request) => Try(List(Dialect.Reply), Dialect.StepFailure),
+		script! ?: Str => Try({}, Dialect.DriverError),
+	}
 
 	## A connection. `execute!` runs one statement. `begin!` starts a
 	## transaction with the given `BEGIN` text and returns the connection
 	## that holds it: on a platform with one connection per value (basic-cli)
 	## that is the same connection; on a pool (basic-webserver) it is the
 	## pooled connection the platform's transaction pins.
+	##
+	## The optional fields (a driver without them keeps compiling, and the
+	## runner falls back):
+	##
+	## | Field | What it does | Without it |
+	## | --- | --- | --- |
+	## | `run_all!` | Runs the requests as one unit, in one round trip where the engine can: all of them are kept, or none (PostgreSQL: one implicit transaction, closed by one Sync) | `BEGIN`, each request, `COMMIT` |
+	## | `script!` | Runs a text of several statements as it is, with no values | `Sql.Unchecked.script` is `Unsupported` |
+	## | `status!` | The session's transaction status, with no statement | `conn.ping!()` sends `SELECT 1` |
 	Connection : {
 		execute! : Dialect.Request => Try(Dialect.Reply, Dialect.DriverError),
 		begin! : Str => Try(Dialect.Pinned, Dialect.DriverError),
 		release! : {} => {},
+		run_all! ?: List(Dialect.Request) => Try(List(Dialect.Reply), Dialect.StepFailure),
+		script! ?: Str => Try({}, Dialect.DriverError),
+		status! ?: {} => Try([Idle, InTransaction, Failed], Dialect.DriverError),
 	}
 
 	## What an application builds from its platform's calls. The core imports no platform.

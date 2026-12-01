@@ -165,6 +165,7 @@ scripted = |answer| {
 		echo!("  > ${req.sql}\n")
 		answer(req.sql)
 	}
+	connection : Dialect.Connection
 	connection = {
 		execute!: run!,
 		begin!: |text| {

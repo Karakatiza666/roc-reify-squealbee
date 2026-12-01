@@ -93,7 +93,9 @@ pipe_connection = |id| {
 	execute!: |request| exchange!({ conn: id, pinned: Bool.False, request }),
 	begin!: |text| {
 		_ = exchange!({ conn: id, pinned: Bool.False, request: { sql: text, params: [], columns: [], returns_rows: Bool.False } })?
-		Ok({ execute!: |request| exchange!({ conn: id, pinned: Bool.True, request }) })
+		pinned : Dialect.Pinned
+		pinned = { execute!: |request| exchange!({ conn: id, pinned: Bool.True, request }) }
+		Ok(pinned)
 	},
 	release!: |{}| {},
 }

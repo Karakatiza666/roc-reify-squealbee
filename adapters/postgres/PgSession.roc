@@ -15,6 +15,9 @@ import sql.Dialect
 ## | Parameters | `Bool` as `t`/`f`, `Bytes` as `\x` hex, the rest as text; type OID 0 (03 R88) |
 ## | Results | `int2`, `int4`, `int8`, `oid` as `Int`; `float4`, `float8` as `Real`; `bool`; `bytea` as `Bytes`; the rest as `Text` |
 ## | Busy guard | An unpinned statement first sends a Sync; a status other than idle is `InTransaction` (03 Q5, R33, R80) |
+## | Flights | `run_all!` sends several statements and one Sync in one write (`PgWire.pipeline!`): unpinned, after the busy guard's Sync, 2 round trips for any number of statements, one implicit transaction |
+## | Scripts | `script!` sends a text of several statements with the simple protocol (`PgWire.simple!`) |
+## | Status | `status!` is a Sync alone (`PgWire.status!`), for `conn.ping!()` |
 ## | Statement timeout | `statement_timeout` (ms) is a startup parameter; the server ends a longer statement with 57014 |
 ## | Errors | 57014 (a statement timeout or a cancel request) is `Timeout`, and the session stays usable; a server error with a constraint names it in its message, where `Postgres` reads it for `Unique` |
 ##
@@ -223,33 +226,58 @@ PgSession :: [].{
 		Ok({ host, port, user, password, database, application_name: $application_name, settings: $settings, statement_timeout: $statement_timeout, connect_timeout: $connect_timeout })
 	}
 
-	## The connection of one started session, with the busy guard.
+	## The connection of one started session, with the busy guard: every
+	## unpinned call (`execute!`, `run_all!`, `script!`) first sends a Sync,
+	## and a status other than idle is `InTransaction`.
 	connection : PgWire.Transport -> Dialect.Connection
 	connection = |stream| {
 		execute!: |request| {
-			# The busy guard: refuse when this session is inside a transaction.
-			match PgWire.status!(stream) {
-				Ok(Idle) => PgSession.run!(stream, request)
-				Ok(_) => Err(InTransaction)
-				Err(e) => Err(PgSession.failure(e))
-			}
+			idle!(stream)?
+			PgSession.run!(stream, request)
 		},
 		begin!: |text| {
 			_ = PgSession.run!(stream, { sql: text, params: [], columns: [], returns_rows: Bool.False })?
-			Ok({ execute!: |request| PgSession.run!(stream, request) })
+			Ok(PgSession.pinned(stream))
 		},
 		release!: |{}| PgWire.terminate!(stream),
+		run_all!: |requests| {
+			idle!(stream).map_err(|error| { step: 0, error })?
+			PgSession.run_all!(stream, requests)
+		},
+		script!: |text| {
+			idle!(stream)?
+			PgSession.script!(stream, text)
+		},
+		status!: |{}| PgWire.status!(stream).map_err(PgSession.failure),
+	}
+
+	## The connection inside a transaction that `begin!` opened: no busy guard.
+	pinned : PgWire.Transport -> Dialect.Pinned
+	pinned = |stream| {
+		execute!: |request| PgSession.run!(stream, request),
+		run_all!: |requests| PgSession.run_all!(stream, requests),
+		script!: |text| PgSession.script!(stream, text),
+	}
+
+	## Runs requests in one flight (`PgWire.pipeline!`) and maps the replies
+	## (no busy guard).
+	run_all! : PgWire.Transport, List(Dialect.Request) => Try(List(Dialect.Reply), Dialect.StepFailure)
+	run_all! = |stream, requests| {
+		replies = PgWire.pipeline!(stream, requests.map(|r| { sql: r.sql, params: r.params.map(param) })).map_err(|f| { step: f.index, error: PgSession.failure(f.error) })?
+		Ok(replies.map(reply))
+	}
+
+	## Runs a text of several statements with the simple protocol (no busy guard).
+	script! : PgWire.Transport, Str => Try({}, Dialect.DriverError)
+	script! = |stream, text| {
+		_ = PgWire.simple!(stream, text).map_err(PgSession.failure)?
+		Ok({})
 	}
 
 	## Runs a request on a session and maps the reply (no busy guard).
 	run! : PgWire.Transport, Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)
 	run! = |stream, request| {
-		reply = PgWire.execute!(stream, request.sql, request.params.map(param)).map_err(PgSession.failure)?
-		Ok({
-			rows: reply.rows.map(|r| row(reply.columns, r)),
-			affected: affected(reply.tag),
-			tag: reply.tag,
-		})
+		PgWire.execute!(stream, request.sql, request.params.map(param)).map_err(PgSession.failure).map_ok(reply)
 	}
 
 	## A driver error from a protocol error. 57014 (`query_canceled`: a
@@ -403,6 +431,21 @@ milliseconds = |text| {
 
 no_nul : Str, Str -> Try({}, Dialect.DriverError)
 no_nul = |field, text| if (text.to_utf8().contains(0)) Err(Connection("the ${field} contains the byte 0")) else Ok({})
+
+# The busy guard: a Sync; refuse when this session is inside a transaction.
+idle! : PgWire.Transport => Try({}, Dialect.DriverError)
+idle! = |stream| match PgWire.status!(stream) {
+	Ok(Idle) => Ok({})
+	Ok(_) => Err(InTransaction)
+	Err(e) => Err(PgSession.failure(e))
+}
+
+reply : PgWire.Reply -> Dialect.Reply
+reply = |r| {
+	rows: r.rows.map(|x| row(r.columns, x)),
+	affected: affected(r.tag),
+	tag: r.tag,
+}
 
 param : Dialect.Param -> PgWire.Value
 param = |p| match p {
