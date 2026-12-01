@@ -72,6 +72,18 @@ Make `cancel_after` longer than `statement_timeout`, and on basic-webserver keep
 
 `Timeout` comes from SQLSTATE 57014 (`query_canceled`), so a statement that an administrator cancels (`pg_cancel_backend`) is `Timeout` too. A cancel request that reaches the server just after the statement ended can stop the next statement of the session, if one started by then; PostgreSQL's own clients have the same limit.
 
+## Text order follows the database's collation
+
+The package writes `TEXT` with no `COLLATE`, so a text column takes the database's collation. Equality is exact on every collation that PostgreSQL makes by default (deterministic), but `<`, `>`, `min_of`, `max_of` and `ORDER BY` on text follow the collation's locale. In a database made with a language locale (`en_US.utf8`, the default of the `postgres` Docker image) `'B'` sorts after `'a'`, while Roc sorts by bytes (`'B'` before `'a'`). For Roc's order, make the database with the `C` locale:
+
+```sh
+initdb --locale=C --encoding=UTF8 ..
+# or, in an existing cluster:
+psql -c "CREATE DATABASE app LOCALE 'C' ENCODING 'UTF8' TEMPLATE template0"
+```
+
+The package's own tests run on such a database. A `COLLATE "C"` on each text column is a planned change.
+
 ## The busy guard costs one round trip
 
 A statement that does not come through a transaction's `tx` first sends a Sync alone and reads the session's transaction status. When the session is in a transaction, the statement fails with `Busy(InTransaction)` (see [transactions](transactions.md#do-not-use-the-outer-conn-in-the-body)). The probe costs one more round trip, about 50 µs on localhost. A statement inside a transaction sends no probe.

@@ -406,6 +406,10 @@ The report says the shop's expect for the 409 mapping was checked by reading onl
 
 F-14k.1 (release suite on the merged tree, 27be223). `ascii_case_out` failed on SQLite 3.37.2 only: `engine error: parser stack overflow`. Its output nested one case mapping in another (`"ÉA${p.name.with_ascii_uppercased()}".with_ascii_lowercased()`), 52 nested `replace` calls; one mapping (26) runs, and 3.46.1 runs both. Decision R280: a documented limit; the case is split into `ascii_case_out` (once, five targets) and `ascii_case_twice` (no SQLite target).
 
+F-14k.2 (GitHub CI on the release commit 2f7e9cf; also the one PostgreSQL failure of the pre-release run). `text_order` fails on the `postgres:15` image (PostgreSQL 15.20, Debian, default locale `en_US.utf8`): expected `[2, 1, 3, 4, 5]` (bytes: `A`, `a`, `a `, ..), got `[5, 1, 3, 2, 4]`. The local server (alpine, `C` locale) gives Roc's order. Decision R281.
+
+F-14k.3. `scripts/bundle_test.sh` part B (published URLs, a new package cache) was killed at the 600 s cap while building `tests/e2e/server_pg.roc`, after `cli.roc` and `cli pg` passed. `BUNDLE_STEPS` now splits step 3 into jobs.
+
 
 The coordinator merged in the order G, F, J, I, H. Its own changes:
 

@@ -24,7 +24,7 @@ The column type of each Roc type, for each dialect. Where a SQL type holds more 
 | `Sql.JsonOf(a)` | `JSONB` | `TEXT` with `CHECK (json_valid(..))`, which needs `json1` | `JSON` | `JSON` | `NVARCHAR(MAX)` with `CHECK (ISJSON(..) = 1)` |
 | A list of an item type that needs no `CHECK`: `List(I64)`, `List(Str)`, `List(Bool)`, `List(F64)`, `List(Sql.Date)`, .. | An array: `BIGINT[]`, `TEXT[]`, .. | Refused: use `Sql.JsonOf(List(a))` | An array, as PostgreSQL (`VARCHAR[]`, ..) | Refused, as SQLite | Refused, as SQLite |
 
-On MySQL and SQL Server a text column has a binary collation (`utf8mb4_0900_bin`, `Latin1_General_100_BIN2`), so `'a' = 'A'` is false there, as in Roc.
+On MySQL and SQL Server a text column has a binary collation (`utf8mb4_0900_bin`, `Latin1_General_100_BIN2`), so `'a' = 'A'` is false there, as in Roc. On SQLite and DuckDB text compares by its bytes. On PostgreSQL a text column takes the database's collation: `=` is exact, but `<` and `ORDER BY` follow the collation's locale, so text sorts as in Roc only in a database made with the `C` locale (`initdb --locale=C`, or `CREATE DATABASE .. LOCALE 'C' TEMPLATE template0`). See [PostgreSQL](postgres.md#text-order-follows-the-databases-collation).
 
 Refused on every dialect: `U64`, `I128`, `U128`, records, tuples, unions with payloads, nested nullables, and lists of the other types (a list of `I8` to `U32` or of a tag union: its items' range or names would not be checked). The message names the type to use.
 

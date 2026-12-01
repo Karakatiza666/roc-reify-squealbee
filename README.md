@@ -17,6 +17,7 @@ Read these before you use the package.
 | No busy guard on the platforms' SQLite drivers | A transaction body that uses the outer `Conn` is refused on PostgreSQL (`Busy(InTransaction)`), but not yet on `SqliteCli` and `SqliteServer`. It waits for platform changes (basic-cli #560, basic-webserver #272) | [Transactions](docs/guide/transactions.md#do-not-use-the-outer-conn-in-the-body) |
 | SQLite rebuild migrations on basic-webserver | The pool keeps foreign keys on, so a migration that rebuilds a table is refused there. Apply SQLite migrations with the basic-cli tool before the server starts | [Migrations](docs/guide/migrations.md#sqlite-on-basic-webserver) |
 | PostgreSQL on basic-webserver: the driver's own wait is 30 s | The driver sends a cancel request when a read waits the platform's fixed 30 s. Give the config a `statement_timeout` under 30 s, so that the server ends a long statement first | [PostgreSQL driver](docs/guide/postgres.md#statement-timeouts-and-cancel-requests) |
+| PostgreSQL text order follows the database's locale | `ORDER BY` and `<` on text sort as in Roc (by bytes) only in a database made with the `C` locale. Equality is exact on any default collation | [PostgreSQL driver](docs/guide/postgres.md#text-order-follows-the-databases-collation) |
 | SCRAM without SASLprep | Use an ASCII password for PostgreSQL logins | [PostgreSQL driver](docs/guide/postgres.md#scram-passwords) |
 
 ## Example
