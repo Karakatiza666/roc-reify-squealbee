@@ -148,7 +148,7 @@ else
 				exit 1
 			}
 			echo "# basic-webserver 0.22.0, PostgreSQL, over HTTP"
-			http_port="${HTTP_PORT:-55443}"
+			http_port="${HTTP_PORT:-57443}"
 			HTTP_PORT="$http_port" "$CAPPED" 4G 120 "$out/serve_pg" >"$out/serve_pg.log" 2>&1 &
 			server=$!
 			status=0
