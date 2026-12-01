@@ -136,14 +136,17 @@ Mysql :: {}.{
 	## MySQL's classification (19 §2.8): the driver puts the error number in
 	## `code`. A unique key's name is read from `for key 't.name'`.
 	classify : Dialect.ServerFailure -> Dialect.ServerError
-	classify = |f| match f.code {
-		"1062" => Unique({ constraint: key_name(f.message) })
-		"1451" | "1452" => ForeignKey
-		"3819" => Check
-		"1048" | "1364" => NotNull
-		"1213" => Deadlock
-		"1205" | "3572" => LockNotAvailable
-		_ => Other(f)
+	classify = |f| {
+		info = Dialect.info_of(f)
+		match f.code {
+			"1062" => Unique({ constraint: key_name(f.message), info })
+			"1451" | "1452" => ForeignKey({ constraint: "", info })
+			"3819" => Check({ constraint: "", info })
+			"1048" | "1364" => NotNull({ column: "", info })
+			"1213" => Deadlock({ info: info })
+			"1205" | "3572" => LockNotAvailable({ info: info })
+			_ => Other(info)
+		}
 	}
 
 	## The runners' lock (19 G48, 03 R118): a named session lock, polled.
@@ -1141,14 +1144,46 @@ expect Mysql.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool
 expect Mysql.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only: Bool.True }) == { begin: "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ ONLY", enter: ["START TRANSACTION"], leave: [] }
 
 # Classification by error number (19 §2.8).
-expect Mysql.classify({ code: "1062", message: "Duplicate entry 'a' for key 'users.users_email_key'" }) == Unique({ constraint: "users_email_key" })
-expect Mysql.classify({ code: "1062", message: "Duplicate entry '1' for key 'users.PRIMARY'" }) == Unique({ constraint: "users.PRIMARY" })
-expect Mysql.classify({ code: "1213", message: "Deadlock found when trying to get lock; try restarting transaction" }) == Deadlock
-expect Mysql.classify({ code: "1205", message: "Lock wait timeout exceeded" }) == LockNotAvailable
-expect Mysql.classify({ code: "3572", message: "Statement aborted because lock(s) could not be acquired immediately and NOWAIT is set." }) == LockNotAvailable
-expect Mysql.classify({ code: "1452", message: "Cannot add or update a child row" }) == ForeignKey
-expect Mysql.classify({ code: "3819", message: "Check constraint 't_c_check' is violated." }) == Check
-expect Mysql.classify({ code: "1048", message: "Column 'n' cannot be null" }) == NotNull
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1062", message: "Duplicate entry 'a' for key 'users.users_email_key'" }
+	Mysql.classify(f) == Unique({ constraint: "users_email_key", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1062", message: "Duplicate entry '1' for key 'users.PRIMARY'" }
+	Mysql.classify(f) == Unique({ constraint: "users.PRIMARY", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1213", message: "Deadlock found when trying to get lock; try restarting transaction" }
+	Mysql.classify(f) == Deadlock({ info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1205", message: "Lock wait timeout exceeded" }
+	Mysql.classify(f) == LockNotAvailable({ info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "3572", message: "Statement aborted because lock(s) could not be acquired immediately and NOWAIT is set." }
+	Mysql.classify(f) == LockNotAvailable({ info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1452", message: "Cannot add or update a child row" }
+	Mysql.classify(f) == ForeignKey({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "3819", message: "Check constraint 't_c_check' is violated." }
+	Mysql.classify(f) == Check({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1048", message: "Column 'n' cannot be null" }
+	Mysql.classify(f) == NotNull({ column: "", info: Dialect.info_of(f) })
+}
 expect catalog_type("LONGTEXT COLLATE utf8mb4_0900_bin") == "longtext" and catalog_type("DECIMAL(39, 18)") == "decimal(39,18)"
 # No DISTINCT ON (19 G12): no builder writes it, so the refusal is here (as R152 for G39).
 expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })) })) == "ERROR: DISTINCT ON needs the capability `distinct_on`, which this mysql database type does not declare"

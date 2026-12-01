@@ -31,6 +31,7 @@ import pf.Server
 import pf.Stdout
 import pf.UnixTime
 import http.Response
+import sql.Dialect
 import sql.Sql
 import sql.Postgres
 import server_sql.PgServer
@@ -202,9 +203,9 @@ failed = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 	(Ok({ table: "customers", columns: ["email"] }), _) => (409, problem("the email is taken"))
 	(Ok({ table: "products", columns: ["barcode"] }), _) => (409, problem("the barcode is taken"))
 	(_, Server(Unique(_))) => (409, problem("a value that must be unique is taken"))
-	(_, Server(ForeignKey)) => (409, problem("no such row"))
-	(_, Server(Check)) => (409, problem("a value is out of range"))
-	_ => (500, problem(Str.inspect(e)))
+	(_, Server(ForeignKey(_))) => (409, problem("no such row"))
+	(_, Server(Check(_))) => (409, problem("a value is out of range"))
+	_ => (500, problem(e.to_str()))
 }
 
 # snippet end: unique
@@ -235,11 +236,17 @@ say! = |line| {
 
 shutdown! = |_reason, _context| Ok({})
 
+## A unique violation as the PostgreSQL driver gives it.
+unique : Str -> Sql.Error
+unique = |name| Server(Unique({ constraint: name, info: Dialect.info_of({ code: "23505", message: "duplicate key value violates unique constraint \"${name}\"", constraint: name }) }))
+
 expect param("page=2&x=1")("page") == "2"
 expect param("page=2&x=1")("y") == ""
-expect failed(Server(Unique({ constraint: "" }))) == (409, "{\"error\":\"a value that must be unique is taken\"}")
-expect failed(Server(Unique({ constraint: "customers_email_unique" }))) == (409, "{\"error\":\"the email is taken\"}")
-expect failed(Server(Unique({ constraint: "products_barcode_unique" }))) == (409, "{\"error\":\"the barcode is taken\"}")
-expect failed(Server(Unique({ constraint: "products_sku_unique" }))) == (409, "{\"error\":\"a value that must be unique is taken\"}")
+expect failed(unique("")) == (409, "{\"error\":\"a value that must be unique is taken\"}")
+expect failed(unique("customers_email_unique")) == (409, "{\"error\":\"the email is taken\"}")
+expect failed(unique("products_barcode_unique")) == (409, "{\"error\":\"the barcode is taken\"}")
+expect failed(unique("products_sku_unique")) == (409, "{\"error\":\"a value that must be unique is taken\"}")
 # The key by the schema, whatever the engine calls it (SQLite names the columns).
-expect failed(Server(Unique({ constraint: "customers.email" }))) == (409, "{\"error\":\"the email is taken\"}")
+expect failed(unique("customers.email")) == (409, "{\"error\":\"the email is taken\"}")
+expect failed(Server(Check({ constraint: "products_stock_check", info: Dialect.info_of({ code: "23514", message: "m" }) }))) == (409, "{\"error\":\"a value is out of range\"}")
+expect failed(Server(Other(Dialect.info_of({ code: "42601", message: "syntax error", position: 8 })))) == (500, "{\"error\":\"server error 42601: syntax error\\nposition: 8\"}")

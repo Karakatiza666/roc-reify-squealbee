@@ -136,16 +136,19 @@ Mssql :: {}.{
 	## SQL Server's classification (19 §2.8): the driver puts the error number
 	## in `code`. A key's name is read from the message.
 	classify : Dialect.ServerFailure -> Dialect.ServerError
-	classify = |f| match f.code {
-		"2627" => Unique({ constraint: quoted_after(f.message, "constraint '") })
-		"2601" => Unique({ constraint: quoted_after(f.message, "unique index '") })
-		"547" if f.message.contains("FOREIGN KEY") or f.message.contains("REFERENCE") => ForeignKey
-		"547" if f.message.contains("CHECK") => Check
-		"515" => NotNull
-		"1205" => Deadlock
-		"3960" => Serialization
-		"1222" => LockNotAvailable
-		_ => Other(f)
+	classify = |f| {
+		info = Dialect.info_of(f)
+		match f.code {
+			"2627" => Unique({ constraint: quoted_after(f.message, "constraint '"), info })
+			"2601" => Unique({ constraint: quoted_after(f.message, "unique index '"), info })
+			"547" if f.message.contains("FOREIGN KEY") or f.message.contains("REFERENCE") => ForeignKey({ constraint: "", info })
+			"547" if f.message.contains("CHECK") => Check({ constraint: "", info })
+			"515" => NotNull({ column: "", info })
+			"1205" => Deadlock({ info: info })
+			"3960" => Serialization({ info: info })
+			"1222" => LockNotAvailable({ info: info })
+			_ => Other(info)
+		}
 	}
 
 	## The runners' lock (19 G48, 03 R118): an application lock owned by the
@@ -1355,12 +1358,44 @@ expect Mssql.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only:
 expect Mssql.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.True }) == Err("a read-only transaction has no form on mssql")
 
 # Classification by error number (19 §2.8, 03 R120).
-expect Mssql.classify({ code: "2627", message: "Violation of UNIQUE KEY constraint 'users_email_key'. Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (a)." }) == Unique({ constraint: "users_email_key" })
-expect Mssql.classify({ code: "2601", message: "Cannot insert duplicate key row in object 'dbo.t' with unique index 't_a_index'. The duplicate key value is (1)." }) == Unique({ constraint: "t_a_index" })
-expect Mssql.classify({ code: "1205", message: "Transaction (Process ID 52) was deadlocked on lock resources with another process and has been chosen as the deadlock victim. Rerun the transaction." }) == Deadlock
-expect Mssql.classify({ code: "3960", message: "Snapshot isolation transaction aborted due to update conflict." }) == Serialization
-expect Mssql.classify({ code: "1222", message: "Lock request time out period exceeded." }) == LockNotAvailable
-expect Mssql.classify({ code: "547", message: "The INSERT statement conflicted with the FOREIGN KEY constraint \"c_p_fkey\"." }) == ForeignKey
-expect Mssql.classify({ code: "547", message: "The INSERT statement conflicted with the CHECK constraint \"t_c_check\"." }) == Check
-expect Mssql.classify({ code: "515", message: "Cannot insert the value NULL into column 'n'" }) == NotNull
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "2627", message: "Violation of UNIQUE KEY constraint 'users_email_key'. Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (a)." }
+	Mssql.classify(f) == Unique({ constraint: "users_email_key", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "2601", message: "Cannot insert duplicate key row in object 'dbo.t' with unique index 't_a_index'. The duplicate key value is (1)." }
+	Mssql.classify(f) == Unique({ constraint: "t_a_index", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1205", message: "Transaction (Process ID 52) was deadlocked on lock resources with another process and has been chosen as the deadlock victim. Rerun the transaction." }
+	Mssql.classify(f) == Deadlock({ info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "3960", message: "Snapshot isolation transaction aborted due to update conflict." }
+	Mssql.classify(f) == Serialization({ info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1222", message: "Lock request time out period exceeded." }
+	Mssql.classify(f) == LockNotAvailable({ info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "547", message: "The INSERT statement conflicted with the FOREIGN KEY constraint \"c_p_fkey\"." }
+	Mssql.classify(f) == ForeignKey({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "547", message: "The INSERT statement conflicted with the CHECK constraint \"t_c_check\"." }
+	Mssql.classify(f) == Check({ constraint: "", info: Dialect.info_of(f) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "515", message: "Cannot insert the value NULL into column 'n'" }
+	Mssql.classify(f) == NotNull({ column: "", info: Dialect.info_of(f) })
+}
 expect catalog_type("NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2") == "nvarchar(max)" and catalog_type("DECIMAL(38, 18) CONSTRAINT \"t_d_default\"") == "decimal(38,18)"

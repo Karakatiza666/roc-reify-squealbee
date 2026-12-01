@@ -38,7 +38,7 @@ Placeholders are `@p1`, `@p2`, ..; one value used twice is one placeholder. The 
 | Isolation level | `SET TRANSACTION ISOLATION LEVEL ..` before `BEGIN TRANSACTION`, and `READ COMMITTED` again after the transaction | Nothing |
 | Savepoints | `tx.savepoint!` and `atomic()` inside a transaction use `SAVE TRANSACTION` and `ROLLBACK TRANSACTION`; there is no release | Nothing |
 | An error in a transaction | A failed statement (such as 2627) does not end the transaction: a body that catches the error and goes on commits the other writes. A deadlock (1205) ends it | Return the error from the body to roll back |
-| Errors | 2627 and 2601 are `Unique` (with the key name), 547 `ForeignKey` or `Check`, 515 `NotNull`, 1205 `Deadlock` and 3960 `Serialization` (`transaction!` retries both), 1222 `LockNotAvailable` (not retried) | Nothing |
+| Errors | 2627 and 2601 are `Unique` (with the key name), 547 `ForeignKey` or `Check`, 515 `NotNull` (their `constraint` and `column` are `""` for now: read the `info.message`), 1205 `Deadlock` and 3960 `Serialization` (`transaction!` retries both), 1222 `LockNotAvailable` (not retried) | Nothing |
 
 ## Migrations
 

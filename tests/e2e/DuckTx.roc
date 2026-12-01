@@ -79,7 +79,7 @@ DuckTx :: [].{
 				_ = tx.run!(open("eve", 1))?
 				caught = tx.run!(extra_param)
 				_ = tx.run!(open("fay", 1))?
-				Ok(caught.map_ok(|_| {}).map_err(Str.inspect))
+				Ok(caught.map_ok(|_| {}).map_err(tx_brief))
 			},
 		)
 		$out = $out.append(equal("an error before the statement runs: the transaction commits", extra.map_err(Str.inspect), Ok(Err("Db(Server(Other({ code: \"Invalid Input Error\", message: \"cannot bind parameter 1 of 0\" })))"))))
@@ -197,3 +197,27 @@ all_moments = |{}| Sql.from(moments).order_by(|m| m.id, Asc).ready()
 
 moments_from : Postgres.Timestamptz -> Sql.Prepared(DuckTx.Duck, List(I64))
 moments_from = |t| Sql.from(moments).filter(|m| m.at >= t).order_by(|m| m.id, Asc).select(|m| m.id).ready()
+
+## An error as 0.0.1's `Str.inspect` wrote it: a server error's class and key
+## without the rest of what the server said, which differs by engine.
+brief : Sql.Error -> Str
+brief = |e| match e {
+	Server(Unique({ constraint, .. })) => "Server(Unique({ constraint: ${Str.inspect(constraint)} }))"
+	Server(ForeignKey(_)) => "Server(ForeignKey)"
+	Server(Check(_)) => "Server(Check)"
+	Server(NotNull(_)) => "Server(NotNull)"
+	Server(Serialization(_)) => "Server(Serialization)"
+	Server(Deadlock(_)) => "Server(Deadlock)"
+	Server(Busy(_)) => "Server(Busy)"
+	Server(BusySnapshot(_)) => "Server(BusySnapshot)"
+	Server(LockNotAvailable(_)) => "Server(LockNotAvailable)"
+	Server(Other(i)) => "Server(Other({ code: ${Str.inspect(i.code)}, message: ${Str.inspect(i.message)} }))"
+	_ => Str.inspect(e)
+}
+
+## A transaction's error, with `brief` for the database's.
+tx_brief = |e| match e {
+	Db(d) => "Db(${brief(d)})"
+	TooManyRetries(d) => "TooManyRetries(${brief(d)})"
+	_ => Str.inspect(e)
+}

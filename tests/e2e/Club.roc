@@ -124,9 +124,9 @@ Club :: [].{
 			equal("union_all, order, limit", conn.run!(labels({})), Ok(label_rows)),
 			equal("dates and optional dates", conn.run!(teams_and_posts({})), Ok((team_rows, post_rows))),
 			equal("then: two reads, one request", conn.run!(paid(6000).then(totals({}))), Ok((paid_rows(6000), [{ n: 5, total: 22000, top: Ok(7000) }]))),
-			equal("unique key", conn.run!(insert_people([dup_ann])), Err(Server(Unique({ constraint: "people.name" })))),
-			equal("foreign key", conn.run!(insert_posts([{ id: 9, author: 99, title: "x", likes: 0 }])), Err(Server(ForeignKey))),
-			equal("atomic: a failed step rolls back the others", conn.run!(insert_posts([{ id: 10, author: 1, title: "kept?", likes: 1 }]).then(insert_posts([{ id: 11, author: 99, title: "x", likes: 0 }])).atomic()), Err(Server(ForeignKey))),
+			equal("unique key", conn.run!(insert_people([dup_ann])).map_err(brief), Err("Server(Unique({ constraint: \"people.name\" }))")),
+			equal("foreign key", conn.run!(insert_posts([{ id: 9, author: 99, title: "x", likes: 0 }])).map_err(brief), Err("Server(ForeignKey)")),
+			equal("atomic: a failed step rolls back the others", conn.run!(insert_posts([{ id: 10, author: 1, title: "kept?", likes: 1 }]).then(insert_posts([{ id: 11, author: 99, title: "x", likes: 0 }])).atomic()).map_err(brief), Err("Server(ForeignKey)")),
 			equal("atomic: nothing was written", conn.run!(post_count), Ok([{ n: 3 }])),
 			equal("atomic: both steps written", conn.run!(insert_posts([{ id: 12, author: 2, title: "two", likes: 2 }]).then(insert_posts([{ id: 13, author: 2, title: "three", likes: 3 }])).atomic().map(|(a, b)| a.affected + b.affected)), Ok(2)),
 			equal("a column that does not decode", conn.run!(insert_note.then(notes({}))).map_ok(|(_, rows)| rows), Err(Decode({ column: "day", expected: "a valid value", found: "the text \"31/12/1999\"" }))),
@@ -141,7 +141,7 @@ Club :: [].{
 			equal("the table after the writes", conn.run!(scores_now({})), Ok([{ name: "bob", points: 10, note: Err(Null) }, { name: "cy", points: 12, note: Ok("third") }, { name: "fay", points: 1, note: Err(Null) }])),
 			equal("16,383 pairs: 32,766 placeholders in one statement", conn.run!(add_pairs(pairs_from(1, 16383)).then(pair_count)).map_ok(|(w, n)| (w.affected, n)), Ok((16383, [{ n: 16383 }]))),
 			equal("16,384 pairs: two statements, one transaction", conn.run!(add_pairs(pairs_from(100001, 16384)).then(pair_count)).map_ok(|(w, n)| (w.affected, n)), Ok((16384, [{ n: 32767 }]))),
-			equal("a failure in the second statement writes nothing", conn.run!(add_pairs(pairs_from(200001, 16383).append({ a: 200001, b: 0 }))), Err(Server(Unique({ constraint: "pairs.a" })))),
+			equal("a failure in the second statement writes nothing", conn.run!(add_pairs(pairs_from(200001, 16383).append({ a: 200001, b: 0 }))).map_err(brief), Err("Server(Unique({ constraint: \"pairs.a\" }))")),
 			equal("nothing of the failed insert was written", conn.run!(pair_count), Ok([{ n: 32767 }])),
 			# Captured values of the package's column types (12 F-5.9).
 			equal("insert_many of captured dates, times, timestamps, UUIDs", conn.run!(add_stamps(new_stamps).then(all_stamps({}))).map_ok(|(w, rows)| (w.affected, rows)), Ok((3, stamp_rows))),
@@ -521,3 +521,20 @@ add_docs = |ns| Sql.insert_many(docs, ns).ready()
 
 all_docs : {} -> Sql.Prepared(Club.Lite, List(Club.Doc))
 all_docs = |{}| Sql.from(docs).order_by(|d| d.id, Asc).ready()
+
+## An error as 0.0.1's `Str.inspect` wrote it: a server error's class and key
+## without the rest of what the server said, which differs by engine.
+brief : Sql.Error -> Str
+brief = |e| match e {
+	Server(Unique({ constraint, .. })) => "Server(Unique({ constraint: ${Str.inspect(constraint)} }))"
+	Server(ForeignKey(_)) => "Server(ForeignKey)"
+	Server(Check(_)) => "Server(Check)"
+	Server(NotNull(_)) => "Server(NotNull)"
+	Server(Serialization(_)) => "Server(Serialization)"
+	Server(Deadlock(_)) => "Server(Deadlock)"
+	Server(Busy(_)) => "Server(Busy)"
+	Server(BusySnapshot(_)) => "Server(BusySnapshot)"
+	Server(LockNotAvailable(_)) => "Server(LockNotAvailable)"
+	Server(Other(i)) => "Server(Other({ code: ${Str.inspect(i.code)}, message: ${Str.inspect(i.message)} }))"
+	_ => Str.inspect(e)
+}

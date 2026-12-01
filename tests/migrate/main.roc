@@ -22,6 +22,7 @@
 # Run: roc tests/migrate/main.roc
 app [] { sql: "../../src/internal.roc" }
 
+import sql.Dialect
 import sql.Sql
 import sql.Postgres
 import sql.Sqlite
@@ -713,7 +714,7 @@ uq_ms : List(Sql.Defined(Ms))
 uq_ms = [uq_person_def({}), uq_pair_def({})]
 
 uq : List(Sql.Defined(db)), Str -> Try({ table : Str, columns : List(Str) }, [NotUnique, Unnamed, NotInSchema(Str)])
-uq = |schema, name| Sql.unique_columns(schema, Server(Unique({ constraint: name })))
+uq = |schema, name| Sql.unique_columns(schema, Server(Unique({ constraint: name, info: Dialect.info_of({ code: "23505", message: "m", constraint: name }) })))
 
 key : Str, List(Str) -> Try({ table : Str, columns : List(Str) }, [NotUnique, Unnamed, NotInSchema(Str)])
 key = |table, columns| Ok({ table, columns })
@@ -742,4 +743,9 @@ expect uq(uq_pg, "uq_people_name_index") == Err(NotInSchema("uq_people_name_inde
 expect uq(uq_lite, "uq_people.email, uq_people.badge") == Err(NotInSchema("uq_people.email, uq_people.badge"))
 expect uq(uq_lite, "uq_pairs.a") == Err(NotInSchema("uq_pairs.a"))
 expect Sql.unique_columns(uq_pg, NotFound) == Err(NotUnique)
-expect Sql.unique_columns(uq_pg, Server(ForeignKey)) == Err(NotUnique)
+expect Sql.unique_columns(uq_pg, Server(ForeignKey({ constraint: "uq_people_pkey", info: Dialect.info_of({ code: "23503", message: "m" }) }))) == Err(NotUnique)
+# The table that the server names is preferred (03 R311): a name of another table's key is not that table's.
+expect Sql.unique_columns(uq_pg, Server(Unique({ constraint: "uq_people_pkey", info: Dialect.info_of({ code: "23505", message: "m", constraint: "uq_people_pkey", table: "uq_pairs" }) }))) == Err(NotInSchema("uq_people_pkey"))
+expect Sql.unique_columns(uq_pg, Server(Unique({ constraint: "uq_people_pkey", info: Dialect.info_of({ code: "23505", message: "m", constraint: "uq_people_pkey", table: "uq_people" }) }))) == key("uq_people", ["id"])
+# A table the schema does not have: every table is searched.
+expect Sql.unique_columns(uq_pg, Server(Unique({ constraint: "uq_people_pkey", info: Dialect.info_of({ code: "23505", message: "m", constraint: "uq_people_pkey", table: "elsewhere" }) }))) == key("uq_people", ["id"])

@@ -82,7 +82,7 @@ In your app, import the package from its release URL in place of `"../src/main.r
 | `PgWire.Value` | `Null` or `Text(Str)` |
 | `PgWire.Login` | `{ user, database, password, nonce, allow ?: List(PgWire.Method), statement_timeout ?: U64 }`. `statement_timeout` is in milliseconds; absent or 0, the server's setting holds |
 | `PgWire.Key` | `{ process : U32, secret : U32 }`, the BackendKeyData. Zero when the server sent none |
-| `PgWire.Error` | `Server(ServerError)` (SQLSTATE `code`, `message`, `detail`, `constraint`), `Io(Str)`, `Protocol(Str)`, `Auth(Str)` |
+| `PgWire.Error` | `Server(ServerError)` (the ErrorResponse's fields, each `""` when absent: SQLSTATE `code`, `message`, `detail`, `constraint`, `severity`, `hint`, `position` (text), `context`, `schema`, `table`, `column`, `data_type`), `Io(Str)`, `Protocol(Str)`, `Auth(Str)` |
 
 A server error comes after its ReadyForQuery, so the session stays usable. After an `Io` error the session is out of step: close the stream and open a new one.
 

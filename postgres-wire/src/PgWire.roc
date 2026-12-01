@@ -27,8 +27,25 @@ PgWire :: [].{
 	## The transaction status of ReadyForQuery: `I`, `T` or `E`.
 	Status : [Idle, InTransaction, Failed]
 
-	## An ErrorResponse: SQLSTATE (`C`), message (`M`), detail (`D`), constraint (`n`).
-	ServerError : { code : Str, message : Str, detail : Str, constraint : Str }
+	## An ErrorResponse's fields, each "" when the server did not send it:
+	## SQLSTATE (`C`), message (`M`), detail (`D`), constraint (`n`), severity
+	## (`V`, not translated: `ERROR`, `FATAL`), hint (`H`), position (`P`, the
+	## 1-based character in the statement's text, as text), context (`W`),
+	## schema (`s`), table (`t`), column (`c`), data type (`d`).
+	ServerError : {
+		code : Str,
+		message : Str,
+		detail : Str,
+		constraint : Str,
+		severity : Str,
+		hint : Str,
+		position : Str,
+		context : Str,
+		schema : Str,
+		table : Str,
+		column : Str,
+		data_type : Str,
+	}
 
 	Error : [Server(PgWire.ServerError), Io(Str), Protocol(Str), Auth(Str)]
 
@@ -415,8 +432,25 @@ server_error = |body| {
 		Ok(f) => Str.from_utf8_lossy(f.drop_first(1))
 		Err(_) => ""
 	}
-	{ code: field('C'), message: field('M'), detail: field('D'), constraint: field('n') }
+	{
+		code: field('C'),
+		message: field('M'),
+		detail: field('D'),
+		constraint: field('n'),
+		severity: field('V'),
+		hint: field('H'),
+		position: field('P'),
+		context: field('W'),
+		schema: field('s'),
+		table: field('t'),
+		column: field('c'),
+		data_type: field('d'),
+	}
 }
+
+## A server error with only a code and a message (the other fields "").
+server_error_of : Str, Str -> PgWire.ServerError
+server_error_of = |code, message| { code, message, detail: "", constraint: "", severity: "", hint: "", position: "", context: "", schema: "", table: "", column: "", data_type: "" }
 
 # A Sync is five bytes.
 expect PgWire.message('S', []) == ['S', 0, 0, 0, 4]
@@ -441,7 +475,29 @@ expect PgWire.decode('D', [0, 2, 255, 255, 255, 255, 0, 0, 0, 2, 'h', 'i']) == O
 expect PgWire.decode('D', [0, 1, 0, 0, 0, 9, 'h']).is_err()
 expect {
 	body = cstr("SERROR").concat(cstr("C23505")).concat(cstr("Mduplicate key")).concat(cstr("nusers_pkey")).append(0)
-	PgWire.decode('E', body) == Ok(Failure({ code: "23505", message: "duplicate key", detail: "", constraint: "users_pkey" }))
+	PgWire.decode('E', body) == Ok(Failure({ ..server_error_of("23505", "duplicate key"), constraint: "users_pkey" }))
+}
+# Every field of an ErrorResponse that the record keeps; `F`, `L`, `R` are dropped.
+expect {
+	fields = ["SERROR", "VERROR", "C23503", "Minsert or update violates foreign key constraint \"books_author_fkey\"", "DKey (author)=(5) is not present in table \"authors\".", "Hcheck the key", "P17", "WSQL function \"f\"", "spublic", "tbooks", "cauthor", "dint8", "nbooks_author_fkey", "Fri_triggers.c", "L2619", "Rri_ReportViolation"]
+	body = fields.fold([], |acc, f| acc.concat(cstr(f))).append(0)
+	PgWire.decode('E', body)
+		== Ok(
+			Failure({
+				code: "23503",
+				message: "insert or update violates foreign key constraint \"books_author_fkey\"",
+				detail: "Key (author)=(5) is not present in table \"authors\".",
+				constraint: "books_author_fkey",
+				severity: "ERROR",
+				hint: "check the key",
+				position: "17",
+				context: "SQL function \"f\"",
+				schema: "public",
+				table: "books",
+				column: "author",
+				data_type: "int8",
+			}),
+		)
 }
 expect {
 	field = |name, oid| cstr(name).concat([0, 0, 0, 0, 0, 0]).concat(be32(oid)).concat([0, 8, 255, 255, 255, 255, 0, 0])
@@ -474,5 +530,5 @@ sasl_hint = |e, scram, password|
 
 expect allowed([Scram], Md5, "md5").is_err()
 expect allowed([Scram, Md5], Md5, "md5") == Ok({})
-expect sasl_hint({ code: "28P01", message: "m", detail: "", constraint: "" }, Bool.True, "pässword").message.contains("SASLprep")
-expect sasl_hint({ code: "28P01", message: "m", detail: "", constraint: "" }, Bool.True, "password").message == "m"
+expect sasl_hint(server_error_of("28P01", "m"), Bool.True, "pässword").message.contains("SASLprep")
+expect sasl_hint(server_error_of("28P01", "m"), Bool.True, "password").message == "m"

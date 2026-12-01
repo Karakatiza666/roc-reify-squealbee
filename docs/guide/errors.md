@@ -46,6 +46,7 @@ Each row of the build tables has a program in `tests/must-not-compile/` (or `ext
 | `Postgres.ilike` in a query of another dialect | `type mismatch` and `This record is missing the field: postgres` | Use `with_ascii_lowercased().contains(..)`, which every dialect has ([queries](queries.md#text-search)) | `tests/must-not-compile/ilike_sqlite.roc` |
 | `default_now` on a column that is not a `Sql.Timestamp` | `type mismatch` and `But default_now needs the first argument to be:` | Give the clock default to a `Sql.Timestamp` column | `tests/must-not-compile/default_now_not_timestamp.roc` |
 | A function that takes a query and a run-time value and filters with it (`\|q, id\| q.filter(\|p\| p.author == id)`) | `reified function captures a value` and `The chain ends in a value of type Sql.Query(Pg, Post), which is neither.` | Make the piece a row function that takes the value (`mine : Post, I64 -> Bool`) and call it in each statement's own lambda (`filter(\|p\| mine(p, id))`), or use a `Clause` ([Reusable pieces](queries.md#reusable-pieces)) | `tests/must-not-compile/fragment_capture.roc` |
+| Code written for 0.0.1 that matches a server error: `Server(ForeignKey)`, `Server(Unique({ constraint }))` | `The first pattern in this match is incompatible.`, then for the record pattern `Hint: This record is missing the field: info`, and for the bare tag `RolledBack, Server([ForeignKey])` in the type the pattern needs | Since 0.0.2 each class carries a record with `info`, and a record pattern without `..` names every field: write `Server(ForeignKey(_))`, `Server(Unique({ constraint, .. }))`. With `..`, a field added later is not a break ([Run-time errors](#run-time-errors)) | `tests/must-not-compile/server_error_bare_tag.roc` |
 
 ## Refused translations
 
@@ -127,10 +128,12 @@ You can run the config checks from a test or a tool, with no schema list: `Sql.c
 
 | Error | When it comes | What to do |
 | --- | --- | --- |
-| `Server(Unique({ constraint }))`, `ForeignKey`, `Check`, `NotNull` | The database refused a write. `constraint` names the key as the engine does: the constraint's or the unique index's name on PostgreSQL (`customers_email_unique`), MySQL (its primary key as `customers.PRIMARY`) and SQL Server; the columns on SQLite (`customers.email`); `""` on DuckDB | Show the user a message; the statement did nothing. `Sql.unique_columns(schema, e)` says which key of the schema it is, the same on every engine ([below](#which-key-a-unique-error-is-about)) |
-| `Server(Serialization)`, `Deadlock`, `Busy`, `BusySnapshot` | A conflict with another session (SQL Server: 3960 and 1205). Inside `transaction!` these are retried | Outside a transaction, try again or use `transaction!` |
-| `Server(LockNotAvailable)` | PostgreSQL `55P03`: a lock with `NOWAIT` or a `lock_timeout`. MySQL 1205 (a lock wait timeout) and 3572 (`NOWAIT`); SQL Server 1222 (a lock timeout). None of them is retried | Try again later |
-| `Server(Other({ code, message }))` | Any other server error, with its SQLSTATE or SQLite code | Read `code` |
+| `Server(Unique({ constraint, .. }))` | The database refused a write that repeats a key. `constraint` names the key as the engine does: the constraint's or the unique index's name on PostgreSQL (`customers_email_unique`), MySQL (its primary key as `customers.PRIMARY`) and SQL Server; the columns on SQLite (`customers.email`); `""` on DuckDB | Show the user a message; the statement did nothing. `Sql.unique_columns(schema, e)` says which key of the schema it is, the same on every engine ([below](#which-key-a-unique-error-is-about)) |
+| `Server(ForeignKey({ constraint, .. }))`, `Server(Check({ constraint, .. }))` | A write broke a foreign key or a `CHECK`. `constraint` is its name on PostgreSQL, a check's name on SQLite, `""` on the other engines for now | Show the user a message; the statement did nothing. On PostgreSQL, `info.detail` says which value (`Key (author)=(5) is not present in table "authors".`) |
+| `Server(NotNull({ column, .. }))` | A write gave no value to a `NOT NULL` column. `column` is its name on PostgreSQL and SQLite, `""` on the other engines for now | Give the value |
+| `Server(Serialization(_))`, `Deadlock(_)`, `Busy(_)`, `BusySnapshot(_)` | A conflict with another session (SQL Server: 3960 and 1205). Inside `transaction!` these are retried | Outside a transaction, try again or use `transaction!` |
+| `Server(LockNotAvailable(_))` | PostgreSQL `55P03`: a lock with `NOWAIT` or a `lock_timeout`. MySQL 1205 (a lock wait timeout) and 3572 (`NOWAIT`); SQL Server 1222 (a lock timeout). None of them is retried | Try again later |
+| `Server(Other(info))` | Any other server error. `info.code` is its SQLSTATE, SQLite code, error number or DuckDB error type; `info.message` the engine's text | Read `info.code` |
 | `Decode({ column, expected, found })` | A value does not fit the Roc type: a number out of range, a NULL for a required field, a text that is not a date | Make the row type agree with the table; check the migrations ran (`verify!`) |
 | `Decode({ column, expected, found })` from `Sql.Unchecked.query` | A column of the reply does not fit its field (a text read into an `I64`: `expected: "an integer (I64)", found: "the text \"O'Brien\""`, on all five engines), or the reply has no column of a field's name (`expected: "a value", found: "NULL or no column"`). Nothing checks the text against the result type before it runs | Name each column of the `SELECT` as its field (`AS name`), and give each field the type of its column ([queries](queries.md#raw-sql-sqlunchecked)) |
 | `Bind({ slot, message })` | A parameter cannot be sent; also a plugin's extra that the connection does not have | Give the extra with `conn.with_extra(name, value)` |
@@ -156,6 +159,24 @@ You can run the config checks from a test or a tool, with no schema list: `Sql.c
 
 `TooManyRetries(e)` is the last conflict after `retries` more runs of the body (default 3).
 
+### What the server said
+
+Every class of a `Server(..)` error carries `info : Dialect.ServerInfo`, all that the server said about it. A field that the engine or its driver did not give is `""` (`position` is 0). The PostgreSQL drivers give every field; the other drivers give `code` and `message`.
+
+| Field | What it holds (PostgreSQL's ErrorResponse field) |
+| --- | --- |
+| `code`, `message` | SQLSTATE (`C`) or the engine's code; the message (`M`) as the server wrote it, in the server's language |
+| `detail`, `hint`, `context` | More about the error (`D`), a suggestion (`H`), where it came from, such as a function (`W`) |
+| `position` | The 1-based character of the statement's text where the error is (`P`), as in a syntax error |
+| `schema`, `table`, `column`, `data_type`, `constraint` | The objects the error is about (`s`, `t`, `c`, `d`, `n`) |
+
+| Function | Gives |
+| --- | --- |
+| `e.info()` | `Ok(info)` for a `Server(..)` error, `Err(NotServer)` for another error |
+| `e.to_str()` | The error as text for a log, one fact per line. For a server error, the first line has the code, the class with its key, and the message, then one line per field that is not empty: `server error 23505 (unique key "users_email_unique"): duplicate key value violates unique constraint "users_email_unique"`, `detail: Key (email)=(a@b.c) already exists.`, `table: public.users`. Every other error is one line (`connection error: ..`, `decode error in column "age": ..`) |
+
+Show `to_str()` to a developer, in a log or an HTTP 500 body. To a user, show your own text for the class: the server's message can name tables and values.
+
 ### Which key a unique error is about
 
 `Sql.unique_columns(schema, e)` maps a `Server(Unique(..))` to the table and the columns of the schema's key: the primary key, a `unique` or a `unique_index`. It reads the names that the package gives keys in DDL (`<table>_pkey`, `<table>_<columns>_unique`), MySQL's `<table>.PRIMARY` and SQLite's column list, so one `match` works on every engine:
@@ -169,9 +190,9 @@ failed = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 	(Ok({ table: "customers", columns: ["email"] }), _) => (409, problem("the email is taken"))
 	(Ok({ table: "products", columns: ["barcode"] }), _) => (409, problem("the barcode is taken"))
 	(_, Server(Unique(_))) => (409, problem("a value that must be unique is taken"))
-	(_, Server(ForeignKey)) => (409, problem("no such row"))
-	(_, Server(Check)) => (409, problem("a value is out of range"))
-	_ => (500, problem(Str.inspect(e)))
+	(_, Server(ForeignKey(_))) => (409, problem("no such row"))
+	(_, Server(Check(_))) => (409, problem("a value is out of range"))
+	_ => (500, problem(e.to_str()))
 }
 
 ```

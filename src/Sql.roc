@@ -574,7 +574,9 @@ Sql :: {}.{
 
 	## Which key of `schema` a unique violation is about (03 R270): the table
 	## and the columns of the primary key, `unique` or `unique_index` that a
-	## `Server(Unique({ constraint }))` names, the same on every dialect. It
+	## `Server(Unique({ constraint, .. }))` names, the same on every dialect.
+	## When the server names the table (PostgreSQL), a key of that table is
+	## preferred. It
 	## reads the names that the package gives keys in DDL (`<t>_pkey`,
 	## `<t>_<columns>_unique`), MySQL's `<t>.PRIMARY` and SQLite's
 	## `<t>.<column>` list. DuckDB names no key (03 R137): `Unnamed`. A key
@@ -589,12 +591,16 @@ Sql :: {}.{
 	## ```
 	unique_columns : List(Sql.Defined(db)), Sql.Error -> Try({ table : Str, columns : List(Str) }, [NotUnique, Unnamed, NotInSchema(Str)])
 	unique_columns = |defs, e| match e {
-		Server(Unique(u)) =>
-			match Schema.unique_key(defs.map(|Defined.(t)| t), u.constraint) {
+		Server(Unique({ constraint, info, .. })) => {
+			tables = defs.map(|Defined.(t)| t)
+			# The table the server names, when it names one of the schema (03 R311).
+			named = tables.keep_if(|t| t.name == info.table)
+			match Schema.unique_key(if (named.is_empty()) tables else named, constraint) {
 				Ok(k) => Ok(k)
 				Err(Unnamed) => Err(Unnamed)
 				Err(NotInSchema(n)) => Err(NotInSchema(n))
 			}
+		}
 		_ => Err(NotUnique)
 	}
 
@@ -2681,6 +2687,28 @@ Sql :: {}.{
 		NotFound,
 	].{
 		is_eq : _
+
+		## The error as text for a log or a message to a developer, one fact
+		## per line. A server error's first line names its class and its key,
+		## then one line per field that the server gave (`detail`, `hint`,
+		## `position`, `context`, `table`, `column`, `data_type`,
+		## `constraint`; a name that the first line has is not repeated):
+		##
+		##     server error 23505 (unique key "users_email_unique"): duplicate key value violates unique constraint "users_email_unique"
+		##     detail: Key (email)=(a@b.c) already exists.
+		##     table: public.users
+		##
+		## The labels are fixed English; the server's own text is as it sent it.
+		to_str : Sql.Error -> Str
+		to_str = |e| error_text(e)
+
+		## What the server said, for a `Server(..)` error (every field, "" or
+		## 0 where the engine gave none); `Err(NotServer)` for any other error.
+		info : Sql.Error -> Try(Dialect.ServerInfo, [NotServer])
+		info = |e| match e {
+			Server(s) => Ok(server_info(s))
+			_ => Err(NotServer)
+		}
 	}
 }
 
@@ -4222,6 +4250,83 @@ driver_error = |e, classify| match e {
 	InTransaction => Busy(InTransaction)
 }
 
+## The info of a classified server error.
+server_info : Dialect.ServerError -> Dialect.ServerInfo
+server_info = |s| match s {
+	Unique({ info, .. }) | ForeignKey({ info, .. }) | Check({ info, .. }) | NotNull({ info, .. }) => info
+	Serialization({ info, .. }) | Deadlock({ info, .. }) | Busy({ info, .. }) | BusySnapshot({ info, .. }) | LockNotAvailable({ info, .. }) => info
+	Other(info) => info
+}
+
+## The class of a server error as the first line of `Sql.Error.to_str` names it,
+## and the fields that line already shows.
+server_class : Dialect.ServerError -> { label : Str, shows : [Constraint, Column, Neither] }
+server_class = |s| {
+	named = |what, name| if (name.is_empty()) " (${what})" else " (${what} \"${name}\")"
+	match s {
+		Unique({ constraint, .. }) => { label: named("unique key", constraint), shows: if (constraint.is_empty()) Neither else Constraint }
+		ForeignKey({ constraint, .. }) => { label: named("foreign key", constraint), shows: if (constraint.is_empty()) Neither else Constraint }
+		Check({ constraint, .. }) => { label: named("check", constraint), shows: if (constraint.is_empty()) Neither else Constraint }
+		NotNull({ column, .. }) => { label: named("not null column", column), shows: if (column.is_empty()) Neither else Column }
+		Serialization(_) => { label: " (serialization failure)", shows: Neither }
+		Deadlock(_) => { label: " (deadlock)", shows: Neither }
+		Busy(_) => { label: " (busy)", shows: Neither }
+		BusySnapshot(_) => { label: " (busy snapshot)", shows: Neither }
+		LockNotAvailable(_) => { label: " (lock not available)", shows: Neither }
+		Other(_) => { label: "", shows: Neither }
+	}
+}
+
+## `Sql.Error.to_str`.
+error_text : Sql.Error -> Str
+error_text = |e| match e {
+	Unsupported(why) => "unsupported: ${why}"
+	Server(s) => {
+		i = server_info(s)
+		c = server_class(s)
+		line = |label, value| if (value.is_empty()) [] else ["${label}: ${value}"]
+		table = if (i.schema.is_empty()) i.table else if (i.table.is_empty()) "" else "${i.schema}.${i.table}"
+		shows_column = match c.shows {
+			Column => Bool.True
+			_ => Bool.False
+		}
+		shows_constraint = match c.shows {
+			Constraint => Bool.True
+			_ => Bool.False
+		}
+		lines = ["server error ${i.code}${c.label}: ${i.message}"]
+			.concat(line("detail", i.detail))
+			.concat(line("hint", i.hint))
+			.concat(if (i.position == 0) [] else ["position: ${i.position.to_str()}"])
+			.concat(line("context", i.context))
+			.concat(line("table", table))
+			.concat(if (shows_column) [] else line("column", i.column))
+			.concat(line("data_type", i.data_type))
+			.concat(if (shows_constraint) [] else line("constraint", i.constraint))
+		Str.join_with(lines, "\n")
+	}
+	Decode({ column, expected, found }) => "decode error in column \"${column}\": expected ${expected}, found ${found}"
+	Bind({ slot, message }) => "bind error in parameter ${slot.to_str()}: ${message}"
+	Connection(why) => "connection error: ${why}"
+	Timeout(why) => "timeout: ${why}"
+	Protocol(why) => "protocol error: ${why}"
+	Busy(InTransaction) => "busy: the connection's session is in a transaction (use `tx.run!` in the body of `transaction!`)"
+	Busy(Pool) => "busy: the driver's pool is full"
+	RolledBack => "rolled back: the server answered COMMIT with ROLLBACK (a statement of the transaction failed)"
+	Migration({ name, problem }) => {
+		what = match problem {
+			Changed => "an applied file changed"
+			OutOfOrder => "the file comes before an applied one"
+			Text(why) => why
+			Edit => "a `-- reify: edit` line is left in the file"
+			ForeignKeyCheck(table) => "the foreign key check failed on the table ${table}"
+			Unplanned(statements) => "the schema has changes that no file plans:\n${Str.join_with(statements, "\n")}"
+		}
+		if (name.is_empty()) "migration: ${what}" else "migration ${name}: ${what}"
+	}
+	NotFound => "not found"
+}
+
 ## The requests of a payload: each step with its parameters bound.
 requests_of : List({ name : Str, value : Dialect.Param }), Facts, Sql.Payload(out), List(Code.Value) -> Try(List(Dialect.Request), Sql.Error)
 requests_of = |extras, facts, p, inputs| {
@@ -4403,7 +4508,7 @@ expect backoff_ms(8) == 1000
 ## `SQLITE_BUSY` and `SQLITE_BUSY_SNAPSHOT`.
 retryable : Sql.Error -> Bool
 retryable = |e| match e {
-	Server(Serialization) | Server(Deadlock) | Server(Busy) | Server(BusySnapshot) => Bool.True
+	Server(Serialization(_)) | Server(Deadlock(_)) | Server(Busy(_)) | Server(BusySnapshot(_)) => Bool.True
 	_ => Bool.False
 }
 
@@ -4755,7 +4860,56 @@ test_spec = {
 	capabilities: ["test", "returning"],
 	types: [],
 	on_connect: [],
-	classify: |f| Other(f),
+	classify: |f| Other(Dialect.info_of(f)),
+}
+
+# `Sql.Error.to_str`: the class and key, then one line per field the server gave (03 R283, R311).
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "23505", message: "duplicate key value violates unique constraint \"users_email_unique\"", detail: "Key (email)=(a@b.c) already exists.", schema: "public", table: "users", constraint: "users_email_unique" }
+	e : Sql.Error
+	e = Server(Dialect.postgres_classify(f))
+	e.to_str() == "server error 23505 (unique key \"users_email_unique\"): duplicate key value violates unique constraint \"users_email_unique\"\ndetail: Key (email)=(a@b.c) already exists.\ntable: public.users"
+}
+expect {
+	e : Sql.Error
+	e = Server(Dialect.postgres_classify({ code: "23502", message: "null value in column \"email\"", column: "email", table: "users", hint: "h", position: 3, context: "c", data_type: "text" }))
+	e.to_str() == "server error 23502 (not null column \"email\"): null value in column \"email\"\nhint: h\nposition: 3\ncontext: c\ntable: users\ndata_type: text"
+}
+expect {
+	e : Sql.Error
+	e = Server(Dialect.sqlite_classify({ code: "787", message: "FOREIGN KEY constraint failed" }))
+	e.to_str() == "server error 787 (foreign key): FOREIGN KEY constraint failed"
+}
+expect {
+	e : Sql.Error
+	e = Server(Dialect.postgres_classify({ code: "42P01", message: "relation \"x\" does not exist", position: 15, constraint: "k" }))
+	e.to_str() == "server error 42P01: relation \"x\" does not exist\nposition: 15\nconstraint: k"
+}
+expect {
+	e : Sql.Error
+	e = Server(Dialect.postgres_classify({ code: "40P01", message: "deadlock detected" }))
+	(e.to_str(), retryable(e)) == ("server error 40P01 (deadlock): deadlock detected", Bool.True)
+}
+expect {
+	e : Sql.Error
+	e = Decode({ column: "age", expected: "an integer (I64)", found: "the text \"x\"" })
+	e.to_str() == "decode error in column \"age\": expected an integer (I64), found the text \"x\""
+}
+expect {
+	e : Sql.Error
+	e = Migration({ name: "", problem: Unplanned(["DROP TABLE a", "DROP TABLE b"]) })
+	e.to_str() == "migration: the schema has changes that no file plans:\nDROP TABLE a\nDROP TABLE b"
+}
+expect {
+	e : Sql.Error
+	e = Busy(InTransaction)
+	e.info() == Err(NotServer)
+}
+expect {
+	e : Sql.Error
+	e = Server(Dialect.postgres_classify({ code: "23503", message: "m", detail: "d", constraint: "k" }))
+	e.info().map_ok(|i| (i.code, i.detail, i.constraint, i.position)) == Ok(("23503", "d", "k", 0))
 }
 
 expect Sql.conflicts(test_spec, []) == []

@@ -71,7 +71,7 @@ Bank :: [].{
 				tx.run!(open("ann", 1))
 			},
 		)
-		$outcomes = $outcomes.append(equal("a server error rolls back", dup.map_ok(|_| {}).map_err(Str.inspect), Err("Db(Server(Unique({ constraint: \"accounts.owner\" })))")))
+		$outcomes = $outcomes.append(equal("a server error rolls back", dup.map_ok(|_| {}).map_err(tx_brief), Err("Db(Server(Unique({ constraint: \"accounts.owner\" })))")))
 		$outcomes = $outcomes.append(equal("a server error rolls back: nothing written", conn.run!(owners({})), Ok(["ann", "bob"])))
 
 		# Savepoints.
@@ -105,7 +105,7 @@ Bank :: [].{
 			|tx| {
 				failed = tx.run!(open_many([{ owner: "gus", balance: 1 }, { owner: "hal", balance: 1, note: "x" }, { owner: "ann", balance: 1, note: "y" }]))
 				_ = tx.run!(open("ivy", 1))?
-				Ok(failed.map_ok(|_| {}).map_err(Str.inspect))
+				Ok(failed.map_ok(|_| {}).map_err(tx_brief))
 			},
 		)
 		$outcomes = $outcomes.append(equal("a split write is undone to its savepoint", split.map_err(Str.inspect), Ok(Err("Db(Server(Unique({ constraint: \"accounts.owner\" })))"))))
@@ -170,7 +170,7 @@ Bank :: [].{
 				r
 			},
 		)
-		$outcomes = $outcomes.append(equal("retries exhausted while another connection writes", exhausted.map_ok(|_| {}).map_err(Str.inspect), Err("TooManyRetries(Server(Busy))")))
+		$outcomes = $outcomes.append(equal("retries exhausted while another connection writes", exhausted.map_ok(|_| {}).map_err(tx_brief), Err("TooManyRetries(Server(Busy))")))
 		$outcomes = $outcomes.append(equal("after the retries: balances", conn.run!(balances({})).map_ok(|xs| xs.keep_if(|(o, _)| o == "bob")), Ok([("bob", 81)])))
 
 		# The Conn that the body captured (03 Q5, 14 F-7.1).
@@ -288,3 +288,27 @@ owners = |{}| Sql.from(accounts).filter(|a| a.owner != "lock").select(|a| { owne
 
 count : {} -> Sql.Prepared(Bank.Lite, List(U64))
 count = |{}| Sql.from(accounts).filter(|a| a.owner != "lock").totals(|rows| rows.len()).ready()
+
+## An error as 0.0.1's `Str.inspect` wrote it: a server error's class and key
+## without the rest of what the server said, which differs by engine.
+brief : Sql.Error -> Str
+brief = |e| match e {
+	Server(Unique({ constraint, .. })) => "Server(Unique({ constraint: ${Str.inspect(constraint)} }))"
+	Server(ForeignKey(_)) => "Server(ForeignKey)"
+	Server(Check(_)) => "Server(Check)"
+	Server(NotNull(_)) => "Server(NotNull)"
+	Server(Serialization(_)) => "Server(Serialization)"
+	Server(Deadlock(_)) => "Server(Deadlock)"
+	Server(Busy(_)) => "Server(Busy)"
+	Server(BusySnapshot(_)) => "Server(BusySnapshot)"
+	Server(LockNotAvailable(_)) => "Server(LockNotAvailable)"
+	Server(Other(i)) => "Server(Other({ code: ${Str.inspect(i.code)}, message: ${Str.inspect(i.message)} }))"
+	_ => Str.inspect(e)
+}
+
+## A transaction's error, with `brief` for the database's.
+tx_brief = |e| match e {
+	Db(d) => "Db(${brief(d)})"
+	TooManyRetries(d) => "TooManyRetries(${brief(d)})"
+	_ => Str.inspect(e)
+}

@@ -24,6 +24,8 @@ import pf.Stderr
 import pf.Env
 import pf.OsStr
 import sql.Dialect
+import sql.Postgres
+import sql.Sql
 import pg.PgWire
 import cli_sql.PgCli
 
@@ -44,6 +46,8 @@ main! = |_args| match run!({}) {
 }
 
 Check : (Str, Try({}, Str))
+
+Pg : Postgres.Db({})
 
 run! : {} => Try(U64, Str)
 run! = |{}| {
@@ -69,7 +73,7 @@ run! = |{}| {
 	$checks = $checks.append(equal("column names", values.map_ok(|r| (r.rows.first() ?? []).map(|x| x.name).take_first(3)), Ok(["i", "r", "b"])))
 
 	# A server error: its SQLSTATE; the session goes on.
-	$checks = $checks.append(equal("a server error has its SQLSTATE", one!(c, "SELECT 1/0"), Err(Server({ code: "22012", message: "division by zero" }))))
+	$checks = $checks.append(equal("a server error has its SQLSTATE", one!(c, "SELECT 1/0").map_err(|e| (code_of(e), message_of(e))), Err(("22012", "division by zero"))))
 	$checks = $checks.append(equal("the session goes on after an error", one!(c, "SELECT 1"), Ok([[Int(1)]])))
 	$checks = $checks.append(equal("a syntax error", one!(c, "SELEC 1").map_err(|e| code_of(e)), Err("42601")))
 
@@ -77,13 +81,15 @@ run! = |{}| {
 	_ = one!(c, "CREATE TEMP TABLE u (k int CONSTRAINT u_k_key UNIQUE, j int)")
 	_ = one!(c, "CREATE UNIQUE INDEX u_j_unique ON u (j)")
 	_ = one!(c, "INSERT INTO u VALUES (1, 1)")
-	$checks = $checks.append(equal("a unique constraint's name", one!(c, "INSERT INTO u VALUES (1, 2)").map_err(classified), Err(Server(Unique({ constraint: "u_k_key" })))))
-	$checks = $checks.append(equal("a unique index's name", one!(c, "INSERT INTO u VALUES (2, 1)").map_err(classified), Err(Server(Unique({ constraint: "u_j_unique" })))))
+	$checks = $checks.append(equal("a unique constraint's name", one!(c, "INSERT INTO u VALUES (1, 2)").map_err(classified), Err("Unique u_k_key")))
+	$checks = $checks.append(equal("a unique index's name", one!(c, "INSERT INTO u VALUES (2, 1)").map_err(classified), Err("Unique u_j_unique")))
 
 	# Writes: the affected count from the command tag.
 	_ = one!(c, "CREATE TEMP TABLE w (x int8)")
 	inserted = (c.execute!)({ sql: "INSERT INTO w SELECT generate_series(1, 3)", params: [], columns: [], returns_rows: Bool.False })
 	$checks = $checks.append(equal("affected rows of an insert", inserted.map_ok(|r| (r.affected, r.tag)), Ok((3, "INSERT 0 3"))))
+
+	$checks = $checks.concat(error_checks!(base))
 
 	# The busy guard (03 Q5, R33): an unpinned statement during a transaction.
 	match (c.begin!)("BEGIN") {
@@ -229,11 +235,70 @@ timeouts! = |base| {
 	$out
 }
 
-## A server error as `Postgres` classifies it.
-classified : Dialect.DriverError -> [Server(Dialect.ServerError), Driver(Dialect.DriverError)]
+## A server error as `Postgres` classifies it: its class and key.
+classified : Dialect.DriverError -> Str
 classified = |e| match e {
-	Server(f) => Server(Dialect.postgres_classify(f))
-	other => Driver(other)
+	Server(f) => class_key(Server(Dialect.postgres_classify(f)))
+	other => Str.inspect(other)
+}
+
+## The class of an error and the name it carries.
+class_key : Sql.Error -> Str
+class_key = |e| match e {
+	Server(Unique({ constraint, .. })) => "Unique ${constraint}"
+	Server(ForeignKey({ constraint, .. })) => "ForeignKey ${constraint}"
+	Server(Check({ constraint, .. })) => "Check ${constraint}"
+	Server(NotNull({ column, .. })) => "NotNull ${column}"
+	_ => e.to_str()
+}
+
+## What the server said about a failed run, or why there is nothing to read.
+said : Try(a, Sql.Error) -> Try(Dialect.ServerInfo, Str)
+said = |r| match r {
+	Ok(_) => Err("the statement did not fail")
+	Err(e) => e.info().map_err(|_| e.to_str())
+}
+
+message_of : Dialect.DriverError -> Str
+message_of = |e| match e {
+	Server(f) => f.message
+	_ => Str.inspect(e)
+}
+
+## Server errors keep what the server said (03 R282): through the runner,
+## read with `Sql.Error.info`, and as text with `to_str`.
+error_checks! : PgCli.Config => List(Check)
+error_checks! = |base| {
+	conn : Sql.Conn(Pg)
+	conn = match Sql.connect!(PgCli.driver(base)) {
+		Ok(x) => x
+		Err(e) => return [("connect for the error checks", Err(e.to_str()))]
+	}
+	_ = conn.run!(Sql.Unchecked.execute("DROP TABLE IF EXISTS r282_books, r282_authors"))
+	_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE r282_authors (id int8 PRIMARY KEY, name text NOT NULL CONSTRAINT r282_name_short CHECK (length(name) < 10), email text CONSTRAINT r282_authors_email_unique UNIQUE)"))
+	_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE r282_books (id int8 PRIMARY KEY, author int8 CONSTRAINT r282_books_author_fkey REFERENCES r282_authors (id))"))
+	_ = conn.run!(Sql.Unchecked.execute("INSERT INTO r282_authors VALUES (1, 'ann', 'a@b.c')"))
+	unique = conn.run!(Sql.Unchecked.execute("INSERT INTO r282_authors VALUES (2, 'bob', 'a@b.c')"))
+	fk = conn.run!(Sql.Unchecked.execute("INSERT INTO r282_books VALUES (1, 5)"))
+	check = conn.run!(Sql.Unchecked.execute("INSERT INTO r282_authors VALUES (3, 'a long name', 'c@d.e')"))
+	not_null = conn.run!(Sql.Unchecked.execute("INSERT INTO r282_authors VALUES (4, NULL, 'f@g.h')"))
+	syntax = conn.run!(Sql.Unchecked.execute("SELECT 1 FROM WHERE"))
+	_ = conn.run!(Sql.Unchecked.execute("DROP TABLE r282_books, r282_authors"))
+	[
+		equal("unique: its class and key", unique.map_err(class_key), Err("Unique r282_authors_email_unique")),
+		equal("unique: detail, schema and table", said(unique).map_ok(|i| (i.detail, i.schema, i.table)), Ok(("Key (email)=(a@b.c) already exists.", "public", "r282_authors"))),
+		equal("foreign key: its class and name", fk.map_err(class_key), Err("ForeignKey r282_books_author_fkey")),
+		equal("foreign key: detail and table", said(fk).map_ok(|i| (i.detail, i.table)), Ok(("Key (author)=(5) is not present in table \"r282_authors\".", "r282_books"))),
+		equal("check: its class and name", check.map_err(class_key), Err("Check r282_name_short")),
+		equal("not null: its class and column", not_null.map_err(class_key), Err("NotNull name")),
+		equal("not null: column, table and code", said(not_null).map_ok(|i| (i.column, i.table, i.code)), Ok(("name", "r282_authors", "23502"))),
+		equal("a syntax error: its position", said(syntax).map_ok(|i| (i.code, i.position)), Ok(("42601", 15))),
+		equal(
+			"to_str of a unique violation",
+			unique.map_err(|e| e.to_str()),
+			Err("server error 23505 (unique key \"r282_authors_email_unique\"): duplicate key value violates unique constraint \"r282_authors_email_unique\"\ndetail: Key (email)=(a@b.c) already exists.\ntable: public.r282_authors"),
+		),
+	]
 }
 
 one! : Dialect.Connection, Str => Try(List(List(Dialect.Cell)), Dialect.DriverError)

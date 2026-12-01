@@ -301,6 +301,10 @@ params_text = |ps| if (ps.is_empty()) "" else "  ${Str.inspect(ps)}"
 # ---------------------------------------------------------------------------
 # The cases.
 
+## The info of a failure that gives only a code and a message.
+said : Str, Str -> Dialect.ServerInfo
+said = |code, message| Dialect.info_of({ code, message })
+
 check! : Str, Bool, Str => Bool
 check! = |name, ok, got| {
 	if ok {
@@ -348,7 +352,7 @@ main! = |_args| {
 	echo!("# a server error, classified\n")
 	u = lite!(unique) ? |_| Exit(2)
 	unique_err = u.run!(older_than(1))
-	$all = check!("unique", unique_err == Err(Server(Unique({ constraint: "people.name" }))), Str.inspect(unique_err)) and $all
+	$all = check!("unique", unique_err == Err(Server(Unique({ constraint: "people.name", info: said("2067", "UNIQUE constraint failed: people.name") }))), Str.inspect(unique_err)) and $all
 
 	echo!("# a decode error names the column\n")
 	b = lite!(bad_date) ? |_| Exit(2)
@@ -358,7 +362,7 @@ main! = |_args| {
 	echo!("# a failed step inside atomic: ROLLBACK, and its error\n")
 	f = lite!(fail_second) ? |_| Exit(2)
 	failed = f.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic())
-	$all = check!("atomic failure", failed == Err(Server(ForeignKey)), Str.inspect(failed)) and $all
+	$all = check!("atomic failure", failed == Err(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") }))), Str.inspect(failed)) and $all
 
 	echo!("# PostgreSQL: the session statement; a COMMIT answered with ROLLBACK\n")
 	p = pg!(rolled_back) ? |_| Exit(2)
@@ -400,7 +404,7 @@ main! = |_args| {
 	echo!("# the second statement of a split insert fails: ROLLBACK, and its error\n")
 	fs = lite!(fail_split) ? |_| Exit(2)
 	split_failed = fs.run!(add_notes([{ text: "g" }, { text: "h", tag: "q" }]))
-	$all = check!("split failure", split_failed == Err(Server(Unique({ constraint: "notes.text" }))), Str.inspect(split_failed)) and $all
+	$all = check!("split failure", split_failed == Err(Server(Unique({ constraint: "notes.text", info: said("2067", "UNIQUE constraint failed: notes.text") }))), Str.inspect(split_failed)) and $all
 
 	echo!("# ready_one: LIMIT 1, and the first row\n")
 	one_row = conn.run!(first_older(1))
@@ -442,7 +446,7 @@ main! = |_args| {
 	echo!("# a failed statement ends the body: ROLLBACK, and the server's error\n")
 	k = Sql.connect!(by_request(fk_on_two)) ? |_| Exit(2)
 	t2 = k.transaction!({}, |tx| tx.run!(lite_delete(2)))
-	$all = check!("rollback on a server error", t2 == Err(Db(Server(ForeignKey))), Str.inspect(t2)) and $all
+	$all = check!("rollback on a server error", t2 == Err(Db(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") })))), Str.inspect(t2)) and $all
 
 	echo!("# the application's error: ROLLBACK, and that error\n")
 	t3 = conn.transaction!(
@@ -466,19 +470,19 @@ main! = |_args| {
 	echo!("# SQLite stays busy at BEGIN: three attempts with retries 2, then TooManyRetries\n")
 	lk = lite!(locked) ? |_| Exit(2)
 	t6 = lk.transaction!({ retries: 2 }, |tx| tx.run!(older_than(1)))
-	$all = check!("retries exhausted at BEGIN", t6 == Err(TooManyRetries(Server(Busy))), Str.inspect(t6)) and $all
+	$all = check!("retries exhausted at BEGIN", t6 == Err(TooManyRetries(Server(Busy({ info: said("5", "database is locked") })))), Str.inspect(t6)) and $all
 
 	echo!("# SQLite stays busy at BEGIN, with a driver that can wait: 10, 20, 40 ms between the attempts (03 R44)\n")
 	slow = Sql.connect!(waiting(locked)) ? |_| Exit(2)
 	slow_lite : Sql.Conn(Lite)
 	slow_lite = slow
 	t6w = slow_lite.transaction!({ retries: 3 }, |tx| tx.run!(older_than(1)))
-	$all = check!("a wait between the attempts", t6w == Err(TooManyRetries(Server(Busy))), Str.inspect(t6w)) and $all
+	$all = check!("a wait between the attempts", t6w == Err(TooManyRetries(Server(Busy({ info: said("5", "database is locked") })))), Str.inspect(t6w)) and $all
 
 	echo!("# PostgreSQL: a deadlock at every COMMIT; ROLLBACK after each; retries 1\n")
 	dl = pg!(deadlocked) ? |_| Exit(2)
 	t7 = dl.transaction!({ retries: 1, isolation: RepeatableRead }, |tx| tx.run!(pg_delete(7)))
-	$all = check!("retries exhausted at COMMIT", t7 == Err(TooManyRetries(Server(Deadlock))), Str.inspect(t7)) and $all
+	$all = check!("retries exhausted at COMMIT", t7 == Err(TooManyRetries(Server(Deadlock({ info: said("40P01", "deadlock detected") })))), Str.inspect(t7)) and $all
 
 	echo!("# a savepoint released\n")
 	t8 = conn.transaction!({}, |tx| tx.savepoint!(|s| s.run!(lite_delete(3))).map_ok(|x| x.affected))
@@ -494,7 +498,7 @@ main! = |_args| {
 			Ok((first.affected, inner, last.affected))
 		},
 	)
-	$all = check!("savepoint rollback", t9 == Ok((1, Err(Db(Server(ForeignKey))), 1)), Str.inspect(t9)) and $all
+	$all = check!("savepoint rollback", t9 == Ok((1, Err(Db(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") })))), 1)), Str.inspect(t9)) and $all
 
 	echo!("# nested savepoints: the inner one rolls back, the outer one is released\n")
 	t10 = k.transaction!(
@@ -544,7 +548,7 @@ main! = |_args| {
 			Ok((failed_write, after.affected))
 		},
 	)
-	$all = check!("split write inside a transaction", t14 == Ok((Err(Db(Server(Unique({ constraint: "notes.text" })))), 1)), Str.inspect(t14)) and $all
+	$all = check!("split write inside a transaction", t14 == Ok((Err(Db(Server(Unique({ constraint: "notes.text", info: said("2067", "UNIQUE constraint failed: notes.text") })))), 1)), Str.inspect(t14)) and $all
 
 	echo!("# options on BEGIN: PostgreSQL's isolation level and READ ONLY\n")
 	t15 = p.transaction!({ isolation: RepeatableRead, read_only: Bool.True }, |tx| tx.run!(pg_names(1)))
@@ -566,7 +570,7 @@ main! = |_args| {
 	echo!("# a read-only transaction whose enter fails: query_only OFF, then ROLLBACK\n")
 	no_enter = Sql.connect!(scripted(|sql| if (sql == "PRAGMA query_only = ON") Err(Server({ code: "1", message: "cannot" })) else normal(sql))) ? |_| Exit(2)
 	t20 = no_enter.transaction!({ read_only: Bool.True, retries: 0 }, |tx| tx.run!(count_people({})))
-	$all = check!("read-only, enter fails", t20 == Err(Db(Server(Other({ code: "1", message: "cannot" })))), Str.inspect(t20)) and $all
+	$all = check!("read-only, enter fails", t20 == Err(Db(Server(Other(said("1", "cannot"))))), Str.inspect(t20)) and $all
 	echo!("# a read-only transaction whose body fails: query_only OFF, then ROLLBACK\n")
 	t21 = conn.transaction!(
 		{ read_only: Bool.True },

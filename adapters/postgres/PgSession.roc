@@ -76,12 +76,26 @@ PgSession :: [].{
 
 	## A driver error from a protocol error. 57014 (`query_canceled`: a
 	## statement timeout or a cancel request) is `Timeout`; the session is
-	## usable after it. A constraint's name (the field `n`) that the message
-	## does not quote is added to it, so that `Postgres` reads it.
+	## usable after it. A server error keeps every field of the ErrorResponse
+	## that `Dialect.ServerFailure` has ("" when the server left it out;
+	## `position` 0), the server's message unchanged.
 	failure : PgWire.Error -> Dialect.DriverError
 	failure = |e| match e {
 		Server(s) if s.code == "57014" => Timeout("${s.message} (SQLSTATE 57014)")
-		Server(s) => Server({ code: s.code, message: named(s) })
+		Server(s) =>
+			Server({
+				code: s.code,
+				message: s.message,
+				detail: s.detail,
+				hint: s.hint,
+				position: U64.from_str(s.position) ?? 0,
+				context: s.context,
+				schema: s.schema,
+				table: s.table,
+				column: s.column,
+				data_type: s.data_type,
+				constraint: s.constraint,
+			})
 		Io(why) => Connection(why)
 		Protocol(why) => Protocol(why)
 		Auth(why) => Connection("authentication failed: ${why}")
@@ -91,16 +105,6 @@ PgSession :: [].{
 	nonce_of : List(U8) -> Str
 	nonce_of = |bytes| Md5.to_hex(bytes.take_first(12))
 }
-
-# The message, with the constraint's name in double quotes when the server's
-# text does not have it so (a server language that quotes with `»«`).
-named : PgWire.ServerError -> Str
-named = |s|
-	if s.constraint.is_empty() or s.message.contains("\"${s.constraint}\"") {
-		s.message
-	} else {
-		"${s.message} (constraint \"${s.constraint}\")"
-	}
 
 param : Dialect.Param -> PgWire.Value
 param = |p| match p {
@@ -170,7 +174,35 @@ expect cell(20, Text("-7")) == Int(-7)
 expect cell(17, Text("\\x6869")) == Bytes([104, 105])
 expect param(Bytes([104, 105])) == Text("\\x6869")
 expect param(Bool(Bool.True)) == Text("t")
-expect PgSession.failure(Server({ code: "23505", message: "duplicate key value violates unique constraint \"k\"", detail: "", constraint: "k" })) == Server({ code: "23505", message: "duplicate key value violates unique constraint \"k\"" })
-expect PgSession.failure(Server({ code: "23505", message: "doppelter Schlüsselwert verletzt Unique-Constraint »k«", detail: "", constraint: "k" })) == Server({ code: "23505", message: "doppelter Schlüsselwert verletzt Unique-Constraint »k« (constraint \"k\")" })
-expect PgSession.failure(Server({ code: "57014", message: "canceling statement due to statement timeout", detail: "", constraint: "" })) == Timeout("canceling statement due to statement timeout (SQLSTATE 57014)")
+# A server error with only a code and a message, as PgWire gives it.
+wire : Str, Str -> PgWire.ServerError
+wire = |code, message| { code, message, detail: "", constraint: "", severity: "ERROR", hint: "", position: "", context: "", schema: "", table: "", column: "", data_type: "" }
+
+# Every field reaches the driver error.
+expect {
+	s = { ..wire("23503", "insert or update on table \"books\" violates foreign key constraint \"books_author_fkey\""), detail: "Key (author)=(5) is not present in table \"authors\".", constraint: "books_author_fkey", hint: "h", position: "17", context: "c", schema: "public", table: "books", column: "author", data_type: "int8" }
+	PgSession.failure(Server(s))
+		== Server({
+			code: "23503",
+			message: "insert or update on table \"books\" violates foreign key constraint \"books_author_fkey\"",
+			detail: "Key (author)=(5) is not present in table \"authors\".",
+			hint: "h",
+			position: 17,
+			context: "c",
+			schema: "public",
+			table: "books",
+			column: "author",
+			data_type: "int8",
+			constraint: "books_author_fkey",
+		})
+}
+# A server language that quotes with `»«`: the message stays as the server wrote it, the name is in its field.
+expect {
+	german = "doppelter Schlüsselwert verletzt Unique-Constraint »k«"
+	match PgSession.failure(Server({ ..wire("23505", german), constraint: "k" })) {
+		Server(f) => f.message == german and f.?constraint == Ok("k") and f.?position == Ok(0)
+		_ => Bool.False
+	}
+}
+expect PgSession.failure(Server(wire("57014", "canceling statement due to statement timeout"))) == Timeout("canceling statement due to statement timeout (SQLSTATE 57014)")
 expect PgSession.nonce_of([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) == "000102030405060708090a0b"
