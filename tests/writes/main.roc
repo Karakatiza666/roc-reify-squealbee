@@ -444,6 +444,12 @@ q_insert_returning = |n| Sql.insert(members({}), n).returning(|m| { id: m.id, na
 
 q_literal = |{}| Sql.insert(members({}), { name: "lit", team: 2, kind: Admin, lead: Err(Null) }).ready()
 
+## `returning_one` (03 R231): the one written row, with no list; the SQL is
+## that of `returning`, and an upsert of one row returns it either way.
+q_insert_returning_one = |n| Sql.insert(members({}), n).returning_one(|m| { id: m.id, name: m.name, score: m.score }).ready()
+
+q_upsert_returning_one = |n| Sql.insert(members({}), n).on_conflict(|m| m.name, merged_score).returning_one(|m| { name: m.name, score: m.score }).ready()
+
 q_many = |ns| Sql.insert_many(members({}), ns).ready()
 
 q_many_returning = |ns| Sql.insert_many(members({}), ns).returning(|m| { id: m.id, name: m.name, team: Sql.null(m.?team), score: m.score }).ready()
@@ -565,6 +571,8 @@ member_cases = [
 	case("insert_absent_fields", "insert", { pg: [pg(q_insert(new_bare))], lite: [lite(q_insert(new_bare))], duck: [duck(q_insert(new_bare))] }, inserted(seed_members, [new_bare])),
 	case("insert_literal", "insert", { pg: [pg(q_literal({}))], lite: [lite(q_literal({}))], duck: [duck(q_literal({}))] }, inserted(seed_members, [{ name: "lit", team: 2, kind: Admin, lead: Err(Null) }])),
 	returning(case("insert_returning", "returning", { pg: [pg(q_insert_returning(new_bare))], lite: [lite(q_insert_returning(new_bare))], duck: [duck(q_insert_returning(new_bare))] }, inserted(seed_members, [new_bare])), just_inserted(seed_members, [new_bare]).map(|m| json({ id: m.id, name: m.name, score: m.score })), Bool.True),
+	returning(case("insert_returning_one", "returning", { pg: [pg(q_insert_returning_one(new_bare))], lite: [lite(q_insert_returning_one(new_bare))], duck: [duck(q_insert_returning_one(new_bare))] }, inserted(seed_members, [new_bare])), just_inserted(seed_members, [new_bare]).map(|m| json({ id: m.id, name: m.name, score: m.score })), Bool.True),
+	returning(case("upsert_returning_one", "upsert", { pg: [pg(q_upsert_returning_one(bob50))], lite: [lite(q_upsert_returning_one(bob50))], duck: [duck(q_upsert_returning_one(bob50))] }, upserted(seed_members, [bob50], merged_score)), [json({ name: "bob", score: 53 })], Bool.True),
 	# Many rows: one shape; several shapes (one statement per run of a shape on
 	# SQLite), returned in input order; no rows.
 	case("insert_many_same_shape", "insert_many", { pg: [pg(q_many(new_same))], lite: [lite(q_many(new_same))], duck: [duck(q_many(new_same))] }, inserted(seed_members, new_same)),
@@ -1292,6 +1300,7 @@ ms_cases = [
 	ms_case("insert_absent_fields", "insert", [ms(q_insert(new_bare))], inserted(seed_members, [new_bare])),
 	ms_case("insert_literal", "insert", [ms(q_literal({}))], inserted(seed_members, [{ name: "lit", team: 2, kind: Admin, lead: Err(Null) }])),
 	ms_returning(ms_case("insert_returning", "returning", [ms(q_insert_returning(new_bare))], inserted(seed_members, [new_bare])), just_inserted(seed_members, [new_bare]).map(|m| json({ id: m.id, name: m.name, score: m.score })), Bool.True),
+	ms_returning(ms_case("insert_returning_one", "returning", [ms(q_insert_returning_one(new_bare))], inserted(seed_members, [new_bare])), just_inserted(seed_members, [new_bare]).map(|m| json({ id: m.id, name: m.name, score: m.score })), Bool.True),
 	ms_case("insert_many_same_shape", "insert_many", [ms(q_many(new_same))], inserted(seed_members, new_same)),
 	# A captured list with RETURNING: one row per step, so the input order (03 R145).
 	ms_returning(ms_case("insert_many_shapes", "insert_many", [ms(q_many_returning(new_mixed))], inserted(seed_members, new_mixed)), just_inserted(seed_members, new_mixed).map(|m| json({ id: m.id, name: m.name, team: Sql.null(m.?team), score: m.score })), Bool.True),

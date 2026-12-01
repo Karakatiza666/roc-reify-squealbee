@@ -82,7 +82,9 @@ Translated :: {}.{
 		both("one_top", "one_row", [pg(q_one_top({})), duck(q_one_top({})), my(q_one_top({})), ms(q_one_top({})), lite(q_one_top({}))], card_rows.sort_with(score_then_id).take_first(1)),
 		both("one_own_limit", "one_row", [pg(q_one_offset(2)), duck(q_one_offset(2)), my(q_one_offset(2)), ms(q_one_offset(2)), lite(q_one_offset(2))], card_rows.sort_with(score_then_id).drop_first(2).take_first(1)),
 		both("one_dynamic", "one_row", [pg(search(sorted(ByScore, Bool.True)).ready_one()), duck(search(sorted(ByScore, Bool.True)).ready_one()), my(search(sorted(ByScore, Bool.True)).ready_one()), ms(search(sorted(ByScore, Bool.True)).ready_one()), lite(search(sorted(ByScore, Bool.True)).ready_one())], searched(sorted(ByScore, Bool.True)).take_first(1)),
-		both("one_dynamic_page", "one_row", [pg(search(paging(1)).ready_one()), duck(search(paging(1)).ready_one()), my(search(paging(1)).ready_one()), ms(search(paging(1)).ready_one()), lite(search(paging(1)).ready_one())], searched(paging(1)).take_first(1)),
+		# A statement with a limit of its own keeps it: the engine gives the
+		# page, and the decoder takes its first row (tests/runner: `ready_one`).
+		ordered("one_dynamic_page", "one_row", [pg(search(paging(1)).ready_one()), duck(search(paging(1)).ready_one()), my(search(paging(1)).ready_one()), ms(search(paging(1)).ready_one()), lite(search(paging(1)).ready_one())], searched(paging(1))),
 		both("value_totals", "one_row", [pg(q_value_totals({})), duck(q_value_totals({})), my(q_value_totals({})), ms(q_value_totals({})), lite(q_value_totals({}))], [totals_out(people_rows)]),
 		both("value_totals_empty", "one_row", [pg(q_value_totals_empty(99)), duck(q_value_totals_empty(99)), my(q_value_totals_empty(99)), ms(q_value_totals_empty(99)), lite(q_value_totals_empty(99))], [totals_out(people_rows.keep_if(|p| p.id > 99))]),
 	]
