@@ -172,6 +172,8 @@ A near relative of a dialect overrides fields of its spec: `{ ..Sqlite.spec, nam
 | `positional_placeholders` | Optional, default false. True: each use of a value gets its own placeholder (MySQL's `?`) |
 | `capabilities` | The names of the fields of `Caps`. Every capability of the type must be named here, else `define()` stops the build |
 | `types`, `functions` | The dialect's own column types and functions (`Postgres.Timestamptz`) |
+| `refused_prims` | Optional, absent: none. The package's functions and operators whose result on this engine differs from Roc's, each `{ prim: Code.prim(Sql.Numeric.times), why: "..." }`: a lambda that calls one stops the build with `` `Sql.Numeric.times` has no exact form on <name>: <why> `` |
+| `numeric_any` | Optional, absent: none. The form of a captured `Sql.Numeric`, `{ precision, scale }`, for an engine with no `NUMERIC` of any precision: its placeholder is written as `DECIMAL(precision, scale)`, and a value with more places or integer digits than that is a `Bind` error before anything is sent, never rounded |
 | `on_connect` | Statements that each connection runs when it opens |
 | `classify` | A `Server` error as one of the kinds of `Sql.Error` (`Unique`, `Deadlock`, ..): `Dialect.postgres_classify`, `Dialect.sqlite_classify`, or your own |
 
