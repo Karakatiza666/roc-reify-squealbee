@@ -52,6 +52,8 @@ build_nested() {
 # cli (the basic-cli and search checks), server (basic-webserver, the race)
 # and uniques (tests/e2e/uniques.roc, which key a unique violation names,
 # 03 R270: a small app of its own, built and run with each LIBRARY too).
+# The uniques part also builds and runs tests/e2e/rows.roc (ready_single, raw
+# rows and the reply check, 03 R297, R301, R302) on basic-cli's SQLite.
 e2e_part() {
 	[ -z "${E2E_PARTS:-}" ] && return 0
 	case " $E2E_PARTS " in *" $1 "*) return 0 ;; esac
@@ -59,7 +61,7 @@ e2e_part() {
 }
 # E2E_NO_BUILD=1 reuses the cli and search binaries already in .tmp/e2e/, so
 # that one job builds them (`E2E_BUILD_ONLY=1 scripts/e2e.sh x`) and each
-# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric server http
+# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric rows server http
 # race" (default all) splits the LIBRARY `postgres` the same way.
 pg_part() {
 	[ -z "${E2E_PG_PARTS:-}" ] && return 0
@@ -76,6 +78,12 @@ fi
 if [ "$#" = 0 ] && e2e_part uniques; then
 	echo "# unique keys, basic-cli's SQLite"
 	"$CAPPED" 2G 60 "$out/uniques" lite
+	roc_capped build tests/e2e/rows.roc --output="$out/rows" >"$out/rows.build.log" 2>&1 || {
+		cat "$out/rows.build.log"
+		exit 1
+	}
+	echo "# one row, raw rows, the reply check, basic-cli's SQLite"
+	"$CAPPED" 2G 60 "$out/rows" lite
 fi
 if { [ "$#" != 0 ] || e2e_part cli; } && ! { [ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/cli" ] && [ -x "$out/search" ]; }; then
 roc_capped build tests/e2e/cli.roc --output="$out/cli" >"$out/cli.build.log" 2>&1 || {
@@ -128,6 +136,16 @@ else
 			}
 			echo "# exact decimals, PostgreSQL"
 			"$CAPPED" 2G 60 "$out/numeric"
+			fi
+			# `ready_single`, raw rows and the reply check (03 R297, R301,
+			# R302; tests/e2e/rows.roc, an app of its own).
+			if pg_part rows; then
+			roc_capped build tests/e2e/rows.roc --output="$out/rows" >"$out/rows.build.log" 2>&1 || {
+				cat "$out/rows.build.log"
+				exit 1
+			}
+			echo "# one row, raw rows, the reply check, PostgreSQL"
+			"$CAPPED" 2G 60 "$out/rows" pg
 			fi
 			# The same checks through the basic-webserver driver (PgServer,
 			# Phase 10b), and its limit of 64 streams.
