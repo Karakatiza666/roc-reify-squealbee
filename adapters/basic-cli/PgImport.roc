@@ -37,7 +37,7 @@ PgImport :: [].{
 	requests : List(Str) -> Try(List(Str), Str)
 	requests = |extra| {
 		for s in extra {
-			if !ident_ok(s) {
+			if !name_ok(s) {
 				return Err("`--schema ${s}`: a schema name here is lowercase letters, digits and `_`, starting with a letter")
 			}
 		}
@@ -112,7 +112,7 @@ PgImport :: [].{
 		# Enums and domains: their Roc types first, so columns can name them.
 		for e in cat.enums {
 			tname = type_name(e.schema, e.name, e.current)
-			if !ident_ok(e.name) or !ident_ok(e.schema) {
+			if !name_ok(e.name) or !name_ok(e.schema) {
 				$notes = $notes.append("the enum ${e.shown}: its name is not lowercase letters, digits and `_`; its columns are written `Str`")
 			} else {
 				if !e.current and !$made_schemas.contains(e.schema) {
@@ -129,7 +129,7 @@ PgImport :: [].{
 		for d in cat.domains {
 			tname = type_name(d.schema, d.name, d.current)
 			base = scalar(d.base)
-			if !ident_ok(d.name) or !ident_ok(d.schema) {
+			if !name_ok(d.name) or !name_ok(d.schema) {
 				$notes = $notes.append("the domain ${d.shown}: its name is not lowercase letters, digits and `_`; its columns are written `Str`")
 			} else if d.base_kind != "b" or base.note != "" or d.base.ends_with("[]") {
 				$notes = $notes.append("the domain ${d.shown} over ${d.base}: no Roc type of the package holds it; its columns are written `Str`")
@@ -154,7 +154,7 @@ PgImport :: [].{
 		for t in cat.tables {
 			value = table_value(t)
 			bad = t.columns.keep_if(|c| !ident_ok(c.name)).map(|c| c.name)
-			if !ident_ok(t.name) or !ident_ok(t.schema) {
+			if !ident_ok(table_value(t)) or !name_ok(t.name) or !name_ok(t.schema) {
 				$notes = $notes.append("the table ${shown_table(t)}: its name is not lowercase letters, digits and `_`; not written")
 			} else if !bad.is_empty() {
 				$notes = $notes.append("the table ${shown_table(t)}: the columns ${Str.join_with(bad, ", ")} are not Roc field names (lowercase letters, digits and `_`, not a keyword); not written")
@@ -217,7 +217,7 @@ PgImport :: [].{
 				}
 				if c.identity and identity_pk {
 					{}
-				} else if !c.not_null or default.is_ok() {
+				} else if !c.not_null or default != Err(None) {
 					$new_fields = $new_fields.append("${c.name} ?: ${m.roc}")
 				} else {
 					$new_fields = $new_fields.append("${c.name} : ${m.roc}")
@@ -309,7 +309,7 @@ PgImport :: [].{
 			} else {
 				["#\n", "# Not written as it is in the database:\n"].concat(notes.map(|n| "# - ${n.replace_each("\n", " ")}\n"))
 			}
-		imports = ["import sql.Sql\n", "import sql.Postgres\n", "\n"]
+		import_lines = ["import sql.Sql\n", "import sql.Postgres\n", "\n"]
 		db =
 			if natives.is_empty() {
 				["\t## The database type.\n", "\tDb : Postgres.Db({})\n"]
@@ -343,7 +343,7 @@ PgImport :: [].{
 		text = Str.join_with(
 			header
 				.concat(listed)
-				.concat(imports)
+				.concat(import_lines)
 				.concat(body)
 				.concat(dialect)
 				.concat(proxies),
@@ -644,6 +644,14 @@ ident_ok = |s| match s.to_utf8() {
 	_ => Bool.False
 }
 
+## A SQL name that a Roc name can be made of: lowercase ASCII letters,
+## digits and `_`, starting with a letter (a keyword is fine: `app`).
+name_ok : Str -> Bool
+name_ok = |s| match s.to_utf8() {
+	[first, ..] if first >= 'a' and first <= 'z' => s.to_utf8().all(|b| (b >= 'a' and b <= 'z') or (b >= '0' and b <= '9') or b == '_')
+	_ => Bool.False
+}
+
 ## A label that is a Roc tag name: an ASCII capital, then letters and digits.
 tag_ok : Str -> Bool
 tag_ok = |s| match s.to_utf8() {
@@ -673,6 +681,7 @@ expect default_code("now()", "Postgres.Timestamptz", []) == Err(NotLiteral)
 expect default_code("'{}'::text[]", "List(Str)", []) == Err(NotLiteral)
 expect PgImport.requests(["app"]).map_ok(|r| r.len()) == Ok(6)
 expect PgImport.requests(["App"]).is_err()
+expect name_ok("app") and !ident_ok("app")
 
 ## Each line that is not empty, one tab further in.
 indented : Str -> Str

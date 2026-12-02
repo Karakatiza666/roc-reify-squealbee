@@ -279,10 +279,7 @@ up! = |tool, rest, what| {
 import! : MigrateCli.Tool(Sql.Db(d, c)), Str, List(Str) => Try({}, Str) where [d.Sql.Dialect]
 import! = |tool, path, rest| {
 	D : d
-	dialect = D.sql_config({}).spec().name
-	if dialect != "postgres" {
-		return Err("`import` reads the catalog of PostgreSQL; this app's database is ${dialect}")
-	}
+	postgres_only(D.sql_config({}).spec().name)?
 	module_name = MigrateCli.module_name_of(path)?
 	(schemas, args) = schema_options(rest)?
 	if Path.unix(path).exists!().map_err(Str.inspect)? {
@@ -313,6 +310,10 @@ import! = |tool, path, rest| {
 	}
 	say!("Wrote ${path}: ${catalog.tables.len().to_str()} tables, ${catalog.enums.len().to_str()} enums, ${catalog.domains.len().to_str()} domains; ${out.unwritten.len().to_str()} items not written (listed at its top). Next: `plan NAME`, then `adopt NAME`.")
 }
+
+## `import` reads PostgreSQL's catalog only.
+postgres_only : Str -> Try({}, Str)
+postgres_only = |dialect| if (dialect == "postgres") Ok({}) else Err("`import` reads the catalog of PostgreSQL; this app's database is ${dialect}")
 
 ## An unchecked statement of the importer's text, whose rows are read as they come.
 raw_rows : Str -> Sql.Prepared(Sql.Db(d, c), Sql.Unchecked.Rows) where [d.Sql.Dialect]
@@ -590,3 +591,4 @@ expect MigrateCli.module_name_of("schema.roc").is_err()
 expect MigrateCli.module_name_of("Schema").is_err()
 expect schema_options(["--schema", "app", "host", "--schema", "audit"]) == Ok((["app", "audit"], ["host"]))
 expect schema_options(["--schema"]).is_err()
+expect postgres_only("sqlite").is_err() and postgres_only("postgres") == Ok({})
