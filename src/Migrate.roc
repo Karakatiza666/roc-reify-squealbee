@@ -1350,7 +1350,7 @@ widen = |k| match k {
 ## identity as a sequence (03 R116).
 sequences : Migrate.Plan, Migrate.Table -> List(Str)
 sequences = |p, t| match p.identity {
-	Sequence => t.columns.keep_if(|c| c.identity).map(|c| Dialect.sequence_name_in(t.schema, t.name, c.name))
+	Sequence => t.columns.keep_if(|c| c.identity).map(|c| Dialect.sequence_of(p.spell.spec, t.schema, t.name, c.name))
 	Inline => []
 }
 

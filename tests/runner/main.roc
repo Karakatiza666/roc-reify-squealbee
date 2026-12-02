@@ -461,7 +461,7 @@ main! = |_args| {
 	echo!("# a server error, classified\n")
 	u = lite!(unique) ? |_| Exit(2)
 	unique_err = u.run!(older_than(1))
-	$all = check!("unique", unique_err == Err(Server(Unique({ constraint: "people.name", info: said("2067", "UNIQUE constraint failed: people.name") }))), Str.inspect(unique_err)) and $all
+	$all = check!("unique", unique_err == Err(Server(Unique({ constraint: "people.name", info: { ..said("2067", "UNIQUE constraint failed: people.name"), table: "people", column: "name" } }))), Str.inspect(unique_err)) and $all
 
 	echo!("# a decode error names the column\n")
 	b = lite!(bad_date) ? |_| Exit(2)
@@ -513,7 +513,7 @@ main! = |_args| {
 	echo!("# the second statement of a split insert fails: ROLLBACK, and its error\n")
 	fs = lite!(fail_split) ? |_| Exit(2)
 	split_failed = fs.run!(add_notes([{ text: "g" }, { text: "h", tag: "q" }]))
-	$all = check!("split failure", split_failed == Err(Server(Unique({ constraint: "notes.text", info: said("2067", "UNIQUE constraint failed: notes.text") }))), Str.inspect(split_failed)) and $all
+	$all = check!("split failure", split_failed == Err(Server(Unique({ constraint: "notes.text", info: { ..said("2067", "UNIQUE constraint failed: notes.text"), table: "notes", column: "text" } }))), Str.inspect(split_failed)) and $all
 
 	echo!("# ready_one: LIMIT 1, and the first row\n")
 	one_row = conn.run!(first_older(1))
@@ -674,7 +674,7 @@ main! = |_args| {
 			Ok((failed_write, after.affected))
 		},
 	)
-	$all = check!("split write inside a transaction", t14 == Ok((Err(Db(Server(Unique({ constraint: "notes.text", info: said("2067", "UNIQUE constraint failed: notes.text") })))), 1)), Str.inspect(t14)) and $all
+	$all = check!("split write inside a transaction", t14 == Ok((Err(Db(Server(Unique({ constraint: "notes.text", info: { ..said("2067", "UNIQUE constraint failed: notes.text"), table: "notes", column: "text" } })))), 1)), Str.inspect(t14)) and $all
 
 	echo!("# options on BEGIN: PostgreSQL's isolation level and READ ONLY\n")
 	t15 = p.transaction!({ isolation: RepeatableRead, read_only: Bool.True }, |tx| tx.run!(pg_names(1)))

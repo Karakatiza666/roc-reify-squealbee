@@ -9,9 +9,9 @@
 #                `postgres`, in a temporary table: the reply columns too
 #   rows duck    DuckDB in pipe mode (tests/relay_duckdb.py --lib), connection 0
 #   rows my      MySQL in pipe mode (tests/relay_mysql.py), connection 0
-#   rows ms      SQL Server in pipe mode (tests/relay_mssql.py), connection 0
-#                (the relays give no reply columns yet, so these are checked
-#                as on SQLite; 03 R422)
+#   rows ms      SQL Server in pipe mode (tests/relay_mssql.py), connection 0:
+#                the relay gives the reply columns (03 R421)
+#                (a relay with no reply columns is checked as on SQLite; 03 R422)
 #
 # Prints one line per check (on stderr in pipe mode, where stdout carries the
 # requests) and exits with an error when one fails.
@@ -88,7 +88,7 @@ main! = |args| {
 			conn : Sql.Conn(Ms)
 			conn = Sql.connect!(pipe_driver(0)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
 			_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE rw (k BIGINT PRIMARY KEY, tag NVARCHAR(20) NOT NULL)"))
-			checks!(conn, Untyped)
+			checks!(conn, Typed("bigint"))
 		}
 		_ => return Err(Exit(fail!("usage: rows lite | pg | duck | my | ms")))
 	}

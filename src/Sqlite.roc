@@ -110,8 +110,7 @@ Sqlite :: {}.{
 			# A `Dec` value bound as a parameter would be a REAL: refused until the
 			# `Dec` storage choices of 05 §8 exist (03 R5). The translator refuses
 			# it first, at the capture; this is for a hand-built statement.
-			Slot({ at: _, ty: Numeric(n) }) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
-			Slot({ at: _, ty: Numeric(_) }) => Err(NoForm({ what: Sqlite.dec_refused, dialect: r.dialect() }))
+			Slot({ at: _, ty: Numeric(n) }) => Err(NoForm({ what: numeric_reason(n), dialect: r.dialect() }))
 			# A nested list (03 R250) is JSON: `json_group_array` needs JSON1 (03 R253).
 			Call({ name: "json_list", args: [Scalar(Select(q))], distinct: _ }) =>
 				if r.supports("json1") {
@@ -136,8 +135,7 @@ Sqlite :: {}.{
 			Real | Double => Ok(Dialect.Pieces.text("REAL"))
 			Text | Varchar(_) | Date | Time | Timestamp | Uuid | Json | Jsonb => Ok(Dialect.Pieces.text("TEXT"))
 			Bytes => Ok(Dialect.Pieces.text("BLOB"))
-			Numeric(n) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
-			Numeric(_) => Err(NoForm({ what: Sqlite.dec_refused, dialect: r.dialect() }))
+			Numeric(n) => Err(NoForm({ what: numeric_reason(n), dialect: r.dialect() }))
 			TimestampTz => Err(NoForm({ what: "TIMESTAMPTZ", dialect: r.dialect() }))
 			ArrayOf(_) => Err(NoForm({ what: "an array type (use Sql.JsonOf(List(a)))", dialect: r.dialect() }))
 			Named(_) => (Dialect.standard.sql_type)(r, ty)
@@ -194,6 +192,12 @@ Sqlite :: {}.{
 	## results and `NUMERIC` columns all give this reason.
 	dec_refused : Str
 	dec_refused = "Dec (SQLite has no exact decimal type; until the Dec storage choices of 05 §8 exist, store an I64 in fixed units or an F64)"
+
+	## Why `Sql.Numeric` has no form on SQLite (03 R411): a column (with or
+	## without `Def.numeric`) or a captured value. `Dec` keeps its own text
+	## (`Sqlite.dec_refused`).
+	numeric_refused : Str
+	numeric_refused = "`Sql.Numeric` (SQLite has no exact decimal type; store an I64 in fixed units, or use another dialect)"
 
 	## A literal: booleans as `1` and `0`, bytes as `X'..'`. A `Dec` is refused
 	## (03 R5): SQLite would read `2.25` as a REAL.
@@ -353,6 +357,12 @@ offset_only = |offset, limit| match (offset, limit) {
 	(Ok(_), Err(_)) => Bool.True
 	_ => Bool.False
 }
+
+## Why a `Numeric` type has no form: `Dec`'s own text for its form
+## `Numeric(39, 18)` (which `Def.numeric(c, 39, 18)` also is, 03 R406), the
+## text of `Sql.Numeric` for every other (03 R411).
+numeric_reason : { precision : U16, scale : U16 } -> Str
+numeric_reason = |n| if (n.precision == 39 and n.scale == 18) Sqlite.dec_refused else Sqlite.numeric_refused
 
 Lite : Sqlite.Db({})
 
@@ -595,4 +605,15 @@ expect {
 		and sql(up([row(1, 100), [Value(Literal(Int(2))), Default]], sets, [])) == "ERROR: an upsert whose rows become more than one statement; give the rows as a list has no form on sqlite"
 		and sql(up([row(1, 100), [Value(Literal(Int(1))), Default]], Nothing, [])) == "INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (1, 100) ON CONFLICT (\"id\") DO NOTHING; INSERT INTO \"w\" AS \"t1\" (\"id\") VALUES (1) ON CONFLICT (\"id\") DO NOTHING"
 		and sql(up([[Value(Literal(Int(1))), Default], [Value(Literal(Int(2))), Default]], sets, [])) == "WITH \"reify_src\" (\"id\") AS (VALUES (1), (2)) INSERT INTO \"w\" AS \"t1\" (\"id\") SELECT \"id\" FROM \"reify_src\" WHERE (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM \"reify_src\" WHERE \"id\" IS NOT NULL GROUP BY \"id\" HAVING count(*) > 1) THEN 1 ELSE abs(-9223372036854775807 - 1 - count(*) * 0) END FROM \"reify_src\") ON CONFLICT (\"id\") DO UPDATE SET \"a\" = (\"excluded\".\"a\" + \"t1\".\"a\")"
+}
+
+# `Sql.Numeric` has its own text (03 R411): a column with or without
+# `Def.numeric`, and a captured value; `Dec`'s form keeps `dec_refused`.
+expect {
+	numeric = |ty| Ddl(CreateTable({ schema: "", name: "n", if_absent: Bool.False, columns: [{ name: "v", ty, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [] }))
+	why = "ERROR: `Sql.Numeric` (SQLite has no exact decimal type; store an I64 in fixed units, or use another dialect) has no form on sqlite"
+	sql(numeric(Numeric({ precision: 0, scale: 0 }))) == why
+		and sql(numeric(Numeric({ precision: 12, scale: 2 }))) == why
+		and sql(numeric(Numeric({ precision: 39, scale: 18 }))) == "ERROR: ${Sqlite.dec_refused} has no form on sqlite"
+		and sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Slot({ at: 0, ty: Numeric({ precision: 0, scale: 0 }) }) }] })) == why
 }

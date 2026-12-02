@@ -11,6 +11,7 @@
 import sql.Dialect
 import sql.Sql
 import sql.Duckdb
+import sql.Mssql
 
 SecondCases :: [].{
 
@@ -51,8 +52,25 @@ SecondCases :: [].{
 	mysql : List(SecondCases.Case)
 	mysql = []
 
+	## SQL Server: the writes of the builder on a table of `Sql.table_in`
+	## (`[ms_w].[items]`, 03 R402): an update, a delete and an insert with
+	## `returning` (`OUTPUT INSERTED..`).
 	mssql : List(SecondCases.Case)
-	mssql = []
+	mssql = [
+		{
+			name: "schema_writes_mssql",
+			shape: "table_in",
+			target: "mssql",
+			setup: ms_create_steps,
+			seed: ["INSERT INTO [ms_w].[items] ([id], [name]) VALUES (1, N'a'), (2, N'b')"],
+			writes: [ms_r(ms_rename(1, "c")), ms_r(ms_drop(2)), ms_r(ms_add({ id: 3, name: "d" }))],
+			returning: Ok(["{\"id\":3,\"name\":\"d\"}"]),
+			ordered: Bool.False,
+			check: ms_r(ms_all),
+			want: ["{\"id\":1,\"name\":\"c\"}", "{\"id\":3,\"name\":\"d\"}"],
+			fails: Bool.False,
+		},
+	]
 }
 
 # ---------------------------------------------------------------------------
@@ -120,3 +138,30 @@ list_case = |name, writes, want| {
 	want,
 	fails: Bool.False,
 }
+
+# ------------------------------------------------------------ SQL Server
+
+Ms : Mssql.Db({})
+
+MsItem : { id : I64, name : Str }
+
+ms_items : Sql.Table(Ms, MsItem, MsItem)
+ms_items = Sql.table_in("ms_w", "items")
+
+ms_items_def : Sql.Defined(Ms)
+ms_items_def = ms_items.define().primary_key(|i| i.id).done()
+
+ms_create_steps : List(Str)
+ms_create_steps = (Sql.create([ms_items_def]).to_sql() ?? []).map(|x| x.sql)
+
+ms_r : Sql.Prepared(Ms, out) -> SecondCases.R
+ms_r = |p| { steps: p.to_sql(), params: p.params() }
+
+ms_rename = |id, name| Sql.update(ms_items, |i| i.id == id, |i| { ..i, name }).ready()
+
+ms_drop = |id| Sql.delete(ms_items, |i| i.id == id).ready()
+
+ms_add = |row| Sql.insert(ms_items, row).returning(|i| { id: i.id, name: i.name }).ready()
+
+ms_all : Sql.Prepared(Ms, List(MsItem))
+ms_all = Sql.from(ms_items).ready()

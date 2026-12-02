@@ -32,7 +32,7 @@ The user guide of roc-reify-squealbee, page by page, with each section. The API 
 
 | Page | Sections |
 | --- | --- |
-| [SQLite](sqlite.md) | [What is different](sqlite.md#what-is-different); [Migrations](sqlite.md#migrations); [Case mappings nest only once before 3.46](sqlite.md#case-mappings-nest-only-once-before-346) |
+| [SQLite](sqlite.md) | [What is different](sqlite.md#what-is-different); [Server errors](sqlite.md#server-errors); [Scripts](sqlite.md#scripts); [Exact decimals](sqlite.md#exact-decimals); [What a driver may add](sqlite.md#what-a-driver-may-add); [Migrations](sqlite.md#migrations); [Case mappings nest only once before 3.46](sqlite.md#case-mappings-nest-only-once-before-346) |
 | [DuckDB](duckdb.md) | [What is different](duckdb.md#what-is-different); [Migrations](duckdb.md#migrations) |
 | [MySQL](mysql.md) | [What is different](mysql.md#what-is-different); [Migrations](mysql.md#migrations), with [After a failed section](mysql.md#after-a-failed-section) |
 | [SQL Server](mssql.md) | [What is different](mssql.md#what-is-different); [Migrations](mssql.md#migrations) |

@@ -1,0 +1,3 @@
+numeric_precision_mssql.roc:17:1
+compile time crash
+`DECIMAL(40, 2)` (SQL Server's most precision is 38: `Def.numeric(c, p, s)` with p at most 38) has no form on mssql

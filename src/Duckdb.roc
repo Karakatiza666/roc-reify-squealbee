@@ -58,6 +58,7 @@ Duckdb :: {}.{
 		migrations: {
 			transactional_ddl: Bool.True,
 			alter: Copy,
+			sequence_in_schema: Bool.True,
 			rebuild_outside: { before: [], after: [] },
 			drop_dependents: Bool.False,
 			identity: Sequence,
