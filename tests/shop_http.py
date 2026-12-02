@@ -82,6 +82,10 @@ check('the same sku again: an upsert, the stock grows', 'PUT', '/products', prod
 check('a barcode that another product has: 409 that names the barcode (unique_index)', 'PUT', '/products', product('CUP-1', 'Cup', 'kitchen', 700, 1, '4006381333931'), 409, {'error': 'the barcode is taken'})
 check('the barcode of another product again: 409 that names the barcode', 'PUT', '/products', product('POT-1', 'Pot', 'kitchen', 3000, 1, '5000112637922'), 409, {'error': 'the barcode is taken'})
 check('a bad body: 400', 'PUT', '/products', {'sku': 'X'}, 400, test=error)
+# PostgreSQL refuses a byte 0 in a text value: not the client's kind of
+# error, so a 500 with a generic body; the error's text goes to the server's
+# log only (scripts/examples.sh looks for it there).
+check('an unexpected error: 500 with a generic body, no detail', 'PUT', '/products', product('NUL-1', 'a\u0000b', 'kitchen', 100, 1), 500, {'error': 'internal error'})
 mug = {'id': 1, 'sku': 'MUG-1', 'name': 'Mug, blue', 'category': 'kitchen', 'price': 950, 'stock': 15, 'barcode': '4006381333931'}
 tea = {'id': 3, 'sku': 'TEA-1', 'name': 'Green tea', 'category': 'pantry', 'price': 450, 'stock': 20, 'barcode': '5000112637922'}
 jam = {'id': 4, 'sku': 'JAM-1', 'name': 'Jam', 'category': 'pantry', 'price': 300, 'stock': 8}

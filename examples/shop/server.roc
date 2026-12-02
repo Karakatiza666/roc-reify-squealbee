@@ -28,6 +28,7 @@ app [Context, program] {
 import pf.Env
 import pf.OsStr
 import pf.Server
+import pf.Stderr
 import pf.Stdout
 import pf.UnixTime
 import http.Response
@@ -85,12 +86,11 @@ respond! = |request, context| {
 	body = request.body().with_limit(64 * 1024).read_all!() ?? []
 	conn = match Sql.connect!(PgServer.driver(context.pg)) {
 		Ok(c) => c
-		# At most 64 streams at once: the next connect is CapacityExhausted.
-		Err(e) => return reply(if (Str.inspect(e).contains("CapacityExhausted")) 503 else 500, problem(Str.inspect(e)))
+		Err(e) => return reply(unavailable!(e))
 	}
-	(status, text) = route!(conn, request.method(), path, param(query), body)
+	answered = route!(conn, request.method(), path, param(query), body)
 	conn.close!()
-	reply(status, text)
+	reply(answered)
 }
 
 ## The answer to one request: a status and a JSON body. Every error is a
@@ -102,20 +102,20 @@ route! = |conn, method, path, arg, body| match (method, path) {
 			Ok(product) =>
 				match conn.run!(Shop.stock_product(product)) {
 					Ok(row) => (200, Json.to_str(row))
-					Err(e) => failed(e)
+					Err(e) => failed!(e)
 				}
 			Err(why) => (400, problem(why))
 		}
 	(GET, "/products") =>
 		match U64.from_str(arg("page")) {
-			Ok(page) if page > 0 => answer(conn.run!(Shop.product_page(page - 1)))
+			Ok(page) if page > 0 => answer!(conn.run!(Shop.product_page(page - 1)))
 			_ => (400, problem("page is a number from 1"))
 		}
 	(GET, "/products/barcode") =>
 		match conn.run!(Shop.by_barcode(arg("code"))) {
 			Ok(Ok(product)) => (200, Json.to_str(product))
 			Ok(Err(NotFound)) => (404, problem("no product has that barcode"))
-			Err(e) => failed(e)
+			Err(e) => failed!(e)
 		}
 	(POST, "/customers") =>
 		match parse(body) {
@@ -124,7 +124,7 @@ route! = |conn, method, path, arg, body| match (method, path) {
 					# `{ id: id }`, not `{ id }`: braces around one name are a block,
 					# whose value is `id`.
 					Ok(id) => (201, Json.to_str({ id: id }))
-					Err(e) => failed(e)
+					Err(e) => failed!(e)
 				}
 			Err(why) => (400, problem(why))
 		}
@@ -135,17 +135,17 @@ route! = |conn, method, path, arg, body| match (method, path) {
 					Ok(placed) => (201, Json.to_str(placed))
 					Err(App(Short(sku))) => (409, problem("not enough in stock: ${sku}"))
 					Err(App(Empty)) => (400, problem("an order has lines"))
-					Err(Db(e)) | Err(TooManyRetries(e)) => failed(e)
+					Err(Db(e)) | Err(TooManyRetries(e)) => failed!(e)
 				}
 			Err(why) => (400, problem(why))
 		}
 	(GET, "/orders") =>
 		match I64.from_str(arg("customer")) {
-			Ok(id) => answer(conn.run!(Shop.orders_of(id)).map_ok(|os| os.map(|o| { id: o.id, total: o.total, placed: o.placed.to_str(), lines: o.lines })))
+			Ok(id) => answer!(conn.run!(Shop.orders_of(id)).map_ok(|os| os.map(|o| { id: o.id, total: o.total, placed: o.placed.to_str(), lines: o.lines })))
 			Err(_) => (400, problem("customer is a number"))
 		}
-	(GET, "/orders/latest") => answer(conn.run!(Shop.latest_orders({})))
-	(GET, "/best-sellers") => answer(conn.run!(Shop.best_sellers({})))
+	(GET, "/orders/latest") => answer!(conn.run!(Shop.latest_orders({})))
+	(GET, "/best-sellers") => answer!(conn.run!(Shop.best_sellers({})))
 	_ => (404, problem("no such path"))
 }
 
@@ -189,26 +189,47 @@ parse = |bytes| match Str.from_utf8(bytes) {
 }
 
 ## A list of rows, or the error.
-answer : Try(a, Sql.Error) -> (U16, Str) where [a.Encoding.Json.Encodable([])]
-answer = |result| match result {
+answer! : Try(a, Sql.Error) => (U16, Str) where [a.Encoding.Json.Encodable([])]
+answer! = |result| match result {
 	Ok(rows) => (200, Json.to_str(rows))
-	Err(e) => failed(e)
+	Err(e) => failed!(e)
 }
 
 # snippet: unique
-## A unique key, a check or a foreign key is the client's fault: 409.
-failed : Sql.Error -> (U16, Str)
-failed = |e| match (Sql.unique_columns(Shop.schema, e), e) {
+## A unique key, a check or a foreign key is the client's fault: 409 with
+## the shop's own text. Any other error is the server's: its whole text goes
+## to the log (stderr), and the client gets a 500 with a generic body, since
+## `e.to_str()` can name tables, columns and values.
+failed! : Sql.Error => (U16, Str)
+failed! = |e| match client_fault(e) {
+	Ok(text) => (409, problem(text))
+	Err(NotClients) => {
+		_ = Stderr.line!("internal error: ${e.to_str()}")
+		(500, problem("internal error"))
+	}
+}
+
+client_fault : Sql.Error -> Try(Str, [NotClients])
+client_fault = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 	# Which key of the schema the value repeats (Shop.roc: `unique` and `unique_index`).
-	(Ok({ table: "customers", columns: ["email"] }), _) => (409, problem("the email is taken"))
-	(Ok({ table: "products", columns: ["barcode"] }), _) => (409, problem("the barcode is taken"))
-	(_, Server(Unique(_))) => (409, problem("a value that must be unique is taken"))
-	(_, Server(ForeignKey(_))) => (409, problem("no such row"))
-	(_, Server(Check(_))) => (409, problem("a value is out of range"))
-	_ => (500, problem(e.to_str()))
+	(Ok({ table: "customers", columns: ["email"] }), _) => Ok("the email is taken")
+	(Ok({ table: "products", columns: ["barcode"] }), _) => Ok("the barcode is taken")
+	(_, Server(Unique(_))) => Ok("a value that must be unique is taken")
+	(_, Server(ForeignKey(_))) => Ok("no such row")
+	(_, Server(Check(_))) => Ok("a value is out of range")
+	_ => Err(NotClients)
 }
 
 # snippet end: unique
+
+## A connect that failed: 503 when the process has its 64 streams open (the
+## next connect is CapacityExhausted), else 500. The error goes to the log,
+## not to the client.
+unavailable! : Sql.Error => (U16, Str)
+unavailable! = |e| {
+	_ = Stderr.line!("cannot connect: ${e.to_str()}")
+	if (Str.inspect(e).contains("CapacityExhausted")) (503, problem("busy, try again")) else (500, problem("internal error"))
+}
 
 problem : Str -> Str
 problem = |text| Json.to_str({ error: text })
@@ -225,8 +246,8 @@ param = |query| |name| {
 	found.first() ?? ""
 }
 
-reply : U16, Str -> Try(Server.Outcome, _)
-reply = |status, text| Ok(Server.respond(Response.from_status(status).with_body(text.to_utf8())))
+reply : (U16, Str) -> Try(Server.Outcome, _)
+reply = |(status, text)| Ok(Server.respond(Response.from_status(status).with_body(text.to_utf8())))
 
 say! : Str => I64
 say! = |line| {
@@ -242,11 +263,12 @@ unique = |name| Server(Unique({ constraint: name, info: Dialect.info_of({ code: 
 
 expect param("page=2&x=1")("page") == "2"
 expect param("page=2&x=1")("y") == ""
-expect failed(unique("")) == (409, "{\"error\":\"a value that must be unique is taken\"}")
-expect failed(unique("customers_email_unique")) == (409, "{\"error\":\"the email is taken\"}")
-expect failed(unique("products_barcode_unique")) == (409, "{\"error\":\"the barcode is taken\"}")
-expect failed(unique("products_sku_unique")) == (409, "{\"error\":\"a value that must be unique is taken\"}")
+expect client_fault(unique("")) == Ok("a value that must be unique is taken")
+expect client_fault(unique("customers_email_unique")) == Ok("the email is taken")
+expect client_fault(unique("products_barcode_unique")) == Ok("the barcode is taken")
+expect client_fault(unique("products_sku_unique")) == Ok("a value that must be unique is taken")
 # The key by the schema, whatever the engine calls it (SQLite names the columns).
-expect failed(unique("customers.email")) == (409, "{\"error\":\"the email is taken\"}")
-expect failed(Server(Check({ constraint: "products_stock_check", info: Dialect.info_of({ code: "23514", message: "m" }) }))) == (409, "{\"error\":\"a value is out of range\"}")
-expect failed(Server(Other(Dialect.info_of({ code: "42601", message: "syntax error", position: 8 })))) == (500, "{\"error\":\"server error 42601: syntax error\\nposition: 8\"}")
+expect client_fault(unique("customers.email")) == Ok("the email is taken")
+expect client_fault(Server(Check({ constraint: "products_stock_check", info: Dialect.info_of({ code: "23514", message: "m" }) }))) == Ok("a value is out of range")
+# Not the client's fault: `failed!` logs it and sends "internal error".
+expect client_fault(Server(Other(Dialect.info_of({ code: "42601", message: "syntax error", position: 8 })))) == Err(NotClients)

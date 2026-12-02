@@ -194,7 +194,7 @@ Every class of a `Server(..)` error carries `info : Dialect.ServerInfo`, all tha
 | `e.info()` | `Ok(info)` for a `Server(..)` error, `Err(NotServer)` for another error |
 | `e.to_str()` | The error as text for a log, one fact per line. For a server error, the first line has the code, the class with its key, and the message, then one line per field that is not empty: `server error 23505 (unique key "users_email_unique"): duplicate key value violates unique constraint "users_email_unique"`, `detail: Key (email)=(a@b.c) already exists.`, `table: public.users`. Every other error is one line (`connection error: ..`, `decode error in column "age": ..`) |
 
-Show `to_str()` to a developer, in a log or an HTTP 500 body. To a user, show your own text for the class: the server's message can name tables and values.
+Write `to_str()` to a log, for a developer. Do not send it to a client, not even in an HTTP 500 body: the server's message and its fields can name tables, columns and values. To a user, show your own text for the class, and a generic text (such as `internal error`) for an error that is not the user's fault, as the shop example below does.
 
 ### Which key a unique error is about
 
@@ -202,16 +202,28 @@ Show `to_str()` to a developer, in a log or an HTTP 500 body. To a user, show yo
 
 <!-- snippet: examples/shop/server.roc#unique -->
 ```roc
-## A unique key, a check or a foreign key is the client's fault: 409.
-failed : Sql.Error -> (U16, Str)
-failed = |e| match (Sql.unique_columns(Shop.schema, e), e) {
+## A unique key, a check or a foreign key is the client's fault: 409 with
+## the shop's own text. Any other error is the server's: its whole text goes
+## to the log (stderr), and the client gets a 500 with a generic body, since
+## `e.to_str()` can name tables, columns and values.
+failed! : Sql.Error => (U16, Str)
+failed! = |e| match client_fault(e) {
+	Ok(text) => (409, problem(text))
+	Err(NotClients) => {
+		_ = Stderr.line!("internal error: ${e.to_str()}")
+		(500, problem("internal error"))
+	}
+}
+
+client_fault : Sql.Error -> Try(Str, [NotClients])
+client_fault = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 	# Which key of the schema the value repeats (Shop.roc: `unique` and `unique_index`).
-	(Ok({ table: "customers", columns: ["email"] }), _) => (409, problem("the email is taken"))
-	(Ok({ table: "products", columns: ["barcode"] }), _) => (409, problem("the barcode is taken"))
-	(_, Server(Unique(_))) => (409, problem("a value that must be unique is taken"))
-	(_, Server(ForeignKey(_))) => (409, problem("no such row"))
-	(_, Server(Check(_))) => (409, problem("a value is out of range"))
-	_ => (500, problem(e.to_str()))
+	(Ok({ table: "customers", columns: ["email"] }), _) => Ok("the email is taken")
+	(Ok({ table: "products", columns: ["barcode"] }), _) => Ok("the barcode is taken")
+	(_, Server(Unique(_))) => Ok("a value that must be unique is taken")
+	(_, Server(ForeignKey(_))) => Ok("no such row")
+	(_, Server(Check(_))) => Ok("a value is out of range")
+	_ => Err(NotClients)
 }
 
 ```
