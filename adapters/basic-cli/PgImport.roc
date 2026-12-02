@@ -123,7 +123,7 @@ PgImport :: [].{
 				$natives = $natives.append((tname, e.shown))
 				tags = !e.labels.is_empty() and e.labels.all(tag_ok)
 				$types = $types.append({ sql: e.shown, roc: "${module_name}.${tname}", tags })
-				$codecs = $codecs.append(if (tags) tag_enum_text(e, tname) else str_enum_text(e, tname, "${module_name}.${tname}"))
+				$codecs = $codecs.append(if (tags) tag_enum_text(e, tname, "${module_name}.${tname}") else str_enum_text(e, tname, "${module_name}.${tname}"))
 			}
 		}
 		for d in cat.domains {
@@ -144,7 +144,7 @@ PgImport :: [].{
 				$setup = $setup.append("CREATE DOMAIN ${d.shown} AS ${d.base}${default}${not_null}${Str.join_with(checks, "")}")
 				$natives = $natives.append((tname, d.shown))
 				$types = $types.append({ sql: d.shown, roc: "${module_name}.${tname}", tags: Bool.False })
-				$codecs = $codecs.append(domain_text(d, tname, base.roc))
+				$codecs = $codecs.append(domain_text(d, tname, "${module_name}.${tname}", base.roc))
 			}
 		}
 
@@ -314,7 +314,7 @@ PgImport :: [].{
 			if natives.is_empty() {
 				["\t## The database type.\n", "\tDb : Postgres.Db({})\n"]
 			} else {
-				items = natives.map(|(roc, sql)| "Postgres.native_type(${snake(roc)}_type, \"${sql}\")")
+				items = natives.map(|(roc, sql)| "Postgres.native_type(${snake(roc)}_type, \"${sql}\", Code.prim(${module_name}.${roc}.is_eq))")
 				[
 					"\t## The database type: PostgreSQL with the database's own enum and domain types.\n",
 					"\tDb : Sql.Db(${module_name}Dialect, Postgres.Caps({ native_types : {} }))\n",
@@ -430,7 +430,7 @@ column_type = |c, types| {
 
 ## The Roc code of a literal default for a column of the Roc type `roc`.
 default_code : Str, Str, List({ sql : Str, roc : Str, tags : Bool }) -> Try(Str, [NotLiteral])
-default_code = |text, roc, types| {
+default_code = |text, roc, _types| {
 	quoted = quoted_literal(text)
 	int_ok = |s| s.to_utf8().all(|b| (b >= '0' and b <= '9') or b == '-') and I64.from_str(s).is_ok()
 	match quoted {
@@ -440,10 +440,7 @@ default_code = |text, roc, types| {
 			} else if (roc == "I64" or roc == "I32" or roc == "I16") and int_ok(inner) {
 				Ok(inner)
 			} else {
-				match types.find_first(|t| t.roc == roc and t.tags) {
-					Ok(t) if tag_ok(inner) => Ok("${t.roc}.${inner}")
-					_ => Err(NotLiteral)
-				}
+				Err(NotLiteral)
 			}
 		Err(_) =>
 			if roc == "Bool" and text == "true" {
@@ -490,8 +487,30 @@ roc_string : Str -> Str
 roc_string = |s| "\"${s.replace_each("\\", "\\\\").replace_each("\"", "\\\"").replace_each("$", "\\$").replace_each("\n", "\\n").replace_each("\t", "\\t")}\""
 
 ## An enum whose labels are tag names: a nominal tag union.
-tag_enum_text : PgImport.Enum, Str -> Str
-tag_enum_text = |e, tname| "## The enum ${e.shown}.\n${tname} := [${Str.join_with(e.labels, ", ")}].{\n\tis_eq : _\n\tparser_for : _\n\tencoder_for : _\n}\n"
+tag_enum_text : PgImport.Enum, Str, Str -> Str
+tag_enum_text = |e, tname, q| {
+	tags = "[${Str.join_with(e.labels, ", ")}]"
+	Str.join_with(
+		[
+			"## The enum ${e.shown}: one of its labels. `from_tag` and `tag` convert;\n",
+			"## `==` is SQL's `=` in a lambda.\n",
+			"${tname} :: ${tags}.{\n",
+			"\tfrom_tag : ${tags} -> ${q}\n",
+			"\tfrom_tag = |t| ${tname}.(t)\n",
+			"\n",
+			"\ttag : ${q} -> ${tags}\n",
+			"\ttag = |${tname}.(t)| t\n",
+			"\n",
+			"\tis_eq : ${q}, ${q} -> Bool\n",
+			"\tis_eq = |${tname}.(a), ${tname}.(b)| a == b\n",
+			"\n",
+			"\tparser_for : _\n",
+			"\tencoder_for : _\n",
+			"}\n",
+		],
+		"",
+	)
+}
 
 ## An enum with a label that is not a tag name: an opaque `Str`.
 str_enum_text : PgImport.Enum, Str, Str -> Str
@@ -533,8 +552,27 @@ str_enum_text = |e, bare, t|
 	)
 
 ## A domain: a nominal type over the Roc type of its base.
-domain_text : PgImport.Domain, Str, Str -> Str
-domain_text = |d, tname, base| "## The domain ${d.shown} over ${d.base}.\n${tname} := ${base}.{\n\tis_eq : _\n\tparser_for : _\n\tencoder_for : _\n}\n"
+domain_text : PgImport.Domain, Str, Str, Str -> Str
+domain_text = |d, tname, q, base| Str.join_with(
+	[
+		"## The domain ${d.shown} over ${d.base}. `from_value` and `value` convert;\n",
+		"## `==` is SQL's `=` in a lambda.\n",
+		"${tname} :: ${base}.{\n",
+		"\tfrom_value : ${base} -> ${q}\n",
+		"\tfrom_value = |v| ${tname}.(v)\n",
+		"\n",
+		"\tvalue : ${q} -> ${base}\n",
+		"\tvalue = |${tname}.(v)| v\n",
+		"\n",
+		"\tis_eq : ${q}, ${q} -> Bool\n",
+		"\tis_eq = |${tname}.(a), ${tname}.(b)| a == b\n",
+		"\n",
+		"\tparser_for : _\n",
+		"\tencoder_for : _\n",
+		"}\n",
+	],
+	"",
+)
 
 action_of : Str -> Str
 action_of = |code| match code {
@@ -628,7 +666,7 @@ expect quoted_literal("now()").is_err()
 expect roc_string("a\"b\\c\$d") == "\"a\\\"b\\\\c\\\$d\""
 expect scalar("numeric(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", note: "" }
 expect scalar("character varying(40)").note == "character varying(40) is written `Str`, whose column is TEXT"
-expect default_code("'Calm'::mood", "Mood", [{ sql: "mood", roc: "Mood", tags: Bool.True }]) == Ok("Mood.Calm")
+expect default_code("'Calm'::mood", "Schema.Mood", [{ sql: "mood", roc: "Schema.Mood", tags: Bool.True }]) == Err(NotLiteral)
 expect default_code("true", "Bool", []) == Ok("Bool.True")
 expect default_code("'-1'::integer", "I32", []) == Ok("-1")
 expect default_code("now()", "Postgres.Timestamptz", []) == Err(NotLiteral)

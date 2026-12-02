@@ -105,14 +105,14 @@ main! = |args| {
 		Err(e) => Err(Str.inspect(e))
 	}
 	people_written = [
-		conn.run!(add_person("a@x", Schema.Mood.Happy, Ok(Schema.PositiveInt.(30)))),
-		conn.run!(add_person("b@x", Schema.Mood.Sad, Err(Null))),
-		conn.run!(add_person("c@x", Schema.Mood.Happy, Err(Null))),
+		conn.run!(add_person("a@x", Schema.Mood.from_tag(Happy), Ok(Schema.PositiveInt.from_value(30)))),
+		conn.run!(add_person("b@x", Schema.Mood.from_tag(Sad), Err(Null))),
+		conn.run!(add_person("c@x", Schema.Mood.from_tag(Happy), Err(Null))),
 	]
 		.map(|w| w.map_ok(|_| {}).map_err(Str.inspect))
-	zero_age = server_code(conn.run!(add_person("d@x", Schema.Mood.Calm, Ok(Schema.PositiveInt.(0)))))
-	happy = conn.run!(in_mood(Schema.Mood.Happy)).map_err(Str.inspect)
-	read = conn.run!(everyone).map_ok(|ps| ps.map(|p| (p.email, p.mood == Schema.Mood.Happy, p.age.map_ok(|a| a == Schema.PositiveInt.(30))))).map_err(Str.inspect)
+	zero_age = server_code(conn.run!(add_person("d@x", Schema.Mood.from_tag(Calm), Ok(Schema.PositiveInt.from_value(0)))))
+	happy = conn.run!(in_mood(Schema.Mood.from_tag(Happy))).map_err(Str.inspect)
+	read = conn.run!(everyone).map_ok(|ps| ps.map(|p| (p.email, p.mood == Schema.Mood.from_tag(Happy), p.age.map_ok(|a| a == Schema.PositiveInt.from_value(30))))).map_err(Str.inspect)
 	in_progress = Schema.AppTaskState.from_str("in_progress") ?? crash "a label"
 	first_id = match conn.run!(everyone) {
 		Ok([p, ..]) => p.id

@@ -5,8 +5,16 @@ app [] { sql: "../../src/main.roc" }
 import sql.Sql
 import sql.Postgres
 
-Mood := [Calm, Happy].{
-	is_eq : _
+Mood :: [Calm, Happy].{
+	from_tag : [Calm, Happy] -> Mood
+	from_tag = |t| Mood.(t)
+
+	tag : Mood -> [Calm, Happy]
+	tag = |Mood.(t)| t
+
+	is_eq : Mood, Mood -> Bool
+	is_eq = |Mood.(a), Mood.(b)| a == b
+
 	parser_for : _
 	encoder_for : _
 }
@@ -20,7 +28,7 @@ App :: {}.{
 }
 
 app_config : Sql.Config
-app_config = Postgres.config([Postgres.native_types([Postgres.native_type(mood_type, "mood")], ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')"])])
+app_config = Postgres.config([Postgres.native_types([Postgres.native_type(mood_type, "mood", Code.prim(Mood.is_eq))], ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')"])])
 
 Pg : Sql.Db(App, Postgres.Caps({ native_types : {} }))
 

@@ -252,24 +252,28 @@ Postgres :: {}.{
 	## A column type that the database defines (`CREATE TYPE mood AS ENUM ..`,
 	## `CREATE DOMAIN ..`), for the plugin of `native_types` (03 R305): a
 	## column of the Roc type `t` is written `name` in DDL, with no `CHECK` of
-	## the package, and a captured value binds as `$n::name`. `t` is a nominal
-	## or opaque type of your own that reads and binds as a column type does:
-	## a tag union without payloads whose tag names are the enum's labels
-	## exactly (`Mood := [Calm, Happy]` with `is_eq`, `parser_for` and `encoder_for` derived),
-	## an opaque `Str` with its own `parser_for` and `encoder_for` for labels
-	## that are not tag names (`in_progress`), or a wrapped type for a domain
-	## (`PositiveInt := I32.{ .. }`). `name` is the type's name as SQL writes
-	## it: `mood`, or `app.state` for a type of another schema.
+	## the package, and a captured value binds as `$n::name`. `t` is an opaque
+	## type of your own that reads and binds as a column type does: a tag union
+	## without payloads whose tag names are the enum's labels exactly
+	## (`Mood :: [Calm, Happy]`, `parser_for` and `encoder_for` derived), a
+	## `Str` with its own `parser_for` and `encoder_for` for labels that are
+	## not tag names (`in_progress`), or the base type of a domain
+	## (`PositiveInt :: I32`). `name` is the type's name as SQL writes it:
+	## `mood`, or `app.state` for a type of another schema.
+	##
+	## `equal` is `Code.prim(T.is_eq)` of the type's own `is_eq`, written by
+	## hand (`is_eq = |Mood.(a), Mood.(b)| a == b`): a function of an opaque
+	## type reaches the translator by name, so `==` on the type in a lambda
+	## is SQL's `=`. A derived `is_eq : _` has no name for `Code.prim`.
 	##
 	## ```roc
 	## mood : Code.Proxy(Mood)
 	## mood = Code.proxy()
 	##
-	## Postgres.native_type(mood, "mood")
+	## Postgres.native_type(mood, "mood", Code.prim(Mood.is_eq))
 	## ```
-	native_type : Code.Proxy(t), Str -> Postgres.NativeType where [t.is_eq : t, t -> Bool]
-	native_type = |_, name| {
-		T : t
+	native_type : Code.Proxy(t), Str, Code.PrimId -> Postgres.NativeType
+	native_type = |_, name, equal| {
 		proxy : Code.Proxy(t)
 		proxy = Code.proxy()
 		if !native_name_ok(name) {
@@ -281,7 +285,7 @@ Postgres :: {}.{
 			Named(n, _, _) if n != "Builtin.Try" => { type: Code.type_id(proxy), name: n, sql_type: Named(name) }
 			_ => crash "Postgres.native_type: the type ${ty.name()} has no name of its own; a native type is a nominal (`:=`) or opaque (`::`) type"
 		}
-		{ column, equal: { prim: Code.prim(T.is_eq), name: "${column.name}.is_eq", lower: same_instant } }
+		{ column, equal: { prim: equal, name: "${column.name}.is_eq", lower: same_instant } }
 	}
 
 	## A native column type (`native_type`): the column type, and the type's
@@ -580,25 +584,26 @@ expect pg_ddl(SetSchema({ schema: "app", table: "t", to: "audit" })) == "ALTER T
 expect pg_ddl(DropConstraint({ schema: "app", table: "t", name: "k", kind: Unique })) == "ALTER TABLE \"app\".\"t\" DROP CONSTRAINT \"k\""
 
 # Native enum and domain columns (03 R305): the plugin type wins over the
-# TEXT-with-CHECK form of a union, in DDL and in the cast of a slot.
-NativeMood := [Calm, Happy].{
-	is_eq : _
+# TEXT-with-CHECK form of a union, in DDL and in the cast of a slot; `==` of
+# the type is a `Prim` (a function of an opaque type), lowered to `=`.
+NativeMood :: [Calm, Happy].{
+	from_tag : [Calm, Happy] -> NativeMood
+	from_tag = |t| NativeMood.(t)
+
+	is_eq : NativeMood, NativeMood -> Bool
+	is_eq = |NativeMood.(a), NativeMood.(b)| a == b
+
 	parser_for : _
 	encoder_for : _
 }
 
-HandMood := [Calm, Happy].{
-	is_eq : HandMood, HandMood -> Bool
-	is_eq = |HandMood.(a), HandMood.(b)| a == b
-	parser_for : _
-	encoder_for : _
-}
+NativeAge :: I32.{
+	from_i32 : I32 -> NativeAge
+	from_i32 = |n| NativeAge.(n)
 
-hand_mood : Code.Proxy(HandMood)
-hand_mood = Code.proxy()
+	is_eq : NativeAge, NativeAge -> Bool
+	is_eq = |NativeAge.(a), NativeAge.(b)| a == b
 
-NativeAge := I32.{
-	is_eq : _
 	parser_for : _
 	encoder_for : _
 }
@@ -610,7 +615,7 @@ native_age : Code.Proxy(NativeAge)
 native_age = Code.proxy()
 
 native_config : Sql.Config
-native_config = Postgres.config([Postgres.native_types([Postgres.native_type(native_mood, "mood"), Postgres.native_type(native_age, "app.positive_int"), Postgres.native_type(hand_mood, "hand_mood")], ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')", "CREATE DOMAIN app.positive_int AS integer CHECK (VALUE > 0)"])])
+native_config = Postgres.config([Postgres.native_types([Postgres.native_type(native_mood, "mood", Code.prim(NativeMood.is_eq)), Postgres.native_type(native_age, "app.positive_int", Code.prim(NativeAge.is_eq))], ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')", "CREATE DOMAIN app.positive_int AS integer CHECK (VALUE > 0)"])])
 
 NativeDialect :: {}.{
 	sql_config : {} -> Sql.Config
@@ -619,9 +624,9 @@ NativeDialect :: {}.{
 
 NativePg : Sql.Db(NativeDialect, Postgres.Caps({ native_types : {} }))
 
-Feeling : { id : I64, mood : NativeMood, age : Try(NativeAge, [Null]), plain : [Calm, Happy], hand : HandMood }
+Feeling : { id : I64, mood : NativeMood, age : Try(NativeAge, [Null]), plain : [Calm, Happy] }
 
-feelings : Sql.Table(NativePg, Feeling, { mood : NativeMood, age ?: NativeAge, plain : [Calm, Happy], hand : HandMood })
+feelings : Sql.Table(NativePg, Feeling, { mood : NativeMood, age ?: NativeAge, plain : [Calm, Happy] })
 feelings = Sql.table("feelings")
 
 feelings_def : Sql.Defined(NativePg)
@@ -630,14 +635,11 @@ feelings_def = feelings.define().identity(|f| f.id).done()
 by_mood : NativeMood -> Sql.Prepared(NativePg, List(I64))
 by_mood = |m| Sql.from(feelings).filter(|f| f.mood == m).select(|f| f.id).ready()
 
-calm_ones : Sql.Prepared(NativePg, List(I64))
-calm_ones = Sql.from(feelings).filter(|f| f.mood == NativeMood.Calm).select(|f| f.id).ready()
+by_age : Try(NativeAge, [Null]) -> Sql.Prepared(NativePg, List(I64))
+by_age = |a| Sql.from(feelings).filter(|f| f.age == a).select(|f| f.id).ready()
 
 add_feeling : NativeMood, NativeAge -> Sql.Prepared(NativePg, Sql.Written)
-add_feeling = |mood, age| Sql.insert(feelings, { mood, age, plain: Happy, hand: HandMood.Calm }).ready()
-
-by_hand : HandMood -> Sql.Prepared(NativePg, List(I64))
-by_hand = |m| Sql.from(feelings).filter(|f| f.hand == m).select(|f| f.id).ready()
+add_feeling = |mood, age| Sql.insert(feelings, { mood, age, plain: Happy }).ready()
 
 native_setup : Sql.Prepared(NativePg, {})
 native_setup = Sql.setup({})
@@ -649,10 +651,9 @@ sqls = |p| match p.to_sql() {
 }
 
 expect sqls(Sql.create([feelings_def])) == ["CREATE TABLE \"feelings\" (\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL, \"mood\" mood NOT NULL, \"age\" app.positive_int, \"plain\" TEXT NOT NULL CHECK (\"plain\" IN ('Calm', 'Happy')), PRIMARY KEY (\"id\"))"]
-expect sqls(by_mood(NativeMood.Calm)) == ["SELECT \"t1\".\"id\" AS \"value\" FROM \"feelings\" AS \"t1\" WHERE (\"t1\".\"mood\" = $1::mood)"]
-expect sqls(calm_ones) == ["x"]
-expect sqls(by_hand(HandMood.Calm)) == ["x"]
-expect sqls(add_feeling(NativeMood.Calm, NativeAge.(3))) == ["x"]
+expect sqls(by_mood(NativeMood.from_tag(Calm))) == ["SELECT \"t1\".\"id\" AS \"value\" FROM \"feelings\" AS \"t1\" WHERE (\"t1\".\"mood\" = $1::mood)"]
+expect sqls(by_age(Ok(NativeAge.from_i32(3)))) == ["x"]
+expect sqls(add_feeling(NativeMood.from_tag(Calm), NativeAge.from_i32(3))) == ["INSERT INTO \"feelings\" AS \"t1\" (\"mood\", \"age\", \"plain\") VALUES ($1::mood, $2::app.positive_int, $3::TEXT)"]
 expect sqls(native_setup) == ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')", "CREATE DOMAIN app.positive_int AS integer CHECK (VALUE > 0)"]
 expect Sql.conflicts({ ..Postgres.spec, name: "sqlite" }, [Postgres.native_types([], [])]) == ["the plugin native_types (`Postgres.native_types`) is for PostgreSQL; sqlite has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"]
 expect Sql.conflicts(Postgres.spec, [Postgres.native_types([], [])]) == []

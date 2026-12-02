@@ -7,15 +7,32 @@ import sql.Postgres
 
 # snippet: types
 ## `CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')`: the labels are tag names.
-Mood := [Calm, Happy, Sad].{
-	is_eq : _
+## Opaque, so `==` (its own `is_eq`) reaches the translator by name.
+Mood :: [Calm, Happy, Sad].{
+	from_tag : [Calm, Happy, Sad] -> Mood
+	from_tag = |t| Mood.(t)
+
+	tag : Mood -> [Calm, Happy, Sad]
+	tag = |Mood.(t)| t
+
+	is_eq : Mood, Mood -> Bool
+	is_eq = |Mood.(a), Mood.(b)| a == b
+
 	parser_for : _
 	encoder_for : _
 }
 
-## `CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)`: a wrapped `I32`.
-PositiveInt := I32.{
-	is_eq : _
+## `CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)`: an opaque `I32`.
+PositiveInt :: I32.{
+	from_value : I32 -> PositiveInt
+	from_value = |v| PositiveInt.(v)
+
+	value : PositiveInt -> I32
+	value = |PositiveInt.(v)| v
+
+	is_eq : PositiveInt, PositiveInt -> Bool
+	is_eq = |PositiveInt.(a), PositiveInt.(b)| a == b
+
 	parser_for : _
 	encoder_for : _
 }
@@ -32,7 +49,7 @@ config : Sql.Config
 config = Postgres.config(
 	[
 		Postgres.native_types(
-			[Postgres.native_type(mood_type, "mood"), Postgres.native_type(positive_int_type, "positive_int")],
+			[Postgres.native_type(mood_type, "mood", Code.prim(Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(PositiveInt.is_eq))],
 			["CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)"],
 		),
 	],
@@ -69,7 +86,7 @@ expect
 	}
 
 expect
-	match in_mood(Mood.Happy).to_sql() {
+	match in_mood(Mood.from_tag(Happy)).to_sql() {
 		Ok([step]) => step.sql.contains("$1::mood")
 		_ => Bool.False
 	}

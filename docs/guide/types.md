@@ -124,20 +124,37 @@ A captured value binds as its text, `$1::NUMERIC`. PostgreSQL's `NaN` and `Infin
 
 ## Native enum and domain columns
 
-A tag union without payloads is a `TEXT` column with a `CHECK` of its tag names. A database made by hand often has its own types instead: an enum (`CREATE TYPE mood AS ENUM ..`) or a domain (`CREATE DOMAIN ..`). On PostgreSQL, `Postgres.native_type(proxy, name)` maps a Roc type of your own to such a type, and the plugin `Postgres.native_types(types, setup)` adds the mappings and the statements that make the types to the config:
+A tag union without payloads is a `TEXT` column with a `CHECK` of its tag names. A database made by hand often has its own types instead: an enum (`CREATE TYPE mood AS ENUM ..`) or a domain (`CREATE DOMAIN ..`). On PostgreSQL, `Postgres.native_type(proxy, name, Code.prim(T.is_eq))` maps a Roc type `T` of your own to such a type (`==` on it becomes SQL `=`), and the plugin `Postgres.native_types(types, setup)` adds the mappings and the statements that make the types to the config:
 
 <!-- snippet: docs/guide/snippets/native.roc#types -->
 ```roc
 ## `CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')`: the labels are tag names.
-Mood := [Calm, Happy, Sad].{
-	is_eq : _
+## Opaque, so `==` (its own `is_eq`) reaches the translator by name.
+Mood :: [Calm, Happy, Sad].{
+	from_tag : [Calm, Happy, Sad] -> Mood
+	from_tag = |t| Mood.(t)
+
+	tag : Mood -> [Calm, Happy, Sad]
+	tag = |Mood.(t)| t
+
+	is_eq : Mood, Mood -> Bool
+	is_eq = |Mood.(a), Mood.(b)| a == b
+
 	parser_for : _
 	encoder_for : _
 }
 
-## `CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)`: a wrapped `I32`.
-PositiveInt := I32.{
-	is_eq : _
+## `CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)`: an opaque `I32`.
+PositiveInt :: I32.{
+	from_value : I32 -> PositiveInt
+	from_value = |v| PositiveInt.(v)
+
+	value : PositiveInt -> I32
+	value = |PositiveInt.(v)| v
+
+	is_eq : PositiveInt, PositiveInt -> Bool
+	is_eq = |PositiveInt.(a), PositiveInt.(b)| a == b
+
 	parser_for : _
 	encoder_for : _
 }
@@ -154,7 +171,7 @@ config : Sql.Config
 config = Postgres.config(
 	[
 		Postgres.native_types(
-			[Postgres.native_type(mood_type, "mood"), Postgres.native_type(positive_int_type, "positive_int")],
+			[Postgres.native_type(mood_type, "mood", Code.prim(Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(PositiveInt.is_eq))],
 			["CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)"],
 		),
 	],
@@ -189,7 +206,8 @@ in_mood = |m| Sql.from(people).filter(|p| p.mood == m).select(|p| p.id).ready()
 
 | Rule | Why |
 | --- | --- |
-| The Roc type is nominal (`:=`) or opaque (`::`), never a structural union | The config finds the type by its name or identity; a structural `[Calm, Happy]` stays a `TEXT` column with a `CHECK` |
+| The Roc type is opaque (`::`), with `is_eq` written by hand (`is_eq = \|Mood.(a), Mood.(b)\| a == b`); `native_type` takes `Code.prim(Mood.is_eq)` | A function of an opaque type reaches the translator by name, so `m == p.mood` in a lambda becomes SQL `=` through it. The translator reads the body of a nominal (`:=`) type's `is_eq`, a `match` with no SQL form, and a derived `is_eq : _` has no name for `Code.prim`. A structural `[Calm, Happy]` stays a `TEXT` column with a `CHECK` |
+| A value in a lambda is a captured value (`in_mood(Mood.from_tag(Happy))`), not `Mood.from_tag(Happy)` written inside the lambda | A call of the type's own function inside a lambda has no SQL form |
 | An enum's tag names are its labels exactly | A value is read and written as its tag name |
 | An enum with a label that is not a tag name (`in_progress`) is an opaque `Str` with its own `parser_for` and `encoder_for` (`Sql.bind_text`) | A label mapping is not designed yet; `MigrateCli import` writes such a type |
 | `name` is the SQL name as `format_type` writes it: `mood`, or `app.task_state` for a type outside the session's `search_path` | `verify!` compares the column's type in that form |
