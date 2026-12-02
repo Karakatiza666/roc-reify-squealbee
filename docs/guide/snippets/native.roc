@@ -8,16 +8,16 @@ import sql.Postgres
 # snippet: types
 ## `CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')`: the labels are tag names.
 Mood := [Calm, Happy, Sad].{
-	is_eq : _,
-	parser_for : _,
-	encoder_for : _,
+	is_eq : _
+	parser_for : _
+	encoder_for : _
 }
 
 ## `CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)`: a wrapped `I32`.
 PositiveInt := I32.{
-	is_eq : _,
-	parser_for : _,
-	encoder_for : _,
+	is_eq : _
+	parser_for : _
+	encoder_for : _
 }
 
 mood_type : Code.Proxy(Mood)

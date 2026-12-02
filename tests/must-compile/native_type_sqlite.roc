@@ -6,9 +6,9 @@ import sql.Sql
 import sql.Postgres
 
 Mood := [Calm, Happy].{
-	is_eq : _,
-	parser_for : _,
-	encoder_for : _,
+	is_eq : _
+	parser_for : _
+	encoder_for : _
 }
 
 mood_type : Code.Proxy(Mood)

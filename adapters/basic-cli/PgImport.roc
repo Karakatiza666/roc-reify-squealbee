@@ -491,7 +491,7 @@ roc_string = |s| "\"${s.replace_each("\\", "\\\\").replace_each("\"", "\\\"").re
 
 ## An enum whose labels are tag names: a nominal tag union.
 tag_enum_text : PgImport.Enum, Str -> Str
-tag_enum_text = |e, tname| "## The enum ${e.shown}.\n${tname} := [${Str.join_with(e.labels, ", ")}].{\n\tis_eq : _,\n\tparser_for : _,\n\tencoder_for : _,\n}\n"
+tag_enum_text = |e, tname| "## The enum ${e.shown}.\n${tname} := [${Str.join_with(e.labels, ", ")}].{\n\tis_eq : _\n\tparser_for : _\n\tencoder_for : _\n}\n"
 
 ## An enum with a label that is not a tag name: an opaque `Str`.
 str_enum_text : PgImport.Enum, Str -> Str
@@ -534,7 +534,7 @@ str_enum_text = |e, t|
 
 ## A domain: a nominal type over the Roc type of its base.
 domain_text : PgImport.Domain, Str, Str -> Str
-domain_text = |d, tname, base| "## The domain ${d.shown} over ${d.base}.\n${tname} := ${base}.{\n\tis_eq : _,\n\tparser_for : _,\n\tencoder_for : _,\n}\n"
+domain_text = |d, tname, base| "## The domain ${d.shown} over ${d.base}.\n${tname} := ${base}.{\n\tis_eq : _\n\tparser_for : _\n\tencoder_for : _\n}\n"
 
 action_of : Str -> Str
 action_of = |code| match code {
