@@ -1,0 +1,3 @@
+table_in_cte.roc:20:1
+compile time crash
+translation refused: the CTE `big` is named by a handle of `Sql.table_in`; a CTE has no schema

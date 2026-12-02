@@ -276,7 +276,7 @@ int : I64 -> Ast.Literal
 int = |n| Int(n.to_i128())
 
 insert : Str, List(Str), List(List(Ast.Cell)) -> Sql.Prepared(Club.Lite, Sql.Written)
-insert = |table, columns, rows| Sql.from_ast(Insert({ ctes: [], table, alias: "t1", columns, rows: Values(rows), conflict: Err(None), returning: [] }), Sql.read_written)
+insert = |table, columns, rows| Sql.from_ast(Insert({ ctes: [], schema: "", table, alias: "t1", columns, rows: Values(rows), conflict: Err(None), returning: [] }), Sql.read_written)
 
 insert_teams : List(Club.Team) -> Sql.Prepared(Club.Lite, Sql.Written)
 insert_teams = |rows| insert("teams", ["id", "name", "founded"], rows.map(|t| [v(int(t.id)), v(Text(t.name)), v(Text(t.founded.to_str()))]))
@@ -503,7 +503,7 @@ docs = Sql.table("docs")
 ## A `TEXT` column, not the package's JSON column (see `Club`).
 make_docs : Sql.Prepared(Club.Lite, {})
 make_docs = Sql.from_ast(
-	Ddl(CreateTable({ name: "docs", if_absent: Bool.False, columns: [{ name: "id", ty: BigInt, nullable: Bool.False, default: Err(None), generated: Identity, checks: [], keyed: Bool.True }, { name: "doc", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [PrimaryKey(["id"])] })),
+	Ddl(CreateTable({ schema: "", name: "docs", if_absent: Bool.False, columns: [{ name: "id", ty: BigInt, nullable: Bool.False, default: Err(None), generated: Identity, checks: [], keyed: Bool.True }, { name: "doc", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [PrimaryKey(["id"])] })),
 	|_| Ok({}),
 )
 

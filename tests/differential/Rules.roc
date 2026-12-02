@@ -27,16 +27,16 @@ Rules :: {}.{
 		{ ..Rules.people, name: "compound_order_names", rule: "compound_order_by_names", ordered: Bool.True, stmts: [Rules.names_union([Case.desc(Case.col("", "n"))])], want: [["ed"], ["cy"], ["bob"], ["ann"]] },
 		{ ..Rules.people, name: "compound_order_expression", rule: "compound_order_by_names", stmts: [Rules.names_union([Case.desc(Rules.p("name"))])], error: "ORDER BY on a set operation names output columns only" },
 		# RETURNING renders unqualified columns.
-		{ ..Rules.people, name: "returning_unqualified", on: ["postgres", "sqlite", "duckdb"], rule: "returning_unqualified", stmts: [Update({ ctes: [], table: "p", alias: "t1", set: [{ column: "score", value: Arith({ op: Add, left: Rules.p("score"), right: Case.int(1) }) }], from: Err(None), filter: Ok(Case.cmp(Eq, Rules.p("id"), Case.int(1))), returning: [Case.out("id", Rules.p("id")), Case.out("score", Rules.p("score"))] })], want: [["1", "3"]] },
+		{ ..Rules.people, name: "returning_unqualified", on: ["postgres", "sqlite", "duckdb"], rule: "returning_unqualified", stmts: [Update({ ctes: [], schema: "", table: "p", alias: "t1", set: [{ column: "score", value: Arith({ op: Add, left: Rules.p("score"), right: Case.int(1) }) }], from: Err(None), filter: Ok(Case.cmp(Eq, Rules.p("id"), Case.int(1))), returning: [Case.out("id", Rules.p("id")), Case.out("score", Rules.p("score"))] })], want: [["1", "3"]] },
 		# INSERT .. SELECT .. ON CONFLICT emits WHERE TRUE.
-		{ ..Rules.people, name: "insert_select_conflict", on: ["postgres", "sqlite", "duckdb"], rule: "insert_select_where_true", stmts: [Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Query(Select({ ..Ast.select, outputs: [Case.out("id", Case.col("t2", "id")), Case.out("a", Case.col("t2", "score"))], source: Case.table("p", "t2") })), conflict: Ok({ target: ["id"], action: Nothing, filter: Err(None) }), returning: [] })], check: "SELECT id, a, b FROM w ORDER BY id", ordered: Bool.True, want: [["1", "1", "one"], ["2", "2", "two"], ["3", "NULL", "three"], ["4", "7", "d"], ["5", "1", "d"]] },
+		{ ..Rules.people, name: "insert_select_conflict", on: ["postgres", "sqlite", "duckdb"], rule: "insert_select_where_true", stmts: [Insert({ ctes: [], schema: "", table: "w", alias: "t1", columns: ["id", "a"], rows: Query(Select({ ..Ast.select, outputs: [Case.out("id", Case.col("t2", "id")), Case.out("a", Case.col("t2", "score"))], source: Case.table("p", "t2") })), conflict: Ok({ target: ["id"], action: Nothing, filter: Err(None) }), returning: [] })], check: "SELECT id, a, b FROM w ORDER BY id", ordered: Bool.True, want: [["1", "1", "one"], ["2", "2", "two"], ["3", "NULL", "three"], ["4", "7", "d"], ["5", "1", "d"]] },
 		# A joined delete renders DELETE .. WHERE EXISTS on both.
-		{ ..Rules.people, name: "joined_delete", rule: "joined_delete_exists", stmts: [Delete({ ctes: [], table: "w", alias: "t1", using: Case.table("p", "t2"), filter: Ok(And([Case.cmp(Eq, Case.col("t1", "id"), Case.col("t2", "id")), Case.cmp(Eq, Case.col("t2", "team"), Case.int(1))])), returning: [] })], check: "SELECT id FROM w ORDER BY id", ordered: Bool.True, want: [["3"]] },
+		{ ..Rules.people, name: "joined_delete", rule: "joined_delete_exists", stmts: [Delete({ ctes: [], schema: "", table: "w", alias: "t1", using: Case.table("p", "t2"), filter: Ok(And([Case.cmp(Eq, Case.col("t1", "id"), Case.col("t2", "id")), Case.cmp(Eq, Case.col("t2", "team"), Case.int(1))])), returning: [] })], check: "SELECT id FROM w ORDER BY id", ordered: Bool.True, want: [["3"]] },
 		# DO UPDATE always names a conflict target.
 		{ ..Rules.people, name: "upsert_target", on: ["postgres", "sqlite", "duckdb"], rule: "do_update_target", stmts: [Rules.upsert(["id"])], check: "SELECT id, a FROM w ORDER BY id", ordered: Bool.True, want: [["1", "101"], ["2", "2"], ["3", "NULL"], ["9", "9"]] },
 		# MySQL (19 G27, G29, 03 R122): no RETURNING, no conflict target, no DO NOTHING; an
 		# upsert with no target is ON DUPLICATE KEY UPDATE, which fires on any unique key.
-		{ ..Rules.people, name: "returning_refused_mysql", rule: "returning_unqualified", on: ["mysql"], stmts: [Update({ ctes: [], table: "p", alias: "t1", set: [{ column: "score", value: Case.int(1) }], from: Err(None), filter: Err(None), returning: [Case.out("id", Rules.p("id"))] })], error: "RETURNING needs the capability `returning`" },
+		{ ..Rules.people, name: "returning_refused_mysql", rule: "returning_unqualified", on: ["mysql"], stmts: [Update({ ctes: [], schema: "", table: "p", alias: "t1", set: [{ column: "score", value: Case.int(1) }], from: Err(None), filter: Err(None), returning: [Case.out("id", Rules.p("id"))] })], error: "RETURNING needs the capability `returning`" },
 		{ ..Rules.people, name: "upsert_target_mysql", rule: "do_update_target", on: ["mysql"], stmts: [Rules.upsert(["id"])], error: "ON DUPLICATE KEY UPDATE fires on any unique key" },
 		{ ..Rules.people, name: "on_duplicate_key", rule: "on_duplicate_key", on: ["mysql"], stmts: [Rules.upsert([])], check: "SELECT id, a FROM w ORDER BY id", ordered: Bool.True, want: [["1", "101"], ["2", "2"], ["3", "NULL"], ["9", "9"]] },
 		# MySQL's lowerings (19 G7, G10, G17, G26, G3): a recursion of 2,000
@@ -53,9 +53,9 @@ Rules :: {}.{
 		{ ..Case.base, name: "big_sum_int_avg", rule: "mysql_lowerings", on: ["postgres", "duckdb", "mysql", "mssql"], stmts: Rules.bigs, want: [["6000000003", "2000000001"]] },
 		{ ..Rules.people, name: "upsert_no_target", on: ["postgres", "sqlite", "duckdb"], rule: "do_update_target", stmts: [Rules.upsert([])], error: "ON CONFLICT DO UPDATE needs a conflict target" },
 		# Absent ?: fields: DEFAULT on PostgreSQL, one step per row shape on SQLite.
-		{ ..Rules.people, name: "absent_fields", rule: "absent_fields_default", stmts: [Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a", "b"], rows: Values([[Rules.v(10), Default, Value(Literal(Text("x")))], [Rules.v(11), Rules.v(5), Default], [Rules.v(12), Default, Value(Literal(Text("y")))], [Rules.v(13), Default, Default]]), conflict: Err(None), returning: [] })], check: "SELECT id, a, b FROM w WHERE id >= 10 ORDER BY id", ordered: Bool.True, want: [["10", "7", "x"], ["11", "5", "d"], ["12", "7", "y"], ["13", "7", "d"]] },
+		{ ..Rules.people, name: "absent_fields", rule: "absent_fields_default", stmts: [Insert({ ctes: [], schema: "", table: "w", alias: "t1", columns: ["id", "a", "b"], rows: Values([[Rules.v(10), Default, Value(Literal(Text("x")))], [Rules.v(11), Rules.v(5), Default], [Rules.v(12), Default, Value(Literal(Text("y")))], [Rules.v(13), Default, Default]]), conflict: Err(None), returning: [] })], check: "SELECT id, a, b FROM w WHERE id >= 10 ORDER BY id", ordered: Bool.True, want: [["10", "7", "x"], ["11", "5", "d"], ["12", "7", "y"], ["13", "7", "d"]] },
 		# A SQLite identity column is exactly INTEGER PRIMARY KEY.
-		{ ..Case.base, name: "identity_column", rule: "identity_column", on: ["postgres", "sqlite", "mysql"], stmts: [Rules.create_items, Insert({ ctes: [], table: "items", alias: "t1", columns: ["name"], rows: Values([[Value(Literal(Text("a")))], [Value(Literal(Text("b")))]]), conflict: Err(None), returning: [] })], check: "SELECT id, name FROM items ORDER BY id", ordered: Bool.True, want: [["1", "a"], ["2", "b"]] },
+		{ ..Case.base, name: "identity_column", rule: "identity_column", on: ["postgres", "sqlite", "mysql"], stmts: [Rules.create_items, Insert({ ctes: [], schema: "", table: "items", alias: "t1", columns: ["name"], rows: Values([[Value(Literal(Text("a")))], [Value(Literal(Text("b")))]]), conflict: Err(None), returning: [] })], check: "SELECT id, name FROM items ORDER BY id", ordered: Bool.True, want: [["1", "a"], ["2", "b"]] },
 		# An integer literal in an output position is typed: a recursive CTE
 		# fixes its column type from the seed.
 		{ ..Case.base, name: "typed_output_literal", rule: "typed_output_literal", stmts: [Rules.counter], inputs: [I(1)], want: Rules.rows([[0], [1], [2], [3]]) },
@@ -86,7 +86,7 @@ Rules :: {}.{
 		{ ..Case.base, name: "jsonb_exists", rule: "jsonb_exists_not_question", on: ["postgres"], stmts: [Rules.select({ ..Ast.select, outputs: [Case.out("v", Call({ name: "jsonb_exists", args: [Cast({ value: Literal(Text("{\"k\": 1}")), to: Jsonb }), Slot({ at: 0, ty: Text })], distinct: Bool.False }))] })], inputs: [T("k")], want: [["1"]] },
 		{ ..Case.base, name: "question_operator", rule: "jsonb_exists_not_question", stmts: [Rules.select({ ..Ast.select, outputs: [Case.out("v", Call({ name: "?", args: [Literal(Text("{}")), Literal(Text("k"))], distinct: Bool.False }))] })], error: "is written `jsonb_exists`" },
 		# Identifier quoting: a quote, a keyword and a space in names.
-		{ ..Case.base, name: "identifier_quoting", rule: "identifier_quoting", stmts: [Rules.create_quoted, Insert({ ctes: [], table: "q\"t", alias: "t 1", columns: ["we\"ird", "select"], rows: Values([[Rules.v(1), Value(Literal(Text("a")))]]), conflict: Err(None), returning: [] }), Rules.select({ ..Ast.select, outputs: [Case.out("o\"k", Case.col("t 1", "we\"ird")), Case.out("from", Case.col("t 1", "select"))], source: Case.table("q\"t", "t 1") })], want: [["1", "a"]] },
+		{ ..Case.base, name: "identifier_quoting", rule: "identifier_quoting", stmts: [Rules.create_quoted, Insert({ ctes: [], schema: "", table: "q\"t", alias: "t 1", columns: ["we\"ird", "select"], rows: Values([[Rules.v(1), Value(Literal(Text("a")))]]), conflict: Err(None), returning: [] }), Rules.select({ ..Ast.select, outputs: [Case.out("o\"k", Case.col("t 1", "we\"ird")), Case.out("from", Case.col("t 1", "select"))], source: Case.table("q\"t", "t 1") })], want: [["1", "a"]] },
 		# Placeholder numbering: dense, by first use; a reused input is one
 		# placeholder; an unused one is not sent.
 		{ ..Rules.people, name: "placeholder_numbering", rule: "placeholder_numbering", stmts: [Rules.select({ ..Ast.select, outputs: [Case.out("id", Rules.p("id"))], source: Rules.from_p, filter: Ok(And([Case.cmp(Gt, Rules.p("score"), Slot({ at: 1, ty: BigInt })), Case.cmp(Lt, Rules.p("id"), Slot({ at: 0, ty: BigInt })), Case.cmp(Ne, Rules.p("score"), Slot({ at: 1, ty: BigInt }))])) })], inputs: [I(5), I(1), I(99)], want: Rules.rows([[1], [2], [3], [4]]) },
@@ -153,6 +153,7 @@ Rules :: {}.{
 	upsert : List(Str) -> Ast.Stmt
 	upsert = |target| Insert({
 		ctes: [],
+		schema: "",
 		table: "w",
 		alias: "t1",
 		columns: ["id", "a"],
@@ -164,6 +165,7 @@ Rules :: {}.{
 	create_items : Ast.Stmt
 	create_items = Ddl(
 		CreateTable({
+			schema: "",
 			name: "items",
 			if_absent: Bool.False,
 			columns: [
@@ -177,6 +179,7 @@ Rules :: {}.{
 	create_quoted : Ast.Stmt
 	create_quoted = Ddl(
 		CreateTable({
+			schema: "",
 			name: "q\"t",
 			if_absent: Bool.False,
 			columns: [
@@ -209,8 +212,8 @@ Rules :: {}.{
 	## `a`, `A`, `a `, `á` and U+1F600; `k` is the order by code point.
 	texts : List(Ast.Stmt)
 	texts = [
-		Ddl(CreateTable({ name: "texts", if_absent: Bool.False, columns: [{ name: "k", ty: BigInt, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }, { name: "s", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [] })),
-		Insert({ ctes: [], table: "texts", alias: "t1", columns: ["k", "s"], rows: Values([[Rules.v(1), Value(Literal(Text("a")))], [Rules.v(2), Value(Literal(Text("A")))], [Rules.v(3), Value(Literal(Text("a ")))], [Rules.v(4), Value(Literal(Text("á")))], [Rules.v(5), Value(Literal(Text("😀")))]]), conflict: Err(None), returning: [] }),
+		Ddl(CreateTable({ schema: "", name: "texts", if_absent: Bool.False, columns: [{ name: "k", ty: BigInt, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }, { name: "s", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [] })),
+		Insert({ ctes: [], schema: "", table: "texts", alias: "t1", columns: ["k", "s"], rows: Values([[Rules.v(1), Value(Literal(Text("a")))], [Rules.v(2), Value(Literal(Text("A")))], [Rules.v(3), Value(Literal(Text("a ")))], [Rules.v(4), Value(Literal(Text("á")))], [Rules.v(5), Value(Literal(Text("😀")))]]), conflict: Err(None), returning: [] }),
 	]
 
 	## Three integers whose sum passes 2^31, and their average.
@@ -218,8 +221,8 @@ Rules :: {}.{
 	bigs = {
 		agg = |name| Aggregate({ name, args: [Case.col("t1", "x")], distinct: Bool.False, filter: Err(None) })
 		[
-			Ddl(CreateTable({ name: "bigs", if_absent: Bool.False, columns: [{ name: "x", ty: Integer, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [] })),
-			Insert({ ctes: [], table: "bigs", alias: "t1", columns: ["x"], rows: Values([[Rules.v(2000000000)], [Rules.v(2000000000)], [Rules.v(2000000003)]]), conflict: Err(None), returning: [] }),
+			Ddl(CreateTable({ schema: "", name: "bigs", if_absent: Bool.False, columns: [{ name: "x", ty: Integer, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [] })),
+			Insert({ ctes: [], schema: "", table: "bigs", alias: "t1", columns: ["x"], rows: Values([[Rules.v(2000000000)], [Rules.v(2000000000)], [Rules.v(2000000003)]]), conflict: Err(None), returning: [] }),
 			Rules.select({ ..Ast.select, outputs: [Case.out("s", Coalesce([Cast({ value: agg("sum"), to: BigInt }), Case.int(0)])), Case.out("a", Cast({ value: agg("avg"), to: Double }))], source: Case.table("bigs", "t1") }),
 		]
 	}

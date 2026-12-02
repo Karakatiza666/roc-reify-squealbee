@@ -81,6 +81,49 @@ worker = { host: "127.0.0.1", port: 5432, user: "app", database: "app", password
 
 A setting of `search_path` makes a table of `Sql.table("users")` resolve in the first schema of the path that has it. The server's own `SET` and `ALTER ROLE app SET search_path = ..` do the same; the setting in the config needs no extra statement.
 
+## Schemas and `search_path`
+
+There are two ways to keep tables in schemas other than `public`:
+
+| Way | Statements write | Use it when |
+| --- | --- | --- |
+| `Sql.table("users")` and the setting `search_path` | `"users"`: the server finds it in the path | All the app's tables are in one schema, chosen per deployment |
+| `Sql.table_in("app", "users")` | `"app"."users"`, in every statement, the DDL and the plans | The app reads tables of several schemas, or two schemas have a table of one name |
+
+`Sql.table_in` needs the capability `schemas`, which only PostgreSQL has for now: on another dialect it is a type error (`tests/must-not-compile/table_in_sqlite.roc`). An empty schema stops the build.
+
+<!-- snippet: docs/guide/snippets/schemas.roc#tables -->
+```roc
+User : { id : I64, email : Str }
+
+Entry : { id : I64, user : I64, what : Str }
+
+# `"app"."users"` and `"audit"."entries"` in every statement and in the DDL.
+users : Sql.Table(Pg, User, { email : Str })
+users = Sql.table_in("app", "users")
+
+entries : Sql.Table(Pg, Entry, { user : I64, what : Str })
+entries = Sql.table_in("audit", "entries")
+
+schema : List(Sql.Defined(Pg))
+schema = [
+	users.define().identity(|u| u.id).unique(|u| u.email).done(),
+	entries.define().identity(|e| e.id).references(|e| e.user, users, |u| u.id, Cascade).done(),
+]
+
+# A join across the two schemas.
+history : Str -> Sql.Prepared(Pg, List({ email : Str, what : Str }))
+history = |email| Sql.from(users).join(entries, |u, e| e.user == u.id).filter(|(u, _)| u.email == email).select(|(u, e)| { email: u.email, what: e.what }).ready()
+```
+
+- The names the package gives keys and indexes (`users_pkey`, `users_email_unique`, `entries_user_fkey`) use the bare table name: they live in the table's schema, so `app.users` and `audit.users` may both have a `users_email_unique`.
+- `Sql.unique_columns` names a table of a schema `app.users`. When two tables of the list have the key name the server reports, the schema and table of the error (`info.schema`, `info.table`) decide.
+- A table's identity is its schema and its name. Warnings, drift and the plan tool's renames write it `app.users`.
+- A plan that makes the first table of a schema writes `CREATE SCHEMA IF NOT EXISTS "app"` before it. A plan never drops a schema.
+- `verify!` reads every schema but PostgreSQL's own, and compares the tables of the session's schema (`current_schema()`, where the tables of `Sql.table` are) and of the schemas the definitions name. A table of another schema is not drift.
+- Plugin transforms (soft delete, tenancy) see a table by its bare name: a shape of `users` applies to `app.users` and `audit.users` alike.
+- A CTE has no schema: a `Sql.table_in` handle given to `with_cte` is refused.
+
 ## From a URL
 
 `PgCli.from_url` and `PgServer.from_url` read a libpq connection URL into a config, for an app that gets its database from the environment:

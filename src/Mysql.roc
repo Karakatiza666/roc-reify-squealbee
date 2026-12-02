@@ -595,7 +595,7 @@ insert = |r, x| {
 	}
 	upsert = !sets.is_empty()
 	cols = if (x.columns.is_empty()) t("") else cat([t(" ("), idents(r, x.columns)?, t(")")])
-	head = cat([t("INSERT INTO "), r.ident(x.table)?])
+	head = cat([t("INSERT INTO "), r.qualified(x.schema, x.table)?])
 	new_row = r.ident("new")?
 	body = match x.rows {
 		# `Render.template` cuts a captured insert here: its rows go in place of `() VALUES ()`.
@@ -649,7 +649,7 @@ update = |r, x| match x.from {
 		if !x.returning.is_empty() {
 			return Err(NeedsCapability({ what: "RETURNING", capability: "returning", dialect: r.dialect() }))
 		}
-		target = if (x.alias == x.table) r.ident(x.table)? else cat([r.ident(x.table)?, t(" AS "), r.ident(x.alias)?])
+		target = if (x.alias == x.table) r.qualified(x.schema, x.table)? else cat([r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?])
 		parts = x.set.map_try(|a| Ok(cat([r.ident(x.alias)?, t("."), r.ident(a.column)?, t(" = "), r.expr(a.value)?])))?
 		filter = match x.filter {
 			Ok(f) => cat([t(" WHERE "), r.expr(f)?])
@@ -754,7 +754,7 @@ table_constraint = |r, k| match k {
 	ForeignKey(f) => {
 		# Not in the snapshot text: there the key is the constraint alone.
 		index = if (canonical(r)) "" else "${fk_index(r, f.name, f.columns)?}, "
-		Ok(cat([t("${index}CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.ident(f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(r, f.on_delete)?} ON UPDATE ${action_text(r, f.on_update)?}")]))
+		Ok(cat([t("${index}CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(r, f.on_delete)?} ON UPDATE ${action_text(r, f.on_update)?}")]))
 	}
 }
 
@@ -823,16 +823,16 @@ ddl = |r, d| match d {
 		cols = x.columns.map_try(|c| column_def(r, x.name, c))?
 		cons = x.constraints.map_try(|k| table_constraint(r, k))?
 		options = if (canonical(r)) "" else " ${Mysql.table_options}"
-		Ok(cat([t(if (x.if_absent) "CREATE TABLE IF NOT EXISTS " else "CREATE TABLE "), r.ident(x.name)?, t(" ("), Dialect.Pieces.join(cols.concat(cons), ", "), t(")${options}")]))
+		Ok(cat([t(if (x.if_absent) "CREATE TABLE IF NOT EXISTS " else "CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" ("), Dialect.Pieces.join(cols.concat(cons), ", "), t(")${options}")]))
 	}
-	AddColumn(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ADD COLUMN "), column_def(r, x.table, x.column)?]))
+	AddColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD COLUMN "), column_def(r, x.table, x.column)?]))
 	# No partial index on MySQL (19 G39, 03 R152).
 	CreateIndex(x) if x.filter.is_ok() => Err(NoForm({ what: "a partial index (an index with a filter)", dialect: r.dialect() }))
 	CreateIndex(x) => {
 		keys = x.keys.map_try(|k| index_key(r, k))?
-		Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.ident(x.table)?, t(" ("), Dialect.Pieces.join(keys, ", "), t(")")]))
+		Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.qualified(x.schema, x.table)?, t(" ("), Dialect.Pieces.join(keys, ", "), t(")")]))
 	}
-	DropIndex(x) => Ok(cat([t("DROP INDEX "), r.ident(x.name)?, t(" ON "), r.ident(x.table)?]))
+	DropIndex(x) => Ok(cat([t("DROP INDEX "), r.ident(x.name)?, t(" ON "), r.qualified(x.schema, x.table)?]))
 	CreateSnapTable(x) => {
 		keys = x.constraints.map_try(
 			|k| match k.kind {
@@ -841,10 +841,10 @@ ddl = |r, d| match d {
 			},
 		)?
 		parts = x.columns.map_try(|c| column_text(r, c))?.concat(keys)
-		Ok(cat([t("CREATE TABLE "), r.ident(x.name)?, t(" (${Str.join_with(parts, ", ")}) ${Mysql.table_options}")]))
+		Ok(cat([t("CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" (${Str.join_with(parts, ", ")}) ${Mysql.table_options}")]))
 	}
 	CreateSnapIndex(x) => Ok(t(spelled(r, x.text)?))
-	AddSnapColumn(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ADD COLUMN ${column_text(r, x.column)?}")]))
+	AddSnapColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD COLUMN ${column_text(r, x.column)?}")]))
 	# One statement per column (03 R141): a default alone is `ALTER COLUMN`,
 	# anything else one `MODIFY COLUMN` with the whole new column.
 	AlterColumn(x) => {
@@ -858,7 +858,7 @@ ddl = |r, d| match d {
 			DropNotNull => [DropNotNull]
 			SetNotNull => [SetNotNull]
 		}
-		alter = cat([t("ALTER TABLE "), r.ident(x.table)?])
+		alter = cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?])
 		match changes {
 			[DropDefault] => Ok(cat([alter, t(" ALTER COLUMN "), r.ident(x.to.name)?, t(" DROP DEFAULT")]))
 			[SetDefault] => Ok(cat([alter, t(" ALTER COLUMN "), r.ident(x.to.name)?, t(" SET ${spelled(r, x.to.default)?}")]))
@@ -872,20 +872,20 @@ ddl = |r, d| match d {
 			ForeignKey => "ADD ${fk_index(r, x.constraint.key, x.constraint.columns)?}, "
 			_ => ""
 		}
-		Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ${index}ADD ${spelled(r, x.constraint.text)?}")]))
+		Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ${index}ADD ${spelled(r, x.constraint.text)?}")]))
 	}
 	# By kind (03 R156): the primary key is always named PRIMARY; a foreign key goes with its index.
 	DropConstraint(x) =>
 		match x.kind {
-			PrimaryKey => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" DROP PRIMARY KEY")]))
-			ForeignKey => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" DROP FOREIGN KEY "), r.ident(x.name)?, t(", DROP INDEX "), r.ident(x.name)?]))
-			_ => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" DROP CONSTRAINT "), r.ident(x.name)?]))
+			PrimaryKey => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" DROP PRIMARY KEY")]))
+			ForeignKey => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" DROP FOREIGN KEY "), r.ident(x.name)?, t(", DROP INDEX "), r.ident(x.name)?]))
+			_ => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" DROP CONSTRAINT "), r.ident(x.name)?]))
 		}
-	RenameTable(x) => Ok(cat([t("RENAME TABLE "), r.ident(x.from)?, t(" TO "), r.ident(x.to)?]))
+	RenameTable(x) => Ok(cat([t("RENAME TABLE "), r.qualified(x.schema, x.from)?, t(" TO "), r.qualified(x.schema, x.to)?]))
 	# The primary key keeps its name PRIMARY; MySQL renames no other constraint (19 G49).
 	RenameConstraint(x) if x.from.ends_with("_pkey") and x.to.ends_with("_pkey") => Ok(t("DO 0"))
 	RenameConstraint(_) => Err(NoForm({ what: "a rename of a constraint (drop it and add it with its new name)", dialect: r.dialect() }))
-	RenameIndex(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" RENAME INDEX "), r.ident(x.from)?, t(" TO "), r.ident(x.to)?]))
+	RenameIndex(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" RENAME INDEX "), r.ident(x.from)?, t(" TO "), r.ident(x.to)?]))
 	CreateSequence(_) | DropSequence(_) => Err(NoForm({ what: "a sequence", dialect: r.dialect() }))
 	_ => (Dialect.standard.ddl)(r, d)
 }
@@ -917,6 +917,8 @@ live_tables = |replies| {
 			name = Dialect.cell_text(tr, "table")
 			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name)
 			{
+				schema: "",
+				current: Bool.True,
 				name,
 				strict: Bool.False,
 				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Dialect.cell_bool(x, "identity"), default: default_text(Dialect.cell_text(x, "default"), Dialect.cell_bool(x, "expression")) }),
@@ -928,7 +930,7 @@ live_tables = |replies| {
 							"UNIQUE" => Unique
 							_ => ForeignKey
 						}
-						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
+						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: "", ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
 					},
 				),
 				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
@@ -984,7 +986,7 @@ col : Str -> Ast.Expr
 col = |name| Column({ source: "t1", name })
 
 read : Ast.Expr -> Ast.Stmt
-read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(filter) })
+read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), filter: Ok(filter) })
 
 column : Str, Ast.SqlType -> Ast.ColumnDef
 column = |name, ty| { name, ty, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }
@@ -1021,7 +1023,7 @@ expect sql(read(Compare({ op: NotSame, left: col("a"), right: col("c") }))) == "
 
 # FILTER as CASE; casts of SUM and AVG; CONCAT; CHAR_LENGTH (19 G2, G3, G15, G16).
 expect {
-	out = |e| sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: e }], source: Ok(Table({ name: "t", alias: "t1" })) }))
+	out = |e| sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: e }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) }))
 	f = Ok(Compare({ op: Gt, left: col("a"), right: Literal(Int(1)) }))
 	out(Aggregate({ name: "count", args: [], distinct: Bool.False, filter: f })) == "SELECT count(CASE WHEN (`t1`.`a` > 1) THEN 1 END) AS `v` FROM `t` AS `t1`"
 		and out(Coalesce([Cast({ value: Aggregate({ name: "sum", args: [col("a")], distinct: Bool.False, filter: f }), to: BigInt }), Literal(Int(0))])) == "SELECT COALESCE(CAST(sum(CASE WHEN (`t1`.`a` > 1) THEN `t1`.`a` END) AS SIGNED), 0) AS `v` FROM `t` AS `t1`"
@@ -1035,7 +1037,7 @@ expect {
 
 # NULLS FIRST and LAST as a key; OFFSET alone (19 G4, G13).
 expect {
-	q = |direction, nulls| sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), order_by: [{ key: col("a"), direction, nulls }], offset: Ok(Literal(Int(2))) }))
+	q = |direction, nulls| sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), order_by: [{ key: col("a"), direction, nulls }], offset: Ok(Literal(Int(2))) }))
 	q(Asc, First) == "SELECT `t1`.`a` AS `a` FROM `t` AS `t1` ORDER BY `t1`.`a` ASC LIMIT 9223372036854775807 OFFSET 2"
 		and q(Asc, Last) == "SELECT `t1`.`a` AS `a` FROM `t` AS `t1` ORDER BY (`t1`.`a` IS NULL) ASC, `t1`.`a` ASC LIMIT 9223372036854775807 OFFSET 2"
 		and q(Desc, First) == "SELECT `t1`.`a` AS `a` FROM `t` AS `t1` ORDER BY (`t1`.`a` IS NULL) DESC, `t1`.`a` DESC LIMIT 9223372036854775807 OFFSET 2"
@@ -1044,7 +1046,7 @@ expect {
 
 # LIMIT inside IN is a derived table (19 G10).
 expect {
-	inner = Select({ ..Ast.select, outputs: [{ alias: "x", value: Column({ source: "v", name: "x" }) }], source: Ok(Table({ name: "vals", alias: "v" })), limit: Ok(Literal(Int(2))) })
+	inner = Select({ ..Ast.select, outputs: [{ alias: "x", value: Column({ source: "v", name: "x" }) }], source: Ok(Table({ schema: "", name: "vals", alias: "v" })), limit: Ok(Literal(Int(2))) })
 	sql(read(InQuery({ value: col("a"), body: inner }))) == "SELECT `t1`.`id` AS `id` FROM `t` AS `t1` WHERE (`t1`.`a` IN (SELECT `d`.`x` FROM (SELECT `v`.`x` AS `x` FROM `vals` AS `v` LIMIT 2) AS `d`))"
 }
 
@@ -1052,14 +1054,14 @@ expect {
 expect {
 	seed = Select({ ..Ast.select, outputs: [{ alias: "n", value: Literal(Int(0)) }] })
 	cte = { name: "c", columns: ["n"], recursive: Bool.True, materialized: Default, body: seed }
-	sql(Select({ ..Ast.select, ctes: [cte], outputs: [{ alias: "n", value: Column({ source: "c", name: "n" }) }], source: Ok(Table({ name: "c", alias: "c" })) })) == "WITH RECURSIVE `c`(`n`) AS (SELECT CAST(0 AS SIGNED) AS `n`) SELECT /*+ SET_VAR(cte_max_recursion_depth = 4294967295) */ `c`.`n` AS `n` FROM `c` AS `c`"
+	sql(Select({ ..Ast.select, ctes: [cte], outputs: [{ alias: "n", value: Column({ source: "c", name: "n" }) }], source: Ok(Table({ schema: "", name: "c", alias: "c" })) })) == "WITH RECURSIVE `c`(`n`) AS (SELECT CAST(0 AS SIGNED) AS `n`) SELECT /*+ SET_VAR(cte_max_recursion_depth = 4294967295) */ `c`.`n` AS `n` FROM `c` AS `c`"
 }
 
 # No FULL JOIN, no GROUPS frame, no FOR NO KEY UPDATE (19 G1, G5, §3.5).
-expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Join({ kind: Full, left: Table({ name: "t", alias: "t1" }), right: Table({ name: "u", alias: "t2" }), on: NoCondition })) })) == "ERROR: FULL JOIN has no form on mysql"
-expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: Window({ call: Call({ name: "sum", args: [col("a")], distinct: Bool.False }), over: { base: Err(None), partition: [], order_by: [], frame: Ok({ units: Groups, start: UnboundedPreceding, end: Current, exclude: NoOthers }) } }) }], source: Ok(Table({ name: "t", alias: "t1" })) })) == "ERROR: a GROUPS window frame has no form on mysql"
-expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), locks: [{ strength: NoKeyUpdate, of: [], wait: Wait }] })) == "ERROR: FOR NO KEY UPDATE has no form on mysql"
-expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), locks: [{ strength: Share, of: ["t1"], wait: SkipLocked }] })) == "SELECT `t1`.`a` AS `a` FROM `t` AS `t1` FOR SHARE OF `t1` SKIP LOCKED"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Join({ kind: Full, left: Table({ schema: "", name: "t", alias: "t1" }), right: Table({ schema: "", name: "u", alias: "t2" }), on: NoCondition })) })) == "ERROR: FULL JOIN has no form on mysql"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: Window({ call: Call({ name: "sum", args: [col("a")], distinct: Bool.False }), over: { base: Err(None), partition: [], order_by: [], frame: Ok({ units: Groups, start: UnboundedPreceding, end: Current, exclude: NoOthers }) } }) }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })) == "ERROR: a GROUPS window frame has no form on mysql"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), locks: [{ strength: NoKeyUpdate, of: [], wait: Wait }] })) == "ERROR: FOR NO KEY UPDATE has no form on mysql"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), locks: [{ strength: Share, of: ["t1"], wait: SkipLocked }] })) == "SELECT `t1`.`a` AS `a` FROM `t` AS `t1` FOR SHARE OF `t1` SKIP LOCKED"
 
 # Literals: a float is a DOUBLE, a text with `\` is hex (19 G26).
 expect {
@@ -1071,7 +1073,7 @@ expect {
 expect {
 	row = |id, a| [Value(Literal(Int(id))), Value(Literal(Int(a)))]
 	sets = Set([{ column: "a", value: Arith({ op: Add, left: Column({ source: "excluded", name: "a" }), right: col("a") }) }])
-	ins = |conflict, returning| Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1, 100), row(9, 9)]), conflict, returning })
+	ins = |conflict, returning| Insert({ ctes: [], schema: "", table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1, 100), row(9, 9)]), conflict, returning })
 	sql(ins(Err(None), [])) == "INSERT INTO `w` (`id`, `a`) VALUES (1, 100), (9, 9)"
 		and sql(ins(Ok({ target: [], action: sets, filter: Err(None) }), [])) == "INSERT INTO `w` (`id`, `a`) VALUES (1, 100), (9, 9) AS `new` ON DUPLICATE KEY UPDATE `a` = (`new`.`a` + `w`.`a`)"
 		and sql(ins(Ok({ target: ["id"], action: sets, filter: Err(None) }), [])) == "ERROR: ON CONFLICT with a conflict target (ON DUPLICATE KEY UPDATE fires on any unique key) has no form on mysql"
@@ -1080,29 +1082,29 @@ expect {
 
 # WITH before INSERT moves into the SELECT (19 G8); UPDATE with another table (19 G32).
 expect {
-	body = Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: "s", name: "id" }) }], source: Ok(Table({ name: "s", alias: "s" })) })
+	body = Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: "s", name: "id" }) }], source: Ok(Table({ schema: "", name: "s", alias: "s" })) })
 	cte = { name: "s", columns: [], recursive: Bool.False, materialized: Default, body: Select({ ..Ast.select, outputs: [{ alias: "id", value: Literal(Int(5)) }] }) }
-	sql(Insert({ ctes: [cte], table: "w", alias: "t1", columns: ["id"], rows: Query(body), conflict: Err(None), returning: [] })) == "INSERT INTO `w` (`id`) WITH `s` AS (SELECT CAST(5 AS SIGNED) AS `id`) SELECT `s`.`id` AS `id` FROM `s` AS `s`"
+	sql(Insert({ ctes: [cte], schema: "", table: "w", alias: "t1", columns: ["id"], rows: Query(body), conflict: Err(None), returning: [] })) == "INSERT INTO `w` (`id`) WITH `s` AS (SELECT CAST(5 AS SIGNED) AS `id`) SELECT `s`.`id` AS `id` FROM `s` AS `s`"
 }
-expect sql(Update({ ctes: [], table: "w", alias: "w", set: [{ column: "a", value: Column({ source: "t2", name: "a" }) }], from: Ok(Table({ name: "o", alias: "t2" })), filter: Ok(Compare({ op: Eq, left: Column({ source: "w", name: "id" }), right: Column({ source: "t2", name: "id" }) })), returning: [] })) == "UPDATE `w`, `o` AS `t2` SET `w`.`a` = `t2`.`a` WHERE (`w`.`id` = `t2`.`id`)"
+expect sql(Update({ ctes: [], schema: "", table: "w", alias: "w", set: [{ column: "a", value: Column({ source: "t2", name: "a" }) }], from: Ok(Table({ schema: "", name: "o", alias: "t2" })), filter: Ok(Compare({ op: Eq, left: Column({ source: "w", name: "id" }), right: Column({ source: "t2", name: "id" }) })), returning: [] })) == "UPDATE `w`, `o` AS `t2` SET `w`.`a` = `t2`.`a` WHERE (`w`.`id` = `t2`.`id`)"
 
 # DDL: types, keyed text, named checks, AUTO_INCREMENT, table options (19 §2.5, G36, G37, G40, G41).
 expect {
 	id = { ..column("id", BigInt), generated: Identity, keyed: Bool.True }
 	cols = [id, { ..column("e", Text), keyed: Bool.True }, column("s", Text), column("b", Boolean), { ..column("u", SmallInt), checks: [Range({ min: 0, max: 255 })] }, { ..column("k", Text), checks: [OneOf(["red", "green"])] }, column("x", Bytes), column("d", Numeric({ precision: 39, scale: 18 })), column("at", Timestamp), column("j", Jsonb), column("q", Uuid)]
-	sql(Ddl(CreateTable({ name: "k", if_absent: Bool.False, columns: cols, constraints: [PrimaryKey(["id"])] })))
+	sql(Ddl(CreateTable({ schema: "", name: "k", if_absent: Bool.False, columns: cols, constraints: [PrimaryKey(["id"])] })))
 		== "CREATE TABLE `k` (`id` BIGINT AUTO_INCREMENT NOT NULL, `e` VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL, `s` LONGTEXT COLLATE utf8mb4_0900_bin NOT NULL, `b` TINYINT NOT NULL CONSTRAINT `k_b_check` CHECK (`b` IN (0, 1)), `u` SMALLINT NOT NULL CONSTRAINT `k_u_check` CHECK (`u` BETWEEN 0 AND 255), `k` VARCHAR(5) COLLATE utf8mb4_0900_bin NOT NULL CONSTRAINT `k_k_check` CHECK (`k` IN ('red', 'green')), `x` LONGBLOB NOT NULL, `d` DECIMAL(39, 18) NOT NULL, `at` DATETIME(6) NOT NULL, `j` JSON NOT NULL, `q` CHAR(36) COLLATE ascii_bin NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
-		and sql(Ddl(CreateTable({ name: "k", if_absent: Bool.False, columns: [id], constraints: [] }))) == "ERROR: the identity column id outside a key has no form on mysql"
+		and sql(Ddl(CreateTable({ schema: "", name: "k", if_absent: Bool.False, columns: [id], constraints: [] }))) == "ERROR: the identity column id outside a key has no form on mysql"
 }
 expect {
-	fk = |action| Ddl(CreateTable({ name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
+	fk = |action| Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
 	sql(fk(Cascade)) == "CREATE TABLE `c` (`p` BIGINT NOT NULL, INDEX `c_p_fkey` (`p`), CONSTRAINT `c_p_fkey` FOREIGN KEY (`p`) REFERENCES `p` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
 		and sql(fk(SetDefault)) == "ERROR: ON DELETE SET DEFAULT has no form on mysql"
 }
-expect sql(Ddl(CreateTable({ name: "z", if_absent: Bool.False, columns: [column("z", TimestampTz)], constraints: [] }))) == "ERROR: TIMESTAMPTZ (MySQL has no type that keeps an instant) has no form on mysql"
+expect sql(Ddl(CreateTable({ schema: "", name: "z", if_absent: Bool.False, columns: [column("z", TimestampTz)], constraints: [] }))) == "ERROR: TIMESTAMPTZ (MySQL has no type that keeps an instant) has no form on mysql"
 # No partial index (03 R152).
-expect sql(Ddl(CreateIndex({ name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(Literal(Bool(Bool.True))) }))) == "ERROR: a partial index (an index with a filter) has no form on mysql"
-expect sql(Ddl(CreateIndex({ name: "i", table: "t", unique: Bool.True, keys: [Column({ source: "", name: "a" })], filter: Err(None) }))) == "CREATE UNIQUE INDEX `i` ON `t` (`a`)"
+expect sql(Ddl(CreateIndex({ schema: "", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(Literal(Bool(Bool.True))) }))) == "ERROR: a partial index (an index with a filter) has no form on mysql"
+expect sql(Ddl(CreateIndex({ schema: "", name: "i", table: "t", unique: Bool.True, keys: [Column({ source: "", name: "a" })], filter: Err(None) }))) == "CREATE UNIQUE INDEX `i` ON `t` (`a`)"
 
 # The reader of snapshot text (03 R140): identifiers to backticks, string
 # literals kept (with `"`, `''` and `\` inside), an identifier with `"` in it.
@@ -1115,31 +1117,31 @@ expect Mysql.respell("\"open INT").is_err() and Mysql.respell("'open").is_err() 
 expect {
 	from = { name: "n", text: "\"n\" INT", ty: "INT", not_null: Bool.False, default: "", checks: "", identity: Bool.False }
 	to = { name: "n", text: "\"n\" BIGINT NOT NULL DEFAULT ('a''b') CONSTRAINT \"t_n_check\" CHECK (\"n\" > 0)", ty: "BIGINT", not_null: Bool.True, default: "DEFAULT ('a''b')", checks: "CHECK (\"n\" > 0)", identity: Bool.False }
-	planned(AlterColumn({ table: "t", from, to, change: Whole([Type({ convert: Bool.False }), SetDefault, SetNotNull]) })) == "ALTER TABLE `t` MODIFY COLUMN `n` BIGINT NOT NULL DEFAULT ('a''b')"
-		and planned(AlterColumn({ table: "t", from, to, change: Whole([SetDefault]) })) == "ALTER TABLE `t` ALTER COLUMN `n` SET DEFAULT ('a''b')"
-		and planned(AlterColumn({ table: "t", from, to, change: Whole([DropDefault]) })) == "ALTER TABLE `t` ALTER COLUMN `n` DROP DEFAULT"
-		and planned(DropConstraint({ table: "t", name: "t_pkey", kind: PrimaryKey })) == "ALTER TABLE `t` DROP PRIMARY KEY"
-		and planned(DropConstraint({ table: "t", name: "t_n_check", kind: Check })) == "ALTER TABLE `t` DROP CONSTRAINT `t_n_check`"
-		and planned(DropIndex({ name: "i", table: "t" })) == "DROP INDEX `i` ON `t`"
-		and planned(RenameIndex({ table: "t", from: "a", to: "b" })) == "ALTER TABLE `t` RENAME INDEX `a` TO `b`"
-		and planned(AddConstraint({ table: "t", constraint: { key: "t_n_check", kind: Check, text: "CONSTRAINT \"t_n_check\" CHECK (\"n\" > 0)", columns: ["n"], ref_table: "", ref_columns: [], refs: "", on_delete: "" } })) == "ALTER TABLE `t` ADD CONSTRAINT `t_n_check` CHECK (`n` > 0)"
+	planned(AlterColumn({ schema: "", table: "t", from, to, change: Whole([Type({ convert: Bool.False }), SetDefault, SetNotNull]) })) == "ALTER TABLE `t` MODIFY COLUMN `n` BIGINT NOT NULL DEFAULT ('a''b')"
+		and planned(AlterColumn({ schema: "", table: "t", from, to, change: Whole([SetDefault]) })) == "ALTER TABLE `t` ALTER COLUMN `n` SET DEFAULT ('a''b')"
+		and planned(AlterColumn({ schema: "", table: "t", from, to, change: Whole([DropDefault]) })) == "ALTER TABLE `t` ALTER COLUMN `n` DROP DEFAULT"
+		and planned(DropConstraint({ schema: "", table: "t", name: "t_pkey", kind: PrimaryKey })) == "ALTER TABLE `t` DROP PRIMARY KEY"
+		and planned(DropConstraint({ schema: "", table: "t", name: "t_n_check", kind: Check })) == "ALTER TABLE `t` DROP CONSTRAINT `t_n_check`"
+		and planned(DropIndex({ schema: "", name: "i", table: "t" })) == "DROP INDEX `i` ON `t`"
+		and planned(RenameIndex({ schema: "", table: "t", from: "a", to: "b" })) == "ALTER TABLE `t` RENAME INDEX `a` TO `b`"
+		and planned(AddConstraint({ schema: "", table: "t", constraint: { key: "t_n_check", kind: Check, text: "CONSTRAINT \"t_n_check\" CHECK (\"n\" > 0)", columns: ["n"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" } })) == "ALTER TABLE `t` ADD CONSTRAINT `t_n_check` CHECK (`n` > 0)"
 }
 expect {
 	id = { name: "id", text: "\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.True }
-	planned(CreateSnapTable({ name: "items", columns: [id], constraints: [{ key: "PRIMARY KEY", kind: PrimaryKey, text: "PRIMARY KEY (\"id\")", columns: ["id"], ref_table: "", ref_columns: [], refs: "", on_delete: "" }], strict: Bool.False })) == "CREATE TABLE `items` (`id` BIGINT AUTO_INCREMENT NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
-		and planned(CreateSnapIndex({ name: "i", table: "t", text: "CREATE INDEX \"i\" ON \"t\" (\"a\")" })) == "CREATE INDEX `i` ON `t` (`a`)"
-		and planned(CreateSnapIndex({ name: "i", table: "t", text: "CREATE INDEX \"i\" ON \"t\" (\"a" })).starts_with("ERROR: the snapshot text")
+	planned(CreateSnapTable({ schema: "", name: "items", columns: [id], constraints: [{ key: "PRIMARY KEY", kind: PrimaryKey, text: "PRIMARY KEY (\"id\")", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" }], strict: Bool.False })) == "CREATE TABLE `items` (`id` BIGINT AUTO_INCREMENT NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
+		and planned(CreateSnapIndex({ schema: "", name: "i", table: "t", text: "CREATE INDEX \"i\" ON \"t\" (\"a\")" })) == "CREATE INDEX `i` ON `t` (`a`)"
+		and planned(CreateSnapIndex({ schema: "", name: "i", table: "t", text: "CREATE INDEX \"i\" ON \"t\" (\"a" })).starts_with("ERROR: the snapshot text")
 }
 
 # Each foreign key has its own index with the key's name (03 R156): in a new
 # table, with an added key in one statement, and dropped with the key.
 expect {
-	fk = { key: "c_a_b_fkey", kind: ForeignKey, text: "CONSTRAINT \"c_a_b_fkey\" FOREIGN KEY (\"a\", \"b\") REFERENCES \"p\" (\"x\", \"y\") ON DELETE CASCADE ON UPDATE NO ACTION", columns: ["a", "b"], ref_table: "p", ref_columns: ["x", "y"], refs: "REFERENCES \"p\" (\"x\", \"y\")", on_delete: "CASCADE" }
+	fk = { key: "c_a_b_fkey", kind: ForeignKey, text: "CONSTRAINT \"c_a_b_fkey\" FOREIGN KEY (\"a\", \"b\") REFERENCES \"p\" (\"x\", \"y\") ON DELETE CASCADE ON UPDATE NO ACTION", columns: ["a", "b"], ref_schema: "", ref_table: "p", ref_columns: ["x", "y"], refs: "REFERENCES \"p\" (\"x\", \"y\")", on_delete: "CASCADE" }
 	a = { name: "a", text: "\"a\" BIGINT NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.False }
 	b = { ..a, name: "b", text: "\"b\" BIGINT NOT NULL" }
-	planned(CreateSnapTable({ name: "c", columns: [a, b], constraints: [fk], strict: Bool.False })) == "CREATE TABLE `c` (`a` BIGINT NOT NULL, `b` BIGINT NOT NULL, INDEX `c_a_b_fkey` (`a`, `b`), CONSTRAINT `c_a_b_fkey` FOREIGN KEY (`a`, `b`) REFERENCES `p` (`x`, `y`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
-		and planned(AddConstraint({ table: "c", constraint: fk })) == "ALTER TABLE `c` ADD INDEX `c_a_b_fkey` (`a`, `b`), ADD CONSTRAINT `c_a_b_fkey` FOREIGN KEY (`a`, `b`) REFERENCES `p` (`x`, `y`) ON DELETE CASCADE ON UPDATE NO ACTION"
-		and planned(DropConstraint({ table: "c", name: "c_a_b_fkey", kind: ForeignKey })) == "ALTER TABLE `c` DROP FOREIGN KEY `c_a_b_fkey`, DROP INDEX `c_a_b_fkey`"
+	planned(CreateSnapTable({ schema: "", name: "c", columns: [a, b], constraints: [fk], strict: Bool.False })) == "CREATE TABLE `c` (`a` BIGINT NOT NULL, `b` BIGINT NOT NULL, INDEX `c_a_b_fkey` (`a`, `b`), CONSTRAINT `c_a_b_fkey` FOREIGN KEY (`a`, `b`) REFERENCES `p` (`x`, `y`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
+		and planned(AddConstraint({ schema: "", table: "c", constraint: fk })) == "ALTER TABLE `c` ADD INDEX `c_a_b_fkey` (`a`, `b`), ADD CONSTRAINT `c_a_b_fkey` FOREIGN KEY (`a`, `b`) REFERENCES `p` (`x`, `y`) ON DELETE CASCADE ON UPDATE NO ACTION"
+		and planned(DropConstraint({ schema: "", table: "c", name: "c_a_b_fkey", kind: ForeignKey })) == "ALTER TABLE `c` DROP FOREIGN KEY `c_a_b_fkey`, DROP INDEX `c_a_b_fkey`"
 }
 
 expect Mysql.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.False }) == { begin: "START TRANSACTION", enter: [], leave: [] }
@@ -1188,4 +1190,4 @@ expect {
 }
 expect catalog_type("LONGTEXT COLLATE utf8mb4_0900_bin") == "longtext" and catalog_type("DECIMAL(39, 18)") == "decimal(39,18)"
 # No DISTINCT ON (19 G12): no builder writes it, so the refusal is here (as R152 for G39).
-expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })) })) == "ERROR: DISTINCT ON needs the capability `distinct_on`, which this mysql database type does not declare"
+expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })) == "ERROR: DISTINCT ON needs the capability `distinct_on`, which this mysql database type does not declare"

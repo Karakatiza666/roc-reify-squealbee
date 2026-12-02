@@ -31,11 +31,12 @@ Migrate :: {}.{
 	## A snapshot, read: its tables and indexes in the order of the text.
 	Model : { tables : List(Migrate.Table), indexes : List(Migrate.Index) }
 
-	## A column renamed by `Plan.renaming`.
-	Rename : { table : Str, from : Str, to : Str }
+	## A column renamed by `Plan.renaming`, of the table `table` of `schema`.
+	Rename : { schema : Str, table : Str, from : Str, to : Str }
 
-	## A table renamed by `Plan.renaming_table` (03 R46).
-	TableRename : { from : Str, to : Str }
+	## A table renamed by `Plan.renaming_table` (03 R46), or moved to another
+	## schema (03 R304).
+	TableRename : { from_schema : Str, from : Str, to_schema : Str, to : Str }
 
 	## How a dialect changes a table (`Dialect.Migrations.alter`): the
 	## `ALTER TABLE` forms, SQLite's rebuild (05 §9.5), or DuckDB's copy (03
@@ -142,15 +143,16 @@ Migrate :: {}.{
 
 	## The plan with a column renamed instead of dropped and added: `from`
 	## is the column in the snapshot, `to` the column of the schema. `table`
-	## is the schema's name of the table, after the table renames.
+	## is the schema's name of the table, after the table renames
+	## (`app.users` for a table of the schema `app`).
 	renaming : Migrate.Plan, Str, Str, Str -> Try(Migrate.Plan, Migrate.Problem)
 	renaming = |p, table, from, to| {
 		fail = |why| Err({ name: "", problem: Text("the rename of `${table}.${from}` to `${to}`: ${why}") })
-		old_table = match tables_renamed(p).tables.find_first(|t| t.name == table) {
+		old_table = match tables_renamed(p).tables.find_first(|t| shown(t) == table) {
 			Ok(t) => t
 			Err(_) => return fail("the snapshot has no table `${table}`")
 		}
-		new_table = match p.new.tables.find_first(|t| t.name == table) {
+		new_table = match p.new.tables.find_first(|t| shown(t) == table) {
 			Ok(t) => t
 			Err(_) => return fail("the schema has no table `${table}`")
 		}
@@ -163,28 +165,26 @@ Migrate :: {}.{
 		if !new_table.columns.any(|c| c.name == to) {
 			return fail("the schema's table has no column `${to}`")
 		}
-		Ok({ ..p, renames: p.renames.append({ table, from, to }) })
+		Ok({ ..p, renames: p.renames.append({ schema: new_table.schema, table: new_table.name, from, to }) })
 	}
 
 	## The plan with the table `from` of the snapshot renamed to the table
 	## `to` of the schema (`ALTER TABLE .. RENAME TO`) instead of dropped
-	## and made again: the rows stay (03 R46).
+	## and made again: the rows stay (03 R46). A table of a schema is named
+	## `app.users`; `app.users` to `audit.users` moves it (`SET SCHEMA`), and
+	## `app.users` to `audit.log` moves and renames it (03 R304).
 	renaming_table : Migrate.Plan, Str, Str -> Try(Migrate.Plan, Migrate.Problem)
 	renaming_table = |p, from, to| {
 		fail = |why| Err({ name: "", problem: Text("the rename of the table `${from}` to `${to}`: ${why}") })
-		holds = |m, name| m.tables.any(|t| t.name == name)
-		if !holds(p.old, from) {
-			fail("the snapshot has no table `${from}`")
-		} else if holds(p.new, from) {
-			fail("the schema still has a table `${from}`")
-		} else if !holds(p.new, to) {
-			fail("the schema has no table `${to}`")
-		} else if holds(p.old, to) {
-			fail("the snapshot already has a table `${to}`")
-		} else if p.table_renames.any(|r| r.from == from or r.to == to) {
-			fail("the plan already renames one of them")
-		} else {
-			Ok({ ..p, table_renames: p.table_renames.append({ from, to }) })
+		find = |m, name| m.tables.find_first(|t| shown(t) == name)
+		match (find(p.old, from), find(p.new, to)) {
+			(Err(_), _) => fail("the snapshot has no table `${from}`")
+			_ if find(p.new, from).is_ok() => fail("the schema still has a table `${from}`")
+			(_, Err(_)) => fail("the schema has no table `${to}`")
+			_ if find(p.old, to).is_ok() => fail("the snapshot already has a table `${to}`")
+			_ if p.table_renames.any(|r| Migrate.shown_name(r.from_schema, r.from) == from or Migrate.shown_name(r.to_schema, r.to) == to) => fail("the plan already renames one of them")
+			(Ok(o), Ok(n)) if !o.schema.is_empty() and n.schema.is_empty() => fail("a table moves only to a named schema; name the schema of `${to}` with `Sql.table_in`")
+			(Ok(o), Ok(n)) => Ok({ ..p, table_renames: p.table_renames.append({ from_schema: o.schema, from: o.name, to_schema: n.schema, to: n.name }) })
 		}
 	}
 
@@ -202,50 +202,55 @@ Migrate :: {}.{
 		w = p.spell
 		old = renamed(p)
 		new = p.new
-		kept_tables = if (drop) [] else old.tables.keep_if(|t| !new.tables.any(|n| n.name == t.name)).map(|t| t.name)
-		removed_tables = old.tables.keep_if(|t| !new.tables.any(|n| n.name == t.name))
-		var $warnings = removed_tables.map(|t| Dropped(t.name))
+		removed_tables = old.tables.keep_if(|t| !new.tables.any(|n| same(n, t)))
+		kept_tables = if (drop) [] else removed_tables
+		var $warnings = removed_tables.map(|t| Dropped(shown(t)))
 		# DuckDB: the tables that the plan copies (03 R132). Their renames,
 		# indexes and changes are the copy's.
 		copied = match p.kind {
-			Copy => new.tables.keep_if(|n| needs_copy(p, old, n, drop)).map(|n| n.name)
+			Copy => new.tables.keep_if(|n| needs_copy(p, old, n, drop))
 			_ => []
 		}
+		is_copied = |schema, name| copied.any(|c| c.schema == schema and c.name == name)
 		# Renames: the statements, and the warnings for drop-and-add pairs
 		# that may be renames.
-		renaming_items = p.table_renames.keep_if(|r| !copied.contains(r.to)).join_map(|r| table_rename_items(p, r)).concat(p.renames.keep_if(|r| !copied.contains(r.table)).join_map(|r| rename_items(p, r)))
+		renaming_items = p.table_renames.keep_if(|r| !is_copied(r.to_schema, r.to)).join_map(|r| table_rename_items(p, r)).concat(p.renames.keep_if(|r| !is_copied(r.schema, r.table)).join_map(|r| rename_items(p, r)))
+		# The schemas that no table of the snapshot is in: made before
+		# anything moves or is made in them; a plan never drops a schema (03 R304).
+		new_schemas = new.tables.map(|t| t.schema).keep_if(|sc| !sc.is_empty() and !p.old.tables.any(|o| o.schema == sc)).fold([], |acc, sc| if (acc.contains(sc)) acc else acc.append(sc))
+		schema_creates = new_schemas.map(|sc| stmt(w, CreateSchema({ name: sc })))
 		# Indexes, after the renames.
 		index_drops = old.indexes.keep_if(
-			|i| match new.indexes.find_first(|n| n.name == i.name) {
+			|i| match new.indexes.find_first(|n| same_index(n, i)) {
 				Ok(n) => n.text != i.text
-				Err(_) => !kept_tables.contains(i.table) and !removed_tables.any(|t| t.name == i.table)
-			} and !copied.contains(i.table),
-		).map(|i| stmt(w, DropIndex({ name: i.name, table: i.table })))
+				Err(_) => !kept_tables.any(|k| on_table(i, k)) and !removed_tables.any(|t| on_table(i, t))
+			} and !is_copied(i.schema, i.table),
+		).map(|i| stmt(w, DropIndex({ schema: i.schema, name: i.name, table: i.table })))
 		index_creates = new.indexes.keep_if(
-			|i| match old.indexes.find_first(|o| o.name == i.name) {
+			|i| match old.indexes.find_first(|o| same_index(o, i)) {
 				Ok(o) => o.text != i.text
 				Err(_) => Bool.True
-			} and !copied.contains(i.table),
+			} and !is_copied(i.schema, i.table),
 		).map(|i| stmt(w, CreateSnapIndex(i)))
 		# `drop_dependents` (SQL Server): an unchanged index on a column whose
 		# type changes is dropped first and made again at the end.
 		dependents =
 			if p.drop_dependents {
 				retyped = new.tables.join_map(
-					|n| match old.tables.find_first(|o| o.name == n.name) {
-						Ok(o) => n.columns.keep_if(|c| o.columns.any(|x| x.name == c.name and x.ty != c.ty)).map(|c| (n.name, quote(c.name)))
+					|n| match old.tables.find_first(|o| same(o, n)) {
+						Ok(o) => n.columns.keep_if(|c| o.columns.any(|x| x.name == c.name and x.ty != c.ty)).map(|c| (n, quote(c.name)))
 						Err(_) => []
 					},
 				)
-				old.indexes.keep_if(|i| new.indexes.any(|n| n.name == i.name and n.text == i.text) and retyped.any(|(table, c)| table == i.table and i.text.contains(c)))
+				old.indexes.keep_if(|i| new.indexes.any(|n| same_index(n, i) and n.text == i.text) and retyped.any(|(t, c)| on_table(i, t) and i.text.contains(c)))
 			} else {
 				[]
 			}
 		# Unchanged indexes: a SQLite column that one of them reads cannot be dropped in place.
-		staying = old.indexes.keep_if(|i| new.indexes.any(|n| n.name == i.name and n.text == i.text))
-		dependent_drops = dependents.map(|i| stmt(w, DropIndex({ name: i.name, table: i.table })))
+		staying = old.indexes.keep_if(|i| new.indexes.any(|n| same_index(n, i) and n.text == i.text))
+		dependent_drops = dependents.map(|i| stmt(w, DropIndex({ schema: i.schema, name: i.name, table: i.table })))
 		dependent_creates = dependents.map(|i| stmt(w, CreateSnapIndex(i)))
-		creates = new.tables.keep_if(|t| !old.tables.any(|o| o.name == t.name)).join_map(|t| sequences(p, t).map(|q| stmt(w, CreateSequence({ name: q }))).append(stmt(w, CreateSnapTable(t))))
+		creates = new.tables.keep_if(|t| !old.tables.any(|o| same(o, t))).join_map(|t| sequences(p, t).map(|q| stmt(w, CreateSequence({ name: q }))).append(stmt(w, CreateSnapTable(t))))
 		var $drop_fks = []
 		var $drop_others = []
 		var $columns = []
@@ -253,9 +258,9 @@ Migrate :: {}.{
 		var $add_fks = []
 		var $rebuilds = []
 		for n in new.tables {
-			match old.tables.find_first(|o| o.name == n.name) {
+			match old.tables.find_first(|o| same(o, n)) {
 				Err(_) => {}
-				Ok(o) if copied.contains(n.name) => {
+				Ok(o) if is_copied(n.schema, n.name) => {
 					ch = copy_of(p, old, new, o, n, drop)
 					$warnings = $warnings.concat(ch.warnings)
 					$rebuilds = $rebuilds.concat(ch.rebuild)
@@ -273,14 +278,14 @@ Migrate :: {}.{
 			}
 		}
 		maybe = new.tables.join_map(
-			|n| match old.tables.find_first(|o| o.name == n.name) {
+			|n| match old.tables.find_first(|o| same(o, n)) {
 				Ok(o) => maybe_renamed(o, n)
 				Err(_) => []
 			},
 		)
-		table_drops = if (drop) removed_tables.rev().join_map(|t| [stmt(w, DropTable({ name: t.name, if_present: Bool.False }))].concat(sequences(p, t).map(|q| stmt(w, DropSequence({ name: q }))))) else []
+		table_drops = if (drop) removed_tables.rev().join_map(|t| [stmt(w, DropTable({ schema: t.schema, name: t.name, if_present: Bool.False }))].concat(sequences(p, t).map(|q| stmt(w, DropSequence({ name: q }))))) else []
 		alters = $drop_fks.concat($drop_others).concat($columns).concat($add_keys).concat($add_fks)
-		main = renaming_items.concat(index_drops).concat(dependent_drops).concat(creates).concat(alters).concat(if ($rebuilds.is_empty()) table_drops else [])
+		main = schema_creates.concat(renaming_items).concat(index_drops).concat(dependent_drops).concat(creates).concat(alters).concat(if ($rebuilds.is_empty()) table_drops else [])
 		later_drops = if ($rebuilds.is_empty()) [] else table_drops
 		all_sections = [{ rebuild: "", items: main }]
 			.concat($rebuilds)
@@ -288,8 +293,8 @@ Migrate :: {}.{
 			.keep_if(|s| !s.items.is_empty())
 		# MySQL: DDL is not transactional, so one statement per section (03 R117).
 		sections = if (p.transactional_ddl) all_sections else all_sections.join_map(|s| s.items.map(|i| { rebuild: s.rebuild, items: [i] }))
-		created = new.tables.keep_if(|t| !old.tables.any(|o| o.name == t.name))
-		maybe_tables = removed_tables.join_map(|o| created.keep_if(|n| same_columns(o, n)).map(|n| MaybeRenamedTable({ from: o.name, to: n.name })))
+		created = new.tables.keep_if(|t| !old.tables.any(|o| same(o, t)))
+		maybe_tables = removed_tables.join_map(|o| created.keep_if(|n| same_columns(o, n)).map(|n| MaybeRenamedTable({ from: shown(o), to: shown(n) })))
 		{ sections, warnings: $warnings.concat(maybe).concat(maybe_tables) }
 	}
 
@@ -303,10 +308,10 @@ Migrate :: {}.{
 	dropped : Migrate.Plan -> List(Str)
 	dropped = |p| {
 		old = renamed(p)
-		tables = old.tables.keep_if(|t| !p.new.tables.any(|n| n.name == t.name)).map(|t| t.name)
+		tables = old.tables.keep_if(|t| !p.new.tables.any(|n| same(n, t))).map(shown)
 		columns = old.tables.join_map(
-			|o| match p.new.tables.find_first(|n| n.name == o.name) {
-				Ok(n) => o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name)).map(|c| "${o.name}.${c.name}")
+			|o| match p.new.tables.find_first(|n| same(n, o)) {
+				Ok(n) => o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name)).map(|c| "${shown(o)}.${c.name}")
 				Err(_) => []
 			},
 		)
@@ -591,6 +596,11 @@ Migrate :: {}.{
 	fk_on : List(Dialect.Row) -> Bool
 	fk_on = |rows| rows.any(|r| bool_cell(r, "foreign_keys"))
 
+	## A table's name as warnings, drift and the renames write it: `app.users`
+	## for a table of the schema `app`, `users` for one with no schema.
+	shown_name : Str, Str -> Str
+	shown_name = |schema, name| if (schema.is_empty()) name else "${schema}.${name}"
+
 	# ------------------------------------------------------------ drift
 
 	## A difference between a schema and the live database (`conn.verify!`).
@@ -619,12 +629,19 @@ Migrate :: {}.{
 	## is not reported.
 	drift : Migrate.Model, Dialect.Catalog, List(Dialect.Reply) -> Try(List(Migrate.Drift), Str)
 	drift = |expected, catalog, replies| {
-		found = catalog.read(replies)?
-		missing = expected.tables.keep_if(|t| !found.any(|f| f.name == t.name)).map(|t| MissingTable(t.name))
-		extra = found.keep_if(|f| f.name != "_reify_sql_migration" and !expected.tables.any(|t| t.name == f.name)).map(|f| ExtraTable(f.name))
+		all = catalog.read(replies)?
+		# Only the session's schema and the schemas the definitions name are
+		# compared: another schema's tables are not drift (03 R304).
+		named = expected.tables.map(|t| t.schema)
+		found = all.keep_if(|f| f.current or named.contains(f.schema))
+		# A table of no schema is the session's (`current_schema()`).
+		matches = |t, f| f.name == t.name and (if (t.schema.is_empty()) f.current else f.schema == t.schema)
+		home = all.find_first(|f| f.current).map_ok(|f| f.schema) ?? ""
+		missing = expected.tables.keep_if(|t| !found.any(|f| matches(t, f))).map(|t| MissingTable(shown(t)))
+		extra = found.keep_if(|f| !(f.current and f.name == "_reify_sql_migration") and !expected.tables.any(|t| matches(t, f))).map(|f| ExtraTable(if (f.current) f.name else Migrate.shown_name(f.schema, f.name)))
 		per_table = expected.tables.join_map(
-			|t| match found.find_first(|f| f.name == t.name) {
-				Ok(f) => table_drift(catalog, t, f, expected.indexes.keep_if(|i| i.table == t.name).map(|i| i.name))
+			|t| match found.find_first(|f| matches(t, f)) {
+				Ok(f) => table_drift(catalog, home, t, f, expected.indexes.keep_if(|i| on_table(i, t)).map(|i| i.name))
 				Err(_) => []
 			},
 		)
@@ -812,6 +829,38 @@ ident_list = |text| {
 quote : Str -> Str
 quote = |name| "\"${name.replace_each("\"", "\"\"")}\""
 
+## A table's name in DDL text: `"app"."users"`, or `"users"` with no schema.
+qualified_text : Str, Str -> Str
+qualified_text = |schema, name| if (schema.is_empty()) quote(name) else "${quote(schema)}.${quote(name)}"
+
+## The quoted table name at `at`, with its schema when one is there (`"s"."n"`).
+qualified_at : List(U8), U64 -> Try({ schema : Str, name : Str, end : U64 }, [NotIdent])
+qualified_at = |bytes, at| {
+	first = ident_at(bytes, at)?
+	if bytes.get(first.end) == Ok('.') {
+		second = ident_at(bytes, first.end + 1)?
+		Ok({ schema: first.name, name: second.name, end: second.end })
+	} else {
+		Ok({ schema: "", name: first.name, end: first.end })
+	}
+}
+
+## Whether two tables of a model are one: the same schema and name.
+same : Migrate.Table, Migrate.Table -> Bool
+same = |a, b| a.schema == b.schema and a.name == b.name
+
+## Whether two indexes are one: index names are one namespace per schema.
+same_index : Migrate.Index, Migrate.Index -> Bool
+same_index = |a, b| a.schema == b.schema and a.name == b.name
+
+## Whether the index `i` is on the table `t`.
+on_table : Migrate.Index, Migrate.Table -> Bool
+on_table = |i, t| i.schema == t.schema and i.table == t.name
+
+## A table's name as warnings and drift write it (`Migrate.shown_name`).
+shown : Migrate.Table -> Str
+shown = |t| Migrate.shown_name(t.schema, t.name)
+
 history_columns : (Str -> Str) -> Str
 history_columns = |q| Str.join_with(["name", "checksum", "sections", "done", "kind", "applied_at"].map(q), ", ")
 
@@ -824,7 +873,7 @@ table_of : Str -> Try(Migrate.Table, Str)
 table_of = |line| {
 	bytes = line.to_utf8()
 	start = "CREATE TABLE ".count_utf8_bytes()
-	head = ident_at(bytes, start) ? |_| "no quoted table name"
+	head = qualified_at(bytes, start) ? |_| "no quoted table name"
 	if bytes.get(head.end) != Ok(' ') or bytes.get(head.end + 1) != Ok('(') {
 		return Err("no `(` after the table name")
 	}
@@ -844,7 +893,7 @@ table_of = |line| {
 			$constraints = $constraints.append(constraint_of(part)?)
 		}
 	}
-	Ok({ name: head.name, columns: $columns, constraints: $constraints, strict })
+	Ok({ schema: head.schema, name: head.name, columns: $columns, constraints: $constraints, strict })
 }
 
 ## A column definition, read.
@@ -876,7 +925,7 @@ column_of = |text| {
 ## A table constraint, read.
 constraint_of : Str -> Try(Migrate.Constraint, Str)
 constraint_of = |text| {
-	plain_key = { key: "", kind: Check, text, columns: [], ref_table: "", ref_columns: [], refs: "", on_delete: "" }
+	plain_key = { key: "", kind: Check, text, columns: [], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" }
 	if text.starts_with("PRIMARY KEY (") {
 		cols = ident_list(text.drop_prefix("PRIMARY KEY ")) ? |_| "a PRIMARY KEY with no column list"
 		return Ok({ ..plain_key, key: "PRIMARY KEY", kind: PrimaryKey, columns: cols })
@@ -900,7 +949,7 @@ constraint_of = |text| {
 			return Err("the foreign key `${head.name}` has no REFERENCES")
 		}
 		a = tail.to_utf8()
-		target = ident_at(a, " REFERENCES ".count_utf8_bytes()) ? |_| "the foreign key `${head.name}` references no quoted table"
+		target = qualified_at(a, " REFERENCES ".count_utf8_bytes()) ? |_| "the foreign key `${head.name}` references no quoted table"
 		ref_close = close_of(a, target.end + 1) ? |_| "the foreign key `${head.name}` has no referenced columns"
 		ref_cols = ident_list(sub(a, target.end + 1, ref_close + 1)) ? |_| "the foreign key `${head.name}` has no referenced columns"
 		actions = sub(a, ref_close + 1, a.len())
@@ -908,7 +957,7 @@ constraint_of = |text| {
 			Ok(parts) => parts.before
 			Err(_) => actions
 		}
-		Ok({ ..named, kind: ForeignKey, columns: cols, ref_table: target.name, ref_columns: ref_cols, refs: sub(a, 1, ref_close + 1), on_delete })
+		Ok({ ..named, kind: ForeignKey, columns: cols, ref_schema: target.schema, ref_table: target.name, ref_columns: ref_cols, refs: sub(a, 1, ref_close + 1), on_delete })
 	} else {
 		Err("`${text}` is not a column or a constraint")
 	}
@@ -931,15 +980,15 @@ index_of = |line| {
 	if sub(bytes, name.end, name.end + on) != " ON " {
 		return Err("an index with no ON")
 	}
-	table = ident_at(bytes, name.end + on) ? |_| "an index on no quoted table"
-	Ok({ name: name.name, table: table.name, text: line })
+	table = qualified_at(bytes, name.end + on) ? |_| "an index on no quoted table"
+	Ok({ schema: table.schema, name: name.name, table: table.name, text: line })
 }
 
 ## A table as its `CREATE TABLE` line.
 table_text : Migrate.Table -> Str
 table_text = |t| {
 	parts = t.columns.map(|c| c.text).concat(t.constraints.map(|k| k.text))
-	"CREATE TABLE ${quote(t.name)} (${Str.join_with(parts, ", ")})${if (t.strict) " STRICT" else ""}"
+	"CREATE TABLE ${qualified_text(t.schema, t.name)} (${Str.join_with(parts, ", ")})${if (t.strict) " STRICT" else ""}"
 }
 
 # ---------------------------------------------------------------------------
@@ -993,12 +1042,14 @@ moved = |from, to, names, name| {
 ## cannot, so there it keeps its name, and the plan drops and makes it again.
 rename_table_one : Migrate.Kind, Migrate.Model, Migrate.Model, Migrate.TableRename -> Migrate.Model
 rename_table_one = |kind, new, m, r| {
-	keys = new.tables.find_first(|t| t.name == r.to).map_ok(|t| t.constraints.map(|k| k.key)) ?? []
-	index_names = new.indexes.keep_if(|i| i.table == r.to).map(|i| i.name)
+	from_text = qualified_text(r.from_schema, r.from)
+	to_text = qualified_text(r.to_schema, r.to)
+	keys = new.tables.find_first(|t| t.schema == r.to_schema and t.name == r.to).map_ok(|t| t.constraints.map(|k| k.key)) ?? []
+	index_names = new.indexes.keep_if(|i| i.schema == r.to_schema and i.table == r.to).map(|i| i.name)
 	ref_moved = |k|
-		if k.ref_table == r.from {
-			refs = k.refs.replace_first("REFERENCES ${quote(r.from)} ", "REFERENCES ${quote(r.to)} ")
-			{ ..k, text: k.text.replace_each(k.refs, refs), refs, ref_table: r.to }
+		if k.ref_schema == r.from_schema and k.ref_table == r.from {
+			refs = k.refs.replace_first("REFERENCES ${from_text} ", "REFERENCES ${to_text} ")
+			{ ..k, text: k.text.replace_each(k.refs, refs), refs, ref_schema: r.to_schema, ref_table: r.to }
 		} else {
 			k
 		}
@@ -1012,20 +1063,20 @@ rename_table_one = |kind, new, m, r| {
 	}
 	tables = m.tables.map(
 		|t|
-			if t.name == r.from {
-				{ ..t, name: r.to, constraints: t.constraints.map(|k| ref_moved(key_moved(k))) }
+			if t.schema == r.from_schema and t.name == r.from {
+				{ ..t, schema: r.to_schema, name: r.to, constraints: t.constraints.map(|k| ref_moved(key_moved(k))) }
 			} else {
 				{ ..t, constraints: t.constraints.map(ref_moved) }
 			},
 	)
 	indexes = m.indexes.map(
 		|i|
-			if i.table == r.from {
+			if i.schema == r.from_schema and i.table == r.from {
 				name = match kind {
 					InPlace | Copy => moved(r.from, r.to, index_names, i.name)
 					Rebuild => i.name
 				}
-				{ name, table: r.to, text: i.text.replace_first("${quote(i.name)} ON ${quote(r.from)}", "${quote(name)} ON ${quote(r.to)}") }
+				{ schema: r.to_schema, name, table: r.to, text: i.text.replace_first("${quote(i.name)} ON ${from_text}", "${quote(name)} ON ${to_text}") }
 			} else {
 				i
 			},
@@ -1036,24 +1087,26 @@ rename_table_one = |kind, new, m, r| {
 ## The statements of a table rename: `RENAME TO`, and on PostgreSQL the
 ## names that follow the table's: its primary key `<t>_pkey`, its column
 ## checks `<t>_<c>_check`, and the constraints and indexes that
-## `rename_table_one` moves.
+## `rename_table_one` moves. A table moved to another schema is `SET SCHEMA`
+## first (its indexes move with it), then `RENAME TO` in its new schema.
 table_rename_items : Migrate.Plan, Migrate.TableRename -> List(Migrate.Item)
 table_rename_items = |p, r| {
-	base = [stmt(p.spell, RenameTable({ from: r.from, to: r.to }))]
+	moves = if (r.from_schema == r.to_schema) [] else [stmt(p.spell, SetSchema({ schema: r.from_schema, table: r.from, to: r.to_schema }))]
+	base = moves.concat(if (r.from == r.to) [] else [stmt(p.spell, RenameTable({ schema: r.to_schema, from: r.from, to: r.to }))])
 	match p.kind {
 		Rebuild | Copy => base
 		InPlace => {
 			before = p.table_renames.take_first(p.table_renames.find_first_index(|x| x == r) ?? 0).fold(p.old, |m, x| rename_table_one(p.kind, p.new, m, x))
 			after = rename_table_one(p.kind, p.new, before, r)
-			old_table = before.tables.find_first(|x| x.name == r.from) ?? { name: r.from, columns: [], constraints: [], strict: Bool.False }
-			new_table = after.tables.find_first(|x| x.name == r.to) ?? old_table
-			rename_constraint = |a, b| stmt(p.spell, RenameConstraint({ table: r.to, from: a, to: b }))
-			pkey = if (old_table.constraints.any(|k| k.key == "PRIMARY KEY")) [rename_constraint("${r.from}_pkey", "${r.to}_pkey")] else []
-			checks = old_table.columns.keep_if(|c| c.checks != "").map(|c| rename_constraint(check_name(r.from, c.name), check_name(r.to, c.name)))
+			old_table = before.tables.find_first(|x| x.schema == r.from_schema and x.name == r.from) ?? { schema: r.from_schema, name: r.from, columns: [], constraints: [], strict: Bool.False }
+			new_table = after.tables.find_first(|x| x.schema == r.to_schema and x.name == r.to) ?? old_table
+			rename_constraint = |a, b| stmt(p.spell, RenameConstraint({ schema: r.to_schema, table: r.to, from: a, to: b }))
+			pkey = if (r.from != r.to and old_table.constraints.any(|k| k.key == "PRIMARY KEY")) [rename_constraint("${r.from}_pkey", "${r.to}_pkey")] else []
+			checks = old_table.columns.keep_if(|c| c.checks != "" and r.from != r.to).map(|c| rename_constraint(check_name(r.from, c.name), check_name(r.to, c.name)))
 			named = old_table.constraints.map2(new_table.constraints, |a, b| (a.key, b.key)).keep_if(|(a, b)| a != b).map(|(a, b)| rename_constraint(a, b))
-			olds = before.indexes.keep_if(|i| i.table == r.from)
-			news = after.indexes.keep_if(|i| i.table == r.to)
-			indexes = olds.map2(news, |a, b| (a.name, b.name)).keep_if(|(a, b)| a != b).map(|(a, b)| stmt(p.spell, RenameIndex({ table: r.to, from: a, to: b })))
+			olds = before.indexes.keep_if(|i| i.schema == r.from_schema and i.table == r.from)
+			news = after.indexes.keep_if(|i| i.schema == r.to_schema and i.table == r.to)
+			indexes = olds.map2(news, |a, b| (a.name, b.name)).keep_if(|(a, b)| a != b).map(|(a, b)| stmt(p.spell, RenameIndex({ schema: r.to_schema, table: r.to, from: a, to: b })))
 			base.concat(pkey).concat(checks).concat(named).concat(indexes)
 		}
 	}
@@ -1068,21 +1121,22 @@ rename_one = |m, r| {
 	from = quote(r.from)
 	to = quote(r.to)
 	swap_name = |n| if (n == r.from) r.to else n
+	ours = |sc, name| sc == r.schema and name == r.table
 	tables = m.tables.map(
 		|t|
-			if t.name == r.table {
+			if ours(t.schema, t.name) {
 				columns = t.columns.map(
 					|c| {
 						text = c.text.replace_each(from, to)
 						{ ..c, name: swap_name(c.name), text, checks: c.checks.replace_each(from, to) }
 					},
 				)
-				constraints = t.constraints.map(|k| { ..k, text: k.text.replace_each(from, to), columns: k.columns.map(swap_name), ref_columns: if (k.ref_table == r.table) k.ref_columns.map(swap_name) else k.ref_columns })
+				constraints = t.constraints.map(|k| { ..k, text: k.text.replace_each(from, to), columns: k.columns.map(swap_name), ref_columns: if (ours(k.ref_schema, k.ref_table)) k.ref_columns.map(swap_name) else k.ref_columns })
 				{ ..t, columns, constraints }
 			} else {
 				constraints = t.constraints.map(
 					|k|
-						if k.ref_table == r.table and k.ref_columns.contains(r.from) {
+						if ours(k.ref_schema, k.ref_table) and k.ref_columns.contains(r.from) {
 							refs = k.refs.replace_each(from, to)
 							{ ..k, text: k.text.replace_each(k.refs, refs), refs, ref_columns: k.ref_columns.map(swap_name) }
 						} else {
@@ -1092,7 +1146,7 @@ rename_one = |m, r| {
 				{ ..t, constraints }
 			},
 	)
-	indexes = m.indexes.map(|i| if (i.table == r.table) { ..i, text: i.text.replace_each(from, to) } else i)
+	indexes = m.indexes.map(|i| if (ours(i.schema, i.table)) { ..i, text: i.text.replace_each(from, to) } else i)
 	{ tables, indexes }
 }
 
@@ -1101,10 +1155,10 @@ rename_one = |m, r| {
 ## one PostgreSQL gives (`<table>_<column>_check`).
 rename_items : Migrate.Plan, Migrate.Rename -> List(Migrate.Item)
 rename_items = |p, r| {
-	base = [stmt(p.spell, RenameColumn({ table: r.table, from: r.from, to: r.to }))]
-	has_checks = tables_renamed(p).tables.find_first(|x| x.name == r.table).map_ok(|x| x.columns.any(|c| c.name == r.from and c.checks != "")) ?? Bool.False
+	base = [stmt(p.spell, RenameColumn({ schema: r.schema, table: r.table, from: r.from, to: r.to }))]
+	has_checks = tables_renamed(p).tables.find_first(|x| x.schema == r.schema and x.name == r.table).map_ok(|x| x.columns.any(|c| c.name == r.from and c.checks != "")) ?? Bool.False
 	match p.kind {
-		InPlace if has_checks => base.append(stmt(p.spell, RenameConstraint({ table: r.table, from: check_name(r.table, r.from), to: check_name(r.table, r.to) })))
+		InPlace if has_checks => base.append(stmt(p.spell, RenameConstraint({ schema: r.schema, table: r.table, from: check_name(r.table, r.from), to: check_name(r.table, r.to) })))
 		_ => base
 	}
 }
@@ -1118,7 +1172,7 @@ maybe_renamed : Migrate.Table, Migrate.Table -> List(Migrate.Warning)
 maybe_renamed = |o, n| {
 	gone = o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name))
 	added = n.columns.keep_if(|c| !o.columns.any(|x| x.name == c.name))
-	gone.join_map(|g| added.keep_if(|a| a.ty == g.ty).map(|a| MaybeRenamed({ table: n.name, from: g.name, to: a.name })))
+	gone.join_map(|g| added.keep_if(|a| a.ty == g.ty).map(|a| MaybeRenamed({ table: shown(n), from: g.name, to: a.name })))
 }
 
 ## Whether a type change keeps every value without a cast that can lose one.
@@ -1163,17 +1217,19 @@ changes = |r, kind, per, o, n, drop, staying| match kind {
 in_place : Dialect.Renderer, [EachChange, WholeColumn], Migrate.Table, Migrate.Table, Bool -> Changes
 in_place = |r, per, o, n, drop| {
 	t = n.name
+	sc = n.schema
+	tn = shown(n)
 	whole = per == WholeColumn
-	one = |from, to, change| AlterColumn({ table: t, from, to, change: if (whole) Whole([change]) else widen(change) })
+	one = |from, to, change| AlterColumn({ schema: sc, table: t, from, to, change: if (whole) Whole([change]) else widen(change) })
 	alter = |from, to, change| stmt(r, one(from, to, change))
 	var $warnings = []
 	var $columns = []
 	# Columns the schema dropped.
 	for c in o.columns {
 		if !n.columns.any(|x| x.name == c.name) {
-			$warnings = $warnings.append(Dropped("${n.name}.${c.name}"))
+			$warnings = $warnings.append(Dropped("${tn}.${c.name}"))
 			if drop {
-				$columns = $columns.append(stmt(r, DropColumn({ table: t, column: c.name })))
+				$columns = $columns.append(stmt(r, DropColumn({ schema: sc, table: t, column: c.name })))
 			} else if loose(c) {
 				$columns = $columns.append(alter(c, loosened(c), DropNotNull))
 			}
@@ -1183,20 +1239,20 @@ in_place = |r, per, o, n, drop| {
 		match o.columns.find_first(|x| x.name == c.name) {
 			Err(_) =>
 				if c.not_null and c.default == "" and !c.identity {
-					$warnings = $warnings.append(NoDefault({ table: n.name, column: c.name }))
+					$warnings = $warnings.append(NoDefault({ table: tn, column: c.name }))
 					filled = { ..c, text: with_default(c.text), default: "DEFAULT (NULL)" }
 					$columns = $columns
-						.append(edited(r, AddSnapColumn({ table: t, column: filled }), "write the value that the rows of `${n.name}` get for `${c.name}`, in place of NULL in DEFAULT (NULL)"))
+						.append(edited(r, AddSnapColumn({ schema: sc, table: t, column: filled }), "write the value that the rows of `${tn}` get for `${c.name}`, in place of NULL in DEFAULT (NULL)"))
 						.append(alter(filled, c, DropDefault))
 				} else {
-					$columns = $columns.append(stmt(r, AddSnapColumn({ table: t, column: c })))
+					$columns = $columns.append(stmt(r, AddSnapColumn({ schema: sc, table: t, column: c })))
 				}
 			Ok(x) if x.text == c.text => {}
 			Ok(x) => {
 				checks_changed = x.checks != c.checks
 				default_changed = x.default != c.default
 				if checks_changed and x.checks != "" {
-					$columns = $columns.append(stmt(r, DropConstraint({ table: t, name: check_name(n.name, c.name), kind: Check })))
+					$columns = $columns.append(stmt(r, DropConstraint({ schema: sc, table: t, name: check_name(n.name, c.name), kind: Check })))
 				}
 				var $cs = []
 				if default_changed and x.default != "" {
@@ -1206,7 +1262,7 @@ in_place = |r, per, o, n, drop| {
 					$cs = $cs.append(DropIdentity)
 				}
 				if x.ty != c.ty {
-					$warnings = $warnings.append(TypeChanged({ table: n.name, column: c.name, from: x.ty, to: c.ty }))
+					$warnings = $warnings.append(TypeChanged({ table: tn, column: c.name, from: x.ty, to: c.ty }))
 					$cs = $cs.append(Type({ convert: !widens(x.ty, c.ty) }))
 				}
 				if default_changed and c.default != "" {
@@ -1216,7 +1272,7 @@ in_place = |r, per, o, n, drop| {
 					$cs = $cs.append(DropNotNull)
 				}
 				if !x.not_null and c.not_null {
-					$warnings = $warnings.append(NotNullAdded({ table: n.name, column: c.name }))
+					$warnings = $warnings.append(NotNullAdded({ table: tn, column: c.name }))
 					$cs = $cs.append(SetNotNull)
 				}
 				if !x.identity and c.identity {
@@ -1233,15 +1289,15 @@ in_place = |r, per, o, n, drop| {
 						if $cs.is_empty() {
 							$columns
 						} else if converts {
-							$columns.append(edited(r, AlterColumn({ table: t, from: x, to: c, change: Whole($cs) }), "check that every value of `${n.name}.${c.name}` converts from ${x.ty} to ${c.ty}"))
+							$columns.append(edited(r, AlterColumn({ schema: sc, table: t, from: x, to: c, change: Whole($cs) }), "check that every value of `${tn}.${c.name}` converts from ${x.ty} to ${c.ty}"))
 						} else {
-							$columns.append(stmt(r, AlterColumn({ table: t, from: x, to: c, change: Whole($cs) })))
+							$columns.append(stmt(r, AlterColumn({ schema: sc, table: t, from: x, to: c, change: Whole($cs) })))
 						}
 					} else {
 						$columns.concat(
 							$cs.map(
 								|k| match k {
-									Type(ty) if ty.convert => edited(r, AlterColumn({ table: t, from: x, to: c, change: Type({ convert: Bool.True }) }), "check that every value of `${n.name}.${c.name}` converts from ${x.ty} to ${c.ty}, or write the conversion after USING")
+									Type(ty) if ty.convert => edited(r, AlterColumn({ schema: sc, table: t, from: x, to: c, change: Type({ convert: Bool.True }) }), "check that every value of `${tn}.${c.name}` converts from ${x.ty} to ${c.ty}, or write the conversion after USING")
 									_ => alter(x, c, k)
 								},
 							),
@@ -1249,8 +1305,8 @@ in_place = |r, per, o, n, drop| {
 					}
 				if checks_changed and c.checks != "" {
 					name = check_name(n.name, c.name)
-					$warnings = $warnings.append(ConstraintAdded({ table: n.name, name }))
-					$columns = $columns.append(stmt(r, AddConstraint({ table: t, constraint: { key: name, kind: Check, text: "CONSTRAINT ${quote(name)} ${c.checks}", columns: [c.name], ref_table: "", ref_columns: [], refs: "", on_delete: "" } })))
+					$warnings = $warnings.append(ConstraintAdded({ table: tn, name }))
+					$columns = $columns.append(stmt(r, AddConstraint({ schema: sc, table: t, constraint: { key: name, kind: Check, text: "CONSTRAINT ${quote(name)} ${c.checks}", columns: [c.name], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" } })))
 				}
 			}
 		}
@@ -1259,21 +1315,21 @@ in_place = |r, per, o, n, drop| {
 	gone = o.constraints.keep_if(|k| !n.constraints.any(|x| x.key == k.key and x.text == k.text))
 	added = n.constraints.keep_if(|k| !o.constraints.any(|x| x.key == k.key and x.text == k.text))
 	drop_of = |k| match k.kind {
-		PrimaryKey => stmt(r, DropConstraint({ table: t, name: "${n.name}_pkey", kind: PrimaryKey }))
-		_ => stmt(r, DropConstraint({ table: t, name: k.key, kind: k.kind }))
+		PrimaryKey => stmt(r, DropConstraint({ schema: sc, table: t, name: "${n.name}_pkey", kind: PrimaryKey }))
+		_ => stmt(r, DropConstraint({ schema: sc, table: t, name: k.key, kind: k.kind }))
 	}
 	is_fk = |k| match k.kind {
 		ForeignKey => Bool.True
 		_ => Bool.False
 	}
-	added_warnings = added.map(|k| ConstraintAdded({ table: n.name, name: if (k.key == "PRIMARY KEY") "${n.name}_pkey" else k.key }))
+	added_warnings = added.map(|k| ConstraintAdded({ table: tn, name: if (k.key == "PRIMARY KEY") "${n.name}_pkey" else k.key }))
 	{
 		warnings: $warnings.concat(added_warnings),
 		drop_fks: gone.keep_if(is_fk).map(drop_of),
 		drop_others: gone.drop_if(is_fk).map(drop_of),
 		columns: $columns,
-		add_keys: added.drop_if(is_fk).map(|k| stmt(r, AddConstraint({ table: t, constraint: k }))),
-		add_fks: added.keep_if(is_fk).map(|k| stmt(r, AddConstraint({ table: t, constraint: k }))),
+		add_keys: added.drop_if(is_fk).map(|k| stmt(r, AddConstraint({ schema: sc, table: t, constraint: k }))),
+		add_fks: added.keep_if(is_fk).map(|k| stmt(r, AddConstraint({ schema: sc, table: t, constraint: k }))),
 		rebuild: [],
 	}
 }
@@ -1307,7 +1363,7 @@ sequences = |p, t| match p.identity {
 ## is the snapshot after the renames. A copy of a referenced table is
 ## refused by `copy_of`.
 needs_copy : Migrate.Plan, Migrate.Model, Migrate.Table, Bool -> Bool
-needs_copy = |p, old, n, drop| match old.tables.find_first(|o| o.name == n.name) {
+needs_copy = |p, old, n, drop| match old.tables.find_first(|o| same(o, n)) {
 	Err(_) => Bool.False
 	Ok(o) => {
 		gone = o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name))
@@ -1328,8 +1384,8 @@ needs_copy = |p, old, n, drop| match old.tables.find_first(|o| o.name == n.name)
 		gone_key = drop and gone.any(|c| in_key(c.name))
 		not_default = pairs.any(|(x, c)| x.ty != c.ty or x.not_null != c.not_null)
 		touched = not_default or added.any(|c| c.not_null) or (drop and !gone.is_empty()) or (!drop and gone.any(loose))
-		was_renamed = p.renames.any(|r| r.table == n.name) or p.table_renames.any(|r| r.to == n.name)
-		blocked = old.indexes.any(|i| i.table == n.name) or !referencing(old, n.name).is_empty()
+		was_renamed = p.renames.any(|r| r.schema == n.schema and r.table == n.name) or p.table_renames.any(|r| r.to_schema == n.schema and r.to == n.name)
+		blocked = old.indexes.any(|i| on_table(i, n)) or !referencing(old, n).is_empty()
 		# DuckDB 2.0.1 fills a new NOT NULL column with a clock default as an
 		# update, then fails on the table's key: "Cannot create index with
 		# outstanding updates".
@@ -1339,8 +1395,8 @@ needs_copy = |p, old, n, drop| match old.tables.find_first(|o| o.name == n.name)
 }
 
 ## The other tables whose foreign keys reference a table.
-referencing : Migrate.Model, Str -> List(Str)
-referencing = |m, name| m.tables.keep_if(|t| t.name != name and t.constraints.any(|k| k.ref_table == name)).map(|t| t.name)
+referencing : Migrate.Model, Migrate.Table -> List(Str)
+referencing = |m, n| m.tables.keep_if(|t| !same(t, n) and t.constraints.any(|k| k.ref_schema == n.schema and k.ref_table == n.name)).map(shown)
 
 ## The copy of a table on DuckDB (03 R132): one ordinary section with the new
 ## table, the rows copied, the old table dropped, the new one renamed, and
@@ -1351,10 +1407,10 @@ copy_of = |p, old, new, o, n, drop| {
 	r = p.spell
 	gone_columns = o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name))
 	target = if (drop) n else { ..n, columns: n.columns.concat(gone_columns.map(loosened)) }
-	source = p.table_renames.find_first(|x| x.to == n.name).map_ok(|x| x.from) ?? n.name
-	source_column = |name| p.renames.find_first(|x| x.table == n.name and x.to == name).map_ok(|x| x.from) ?? name
+	source = p.table_renames.find_first(|x| x.to_schema == n.schema and x.to == n.name).map_ok(|x| x.from) ?? n.name
+	source_column = |name| p.renames.find_first(|x| x.schema == n.schema and x.table == n.name and x.to == name).map_ok(|x| x.from) ?? name
 	rows = copy_rows(o, n, target, source_column)
-	refs = referencing(old, n.name).concat(referencing(new, n.name))
+	refs = referencing(old, n).concat(referencing(new, n))
 	blocked = |item| match refs.fold([], |acc, x| if (acc.contains(x)) acc else acc.append(x)) {
 		[] => item
 		names => { ..item, edit: Ok("the tables ${Str.join_with(names.map(quote), ", ")} reference ${quote(n.name)} with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132)") }
@@ -1365,11 +1421,11 @@ copy_of = |p, old, new, o, n, drop| {
 	)
 	temp = Migrate.new_name(n.name)
 	create = blocked(stmt(r, CreateSnapTable({ ..target, name: temp })))
-	insert = { line: "INSERT INTO ${quote(temp)} (${Str.join_with(rows.names, ", ")}) SELECT ${Str.join_with(rows.values, ", ")} FROM ${quote(source)}", edit: if (rows.edits.is_empty()) Err(NoEdit) else Ok(Str.join_with(rows.edits, "; ")) }
-	indexes = new.indexes.keep_if(|i| i.table == n.name).map(|i| stmt(r, CreateSnapIndex(i)))
-	items = new_sequences.concat([create, insert, stmt(r, DropTable({ name: source, if_present: Bool.False })), stmt(r, RenameTable({ from: temp, to: n.name }))]).concat(indexes)
+	insert = { line: "INSERT INTO ${qualified_text(n.schema, temp)} (${Str.join_with(rows.names, ", ")}) SELECT ${Str.join_with(rows.values, ", ")} FROM ${qualified_text(n.schema, source)}", edit: if (rows.edits.is_empty()) Err(NoEdit) else Ok(Str.join_with(rows.edits, "; ")) }
+	indexes = new.indexes.keep_if(|i| on_table(i, n)).map(|i| stmt(r, CreateSnapIndex(i)))
+	items = new_sequences.concat([create, insert, stmt(r, DropTable({ schema: n.schema, name: source, if_present: Bool.False })), stmt(r, RenameTable({ schema: n.schema, from: temp, to: n.name }))]).concat(indexes)
 	added = n.constraints.keep_if(|k| !o.constraints.any(|x| x.key == k.key and x.text == k.text))
-	warnings = gone_columns.map(|c| Dropped("${n.name}.${c.name}")).concat(rows.warnings).append(Copied(n.name)).concat(added.map(|k| ConstraintAdded({ table: n.name, name: k.key })))
+	warnings = gone_columns.map(|c| Dropped("${shown(n)}.${c.name}")).concat(rows.warnings).append(Copied(shown(n))).concat(added.map(|k| ConstraintAdded({ table: shown(n), name: k.key })))
 	{ warnings, drop_fks: [], drop_others: [], columns: [], add_keys: [], add_fks: [], rebuild: [{ rebuild: "", items }] }
 }
 
@@ -1389,7 +1445,7 @@ copy_rows = |o, n, target, source_column| {
 				from = quote(source_column(c.name))
 				if x.ty != c.ty {
 					ty = c.ty.drop_suffix(" PRIMARY KEY")
-					$warnings = $warnings.append(TypeChanged({ table: n.name, column: c.name, from: x.ty, to: c.ty }))
+					$warnings = $warnings.append(TypeChanged({ table: shown(n), column: c.name, from: x.ty, to: c.ty }))
 					$values = $values.append("CAST(${from} AS ${ty})")
 					if !widens(x.ty.drop_suffix(" PRIMARY KEY"), ty) {
 						$edits = $edits.append("check that every value of `${n.name}.${c.name}` converts from ${x.ty} to ${c.ty}, or write the conversion in place of CAST(..)")
@@ -1398,12 +1454,12 @@ copy_rows = |o, n, target, source_column| {
 					$values = $values.append(from)
 				}
 				if !x.not_null and c.not_null and !c.identity {
-					$warnings = $warnings.append(NotNullAdded({ table: n.name, column: c.name }))
+					$warnings = $warnings.append(NotNullAdded({ table: shown(n), column: c.name }))
 				}
 			}
 			Err(_) =>
 				if c.not_null and c.default == "" and !c.identity {
-					$warnings = $warnings.append(NoDefault({ table: n.name, column: c.name }))
+					$warnings = $warnings.append(NoDefault({ table: shown(n), column: c.name }))
 					$names = $names.append(quote(c.name))
 					$values = $values.append("NULL")
 					$edits = $edits.append("write the value that the rows of `${n.name}` get for `${c.name}`, in place of the NULL for it")
@@ -1461,7 +1517,7 @@ rebuilt = |r, o, n, drop, staying| {
 	constraints_changed = o.constraints.len() != n.constraints.len() or !n.constraints.all(|k| o.constraints.any(|x| x.key == k.key and x.text == k.text))
 	used = |c| {
 		q = quote(c.name)
-		c.identity or o.constraints.any(|k| k.text.contains(q)) or staying.any(|i| i.table == o.name and i.text.contains(q))
+		c.identity or o.constraints.any(|k| k.text.contains(q)) or staying.any(|i| on_table(i, o) and i.text.contains(q))
 	}
 	# SQLite's `ADD COLUMN` takes a constant default only: a clock default
 	# (`Def.default_now`) is a rebuild.
@@ -1469,8 +1525,8 @@ rebuilt = |r, o, n, drop, staying| {
 	needs = !changed.is_empty() or constraints_changed or o.strict != n.strict or added_columns.any(|c| !addable(c)) or (drop and gone_columns.any(used)) or (!drop and gone_columns.any(loose))
 	dropped_warnings = gone_columns.map(|c| Dropped("${n.name}.${c.name}"))
 	if !needs {
-		adds = added_columns.map(|c| stmt(r, AddSnapColumn({ table: n.name, column: c })))
-		drops = if (drop) gone_columns.map(|c| stmt(r, DropColumn({ table: n.name, column: c.name }))) else []
+		adds = added_columns.map(|c| stmt(r, AddSnapColumn({ schema: n.schema, table: n.name, column: c })))
+		drops = if (drop) gone_columns.map(|c| stmt(r, DropColumn({ schema: n.schema, table: n.name, column: c.name }))) else []
 		{ warnings: dropped_warnings, drop_fks: [], drop_others: [], columns: drops.concat(adds), add_keys: [], add_fks: [], rebuild: [] }
 	} else {
 		# The table as it will be: the schema's, with the kept columns.
@@ -1492,13 +1548,13 @@ model_after = |p, mode| match mode {
 	KeepData => {
 		old = renamed(p)
 		tables = p.new.tables.map(
-			|n| match old.tables.find_first(|o| o.name == n.name) {
+			|n| match old.tables.find_first(|o| same(o, n)) {
 				Ok(o) => { ..n, columns: n.columns.concat(o.columns.keep_if(|c| !n.columns.any(|x| x.name == c.name)).map(loosened)) }
 				Err(_) => n
 			},
 		)
-		kept = old.tables.keep_if(|o| !p.new.tables.any(|n| n.name == o.name))
-		kept_indexes = old.indexes.keep_if(|i| kept.any(|k| k.name == i.table) and !p.new.indexes.any(|n| n.name == i.name))
+		kept = old.tables.keep_if(|o| !p.new.tables.any(|n| same(n, o)))
+		kept_indexes = old.indexes.keep_if(|i| kept.any(|k| on_table(i, k)) and !p.new.indexes.any(|n| same_index(n, i)))
 		{ tables: tables.concat(kept), indexes: p.new.indexes.concat(kept_indexes) }
 	}
 }
@@ -1583,18 +1639,25 @@ key_text = |kind, cols, ref_table, ref_cols, on_delete| match kind {
 	_ => "FOREIGN KEY (${Str.join_with(cols, ", ")}) REFERENCES ${ref_table} (${Str.join_with(ref_cols, ", ")}) ON DELETE ${on_delete}"
 }
 
-live_key_text : Dialect.LiveKey -> Str
-live_key_text = |k| {
+## A referenced table as both sides write it: its schema left out when it is
+## `home`, the session's schema (03 R304).
+ref_shown : Str, Str, Str -> Str
+ref_shown = |home, schema, name| Migrate.shown_name(if (schema == home) "" else schema, name)
+
+live_key_text : Str, Dialect.LiveKey -> Str
+live_key_text = |home, k| {
 	kind = match k.kind {
 		PrimaryKey => "PRIMARY KEY"
 		Unique => "UNIQUE"
 		ForeignKey => "FOREIGN KEY"
 	}
-	key_text(kind, k.columns, k.ref_table, k.ref_columns, k.on_delete)
+	key_text(kind, k.columns, ref_shown(home, k.ref_schema, k.ref_table), k.ref_columns, k.on_delete)
 }
 
-table_drift : Dialect.Catalog, Migrate.Table, Dialect.LiveTable, List(Str) -> List(Migrate.Drift)
-table_drift = |catalog, t, live, index_names| {
+table_drift : Dialect.Catalog, Str, Migrate.Table, Dialect.LiveTable, List(Str) -> List(Migrate.Drift)
+table_drift = |catalog, home, t0, live, index_names| {
+	# Drift names the table as warnings do (`app.users`).
+	t = { ..t0, name: shown(t0) }
 	reports = catalog.reports()
 	describe = |ty, not_null, identity| "${ty}${if (not_null) " NOT NULL" else ""}${if (identity) " IDENTITY" else ""}"
 	expected_columns = t.columns.map(
@@ -1620,19 +1683,19 @@ table_drift = |catalog, t, live, index_names| {
 			|k| match k.kind {
 				PrimaryKey => Ok(key_text("PRIMARY KEY", k.columns, "", [], ""))
 				Unique => Ok(key_text("UNIQUE", k.columns, "", [], ""))
-				ForeignKey => Ok(key_text("FOREIGN KEY", k.columns, k.ref_table, k.ref_columns, k.on_delete))
+				ForeignKey => Ok(key_text("FOREIGN KEY", k.columns, ref_shown(home, k.ref_schema, k.ref_table), k.ref_columns, k.on_delete))
 				Check => Err(NotAKey)
 			},
 		),
 	)
-	live_keys = live.keys.map(live_key_text)
+	live_keys = live.keys.map(|k| live_key_text(home, k))
 	keys_missing = expected_keys.keep_if(|k| !live_keys.contains(k))
 	keys_extra = live_keys.keep_if(|k| !expected_keys.contains(k))
 	keys = if (keys_missing.is_empty() and keys_extra.is_empty()) [] else [Keys({ table: t.name, missing: keys_missing, extra: keys_extra })]
 	index_missing = index_names.keep_if(|i| !live.indexes.contains(i)).map(|i| MissingIndex({ table: t.name, name: i }))
 	index_extra = live.indexes.keep_if(|i| !index_names.contains(i)).map(|i| ExtraIndex({ table: t.name, name: i }))
 	strict = if (reports.strict and live.strict != t.strict) [Strict({ table: t.name, expected: t.strict })] else []
-	missing.concat(extra).concat(differ).concat(keys).concat(index_missing).concat(index_extra).concat(strict).concat(default_drift(t, live)).concat(check_drift(t, live))
+	missing.concat(extra).concat(differ).concat(keys).concat(index_missing).concat(index_extra).concat(strict).concat(default_drift(t, live)).concat(check_drift(t0.name, t, live))
 }
 
 default_shown : Str -> Str
@@ -1730,17 +1793,17 @@ Side : { name : Str, text : Str, canon : Try(Str, [Unread]) }
 ## their own, and a renamed table keeps the old names. A check of one side
 ## that the reader cannot read is `NotCompared`, and so is a check of the
 ## other side that would be missing or extra only because of it.
-check_drift : Migrate.Table, Dialect.LiveTable -> List(Migrate.Drift)
-check_drift = |t, live| {
+check_drift : Str, Migrate.Table, Dialect.LiveTable -> List(Migrate.Drift)
+check_drift = |bare, t, live| {
 	side = |name, text| { name, text, canon: canonical(text) }
-	column_checks = t.columns.join_map(|c| Canon.check_texts(c.checks).map(|x| side("${t.name}_${c.name}_check", x)))
+	column_checks = t.columns.join_map(|c| Canon.check_texts(c.checks).map(|x| side("${bare}_${c.name}_check", x)))
 	table_checks = t.constraints.keep_if(|k| k.kind == Check).join_map(|k| Canon.check_texts(k.text).map(|x| side(k.key, x)))
 	want = column_checks.concat(table_checks)
 	var $found = live.checks.map(|k| side(k.name, k.text))
 	var $left = []
 	for w in want {
-		same = |f| f.text == w.text or (f.canon.is_ok() and f.canon == w.canon)
-		match $found.find_first_index(same) {
+		alike = |f| f.text == w.text or (f.canon.is_ok() and f.canon == w.canon)
+		match $found.find_first_index(alike) {
 			Ok(i) => {
 				$found = $found.drop_at(i)
 			}
@@ -1795,6 +1858,8 @@ expr_drift = |n_default, r_default, checks| drift_of(expr_snapshot, n_default, r
 drift_of : Str, Str, Str, List(Dialect.LiveCheck) -> List(Migrate.Drift)
 drift_of = |snapshot, n_default, r_default, checks| {
 	live = {
+		schema: "",
+		current: Bool.True,
 		name: "t",
 		strict: Bool.False,
 		columns: [

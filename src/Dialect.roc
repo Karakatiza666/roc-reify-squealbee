@@ -243,8 +243,13 @@ Dialect :: {}.{
 	## type text; `identity` and `strict` count only where `Catalog.reports`
 	## says the catalog shows them. `default` is the expression of the
 	## column's default as the catalog stores it, "" when it has none;
-	## `checks` are the table's `CHECK` constraints (03 R220).
+	## `checks` are the table's `CHECK` constraints (03 R220). `schema` is the
+	## table's schema ("" from a reader without schemas); `current` says that
+	## it is the session's (`current_schema()`), where a table of `Sql.table`
+	## is (03 R304). A reader without schemas sets "" and `Bool.True`.
 	LiveTable : {
+		schema : Str,
+		current : Bool,
 		name : Str,
 		strict : Bool,
 		columns : List({ name : Str, ty : Str, not_null : Bool, identity : Bool, default : Str }),
@@ -260,7 +265,8 @@ Dialect :: {}.{
 
 	## A primary, unique or foreign key of a live table. `on_delete` is the
 	## action's SQL words (`NO ACTION`, `CASCADE`, ..); "" for the others.
-	LiveKey : { kind : [PrimaryKey, Unique, ForeignKey], columns : List(Str), ref_table : Str, ref_columns : List(Str), on_delete : Str }
+	## `ref_schema` is the referenced table's schema ("" without schemas).
+	LiveKey : { kind : [PrimaryKey, Unique, ForeignKey], columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), on_delete : Str }
 
 	## The text of a cell of a catalog row, or "" (for a catalog reader).
 	cell_text : Dialect.Row, Str -> Str
@@ -334,6 +340,17 @@ Dialect :: {}.{
 		## An identifier, quoted by the dialect.
 		ident : Dialect.Renderer, Str -> Try(Dialect.Pieces, Dialect.RenderError)
 		ident = |r, name| (r.spec.quote_ident)(name).map_ok(Dialect.Pieces.text)
+
+		## A table's name with its schema, `"app"."users"`, or the name alone
+		## when `schema` is "" (03 R304). Every renderer writes a table's name
+		## with it.
+		qualified : Dialect.Renderer, Str, Str -> Try(Dialect.Pieces, Dialect.RenderError)
+		qualified = |r, schema, name|
+			if schema.is_empty() {
+				r.ident(name)
+			} else {
+				Ok(Dialect.Pieces.concat([r.ident(schema)?, Dialect.Pieces.text("."), r.ident(name)?]))
+			}
 
 		literal : Dialect.Renderer, Ast.Literal -> Try(Dialect.Pieces, Dialect.RenderError)
 		literal = |r, l| (r.spec.literal)(l)
@@ -1231,7 +1248,7 @@ std_expr = |r, e| match e {
 
 std_source : Dialect.Renderer, Ast.Source -> Out
 std_source = |r, s| match s {
-	Table(x) => Ok(cat([r.ident(x.name)?, t(" AS "), r.ident(x.alias)?]))
+	Table(x) => Ok(cat([r.qualified(x.schema, x.name)?, t(" AS "), r.ident(x.alias)?]))
 	Derived(x) => Ok(cat([t(if (x.lateral) "LATERAL (" else "("), r.stmt(x.body)?, t(") AS "), r.ident(x.alias)?]))
 	Join(j) => {
 		kind = match j.kind {
@@ -1494,7 +1511,7 @@ insert_text = |r, x| {
 			cat([t(" ON CONFLICT"), target, action])
 		}
 	}
-	Ok(cat([ctes_text(r, x.ctes)?, t("INSERT INTO "), r.ident(x.table)?, t(" AS "), r.ident(x.alias)?, cols, body_text, conflict, returning_text(r, x.returning, [x.alias, x.table])?]))
+	Ok(cat([ctes_text(r, x.ctes)?, t("INSERT INTO "), r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?, cols, body_text, conflict, returning_text(r, x.returning, [x.alias, x.table])?]))
 }
 
 std_stmt : Dialect.Renderer, Ast.Stmt -> Out
@@ -1512,7 +1529,7 @@ std_stmt = |r, s| match s {
 		# then written unaliased and `RETURNING` qualifies by its name, which both
 		# accept (02 Feature 6; 12 F-5.7). The builder names the target by its
 		# table for this (`update_from`).
-		target = if (x.alias == x.table) r.ident(x.table)? else cat([r.ident(x.table)?, t(" AS "), r.ident(x.alias)?])
+		target = if (x.alias == x.table) r.qualified(x.schema, x.table)? else cat([r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?])
 		plain = match x.from {
 			Ok(_) => []
 			Err(_) => [x.alias, x.table]
@@ -1526,7 +1543,7 @@ std_stmt = |r, s| match s {
 			Ok(src) => cat([t(" WHERE EXISTS (SELECT 1 FROM "), r.source(src)?, filter_text(r, x.filter)?, t(")")])
 			Err(_) => filter_text(r, x.filter)?
 		}
-		Ok(cat([ctes_text(r, x.ctes)?, t("DELETE FROM "), r.ident(x.table)?, t(" AS "), r.ident(x.alias)?, filter, returning_text(r, x.returning, [x.alias, x.table])?]))
+		Ok(cat([ctes_text(r, x.ctes)?, t("DELETE FROM "), r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?, filter, returning_text(r, x.returning, [x.alias, x.table])?]))
 	}
 	Ddl(d) => r.ddl(d)
 	Ext(n) => ext_node(r, n)
@@ -1617,7 +1634,7 @@ constraint = |r, c| match c {
 	PrimaryKey(cols) => Ok(cat([t("PRIMARY KEY ("), idents(r, cols)?, t(")")]))
 	Unique(u) => Ok(cat([t("CONSTRAINT "), r.ident(u.name)?, t(" UNIQUE ("), idents(r, u.columns)?, t(")")]))
 	Check(k) => Ok(cat([t("CONSTRAINT "), r.ident(k.name)?, t(" CHECK ("), r.expr(k.test)?, t(")")]))
-	ForeignKey(f) => Ok(cat([t("CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.ident(f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(f.on_delete)} ON UPDATE ${action_text(f.on_update)}")]))
+	ForeignKey(f) => Ok(cat([t("CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(f.on_delete)} ON UPDATE ${action_text(f.on_update)}")]))
 }
 
 std_ddl : Dialect.Renderer, Ast.Ddl -> Out
@@ -1625,17 +1642,17 @@ std_ddl = |r, d| match d {
 	CreateTable(x) => {
 		cols = x.columns.map_try(|c| column_def(r, c))?
 		cons = x.constraints.map_try(|c| constraint(r, c))?
-		Ok(cat([t(if (x.if_absent) "CREATE TABLE IF NOT EXISTS " else "CREATE TABLE "), r.ident(x.name)?, t(" ("), Dialect.Pieces.join(cols.concat(cons), ", "), t(")")]))
+		Ok(cat([t(if (x.if_absent) "CREATE TABLE IF NOT EXISTS " else "CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" ("), Dialect.Pieces.join(cols.concat(cons), ", "), t(")")]))
 	}
-	DropTable(x) => Ok(cat([t(if (x.if_present) "DROP TABLE IF EXISTS " else "DROP TABLE "), r.ident(x.name)?]))
-	AddColumn(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ADD COLUMN "), column_def(r, x.column)?]))
-	DropColumn(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" DROP COLUMN "), r.ident(x.column)?]))
-	RenameColumn(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" RENAME COLUMN "), r.ident(x.from)?, t(" TO "), r.ident(x.to)?]))
-	CreateIndex(x) => Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.ident(x.table)?, t(" ("), exprs(r, x.keys, ", ")?, t(")"), filter_text(r, x.filter)?]))
-	DropIndex(x) => Ok(cat([t("DROP INDEX "), r.ident(x.name)?]))
-	CreateSnapTable(x) => Ok(cat([t("CREATE TABLE "), r.ident(x.name)?, t(" (${Str.join_with(x.columns.map(|c| c.text).concat(x.constraints.map(|k| k.text)), ", ")})${if (x.strict) " STRICT" else ""}")]))
+	DropTable(x) => Ok(cat([t(if (x.if_present) "DROP TABLE IF EXISTS " else "DROP TABLE "), r.qualified(x.schema, x.name)?]))
+	AddColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD COLUMN "), column_def(r, x.column)?]))
+	DropColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" DROP COLUMN "), r.ident(x.column)?]))
+	RenameColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" RENAME COLUMN "), r.ident(x.from)?, t(" TO "), r.ident(x.to)?]))
+	CreateIndex(x) => Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.qualified(x.schema, x.table)?, t(" ("), exprs(r, x.keys, ", ")?, t(")"), filter_text(r, x.filter)?]))
+	DropIndex(x) => Ok(cat([t("DROP INDEX "), r.qualified(x.schema, x.name)?]))
+	CreateSnapTable(x) => Ok(cat([t("CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" (${Str.join_with(x.columns.map(|c| c.text).concat(x.constraints.map(|k| k.text)), ", ")})${if (x.strict) " STRICT" else ""}")]))
 	CreateSnapIndex(x) => Ok(t(x.text))
-	AddSnapColumn(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ADD COLUMN ${x.column.text}")]))
+	AddSnapColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD COLUMN ${x.column.text}")]))
 	AlterColumn(x) => {
 		change = match x.change {
 			DropDefault => t(" DROP DEFAULT")
@@ -1648,13 +1665,15 @@ std_ddl = |r, d| match d {
 			SetNotNull => t(" SET NOT NULL")
 			Whole(_) => return Err(NoForm({ what: "a change of a whole column (one statement for several changes)", dialect: r.dialect() }))
 		}
-		Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ALTER COLUMN "), r.ident(x.to.name)?, change]))
+		Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ALTER COLUMN "), r.ident(x.to.name)?, change]))
 	}
-	AddConstraint(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ADD ${x.constraint.text}")]))
-	DropConstraint(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" DROP CONSTRAINT "), r.ident(x.name)?]))
-	RenameTable(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.from)?, t(" RENAME TO "), r.ident(x.to)?]))
-	RenameConstraint(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" RENAME CONSTRAINT "), r.ident(x.from)?, t(" TO "), r.ident(x.to)?]))
-	RenameIndex(x) => Ok(cat([t("ALTER INDEX "), r.ident(x.from)?, t(" RENAME TO "), r.ident(x.to)?]))
+	AddConstraint(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD ${x.constraint.text}")]))
+	DropConstraint(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" DROP CONSTRAINT "), r.ident(x.name)?]))
+	RenameTable(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.from)?, t(" RENAME TO "), r.ident(x.to)?]))
+	RenameConstraint(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" RENAME CONSTRAINT "), r.ident(x.from)?, t(" TO "), r.ident(x.to)?]))
+	RenameIndex(x) => Ok(cat([t("ALTER INDEX "), r.qualified(x.schema, x.from)?, t(" RENAME TO "), r.ident(x.to)?]))
+	CreateSchema(x) => Ok(cat([t("CREATE SCHEMA IF NOT EXISTS "), r.ident(x.name)?]))
+	SetSchema(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" SET SCHEMA "), r.ident(x.to)?]))
 	CreateSequence(x) => Ok(cat([t("CREATE SEQUENCE "), r.ident(x.name)?]))
 	DropSequence(x) => Ok(cat([t("DROP SEQUENCE "), r.ident(x.name)?]))
 	Ext(n) => ext_node(r, n)

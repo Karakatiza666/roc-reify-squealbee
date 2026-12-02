@@ -32,12 +32,12 @@ Translate :: {}.{
 		Tup(List(Translate.Ev)),
 		Rec(List({ name : Str, v : Translate.Ev })),
 		Opt({ present : Ast.Expr, v : Translate.Ev }),
-		L({ kind : [Group, Sub(Str)], alias : Str, item : Translate.Ev, filters : List(Ast.Expr), order : List(Ast.Ordering) }),
+		L({ kind : [Group, Sub({ schema : Str, name : Str })], alias : Str, item : Translate.Ev, filters : List(Ast.Expr), order : List(Ast.Ordering) }),
 		ListSlot({ at : U64, item : Ast.SqlType }),
 		ListLit(List(Translate.Ev)),
 		Fn({ row : U32, caps : List(Translate.Ev) }),
 		Witness,
-		TableName(Str),
+		TableName({ schema : Str, name : Str }),
 		OverV(Ast.WindowSpec),
 		TagV(Str, List(Translate.Ev)),
 	]
@@ -808,8 +808,8 @@ summed = |agg, ty| {
 	Ok(Coalesce([Cast({ value: agg, to }), zero]))
 }
 
-sub_select : Str, Str, List({ alias : Str, value : Ast.Expr }), List(Ast.Expr) -> Ast.Stmt
-sub_select = |name, alias, outs, filters| Select({ ..Ast.select, outputs: outs, source: Ok(Table({ name, alias })), filter: conj(filters) })
+sub_select : { schema : Str, name : Str }, Str, List({ alias : Str, value : Ast.Expr }), List(Ast.Expr) -> Ast.Stmt
+sub_select = |t, alias, outs, filters| Select({ ..Ast.select, outputs: outs, source: Ok(Table({ schema: t.schema, name: t.name, alias })), filter: conj(filters) })
 
 conj : List(Ast.Expr) -> Try(Ast.Expr, [None])
 conj = |xs| match xs {
@@ -982,12 +982,14 @@ form = |cx, which, vals, ty| match (which, vals) {
 			Sub(t) => Ok(S(Not(Exists(sub_select(t, l.alias, [{ alias: "value", value: Literal(Int(1)) }], l.filters)))))
 			Group => Ok(S(Literal(Bool(Bool.False))))
 		}
-	(TableName, [S(Literal(Text(name)))]) => Ok(TableName(name))
+	(TableName, [S(Literal(Text(name)))]) => Ok(TableName({ schema: "", name }))
+	# `Sql.table_in(schema, name)`.
+	(TableName, [S(Literal(Text(schema))), S(Literal(Text(name)))]) => Ok(TableName({ schema, name }))
 	# The second argument is the `Sql.Scope` witness that ties the table to the
 	# outer query's database (03 R6); it only steers the type checker.
-	(Rows, [TableName(name), _]) => {
+	(Rows, [TableName(t), _]) => {
 		alias = "s${cx.depth.to_str()}"
-		Ok(L({ kind: Sub(name), alias, item: Row({ alias, table: name }), filters: [], order: [] }))
+		Ok(L({ kind: Sub(t), alias, item: Row({ alias, table: t.name }), filters: [], order: [] }))
 	}
 	(Null, [v]) => Ok(v)
 	(Aggregate(kind), [list]) => {
@@ -1116,13 +1118,13 @@ outputs_at = |ev, ty, prefix| {
 ## its path as `outputs` names them, in the order of `sort_by`; each dialect
 ## writes it as one JSON array of objects, `[]` when no row matches
 ## (`Dialect.json_list`), and `Decode` reads it back.
-nested_list : { kind : [Group, Sub(Str)], alias : Str, item : Translate.Ev, filters : List(Ast.Expr), order : List(Ast.Ordering) }, Code.Ty, Str -> Try(List({ alias : Str, value : Ast.Expr }), Str)
+nested_list : { kind : [Group, Sub({ schema : Str, name : Str })], alias : Str, item : Translate.Ev, filters : List(Ast.Expr), order : List(Ast.Ordering) }, Code.Ty, Str -> Try(List({ alias : Str, value : Ast.Expr }), Str)
 nested_list = |l, item, name| match l.kind {
 	Group => Err("a nested list has no form over the rows of a group; read another table's rows with `t.rows(s)` in `select_with`")
 	Sub(table) => {
 		element_ok(item)?
 		cols = outputs_at(l.item, item, "")?
-		inner = Select({ ..Ast.select, outputs: cols.sort_with(|a, b| bytes_cmp(a.alias.to_utf8(), b.alias.to_utf8(), 0)), source: Ok(Table({ name: table, alias: l.alias })), filter: conj(l.filters), order_by: l.order })
+		inner = Select({ ..Ast.select, outputs: cols.sort_with(|a, b| bytes_cmp(a.alias.to_utf8(), b.alias.to_utf8(), 0)), source: Ok(Table({ schema: table.schema, name: table.name, alias: l.alias })), filter: conj(l.filters), order_by: l.order })
 		Ok([{ alias: name, value: Call({ name: "json_list", args: [Scalar(inner)], distinct: Bool.False }) }])
 	}
 }

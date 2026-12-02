@@ -20,7 +20,7 @@ import sql.Sql
 ##
 ## | Command | What it does |
 ## | --- | --- |
-## | `plan NAME` (`--drop`, `--rename t.from=to`, `--rename-table old=new`) | Writes the next file `<folder>/migrations/NAME.sql` and the new snapshot `<folder>/schema.sql`, then writes the module again with the file in it. A NAME that does not start with a digit gets the next number: `plan add_tags` writes `0003_add_tags` |
+## | `plan NAME` (`--drop`, `--rename t.from=to`, `--rename-table old=new`; a table of a schema is `schema.t`) | Writes the next file `<folder>/migrations/NAME.sql` and the new snapshot `<folder>/schema.sql`, then writes the module again with the file in it. A NAME that does not start with a digit gets the next number: `plan add_tags` writes `0003_add_tags` |
 ## | `check` | Exits 1 when the schema has a change that no file has, or when the module does not list the folder's files |
 ## | `files` | Writes the module again from the folder's files (after a file is removed or renamed by hand) |
 ## | `squash NAME` | One file in the place of all of them, planned from an empty database, whose header names the files it replaces; removes those files and writes the module again |
@@ -352,13 +352,14 @@ before = |a, b| {
 	x.len() < y.len()
 }
 
-## `table.from=to`, as a rename.
+## `table.from=to`, as a rename. A table of a schema is `schema.table`: the
+## column is after the last `.` before the `=` (03 R304).
 rename_of : Str -> Try((Str, Str, Str), Str)
-rename_of = |text| match text.split_first(".") {
-	Ok(t) =>
-		match t.after.split_first("=") {
-			Ok(c) => Ok((t.before, c.before, c.after))
-			Err(_) => Err("a rename is table.from=to: ${text}")
+rename_of = |text| match text.split_first("=") {
+	Ok(c) =>
+		match c.before.split_last(".") {
+			Ok(t) if t.before != "" and t.after != "" => Ok((t.before, t.after, c.after))
+			_ => Err("a rename is table.from=to: ${text}")
 		}
 	Err(_) => Err("a rename is table.from=to: ${text}")
 }
@@ -416,6 +417,7 @@ arguments = |args| match args.map(|a| a.to_str_try() ?? "") {
 
 expect options_of([]) == Ok({ mode: KeepData, renames: [], tables: [] })
 expect options_of(["--drop", "--rename", "tasks.title=summary", "--rename-table", "a=b"]) == Ok({ mode: DropData, renames: [("tasks", "title", "summary")], tables: [("a", "b")] })
+expect options_of(["--rename", "app.tasks.title=summary", "--rename-table", "app.a=audit.a"]) == Ok({ mode: KeepData, renames: [("app.tasks", "title", "summary")], tables: [("app.a", "audit.a")] })
 expect options_of(["--rename-table"]).is_err()
 expect options_of(["--fast"]).is_err()
 expect MigrateCli.next_name(["0001_init", "0002_tags"], "add_notes") == "0003_add_notes"

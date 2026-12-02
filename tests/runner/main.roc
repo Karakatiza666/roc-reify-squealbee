@@ -61,12 +61,12 @@ pg_names = |min| Sql.from(pg_people).filter(|p| p.id > min).select(|p| { name: p
 
 ## A hand-built write: `DELETE FROM "people" WHERE "id" = <tenant extra>`.
 delete_tenant : Sql.Prepared(Lite, Sql.Written)
-delete_tenant = Sql.from_ast(Delete({ ctes: [], table: "people", alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: Column({ source: "t1", name: "id" }), right: Extra({ name: "tenant", ty: BigInt }) })), returning: [] }), Sql.read_written)
+delete_tenant = Sql.from_ast(Delete({ ctes: [], schema: "", table: "people", alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: Column({ source: "t1", name: "id" }), right: Extra({ name: "tenant", ty: BigInt }) })), returning: [] }), Sql.read_written)
 
 ## An insert whose rows leave out different fields: two steps on SQLite
 ## (05 §3.7), each with its own reply.
 two_shapes : Sql.Prepared(Lite, List({ id : I64 }))
-two_shapes = Sql.from_ast(Insert({ ctes: [], table: "people", alias: "t1", columns: ["id", "team"], rows: Values([[Value(Literal(Int(1))), Default], [Value(Literal(Int(2))), Value(Literal(Int(5)))]]), conflict: Err(None), returning: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }] }), Sql.read_rows)
+two_shapes = Sql.from_ast(Insert({ ctes: [], schema: "", table: "people", alias: "t1", columns: ["id", "team"], rows: Values([[Value(Literal(Int(1))), Default], [Value(Literal(Int(2))), Value(Literal(Int(5)))]]), conflict: Err(None), returning: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }] }), Sql.read_rows)
 
 ## Writes of Phase 5 whose rows the program has only when it runs: written
 ## out per run of a row shape (SQLite) when the statement runs (12 F-5.2).

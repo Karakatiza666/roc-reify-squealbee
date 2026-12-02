@@ -768,7 +768,7 @@ insert = |r, x| {
 				Values(rows) => cat([t(" VALUES "), Dialect.Pieces.join(rows.map_try(|row| row_text(r, row))?, ", ")])
 				Query(q) => cat([t(" "), r.stmt(q)?])
 			}
-			Ok(cat([ctes_text(r, moved.ctes)?, t("INSERT INTO "), r.ident(x.table)?, cols, output, body, option_text(moved.ctes)]))
+			Ok(cat([ctes_text(r, moved.ctes)?, t("INSERT INTO "), r.qualified(x.schema, x.table)?, cols, output, body, option_text(moved.ctes)]))
 		}
 	}
 }
@@ -848,7 +848,7 @@ merge = |r, x, c| {
 			cat([t(" WHEN NOT MATCHED THEN INSERT ("), idents(r, columns)?, t(") VALUES ("), values, t(")")])
 		}
 	output = output_text(r, x.returning, [x.alias, x.table], "INSERTED")?
-	Ok(cat([ctes_text(r, x.ctes)?, t("MERGE INTO "), r.ident(x.table)?, t(" WITH (HOLDLOCK) AS "), r.ident(x.alias)?, source, t(" ON ("), on, t(")"), matched, insert_part, output, option_text(x.ctes), t(";")]))
+	Ok(cat([ctes_text(r, x.ctes)?, t("MERGE INTO "), r.qualified(x.schema, x.table)?, t(" WITH (HOLDLOCK) AS "), r.ident(x.alias)?, source, t(" ON ("), on, t(")"), matched, insert_part, output, option_text(x.ctes), t(";")]))
 }
 
 ## An update. With an alias or another table (`update_from`): `UPDATE t1 SET
@@ -858,9 +858,9 @@ update = |r, x| {
 	sets = Dialect.Pieces.join(x.set.map_try(|a| Ok(cat([r.ident(a.column)?, t(" = "), r.expr(a.value)?])))?, ", ")
 	output = output_text(r, x.returning, [x.alias, x.table], "INSERTED")?
 	(target, from) = match x.from {
-		Ok(src) => (r.ident(x.alias)?, cat([t(" FROM "), r.ident(x.table)?, t(" AS "), r.ident(x.alias)?, t(", "), r.source(src)?]))
-		Err(_) if x.alias != x.table => (r.ident(x.alias)?, cat([t(" FROM "), r.ident(x.table)?, t(" AS "), r.ident(x.alias)?]))
-		Err(_) => (r.ident(x.table)?, t(""))
+		Ok(src) => (r.ident(x.alias)?, cat([t(" FROM "), r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?, t(", "), r.source(src)?]))
+		Err(_) if x.alias != x.table => (r.ident(x.alias)?, cat([t(" FROM "), r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?]))
+		Err(_) => (r.qualified(x.schema, x.table)?, t(""))
 	}
 	Ok(cat([ctes_text(r, x.ctes)?, t("UPDATE "), target, t(" SET "), sets, output, from, filter_text(r, x.filter)?, option_text(x.ctes)]))
 }
@@ -876,9 +876,9 @@ delete = |r, x| {
 	output = output_text(r, x.returning, [x.alias, x.table], "DELETED")?
 	head =
 		if x.alias == x.table {
-			cat([t("DELETE FROM "), r.ident(x.table)?, output])
+			cat([t("DELETE FROM "), r.qualified(x.schema, x.table)?, output])
 		} else {
-			cat([t("DELETE "), r.ident(x.alias)?, output, t(" FROM "), r.ident(x.table)?, t(" AS "), r.ident(x.alias)?])
+			cat([t("DELETE "), r.ident(x.alias)?, output, t(" FROM "), r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?])
 		}
 	Ok(cat([ctes_text(r, x.ctes)?, head, filter, option_text(x.ctes)]))
 }
@@ -983,7 +983,7 @@ table_constraint = |r, table, k| match k {
 	PrimaryKey(cols) => Ok(cat([t("CONSTRAINT "), r.ident("${table}_pkey")?, t(" PRIMARY KEY ("), idents(r, cols)?, t(")")]))
 	Unique(u) => Ok(cat([t("CONSTRAINT "), r.ident(u.name)?, t(" UNIQUE ("), idents(r, u.columns)?, t(")")]))
 	Check(c) => Ok(cat([t("CONSTRAINT "), r.ident(c.name)?, t(" CHECK ("), r.expr(c.test)?, t(")")]))
-	ForeignKey(f) => Ok(cat([t("CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.ident(f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(f.on_delete)} ON UPDATE ${action_text(f.on_update)}")]))
+	ForeignKey(f) => Ok(cat([t("CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(f.on_delete)} ON UPDATE ${action_text(f.on_update)}")]))
 }
 
 ## An index key: a column. T-SQL indexes no expression.
@@ -1071,29 +1071,29 @@ ddl = |r, d| match d {
 	CreateTable(x) => {
 		cols = x.columns.map_try(|c| column_def(r, x.name, c))?
 		cons = x.constraints.map_try(|k| table_constraint(r, x.name, k))?
-		create = cat([t("CREATE TABLE "), r.ident(x.name)?, t(" ("), Dialect.Pieces.join(cols.concat(cons), ", "), t(")")])
+		create = cat([t("CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" ("), Dialect.Pieces.join(cols.concat(cons), ", "), t(")")])
 		if x.if_absent {
 			Ok(cat([t("IF OBJECT_ID(${object_text(r, x.name)?}, N'U') IS NULL "), create]))
 		} else {
 			Ok(create)
 		}
 	}
-	DropTable(x) => Ok(cat([t(if (x.if_present) "DROP TABLE IF EXISTS " else "DROP TABLE "), r.ident(x.name)?]))
-	AddColumn(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ADD "), column_def(r, x.table, x.column)?]))
+	DropTable(x) => Ok(cat([t(if (x.if_present) "DROP TABLE IF EXISTS " else "DROP TABLE "), r.qualified(x.schema, x.name)?]))
+	AddColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD "), column_def(r, x.table, x.column)?]))
 	# The column's default and checks first: T-SQL refuses to drop a column they read (5074).
 	DropColumn(x) => Ok(t("${drop_column_constraints(r, x.table, x.column, ["D", "C"])?}; ALTER TABLE ${(r.spec.quote_ident)(x.table)?} DROP COLUMN ${(r.spec.quote_ident)(x.column)?}"))
 	RenameColumn(x) => Ok(t("EXEC sp_rename ${member_text(r, x.table, x.from)?}, ${nstring(x.to)}, N'COLUMN'"))
 	CreateIndex(x) => {
 		keys = x.keys.map_try(|k| index_key(r, k))?
-		Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.ident(x.table)?, t(" ("), Dialect.Pieces.join(keys, ", "), t(")"), index_filter(r, x.filter)?]))
+		Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.qualified(x.schema, x.table)?, t(" ("), Dialect.Pieces.join(keys, ", "), t(")"), index_filter(r, x.filter)?]))
 	}
-	DropIndex(x) => Ok(cat([t("DROP INDEX "), r.ident(x.name)?, t(" ON "), r.ident(x.table)?]))
+	DropIndex(x) => Ok(cat([t("DROP INDEX "), r.ident(x.name)?, t(" ON "), r.qualified(x.schema, x.table)?]))
 	CreateSnapTable(x) => {
 		parts = x.columns.map(|c| column_text(x.name, c)).concat(x.constraints.map(|k| constraint_text(x.name, k)))
-		Ok(cat([t("CREATE TABLE "), r.ident(x.name)?, t(" (${Str.join_with(parts, ", ")})")]))
+		Ok(cat([t("CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" (${Str.join_with(parts, ", ")})")]))
 	}
 	CreateSnapIndex(x) => Ok(t(x.text))
-	AddSnapColumn(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ADD ${column_text(x.table, x.column)}")]))
+	AddSnapColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD ${column_text(x.table, x.column)}")]))
 	# One exact statement per change (03 R141): a type change keeps the old
 	# nullability, a nullability change has the new type. A default blocks a
 	# type change (5074): it is dropped first and made again after.
@@ -1116,9 +1116,9 @@ ddl = |r, d| match d {
 			Whole(_) => Err(NoForm({ what: "a change of a whole column (one statement for several changes)", dialect: r.dialect() }))
 		}
 	}
-	AddConstraint(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" ADD ${constraint_text(x.table, x.constraint)}")]))
+	AddConstraint(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD ${constraint_text(x.table, x.constraint)}")]))
 	# Every constraint has a name (the primary key `<t>_pkey`): `kind` is not needed (03 R156).
-	DropConstraint(x) => Ok(cat([t("ALTER TABLE "), r.ident(x.table)?, t(" DROP CONSTRAINT "), r.ident(x.name)?]))
+	DropConstraint(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" DROP CONSTRAINT "), r.ident(x.name)?]))
 	RenameTable(x) => Ok(t("EXEC sp_rename ${object_text(r, x.from)?}, ${nstring(x.to)}"))
 	RenameConstraint(x) => Ok(t("EXEC sp_rename ${object_text(r, x.from)?}, ${nstring(x.to)}, N'OBJECT'"))
 	RenameIndex(x) => Ok(t("EXEC sp_rename ${member_text(r, x.table, x.from)?}, ${nstring(x.to)}, N'INDEX'"))
@@ -1158,6 +1158,8 @@ live_tables = |replies| {
 			name = Dialect.cell_text(tr, "table")
 			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name)
 			{
+				schema: "",
+				current: Bool.True,
 				name,
 				strict: Bool.False,
 				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False, default: Dialect.cell_text(x, "default") }),
@@ -1169,7 +1171,7 @@ live_tables = |replies| {
 							"UNIQUE" => Unique
 							_ => ForeignKey
 						}
-						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
+						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: "", ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
 					},
 				),
 				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
@@ -1212,10 +1214,10 @@ col : Str -> Ast.Expr
 col = |name| Column({ source: "t1", name })
 
 read : Ast.Expr -> Ast.Stmt
-read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(filter) })
+read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), filter: Ok(filter) })
 
 out : Ast.Expr -> Ast.Stmt
-out = |e| Select({ ..Ast.select, outputs: [{ alias: "v", value: e }], source: Ok(Table({ name: "t", alias: "t1" })) })
+out = |e| Select({ ..Ast.select, outputs: [{ alias: "v", value: e }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })
 
 column : Str, Ast.SqlType -> Ast.ColumnDef
 column = |name, ty| { name, ty, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }
@@ -1268,16 +1270,16 @@ expect {
 
 # NULLS placement as a key; OFFSET .. FETCH with ORDER BY (SELECT NULL) (19 G4, G13).
 expect {
-	q = |direction, nulls| sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), order_by: [{ key: col("a"), direction, nulls }], offset: Ok(Literal(Int(2))) }))
+	q = |direction, nulls| sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), order_by: [{ key: col("a"), direction, nulls }], offset: Ok(Literal(Int(2))) }))
 	q(Asc, First) == "SELECT [t1].[a] AS [a] FROM [t] AS [t1] ORDER BY [t1].[a] ASC OFFSET 2 ROWS"
 		and q(Asc, Last) == "SELECT [t1].[a] AS [a] FROM [t] AS [t1] ORDER BY CASE WHEN ([t1].[a] IS NULL) THEN 1 ELSE 0 END ASC, [t1].[a] ASC OFFSET 2 ROWS"
 		and q(Desc, First) == "SELECT [t1].[a] AS [a] FROM [t] AS [t1] ORDER BY CASE WHEN ([t1].[a] IS NULL) THEN 1 ELSE 0 END DESC, [t1].[a] DESC OFFSET 2 ROWS"
 }
-expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), limit: Ok(Slot({ at: 0, ty: BigInt })) })) == "SELECT [t1].[a] AS [a] FROM [t] AS [t1] ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), limit: Ok(Slot({ at: 0, ty: BigInt })) })) == "SELECT [t1].[a] AS [a] FROM [t] AS [t1] ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY"
 
 # No ORDER BY in a subquery without a limit (19 G9).
 expect {
-	inner = Select({ ..Ast.select, outputs: [{ alias: "x", value: Column({ source: "v", name: "x" }) }], source: Ok(Table({ name: "vals", alias: "v" })), order_by: [{ key: Column({ source: "v", name: "x" }), direction: Asc, nulls: Default }] })
+	inner = Select({ ..Ast.select, outputs: [{ alias: "x", value: Column({ source: "v", name: "x" }) }], source: Ok(Table({ schema: "", name: "vals", alias: "v" })), order_by: [{ key: Column({ source: "v", name: "x" }), direction: Asc, nulls: Default }] })
 	sql(read(InQuery({ value: col("a"), body: inner }))) == "SELECT [t1].[id] AS [id] FROM [t] AS [t1] WHERE ([t1].[a] IN (SELECT [v].[x] AS [x] FROM [vals] AS [v]))"
 }
 
@@ -1285,15 +1287,15 @@ expect {
 expect {
 	seed = Select({ ..Ast.select, outputs: [{ alias: "n", value: Literal(Int(0)) }] })
 	cte = { name: "c", columns: ["n"], recursive: Bool.True, materialized: Default, body: seed }
-	sql(Select({ ..Ast.select, ctes: [cte], outputs: [{ alias: "n", value: Column({ source: "c", name: "n" }) }], source: Ok(Table({ name: "c", alias: "c" })) })) == "WITH [c]([n]) AS (SELECT CAST(0 AS BIGINT) AS [n]) SELECT [c].[n] AS [n] FROM [c] AS [c] OPTION (MAXRECURSION 0)"
+	sql(Select({ ..Ast.select, ctes: [cte], outputs: [{ alias: "n", value: Column({ source: "c", name: "n" }) }], source: Ok(Table({ schema: "", name: "c", alias: "c" })) })) == "WITH [c]([n]) AS (SELECT CAST(0 AS BIGINT) AS [n]) SELECT [c].[n] AS [n] FROM [c] AS [c] OPTION (MAXRECURSION 0)"
 }
 
 # No GROUPS frame, no RANGE with an offset, no row locks, no DISTINCT ON (19 G5, G12, §3.5).
 expect sql(out(Window({ call: Call({ name: "sum", args: [col("a")], distinct: Bool.False }), over: { base: Err(None), partition: [], order_by: [], frame: Ok({ units: Groups, start: UnboundedPreceding, end: Current, exclude: NoOthers }) } }))) == "ERROR: a GROUPS window frame has no form on mssql"
 expect sql(out(Window({ call: Call({ name: "sum", args: [col("a")], distinct: Bool.False }), over: { base: Err(None), partition: [], order_by: [{ key: col("a"), direction: Asc, nulls: Default }], frame: Ok({ units: Range, start: Preceding(Literal(Int(1))), end: Current, exclude: NoOthers }) } }))) == "ERROR: a RANGE window frame with an offset has no form on mssql"
 expect sql(out(Window({ call: Call({ name: "row_number", args: [], distinct: Bool.False }), over: { base: Err(None), partition: [col("b")], order_by: [], frame: Err(None) } }))) == "SELECT row_number() OVER (PARTITION BY [t1].[b] ORDER BY (SELECT NULL)) AS [v] FROM [t] AS [t1]"
-expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), locks: [{ strength: Update, of: [], wait: Wait }] })) == "ERROR: a row lock needs the capability `row_locks`, which this mssql database type does not declare"
-expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })) })) == "ERROR: DISTINCT ON needs the capability `distinct_on`, which this mssql database type does not declare"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), locks: [{ strength: Update, of: [], wait: Wait }] })) == "ERROR: a row lock needs the capability `row_locks`, which this mssql database type does not declare"
+expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })) == "ERROR: DISTINCT ON needs the capability `distinct_on`, which this mssql database type does not declare"
 
 # Literals: N'..' with the binary collation, a float with E0, bytes 0x.. (19 G25, G26).
 expect {
@@ -1304,19 +1306,19 @@ expect {
 # Writes: OUTPUT; no insert alias; UPDATE .. FROM; DELETE t1 FROM (19 G27, G30, G32, G33).
 expect {
 	row = |id, a| [Value(Literal(Int(id))), Value(Literal(Int(a)))]
-	ins = |returning| Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1, 100)]), conflict: Err(None), returning })
+	ins = |returning| Insert({ ctes: [], schema: "", table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1, 100)]), conflict: Err(None), returning })
 	sql(ins([])) == "INSERT INTO [w] ([id], [a]) VALUES (1, 100)"
 		and sql(ins([{ alias: "id", value: col("id") }])) == "INSERT INTO [w] ([id], [a]) OUTPUT INSERTED.[id] AS [id] VALUES (1, 100)"
 }
-expect sql(Update({ ctes: [], table: "w", alias: "t1", set: [{ column: "a", value: Arith({ op: Add, left: col("a"), right: Literal(Int(1)) }) }], from: Err(None), filter: Ok(col("on")), returning: [{ alias: "a", value: col("a") }] })) == "UPDATE [t1] SET [a] = ([t1].[a] + 1) OUTPUT INSERTED.[a] AS [a] FROM [w] AS [t1] WHERE ([t1].[on] = 1)"
-expect sql(Update({ ctes: [], table: "w", alias: "w", set: [{ column: "a", value: Column({ source: "t2", name: "a" }) }], from: Ok(Table({ name: "o", alias: "t2" })), filter: Ok(Compare({ op: Eq, left: Column({ source: "w", name: "id" }), right: Column({ source: "t2", name: "id" }) })), returning: [] })) == "UPDATE [w] SET [a] = [t2].[a] FROM [w] AS [w], [o] AS [t2] WHERE ([w].[id] = [t2].[id])"
-expect sql(Delete({ ctes: [], table: "w", alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: col("id"), right: Literal(Int(1)) })), returning: [{ alias: "id", value: col("id") }] })) == "DELETE [t1] OUTPUT DELETED.[id] AS [id] FROM [w] AS [t1] WHERE ([t1].[id] = 1)"
+expect sql(Update({ ctes: [], schema: "", table: "w", alias: "t1", set: [{ column: "a", value: Arith({ op: Add, left: col("a"), right: Literal(Int(1)) }) }], from: Err(None), filter: Ok(col("on")), returning: [{ alias: "a", value: col("a") }] })) == "UPDATE [t1] SET [a] = ([t1].[a] + 1) OUTPUT INSERTED.[a] AS [a] FROM [w] AS [t1] WHERE ([t1].[on] = 1)"
+expect sql(Update({ ctes: [], schema: "", table: "w", alias: "w", set: [{ column: "a", value: Column({ source: "t2", name: "a" }) }], from: Ok(Table({ schema: "", name: "o", alias: "t2" })), filter: Ok(Compare({ op: Eq, left: Column({ source: "w", name: "id" }), right: Column({ source: "t2", name: "id" }) })), returning: [] })) == "UPDATE [w] SET [a] = [t2].[a] FROM [w] AS [w], [o] AS [t2] WHERE ([w].[id] = [t2].[id])"
+expect sql(Delete({ ctes: [], schema: "", table: "w", alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: col("id"), right: Literal(Int(1)) })), returning: [{ alias: "id", value: col("id") }] })) == "DELETE [t1] OUTPUT DELETED.[id] AS [id] FROM [w] AS [t1] WHERE ([t1].[id] = 1)"
 
 # An upsert is MERGE .. WITH (HOLDLOCK) (19 G29, 03 R122).
 expect {
 	row = |id, a| [Value(Literal(Int(id))), Value(Literal(Int(a)))]
 	sets = Set([{ column: "a", value: Arith({ op: Add, left: Column({ source: "excluded", name: "a" }), right: col("a") }) }])
-	ins = |action, returning| Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1, 100), row(9, 9)]), conflict: Ok({ target: ["id"], action, filter: Err(None) }), returning })
+	ins = |action, returning| Insert({ ctes: [], schema: "", table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1, 100), row(9, 9)]), conflict: Ok({ target: ["id"], action, filter: Err(None) }), returning })
 	sql(ins(sets, [])) == "MERGE INTO [w] WITH (HOLDLOCK) AS [t1] USING (VALUES (1, 100), (9, 9)) AS [reify_src] ([id], [a]) ON ([t1].[id] = [reify_src].[id]) WHEN MATCHED THEN UPDATE SET [a] = ([reify_src].[a] + [t1].[a]) WHEN NOT MATCHED THEN INSERT ([id], [a]) VALUES ([reify_src].[id], [reify_src].[a]);"
 		and sql(ins(Nothing, [])) == "MERGE INTO [w] WITH (HOLDLOCK) AS [t1] USING (VALUES (1, 100), (9, 9)) AS [reify_src] ([id], [a]) ON ([t1].[id] = [reify_src].[id]) WHEN NOT MATCHED THEN INSERT ([id], [a]) VALUES ([reify_src].[id], [reify_src].[a]);"
 		# A MERGE with RETURNING that one row per step splits is refused (03 R176).
@@ -1326,31 +1328,31 @@ expect {
 # DDL: types, keyed text, named defaults and checks, the primary key's name (19 §2.5, G37, G41).
 expect {
 	cols = [{ ..column("e", Text), keyed: Bool.True }, { ..column("s", Text), nullable: Bool.True, default: Ok(Literal(Text("d"))) }, column("b", Boolean), { ..column("u", SmallInt), checks: [Range({ min: 0, max: 255 })] }, { ..column("k", Text), checks: [OneOf(["red", "green"])] }, column("x", Bytes), column("d", Numeric({ precision: 39, scale: 18 })), column("at", Timestamp), column("j", Jsonb), column("q", Uuid)]
-	sql(Ddl(CreateTable({ name: "k", if_absent: Bool.False, columns: cols, constraints: [PrimaryKey(["e"])] })))
+	sql(Ddl(CreateTable({ schema: "", name: "k", if_absent: Bool.False, columns: cols, constraints: [PrimaryKey(["e"])] })))
 		== "CREATE TABLE [k] ([e] NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL, [s] NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2 CONSTRAINT [k_s_default] DEFAULT (N'd' COLLATE Latin1_General_100_BIN2), [b] BIT NOT NULL, [u] SMALLINT NOT NULL CONSTRAINT [k_u_check] CHECK ([u] BETWEEN 0 AND 255), [k] NVARCHAR(5) COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT [k_k_check] CHECK ([k] IN (N'red' COLLATE Latin1_General_100_BIN2, N'green' COLLATE Latin1_General_100_BIN2)), [x] VARBINARY(MAX) NOT NULL, [d] DECIMAL(38, 18) NOT NULL, [at] DATETIME2(6) NOT NULL, [j] NVARCHAR(MAX) NOT NULL CONSTRAINT [k_j_check] CHECK (ISJSON([j]) = 1), [q] CHAR(36) COLLATE Latin1_General_100_BIN2 NOT NULL, CONSTRAINT [k_pkey] PRIMARY KEY ([e]))"
 }
 expect {
-	fk = |action| Ddl(CreateTable({ name: "c", if_absent: Bool.True, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
+	fk = |action| Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.True, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
 	sql(fk(Restrict)) == "IF OBJECT_ID(N'[c]', N'U') IS NULL CREATE TABLE [c] ([p] BIGINT NOT NULL, CONSTRAINT [c_p_fkey] FOREIGN KEY ([p]) REFERENCES [p] ([id]) ON DELETE NO ACTION ON UPDATE NO ACTION)"
 }
-expect sql(Ddl(CreateTable({ name: "z", if_absent: Bool.False, columns: [column("z", TimestampTz)], constraints: [] }))) == "ERROR: TIMESTAMPTZ (DATETIMEOFFSET keeps the offset) has no form on mssql"
-expect sql(Ddl(CreateIndex({ name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(IsNull(Column({ source: "", name: "a" }))) }))) == "CREATE INDEX [i] ON [t] ([a]) WHERE ([a] IS NULL)"
+expect sql(Ddl(CreateTable({ schema: "", name: "z", if_absent: Bool.False, columns: [column("z", TimestampTz)], constraints: [] }))) == "ERROR: TIMESTAMPTZ (DATETIMEOFFSET keeps the offset) has no form on mssql"
+expect sql(Ddl(CreateIndex({ schema: "", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(IsNull(Column({ source: "", name: "a" }))) }))) == "CREATE INDEX [i] ON [t] ([a]) WHERE ([a] IS NULL)"
 
 # The plan's statements (03 R141, R155, R156, R160).
 expect {
 	from = { name: "n", text: "\"n\" INT CONSTRAINT \"t_n_default\" DEFAULT (1)", ty: "INT CONSTRAINT \"t_n_default\"", not_null: Bool.False, default: "DEFAULT (1)", checks: "", identity: Bool.False }
 	to = { ..from, text: "\"n\" BIGINT CONSTRAINT \"t_n_default\" DEFAULT (1)", ty: "BIGINT CONSTRAINT \"t_n_default\"" }
-	planned(AlterColumn({ table: "t", from, to, change: Type({ convert: Bool.False }) })).ends_with("; ALTER TABLE [t] ALTER COLUMN [n] BIGINT NULL; EXEC (@reify_add); ALTER TABLE [t] ADD CONSTRAINT [t_n_default] DEFAULT (1) FOR [n]")
-		and planned(AlterColumn({ table: "t", from, to, change: SetNotNull })) == "ALTER TABLE [t] ALTER COLUMN [n] BIGINT NOT NULL"
-		and planned(DropConstraint({ table: "t", name: "t_pkey", kind: PrimaryKey })) == "ALTER TABLE [t] DROP CONSTRAINT [t_pkey]"
-		and planned(DropIndex({ name: "i", table: "t" })) == "DROP INDEX [i] ON [t]"
-		and planned(RenameIndex({ table: "t", from: "a", to: "b" })) == "EXEC sp_rename N'[t].[a]', N'b', N'INDEX'"
-		and planned(RenameTable({ from: "a", to: "b" })) == "EXEC sp_rename N'[a]', N'b'"
+	planned(AlterColumn({ schema: "", table: "t", from, to, change: Type({ convert: Bool.False }) })).ends_with("; ALTER TABLE [t] ALTER COLUMN [n] BIGINT NULL; EXEC (@reify_add); ALTER TABLE [t] ADD CONSTRAINT [t_n_default] DEFAULT (1) FOR [n]")
+		and planned(AlterColumn({ schema: "", table: "t", from, to, change: SetNotNull })) == "ALTER TABLE [t] ALTER COLUMN [n] BIGINT NOT NULL"
+		and planned(DropConstraint({ schema: "", table: "t", name: "t_pkey", kind: PrimaryKey })) == "ALTER TABLE [t] DROP CONSTRAINT [t_pkey]"
+		and planned(DropIndex({ schema: "", name: "i", table: "t" })) == "DROP INDEX [i] ON [t]"
+		and planned(RenameIndex({ schema: "", table: "t", from: "a", to: "b" })) == "EXEC sp_rename N'[t].[a]', N'b', N'INDEX'"
+		and planned(RenameTable({ schema: "", from: "a", to: "b" })) == "EXEC sp_rename N'[a]', N'b'"
 		and planned(CreateSequence({ name: "t_id_seq" })) == "CREATE SEQUENCE [t_id_seq] AS BIGINT START WITH 1 INCREMENT BY 1"
 }
 expect {
 	id = { name: "id", text: "\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.True }
-	planned(CreateSnapTable({ name: "items", columns: [id], constraints: [{ key: "PRIMARY KEY", kind: PrimaryKey, text: "PRIMARY KEY (\"id\")", columns: ["id"], ref_table: "", ref_columns: [], refs: "", on_delete: "" }], strict: Bool.False }))
+	planned(CreateSnapTable({ schema: "", name: "items", columns: [id], constraints: [{ key: "PRIMARY KEY", kind: PrimaryKey, text: "PRIMARY KEY (\"id\")", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" }], strict: Bool.False }))
 		== "CREATE TABLE [items] (\"id\" BIGINT NOT NULL CONSTRAINT \"items_id_default\" DEFAULT (NEXT VALUE FOR \"items_id_seq\"), CONSTRAINT \"items_pkey\" PRIMARY KEY (\"id\"))"
 }
 

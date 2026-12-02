@@ -303,20 +303,22 @@ live_tables = |replies| {
 			mine = |list| list.keep_if(|r| Dialect.cell_text(r, "table") == name)
 			cols = mine(columns)
 			pk_cols = cols.keep_if(|r| Dialect.cell_int(r, "pk") > 0).sort_with(|a, b| if (Dialect.cell_int(a, "pk") < Dialect.cell_int(b, "pk")) Before else After).map(|r| Dialect.cell_text(r, "column"))
-			pk = if (pk_cols.is_empty()) [] else [{ kind: PrimaryKey, columns: pk_cols, ref_table: "", ref_columns: [], on_delete: "" }]
+			pk = if (pk_cols.is_empty()) [] else [{ kind: PrimaryKey, columns: pk_cols, ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" }]
 			index_rows = mine(indexes)
 			index_names = distinct(index_rows.map(|r| Dialect.cell_text(r, "name")))
 			made_by = |i, origin| index_rows.any(|r| Dialect.cell_text(r, "name") == i and Dialect.cell_text(r, "origin") == origin)
-			uniques = index_names.keep_if(|i| made_by(i, "u")).map(|i| { kind: Unique, columns: index_rows.keep_if(|r| Dialect.cell_text(r, "name") == i).map(|r| Dialect.cell_text(r, "column")), ref_table: "", ref_columns: [], on_delete: "" })
+			uniques = index_names.keep_if(|i| made_by(i, "u")).map(|i| { kind: Unique, columns: index_rows.keep_if(|r| Dialect.cell_text(r, "name") == i).map(|r| Dialect.cell_text(r, "column")), ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" })
 			fk_rows = mine(keys)
 			fks = distinct(fk_rows.map(|r| Dialect.cell_int(r, "id"))).map(
 				|id| {
 					parts = fk_rows.keep_if(|r| Dialect.cell_int(r, "id") == id)
 					first = parts.first() ?? []
-					{ kind: ForeignKey, columns: parts.map(|r| Dialect.cell_text(r, "from")), ref_table: Dialect.cell_text(first, "ref_table"), ref_columns: parts.map(|r| Dialect.cell_text(r, "to")), on_delete: Dialect.cell_text(first, "on_delete") }
+					{ kind: ForeignKey, columns: parts.map(|r| Dialect.cell_text(r, "from")), ref_schema: "", ref_table: Dialect.cell_text(first, "ref_table"), ref_columns: parts.map(|r| Dialect.cell_text(r, "to")), on_delete: Dialect.cell_text(first, "on_delete") }
 				},
 			)
 			{
+				schema: "",
+				current: Bool.True,
 				name,
 				strict: Dialect.cell_bool(tr, "strict"),
 				columns: cols.map(|r| { name: Dialect.cell_text(r, "column"), ty: Dialect.cell_text(r, "type"), not_null: Dialect.cell_bool(r, "not_null"), identity: Bool.False, default: Dialect.cell_text(r, "default") }),
@@ -383,7 +385,7 @@ col : Str -> Ast.Expr
 col = |name| Column({ source: "t1", name })
 
 read : Ast.Expr -> Ast.Stmt
-read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(filter) })
+read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), filter: Ok(filter) })
 
 expect (Sqlite.spec.placeholder)(0) == "?1"
 expect Sqlite.Plain.sql_config({}).spec().null_safe_eq.same == "IS"
@@ -421,8 +423,8 @@ expect sql(
 # in their order under `json_group_array`.
 nested : Ast.Stmt
 nested = {
-	inner = Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: "s1", name: "id" }) }], source: Ok(Table({ name: "c", alias: "s1" })), filter: Ok(Compare({ op: Eq, left: Column({ source: "s1", name: "post" }), right: col("id") })), order_by: [{ key: Column({ source: "s1", name: "id" }), direction: Desc, nulls: Default }] })
-	Select({ ..Ast.select, outputs: [{ alias: "cs", value: Call({ name: "json_list", args: [Scalar(inner)], distinct: Bool.False }) }], source: Ok(Table({ name: "t", alias: "t1" })) })
+	inner = Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: "s1", name: "id" }) }], source: Ok(Table({ schema: "", name: "c", alias: "s1" })), filter: Ok(Compare({ op: Eq, left: Column({ source: "s1", name: "post" }), right: col("id") })), order_by: [{ key: Column({ source: "s1", name: "id" }), direction: Desc, nulls: Default }] })
+	Select({ ..Ast.select, outputs: [{ alias: "cs", value: Call({ name: "json_list", args: [Scalar(inner)], distinct: Bool.False }) }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })
 }
 
 expect sql(nested) == "ERROR: a nested list (another table's rows read into a list field) needs the capability `json1`, which this sqlite database type does not declare"
@@ -434,19 +436,19 @@ expect sql_json(read(InSlot({ value: col("a"), at: 0, item: BigInt }))) == "SELE
 expect json_prepared(read(InSlot({ value: col("a"), at: 0, item: BigInt }))).to_sql().map_ok(|steps| steps.map(|s| s.plan)) == Ok([[{ from: Input(0), ty: ArrayOf(BigInt) }]])
 
 # An identity column is exactly INTEGER PRIMARY KEY, and tables are STRICT.
-expect sql(Ddl(CreateTable({ name: "items", if_absent: Bool.False, columns: [{ name: "id", ty: BigInt, nullable: Bool.False, default: Err(None), generated: Identity, checks: [], keyed: Bool.True }, { name: "name", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [PrimaryKey(["id"])] }))) == "CREATE TABLE \"items\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT NOT NULL) STRICT"
+expect sql(Ddl(CreateTable({ schema: "", name: "items", if_absent: Bool.False, columns: [{ name: "id", ty: BigInt, nullable: Bool.False, default: Err(None), generated: Identity, checks: [], keyed: Bool.True }, { name: "name", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [PrimaryKey(["id"])] }))) == "CREATE TABLE \"items\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT NOT NULL) STRICT"
 
 # Column checks (05 §8.2): every integer is a 64-bit INTEGER, so a SMALLINT
 # keeps its own range, a U8 its narrower one, a Bool `IN (0, 1)`.
 expect {
 	c = |name, ty, checks| { name, ty, nullable: Bool.False, default: Err(None), generated: No, checks, keyed: Bool.False }
-	stmt = Ddl(CreateTable({ name: "k", if_absent: Bool.False, columns: [c("b", Boolean, []), c("m", SmallInt, []), c("n", SmallInt, [Range({ min: 0, max: 255 })]), c("i", Integer, []), c("t", Text, [OneOf(["A", "B"])])], constraints: [] }))
+	stmt = Ddl(CreateTable({ schema: "", name: "k", if_absent: Bool.False, columns: [c("b", Boolean, []), c("m", SmallInt, []), c("n", SmallInt, [Range({ min: 0, max: 255 })]), c("i", Integer, []), c("t", Text, [OneOf(["A", "B"])])], constraints: [] }))
 	sql(stmt) == "CREATE TABLE \"k\" (\"b\" INTEGER NOT NULL CHECK (\"b\" IN (0, 1)), \"m\" INTEGER NOT NULL CHECK (\"m\" BETWEEN -32768 AND 32767), \"n\" INTEGER NOT NULL CHECK (\"n\" BETWEEN 0 AND 255), \"i\" INTEGER NOT NULL CHECK (\"i\" BETWEEN -2147483648 AND 2147483647), \"t\" TEXT NOT NULL CHECK (\"t\" IN ('A', 'B'))) STRICT"
 }
 
 # A JSON column checks `json_valid`, which needs `json1` (03 P1).
 expect {
-	stmt = Ddl(CreateTable({ name: "d", if_absent: Bool.False, columns: [{ name: "j", ty: Jsonb, nullable: Bool.True, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [] }))
+	stmt = Ddl(CreateTable({ schema: "", name: "d", if_absent: Bool.False, columns: [{ name: "j", ty: Jsonb, nullable: Bool.True, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [] }))
 	sql(stmt) == "ERROR: a Sql.JsonOf column (its CHECK calls json_valid) needs the capability `json1`, which this sqlite database type does not declare"
 		and sql_json(stmt) == "CREATE TABLE \"d\" (\"j\" TEXT, CONSTRAINT \"d_j_json\" CHECK (json_valid(\"j\"))) STRICT"
 }
@@ -455,12 +457,12 @@ expect {
 # columns left out, so the rows stay in input order (12 F-5.4).
 expect {
 	cells = |a, b| [Value(Literal(Int(a))), b]
-	stmt = Insert({ ctes: [], table: "t", alias: "t1", columns: ["id", "a"], rows: Values([cells(1, Default), cells(4, Default), cells(2, Value(Literal(Int(5)))), cells(3, Default)]), conflict: Err(None), returning: [] })
+	stmt = Insert({ ctes: [], schema: "", table: "t", alias: "t1", columns: ["id", "a"], rows: Values([cells(1, Default), cells(4, Default), cells(2, Value(Literal(Int(5)))), cells(3, Default)]), conflict: Err(None), returning: [] })
 	sql(stmt) == "INSERT INTO \"t\" AS \"t1\" (\"id\") VALUES (1), (4); INSERT INTO \"t\" AS \"t1\" (\"id\", \"a\") VALUES (2, 5); INSERT INTO \"t\" AS \"t1\" (\"id\") VALUES (3)"
 }
 
 # Row locks and DISTINCT ON are not SQLite capabilities.
-expect text_of(lite_only(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), locks: [{ strength: Update, of: [], wait: Wait }] }))) == "ERROR: a row lock needs the capability `row_locks`, which this sqlite database type does not declare"
+expect text_of(lite_only(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), locks: [{ strength: Update, of: [], wait: Wait }] }))) == "ERROR: a row lock needs the capability `row_locks`, which this sqlite database type does not declare"
 
 expect Sqlite.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only: Bool.False }) == { begin: "BEGIN IMMEDIATE", enter: [], leave: [] }
 expect Sqlite.begin({ isolation: Default, sqlite_mode: Deferred, read_only: Bool.False }).begin == "BEGIN DEFERRED"
@@ -522,7 +524,7 @@ insert = |r, x| match x.conflict {
 		mine = cat([src, t(" ("), cols, t(") AS ("), body, t(")")])
 		recursive = if (x.ctes.any(|q| q.recursive)) "RECURSIVE " else ""
 		prefix = cat([t("WITH ${recursive}"), Dialect.Pieces.join(ctes.append(mine), ", "), t(" ")])
-		Ok(cat([prefix, t("INSERT INTO "), r.ident(x.table)?, t(" AS "), r.ident(x.alias)?, t(" ("), cols, t(") SELECT "), cols, t(" FROM "), src, t(" WHERE "), guard, conflict(r, c)?, returning(r, x)?]))
+		Ok(cat([prefix, t("INSERT INTO "), r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?, t(" ("), cols, t(") SELECT "), cols, t(" FROM "), src, t(" WHERE "), guard, conflict(r, c)?, returning(r, x)?]))
 	}
 	Err(_) => (Dialect.standard.stmt)(r, Insert(x))
 }
@@ -584,7 +586,7 @@ unqualified = |e, names| match e {
 expect {
 	sets = Set([{ column: "a", value: Arith({ op: Add, left: Column({ source: "excluded", name: "a" }), right: col("a") }) }])
 	row = |id, a| [Value(Literal(Int(id))), Value(Literal(Int(a)))]
-	up = |rows, action, ret| Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Values(rows), conflict: Ok({ target: ["id"], action, filter: Err(None) }), returning: ret })
+	up = |rows, action, ret| Insert({ ctes: [], schema: "", table: "w", alias: "t1", columns: ["id", "a"], rows: Values(rows), conflict: Ok({ target: ["id"], action, filter: Err(None) }), returning: ret })
 	id_out = [{ alias: "id", value: col("id") }]
 	sql(up([row(1, 100), row(9, 9)], sets, id_out)) == "WITH \"reify_src\" (\"id\", \"a\") AS (VALUES (1, 100), (9, 9)) INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") SELECT \"id\", \"a\" FROM \"reify_src\" WHERE (SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM \"reify_src\" WHERE \"id\" IS NOT NULL GROUP BY \"id\" HAVING count(*) > 1) THEN 1 ELSE abs(-9223372036854775807 - 1 - count(*) * 0) END FROM \"reify_src\") ON CONFLICT (\"id\") DO UPDATE SET \"a\" = (\"excluded\".\"a\" + \"t1\".\"a\") RETURNING \"id\" AS \"id\""
 		and sql(up([row(1, 100)], sets, [])) == "INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (1, 100) ON CONFLICT (\"id\") DO UPDATE SET \"a\" = (\"excluded\".\"a\" + \"t1\".\"a\")"

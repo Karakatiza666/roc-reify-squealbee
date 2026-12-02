@@ -8,7 +8,7 @@ import Clock
 Postgres :: {}.{
 
 	## The capabilities of PostgreSQL. `extra` adds a plugin's: `Postgres.Caps({ pgvector : {} })`.
-	Caps(extra) : { postgres : {}, returning : {}, row_locks : {}, distinct_on : {}, right_join : {}, on_conflict : {}, savepoints : {}, ..extra }
+	Caps(extra) : { postgres : {}, returning : {}, row_locks : {}, distinct_on : {}, right_join : {}, on_conflict : {}, savepoints : {}, schemas : {}, ..extra }
 
 	## The database type of an application with no plugins: `Pg : Postgres.Db({})`.
 	Db(extra) : Sql.Db(Postgres.Plain, Postgres.Caps(extra))
@@ -38,7 +38,7 @@ Postgres :: {}.{
 			lock: Postgres.migration_lock,
 			catalog: Postgres.catalog,
 		},
-		capabilities: ["postgres", "returning", "row_locks", "distinct_on", "right_join", "on_conflict", "savepoints"],
+		capabilities: ["postgres", "returning", "row_locks", "distinct_on", "right_join", "on_conflict", "savepoints", "schemas"],
 		types: [{ type: Code.type_id(timestamptz_proxy), name: "Postgres.Timestamptz", sql_type: TimestampTz }],
 		functions: [
 			{ prim: Code.prim(Postgres.Timestamptz.is_eq), name: "Postgres.Timestamptz.is_eq", lower: same_instant },
@@ -114,7 +114,7 @@ Postgres :: {}.{
 	}
 
 	## The catalog that `verify!` reads (05 §9.6): `pg_class`, `pg_attribute`,
-	## `pg_attrdef`, `pg_constraint` and `pg_index` of the current schema.
+	## `pg_attrdef`, `pg_constraint` and `pg_index` of every schema but PostgreSQL's own (03 R304).
 	## Column types are `format_type`'s text, so a snapshot's type is
 	## compared in that form; defaults and checks are `pg_get_expr`'s text.
 	catalog : Dialect.Catalog
@@ -267,12 +267,17 @@ rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.Tru
 
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
-	rows_request("SELECT c.relname::text AS \"table\", FALSE AS \"strict\" FROM pg_class c WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace ORDER BY 1", ["table", "strict"]),
-	rows_request("SELECT t.relname::text AS \"table\", a.attname::text AS \"column\", format_type(a.atttypid, a.atttypmod) AS \"type\", a.attnotnull AS \"not_null\", a.attidentity IN ('a', 'd') AS \"identity\", COALESCE(pg_get_expr(d.adbin, d.adrelid), '') AS \"default\" FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE t.relkind = 'r' AND t.relnamespace = current_schema()::regnamespace AND a.attnum > 0 AND NOT a.attisdropped ORDER BY t.relname, a.attnum", ["table", "column", "type", "not_null", "identity", "default"]),
-	rows_request("SELECT t.relname::text AS \"table\", c.contype::text AS \"kind\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"columns\", COALESCE(f.relname::text, '') AS \"ref_table\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"ref_columns\", c.confdeltype::text AS \"on_delete\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid LEFT JOIN pg_class f ON f.oid = c.confrelid WHERE t.relnamespace = current_schema()::regnamespace AND c.contype IN ('p', 'u', 'f') ORDER BY 1, c.conname", ["table", "kind", "columns", "ref_table", "ref_columns", "on_delete"]),
-	rows_request("SELECT t.relname::text AS \"table\", i.relname::text AS \"name\" FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid WHERE t.relnamespace = current_schema()::regnamespace AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid AND c.contype IN ('p', 'u')) ORDER BY 1, 2", ["table", "name"]),
-	rows_request("SELECT t.relname::text AS \"table\", c.conname::text AS \"name\", pg_get_expr(c.conbin, c.conrelid) AS \"check\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid WHERE t.relnamespace = current_schema()::regnamespace AND c.contype = 'c' ORDER BY 1, 2", ["table", "name", "check"]),
+	rows_request("SELECT n.nspname::text AS \"schema\", c.relname::text AS \"table\", n.nspname = current_schema() AS \"current\", FALSE AS \"strict\" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND ${user_schemas} ORDER BY 1, 2", ["schema", "table", "current", "strict"]),
+	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", a.attname::text AS \"column\", format_type(a.atttypid, a.atttypmod) AS \"type\", a.attnotnull AS \"not_null\", a.attidentity IN ('a', 'd') AS \"identity\", COALESCE(pg_get_expr(d.adbin, d.adrelid), '') AS \"default\" FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid JOIN pg_namespace n ON n.oid = t.relnamespace LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE t.relkind = 'r' AND ${user_schemas} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY n.nspname, t.relname, a.attnum", ["schema", "table", "column", "type", "not_null", "identity", "default"]),
+	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", c.contype::text AS \"kind\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"columns\", COALESCE(fn.nspname::text, '') AS \"ref_schema\", COALESCE(f.relname::text, '') AS \"ref_table\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"ref_columns\", c.confdeltype::text AS \"on_delete\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace LEFT JOIN pg_class f ON f.oid = c.confrelid LEFT JOIN pg_namespace fn ON fn.oid = f.relnamespace WHERE ${user_schemas} AND c.contype IN ('p', 'u', 'f') ORDER BY 1, 2, c.conname", ["schema", "table", "kind", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete"]),
+	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", i.relname::text AS \"name\" FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE ${user_schemas} AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid AND c.contype IN ('p', 'u')) ORDER BY 1, 2, 3", ["schema", "table", "name"]),
+	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", c.conname::text AS \"name\", pg_get_expr(c.conbin, c.conrelid) AS \"check\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE ${user_schemas} AND c.contype = 'c' ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
+
+## The schemas `verify!` reads: every one but PostgreSQL's own (03 R304).
+## `Migrate.drift` compares the session's and those the definitions name.
+user_schemas : Str
+user_schemas = "left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'"
 
 ## The live tables of the replies of `catalog_requests`.
 live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
@@ -285,9 +290,12 @@ live_tables = |replies| {
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
+			schema = Dialect.cell_text(tr, "schema")
 			name = Dialect.cell_text(tr, "table")
-			mine = |list| list.keep_if(|r| Dialect.cell_text(r, "table") == name)
+			mine = |list| list.keep_if(|r| Dialect.cell_text(r, "table") == name and Dialect.cell_text(r, "schema") == schema)
 			{
+				schema,
+				current: Dialect.cell_bool(tr, "current"),
 				name,
 				strict: Bool.False,
 				columns: mine(columns).map(|r| { name: Dialect.cell_text(r, "column"), ty: Dialect.cell_text(r, "type"), not_null: Dialect.cell_bool(r, "not_null"), identity: Dialect.cell_bool(r, "identity"), default: Dialect.cell_text(r, "default") }),
@@ -310,7 +318,7 @@ live_tables = |replies| {
 								}
 							_ => ""
 						}
-						{ kind, columns: split(Dialect.cell_text(r, "columns")), ref_table: Dialect.cell_text(r, "ref_table"), ref_columns: split(Dialect.cell_text(r, "ref_columns")), on_delete }
+						{ kind, columns: split(Dialect.cell_text(r, "columns")), ref_schema: Dialect.cell_text(r, "ref_schema"), ref_table: Dialect.cell_text(r, "ref_table"), ref_columns: split(Dialect.cell_text(r, "ref_columns")), on_delete }
 					},
 				),
 				indexes: mine(indexes).map(|r| Dialect.cell_text(r, "name")),
@@ -389,13 +397,13 @@ col : Str -> Ast.Expr
 col = |name| Column({ source: "t1", name })
 
 read : List({ alias : Str, value : Ast.Expr }), Ast.Expr -> Ast.Stmt
-read = |outputs, filter| Select({ ..Ast.select, outputs, source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(filter) })
+read = |outputs, filter| Select({ ..Ast.select, outputs, source: Ok(Table({ schema: "", name: "t", alias: "t1" })), filter: Ok(filter) })
 
 expect (Postgres.spec.placeholder)(0) == "$1"
 expect (Postgres.spec.placeholder)(9) == "$10"
 expect Postgres.Plain.sql_config({}).spec().name == "postgres"
 expect Sql.config_of(users).spec().name == "postgres"
-expect Sql.config_of(users).capabilities() == ["postgres", "returning", "row_locks", "distinct_on", "right_join", "on_conflict", "savepoints"]
+expect Sql.config_of(users).capabilities() == ["postgres", "returning", "row_locks", "distinct_on", "right_join", "on_conflict", "savepoints", "schemas"]
 
 # Placeholders: typed, numbered densely by first use; one input read twice is one placeholder.
 expect sql(read([{ alias: "id", value: col("id") }], And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Gt, left: Slot({ at: 0, ty: Text }), right: col("b") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) })]))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (($1::BIGINT < \"t1\".\"a\") AND ($2::TEXT > \"t1\".\"b\") AND (\"t1\".\"c\" = $1::BIGINT))"
@@ -408,9 +416,9 @@ expect {
 expect sql(read([{ alias: "id", value: col("id") }], Not(Compare({ op: MaybeEq, left: col("a"), right: col("c") })))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (NOT (\"t1\".\"a\" IS NOT DISTINCT FROM \"t1\".\"c\"))"
 
 # Identifiers: quotes doubled; longer than 63 bytes refused.
-expect sql(Select({ ..Ast.select, outputs: [{ alias: "we\"ird", value: Column({ source: "t1", name: "a\"b" }) }], source: Ok(Table({ name: "t", alias: "t1" })) })) == "SELECT \"t1\".\"a\"\"b\" AS \"we\"\"ird\" FROM \"t\" AS \"t1\""
-expect sql(Select({ ..Ast.select, outputs: [{ alias: Str.repeat("x", 64), value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })) })) == "ERROR: the identifier ${Str.repeat("x", 64)} is 64 bytes; PostgreSQL truncates names longer than 63 bytes"
-expect sql(Select({ ..Ast.select, outputs: [{ alias: Str.repeat("x", 63), value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })) })).starts_with("SELECT")
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "we\"ird", value: Column({ source: "t1", name: "a\"b" }) }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })) == "SELECT \"t1\".\"a\"\"b\" AS \"we\"\"ird\" FROM \"t\" AS \"t1\""
+expect sql(Select({ ..Ast.select, outputs: [{ alias: Str.repeat("x", 64), value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })) == "ERROR: the identifier ${Str.repeat("x", 64)} is 64 bytes; PostgreSQL truncates names longer than 63 bytes"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: Str.repeat("x", 63), value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })).starts_with("SELECT")
 
 # Literals.
 expect {
@@ -436,17 +444,17 @@ expect sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Call({ name: "j
 expect sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Call({ name: "?", args: [], distinct: Bool.False }) }] })) == "ERROR: `?` is not a function name; operators are nodes, and `?` is written `jsonb_exists`"
 
 # An identity column.
-expect sql(Ddl(CreateTable({ name: "items", if_absent: Bool.False, columns: [{ name: "id", ty: BigInt, nullable: Bool.False, default: Err(None), generated: Identity, checks: [], keyed: Bool.True }, { name: "name", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [PrimaryKey(["id"])] }))) == "CREATE TABLE \"items\" (\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL, \"name\" TEXT NOT NULL, PRIMARY KEY (\"id\"))"
+expect sql(Ddl(CreateTable({ schema: "", name: "items", if_absent: Bool.False, columns: [{ name: "id", ty: BigInt, nullable: Bool.False, default: Err(None), generated: Identity, checks: [], keyed: Bool.True }, { name: "name", ty: Text, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [PrimaryKey(["id"])] }))) == "CREATE TABLE \"items\" (\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL, \"name\" TEXT NOT NULL, PRIMARY KEY (\"id\"))"
 
 # Column checks (05 §8.2): a range the column type has exactly is left out.
 expect {
 	c = |name, ty, checks| { name, ty, nullable: Bool.False, default: Err(None), generated: No, checks, keyed: Bool.False }
-	stmt = Ddl(CreateTable({ name: "k", if_absent: Bool.False, columns: [c("b", Boolean, [Range({ min: 0, max: 1 })]), c("m", SmallInt, [Range({ min: -32768, max: 32767 })]), c("n", SmallInt, [Range({ min: 0, max: 255 })]), c("u", BigInt, [Range({ min: 0, max: 4294967295 })]), c("t", Text, [OneOf(["A", "it's"])])], constraints: [] }))
+	stmt = Ddl(CreateTable({ schema: "", name: "k", if_absent: Bool.False, columns: [c("b", Boolean, [Range({ min: 0, max: 1 })]), c("m", SmallInt, [Range({ min: -32768, max: 32767 })]), c("n", SmallInt, [Range({ min: 0, max: 255 })]), c("u", BigInt, [Range({ min: 0, max: 4294967295 })]), c("t", Text, [OneOf(["A", "it's"])])], constraints: [] }))
 	sql(stmt) == "CREATE TABLE \"k\" (\"b\" BOOLEAN NOT NULL, \"m\" SMALLINT NOT NULL, \"n\" SMALLINT NOT NULL CHECK (\"n\" BETWEEN 0 AND 255), \"u\" BIGINT NOT NULL CHECK (\"u\" BETWEEN 0 AND 4294967295), \"t\" TEXT NOT NULL CHECK (\"t\" IN ('A', 'it''s')))"
 }
 
 # Row locks and DISTINCT ON are PostgreSQL capabilities.
-expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), locks: [{ strength: Update, of: ["t1"], wait: SkipLocked }] })) == "SELECT DISTINCT ON (\"t1\".\"a\") \"t1\".\"a\" AS \"a\" FROM \"t\" AS \"t1\" FOR UPDATE OF \"t1\" SKIP LOCKED"
+expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), locks: [{ strength: Update, of: ["t1"], wait: SkipLocked }] })) == "SELECT DISTINCT ON (\"t1\".\"a\") \"t1\".\"a\" AS \"a\" FROM \"t\" AS \"t1\" FOR UPDATE OF \"t1\" SKIP LOCKED"
 
 expect Postgres.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.False }) == { begin: "BEGIN", enter: [], leave: [] }
 expect Postgres.begin({ isolation: Serializable, sqlite_mode: Deferred, read_only: Bool.True }).begin == "BEGIN ISOLATION LEVEL SERIALIZABLE, READ ONLY"
@@ -462,3 +470,28 @@ expect {
 	f = { code: "23505", message: "duplicate key value violates unique constraint \"customers_email_unique\"" }
 	(Postgres.spec.classify)(f) == Unique({ constraint: "customers_email_unique", info: Dialect.info_of(f) })
 }
+
+# Tables of a schema (03 R304): every statement writes `"app"."users"`.
+pg_ddl : Ast.Ddl -> Str
+pg_ddl = |d| match Dialect.renderer(Postgres.spec, []).ddl(d) {
+	Ok(pieces) => Dialect.Pieces.finish(pieces, |_| "").sql
+	Err(e) => "ERROR: ${e.message()}"
+}
+
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Join({ kind: Inner, left: Table({ schema: "app", name: "users", alias: "t1" }), right: Table({ schema: "audit", name: "users", alias: "t2" }), on: NoCondition })) })) == "SELECT \"t1\".\"a\" AS \"a\" FROM \"app\".\"users\" AS \"t1\" JOIN \"audit\".\"users\" AS \"t2\""
+expect sql(Insert({ ctes: [], schema: "app", table: "w", alias: "t1", columns: ["id"], rows: Values([[Value(Literal(Int(1)))]]), conflict: Err(None), returning: [] })) == "INSERT INTO \"app\".\"w\" AS \"t1\" (\"id\") VALUES (1)"
+expect sql(Update({ ctes: [], schema: "app", table: "w", alias: "t1", set: [{ column: "a", value: Literal(Int(2)) }], from: Err(None), filter: Err(None), returning: [] })) == "UPDATE \"app\".\"w\" AS \"t1\" SET \"a\" = 2"
+expect sql(Delete({ ctes: [], schema: "app", table: "w", alias: "t1", using: Err(None), filter: Err(None), returning: [] })) == "DELETE FROM \"app\".\"w\" AS \"t1\""
+expect {
+	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "app", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction })
+	pg_ddl(CreateTable({ schema: "audit", name: "c", if_absent: Bool.False, columns: [{ name: "p", ty: BigInt, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.True }], constraints: [fk] }))
+		== "CREATE TABLE \"audit\".\"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"app\".\"p\" (\"id\") ON DELETE CASCADE ON UPDATE NO ACTION)"
+}
+expect pg_ddl(CreateIndex({ schema: "app", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Err(None) })) == "CREATE INDEX \"i\" ON \"app\".\"t\" (\"a\")"
+expect pg_ddl(DropIndex({ schema: "app", name: "i", table: "t" })) == "DROP INDEX \"app\".\"i\""
+expect pg_ddl(DropTable({ schema: "app", name: "t", if_present: Bool.False })) == "DROP TABLE \"app\".\"t\""
+expect pg_ddl(RenameTable({ schema: "app", from: "a", to: "b" })) == "ALTER TABLE \"app\".\"a\" RENAME TO \"b\""
+expect pg_ddl(RenameIndex({ schema: "app", table: "t", from: "a", to: "b" })) == "ALTER INDEX \"app\".\"a\" RENAME TO \"b\""
+expect pg_ddl(CreateSchema({ name: "app" })) == "CREATE SCHEMA IF NOT EXISTS \"app\""
+expect pg_ddl(SetSchema({ schema: "app", table: "t", to: "audit" })) == "ALTER TABLE \"app\".\"t\" SET SCHEMA \"audit\""
+expect pg_ddl(DropConstraint({ schema: "app", table: "t", name: "k", kind: Unique })) == "ALTER TABLE \"app\".\"t\" DROP CONSTRAINT \"k\""
