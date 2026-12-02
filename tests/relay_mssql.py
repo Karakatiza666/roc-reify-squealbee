@@ -28,6 +28,18 @@ What the probes found (20-phase12-findings.md) and the relay does about it:
     is NULL: the fixture rule of 19 §5.1). Column types come from
     sys.dm_exec_describe_first_result_set, so bytes (base64 in JSON, 0x.. in
     the grid), DECIMAL (text) and BIT (Bool) decode exactly.
+  - A `SELECT` or `WITH` is described first, in a batch of its own. FOR JSON
+    PATH refuses a column with no name (13605, `SELECT 1`) or two columns of
+    one name (13601, `SELECT k, k`), and inside a transaction such an error
+    also ends the transaction (F-15l2.1 to F-15l2.3). Such a read runs as
+    `INSERT INTO #reify_r EXEC sp_executesql ..` into a temporary table with
+    numbered columns of the described types, which a second batch reads in
+    order with FOR JSON PATH; the cells keep the described names ("" for none).
+  - Each reply that the engine described carries `columns` (name and
+    `system_type_name`, 03 R421); a failure carries `context` from the
+    message's header (`procedure P, line N` or `line N`, 03 R399).
+  - A script (`{"script": text}`, 03 R419) is one batch: the text goes through
+    the hex path into NVARCHAR(MAX) and runs with `EXEC (@reify_s)`.
 
 `--contend FILE` (03 R135): as in tests/relay_mysql.py. The first line of FILE
 is `match: <text>`; the first request whose `sql` holds the text starts the

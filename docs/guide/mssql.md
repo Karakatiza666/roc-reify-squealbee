@@ -111,7 +111,7 @@ Do the arithmetic in Roc after the read (`Sql.Numeric.plus`, `times`, `round_to`
 | No `GO` | `GO` is a separator of `sqlcmd` and SSMS, not T-SQL: the server reads it as a name |
 | `CREATE VIEW`, `PROCEDURE`, `FUNCTION`, `TRIGGER` and `SCHEMA` alone, one per script | Each must be the first statement of its batch (error 111) |
 | Write `SET XACT_ABORT ON;` first to stop at the first error | Without it a failed statement (a constraint, error 2627) ends only itself: the statements before and after it stay, and the script's answer is the error. With it the batch stops at the error, and inside a transaction the whole transaction rolls back |
-| Balance `BEGIN TRANSACTION` and `COMMIT` inside the script, or run it inside `transaction!` | A batch that leaves a transaction open is error 266 through `EXEC` |
+| Balance `BEGIN TRANSACTION` and `COMMIT` inside the script, or run it inside `transaction!` | A batch that leaves a transaction open is error 266 through `EXEC`, and the transaction stays open |
 
 ## What a driver of this engine may add
 

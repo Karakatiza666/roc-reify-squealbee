@@ -51,7 +51,7 @@ each! = |xs, f!| {
 ## session's schema that they do not define (the common checks' and the
 ## other parts' tables share the database).
 drifts! : Sql.Conn(Ms), List(Sql.Defined(Ms)) => Try(List(Str), Str)
-drifts! = |conn, defs| conn.verify!(defs).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+drifts! = |conn, defs| conn.verify!(defs).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !(d.starts_with("the table ") and d.ends_with("is not in the schema")))).map_err(Str.inspect)
 
 ## Runs a statement of the test's own SQL.
 exec! : Sql.Conn(Ms), Str => Try({}, Str)
