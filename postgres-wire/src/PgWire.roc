@@ -11,6 +11,8 @@ import Scram
 ## | `execute!` | Parse, Bind, Describe, Execute, Sync (the extended protocol, unnamed statement and portal); until ReadyForQuery |
 ## | `simple!` | Query (the simple protocol, several statements in one text); until ReadyForQuery |
 ## | `pipeline!` | Parse, Bind, Describe, Execute for each of several statements, then one Sync, in one write; until ReadyForQuery |
+## | `prepare!` | Parse of a named statement, Sync; until ReadyForQuery (a name the session has already is success) |
+## | `execute_prepared!` | Bind (of a named statement), Describe, Execute, Sync; until ReadyForQuery |
 ## | `status!` | Sync alone: the session's transaction status, from ReadyForQuery |
 ## | `terminate!` | Terminate |
 ## | `cancel!` | CancelRequest, on a second stream to the same server |
@@ -284,6 +286,57 @@ PgWire :: [].{
 		}
 	}
 
+	## Prepares `sql` on the session under the name `name` (Parse, Sync): from
+	## then on `execute_prepared!` runs it with no parse. The name lasts until
+	## the session ends (or `DEALLOCATE`). A name that the session has already
+	## (SQLSTATE 42P05) is success. A byte 0 in the name or the text is
+	## `Protocol`, and nothing is sent.
+	prepare! : PgWire.Transport, Str, Str => Try({}, PgWire.Error)
+	prepare! = |stream, name, sql| {
+		PgWire.nul_free("statement name", name)?
+		PgWire.nul_free("statement text", sql)?
+		send!(stream, PgWire.parse_named(name, sql).concat(PgWire.message('S', [])))?
+		match PgWire.receive!(stream) {
+			Ok(_) => Ok({})
+			Err(Server(e)) if e.code == "42P05" => Ok({})
+			Err(e) => Err(e)
+		}
+	}
+
+	## Runs the statement prepared under `name` with these values (Bind,
+	## Describe, Execute, Sync) and waits for its result, as `execute!`. A name
+	## that the session does not have is the server error 26000.
+	execute_prepared! : PgWire.Transport, Str, List(PgWire.Value) => Try(PgWire.Reply, PgWire.Error)
+	execute_prepared! = |stream, name, params| {
+		PgWire.nul_free("statement name", name)?
+		send!(stream, PgWire.bound(name, params).concat(PgWire.message('S', [])))?
+		PgWire.receive!(stream)
+	}
+
+	## Parse of a named statement, with no parameter types (the server infers them).
+	parse_named : Str, Str -> List(U8)
+	parse_named = |name, sql| PgWire.message('P', cstr(name).concat(cstr(sql)).concat(be16(0)))
+
+	## Bind of the unnamed portal to the statement `name`, Describe (portal) and
+	## Execute (no row limit), with no Sync: `extended` without its Parse and Sync.
+	bound : Str, List(PgWire.Value) -> List(U8)
+	bound = |name, params| {
+		values = params.fold(
+			[],
+			|acc, p| match p {
+				Null => acc.concat(be32(0xFFFFFFFF))
+				Text(t) => {
+					bytes = t.to_utf8()
+					acc.concat(be32(bytes.len().to_u32_wrap())).concat(bytes)
+				}
+			},
+		)
+		bind = PgWire.message('B', cstr("").concat(cstr(name)).concat(be16(0)).concat(be16(params.len().to_u16_wrap())).concat(values).concat(be16(0)))
+		describe = PgWire.message('D', ['P'].concat(cstr("")))
+		execute = PgWire.message('E', cstr("").concat(be32(0)))
+		bind.concat(describe).concat(execute)
+	}
+
 	## The session's transaction status: a Sync alone, answered by ReadyForQuery.
 	status! : PgWire.Transport => Try(PgWire.Status, PgWire.Error)
 	status! = |stream| {
@@ -471,6 +524,23 @@ expect {
 		$out
 	}
 	bytes == one.concat(two).concat(['S', 0, 0, 0, 4]) and kinds(bytes) == ['P', 'B', 'D', 'E', 'P', 'B', 'D', 'E', 'S']
+}
+
+# A named statement's messages are the unnamed ones with the name: Parse
+# names the statement, Bind names it as its source.
+expect {
+	params = [Text("a"), Null]
+	PgWire.extended("SELECT $1, $2", params) == PgWire.parse_named("", "SELECT $1, $2").concat(PgWire.bound("", params)).concat(['S', 0, 0, 0, 4])
+}
+
+# Parse of a named statement: the name, the text, no parameter types.
+expect PgWire.parse_named("r1", "SELECT 1") == ['P', 0, 0, 0, 18, 'r', '1', 0].concat("SELECT 1".to_utf8()).concat([0, 0, 0])
+
+# Bind of the statement "r1" with one value: portal "", source "r1", no
+# format codes, one value, no result format codes; then Describe and Execute.
+expect {
+	bytes = PgWire.bound("r1", [Text("x")])
+	bytes.take_first(21) == ['B', 0, 0, 0, 19, 0, 'r', '1', 0, 0, 0, 0, 1, 0, 0, 0, 1, 'x', 0, 0, 'D']
 }
 
 # The StartupMessage, with the session parameters after the fixed ones.
