@@ -34,14 +34,23 @@ top_posts = |min, n|
 | `union`, `union_all`, `intersect`, `except` | Set operations |
 | `ready()` | The finished statement: `Sql.Prepared(db, List(row))` |
 | `ready_one()` | The first row, or `NotFound`: `Sql.Prepared(db, Try(row, [NotFound]))` (see below) |
+| `ready_single()` | The one row, `NotFound`, or `MoreThanOne`: `Sql.Prepared(db, Try(row, [NotFound, MoreThanOne]))` (see below) |
 | `ready_value()` | After `totals`: its one row, `Sql.Prepared(db, out)` |
 | `ready_paged()` | The page and the number of all rows, `{ rows, total }`, as two statements |
 
 `conn.run!(prepared)` sends it and decodes the rows into the Roc type.
 
-## One row, one value: `ready_one`, `ready_value`
+## One row, one value: `ready_one`, `ready_single`, `ready_value`
+
+| End | Rows the engine may give | Result | SQL added |
+| --- | --- | --- | --- |
+| `ready_one()` | Any number | The first row, or `Err(NotFound)` | `LIMIT 1` unless the chain has a limit |
+| `ready_single()` | Any number | The one row, `Err(NotFound)`, or `Err(MoreThanOne)` | `LIMIT 2` unless the chain has a limit |
+| `ready_value()` | Exactly one (after `totals`) | The row, with no `Try` | None |
 
 `ready_one()` ends any read (`Sql.from`, `select`, a set operation, `for_update`, and a dynamic statement) with its first row: `Ok(row)`, or `Err(NotFound)` when the read has no row. It adds `LIMIT 1` unless the chain has a `limit` of its own. More rows than one are not an error: the first one in the order of the query is the result. A filter on a unique key gives the row of that key; `order_by(..).ready_one()` gives the top row; without an order, the engine picks the row.
+
+`ready_single()` ends the same reads, for a lookup that must find at most one row: a key you believe unique, or a join that must not repeat a row. It adds `LIMIT 2` unless the chain has a `limit`, so the engine stops at the second row: `Ok(row)` for one row, `Err(NotFound)` for none, `Err(MoreThanOne)` for more. The outcome is in the result, not in `Sql.Error`, so `?` on the `run!` keeps it. A chain with a `limit` of its own keeps it (with `limit(1)`, `MoreThanOne` cannot happen).
 
 `ready_value()` ends a `totals`: an aggregate over every row gives exactly one row, also over no rows (`rows.len()` is 0), so the result has no `Try` and no list. After `group_by`, `select`, or a `filter`, `limit` or `offset` after `totals`, the read can give no row or several, and the build stops ([errors](errors.md)); use `ready_one()` there.
 
@@ -55,6 +64,11 @@ post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
 best_title : I64 -> Sql.Prepared(Pg, Try(Str, [NotFound]))
 best_title = |author| Sql.from(posts).filter(|p| p.author == author).order_by(|p| p.score, Desc).select(|p| p.title).ready_one()
 
+## At most one row: the row, `NotFound`, or `MoreThanOne` when the
+## title you believed unique is not.
+titled : Str -> Sql.Prepared(Pg, Try(Post, [NotFound, MoreThanOne]))
+titled = |title| Sql.from(posts).filter(|p| p.title == title).ready_single()
+
 ## One value: `totals` always gives one row.
 post_count : I64 -> Sql.Prepared(Pg, U64)
 post_count = |author| Sql.from(posts).filter(|p| p.author == author).totals(|rows| rows.len()).ready_value()
@@ -62,6 +76,12 @@ post_count = |author| Sql.from(posts).filter(|p| p.author == author).totals(|row
 # `ready_one` adds `LIMIT 1`.
 expect match post(7).to_sql() {
 	Ok([step]) => step.sql.ends_with(" LIMIT 1")
+	_ => Bool.False
+}
+
+# `ready_single` adds `LIMIT 2`: the engine stops at the second row.
+expect match titled("Hello").to_sql() {
+	Ok([step]) => step.sql.ends_with(" LIMIT 2")
 	_ => Bool.False
 }
 ```
@@ -410,12 +430,35 @@ What is checked, and what is not:
 | The result type can be decoded (`Sql.Readable`) | Yes | Build |
 | The statement and the connection have one database type | Yes | Build, as for any `Prepared` |
 | The SQL text: its syntax, its tables and columns, the dialect | No | Run: a `Server(..)` error |
-| The columns of the reply against the fields of the result type | No | Run: a `Decode` error that names the column (see [errors](errors.md#run-time-errors)) |
+| The columns of the reply against the fields of the result type | At run time | Run: a `Decode` error that names the column (see [errors](errors.md#run-time-errors)). Two columns of one name are refused before any row is read; on PostgreSQL, whose driver gives the reply's column types, a field with no column and a column whose type the field cannot read (`I64` from `text`, `Str` from `int8`) are refused also when there are no rows |
 | The number of values against the placeholders the text expects | No | Each `${..}` is one placeholder, so they agree unless the text writes a placeholder of its own |
 
 The rows are read as a builder's rows are: each field of the record reads the column of its name (write `AS name` for an expression), a `Try(a, [Null])` field reads `NULL` as `Err(Null)`, and the conversions are the same (see [types](types.md)). A column of the reply that the type does not name is ignored.
 
 On PostgreSQL the placeholders have no type, so the server infers each one from where it stands, as for any parameter. Where it cannot (`SELECT ${Int(1)} AS n` is read as text), write a cast in the text: `${Int(1)}::bigint`. A `Typed` value is bound as its text.
+
+### Rows of any shape
+
+`Sql.Unchecked.rows(text)` reads rows whose columns the program does not know when it is built, such as an admin page or an export: the result is `Sql.Unchecked.Rows`, `{ columns, rows }`, the column names in order and each row as `Dialect.Row` (a list of `{ name, cell }`). `columns` comes from the driver's reply when it gives the columns (PostgreSQL: also for no rows), else from the first row (none for no rows). `Sql.Unchecked.cell(row, name)` is one cell (`Err(NoColumn(name))` when the row has none), `Sql.Unchecked.cell_text(cell)` a cell as text (`NULL` as `""`, bytes as `\x` and hex, numbers and booleans as Roc writes them), and `Sql.Unchecked.read(row)` one row read into a type, as `query` reads it.
+
+<!-- snippet: docs/guide/snippets/queries.roc#raw_rows -->
+```roc
+## Rows of a shape known only when the program runs: the column names, and
+## each row's cells. Here, one CSV line per row (no quoting, for brevity).
+dump : Sql.Prepared(Pg, Sql.Unchecked.Rows)
+dump = Sql.Unchecked.rows("SELECT * FROM authors ORDER BY id")
+
+csv : Sql.Unchecked.Rows -> List(Str)
+csv = |r| [Str.join_with(r.columns, ",")].concat(r.rows.map(|row| Str.join_with(row.map(|c| Sql.Unchecked.cell_text(c.cell)), ",")))
+
+## One row read into a type, as `query` reads it; one cell by name.
+first_author : Sql.Unchecked.Rows -> Try(Author, Sql.Error)
+first_author = |r| Sql.Unchecked.read(r.rows.first() ?? [])
+
+expect csv({ columns: ["id", "name"], rows: [[{ name: "id", cell: Int(1) }, { name: "name", cell: Text("Ann") }]] }) == ["id,name", "1,Ann"]
+expect first_author({ columns: ["id", "name"], rows: [[{ name: "id", cell: Int(1) }, { name: "name", cell: Text("Ann") }]] }) == Ok({ id: 1, name: "Ann" })
+expect Sql.Unchecked.cell([{ name: "id", cell: Int(1) }], "name") == Err(NoColumn("name"))
+```
 
 A raw SQL expression inside a lambda of a typed query (`Sql.Unchecked.expr`) is not built: write the whole statement with `Sql.Unchecked.query`.
 

@@ -329,6 +329,48 @@ Decode :: {}.{
 		reply.rows.map_try(|cols| parse(Decode.State.({ cols, nullable, prefix: "", frames: [], items: [], in_list: Bool.False, rows: [], saved: [] })).map_ok(|r| r.value))
 	}
 
+	## The reply's shape against the result type `ty`, before any row is
+	## read (`Sql.Unchecked.query`, 03 R302): two columns of one name are
+	## refused. When the driver gives the reply's columns (`Reply.columns`), a
+	## required field with no column is refused also when there are no rows,
+	## and so is a field whose Roc type cannot read the column's type. A type
+	## name the check does not know passes; the check never refuses a column
+	## that the row format would read.
+	shape : Dialect.Reply, Code.Ty -> Try({}, Decode.Problem)
+	shape = |reply, ty| {
+		given = reply.?columns
+		names = match given {
+			Ok(cs) => cs.map(|c| c.name)
+			Err(_) => (reply.rows.first() ?? []).map(|c| c.name)
+		}
+		for n in names {
+			count = names.count_if(|m| m == n)
+			if count > 1 {
+				return Err(Decode({ column: n, expected: "one column of this name", found: "${count.to_str()} columns" }))
+			}
+		}
+		match given {
+			Err(_) => Ok({})
+			Ok(cs) => {
+				for f in top_fields(ty) {
+					match cs.find_first(|c| c.name == f.name) {
+						Err(_) =>
+							if f.required {
+								return Err(Decode({ column: f.name, expected: "a column", found: "no column of that name" }))
+							}
+						Ok(c) => {
+							kind = field_kind(f.ty)
+							if !fits(kind, c.type_name) {
+								return Err(Decode({ column: f.name, expected: kind_words(kind), found: "a column of type ${c.type_name}" }))
+							}
+						}
+					}
+				}
+				Ok({})
+			}
+		}
+	}
+
 	## The columns of a result of type `ty` whose `NULL` is a value of a
 	## `Try(a, [Null])`, not an absent `?:` field. Read while the compiler runs.
 	## A nested list's column is marked `<name>[json]`, and the nullable
@@ -684,6 +726,109 @@ describe = |cell| match cell {
 	Bytes(b) => "${b.len().to_str()} bytes"
 	Typed(x) => "the ${x.type_name} ${Str.inspect(x.text)}"
 }
+
+# ---------------------------------------------------------------------------
+# The shape check of `Decode.shape` (03 R302).
+
+## The top-level columns of a result type: a record's fields, a tuple's
+## places, or `value` for one value; `required` unless a `?:` field.
+top_fields : Code.Ty -> List({ name : Str, ty : Code.Ty, required : Bool })
+top_fields = |ty| match ty {
+	Record(fields) =>
+		fields.map(
+			|f| {
+				required = match f.presence {
+					Optional => Bool.False
+					_ => Bool.True
+				}
+				{ name: f.name, ty: f.ty, required }
+			},
+		)
+	Tuple(items) => items.map_with_index(|t, i| { name: i.to_str(), ty: t, required: Bool.True })
+	_ => [{ name: "value", ty, required: Bool.True }]
+}
+
+## What a field reads, for the check: `Nested` (a record or tuple, read from
+## columns under its name) and `Any` (a type of its own) are not checked.
+Kind : [Int, Float, Exact, Truth, Words, Raw, Any, Nested]
+
+field_kind : Code.Ty -> Kind
+field_kind = |ty| match ty {
+	I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 => Int
+	F32 | F64 => Float
+	Dec => Exact
+	Bool => Truth
+	Str => Words
+	ListOf(U8) => Raw
+	Record(_) | Tuple(_) => Nested
+	Named(name, [inner, ..], _) if name == "Builtin.Try" => field_kind(inner)
+	TagUnion(tags) if tags.all(|t| t.payloads.is_empty()) => Words
+	_ => Any
+}
+
+kind_words : Kind -> Str
+kind_words = |kind| match kind {
+	Int => "an integer"
+	Float => "a number"
+	Exact => "a Dec"
+	Truth => "a Bool"
+	Words => "text"
+	Raw => "bytes"
+	Any | Nested => "a value"
+}
+
+## Whether a field of `kind` reads a column of the type `type_name`, as the
+## drivers give its cells (an integer type as `Int`, a float as `Real`,
+## `bool` as `Bool`, `bytea` as `Bytes`, every other type as text).
+fits : Kind, Str -> Bool
+fits = |kind, type_name| {
+	column = match type_name {
+		"int2" | "int4" | "int8" | "oid" => Int
+		"float4" | "float8" => Float
+		"bool" => Truth
+		"bytea" => Raw
+		"numeric" => Exact
+		"text" | "varchar" | "bpchar" | "name" | "date" | "time" | "timestamp" | "timestamptz" | "uuid" | "json" | "jsonb" => Words
+		other if other.ends_with("[]") => Words
+		_ => Any
+	}
+	match (kind, column) {
+		(_, Any) | (Any, _) | (Nested, _) => Bool.True
+		(Int, c) => c == Int
+		(Float, c) => c == Int or c == Float
+		(Exact, c) => c == Int or c == Exact or c == Words
+		(Truth, c) => c == Truth or c == Int
+		(Words, c) => c == Exact or c == Words
+		(Raw, c) => c == Raw
+	}
+}
+
+shaped : List(Dialect.ColumnInfo), List(Dialect.Row), Code.Ty -> Try({}, Decode.Problem)
+shaped = |columns, rows, ty| Decode.shape({ rows, affected: 0, tag: "SELECT", columns }, ty)
+
+info : Str, Str -> Dialect.ColumnInfo
+info = |name, type_name| { name, type_name }
+
+idx : Code.Ty
+idx = Record([{ name: "id", ty: I64, presence: Required }, { name: "name", ty: Str, presence: Required }, { name: "note", ty: Str, presence: Optional }])
+
+# The columns fit; an optional field may have no column; an unknown type passes.
+expect shaped([info("id", "int8"), info("name", "text")], [], idx) == Ok({})
+expect shaped([info("id", "int4"), info("name", "citext")], [], idx) == Ok({})
+# Two columns of one name, from the columns or from the first row.
+expect shaped([info("id", "int8"), info("id", "int8"), info("name", "text")], [], idx) == Err(Decode({ column: "id", expected: "one column of this name", found: "2 columns" }))
+expect Decode.shape({ rows: [[col("a", Int(1)), col("a", Int(2))]], affected: 0, tag: "" }, idx) == Err(Decode({ column: "a", expected: "one column of this name", found: "2 columns" }))
+# A required field with no column, also with no rows.
+expect shaped([info("id", "int8")], [], idx) == Err(Decode({ column: "name", expected: "a column", found: "no column of that name" }))
+# Kinds that cannot meet: an integer from text, text from an integer.
+expect shaped([info("id", "text"), info("name", "text")], [], idx) == Err(Decode({ column: "id", expected: "an integer", found: "a column of type text" }))
+expect shaped([info("id", "int8"), info("name", "int4")], [], idx) == Err(Decode({ column: "name", expected: "text", found: "a column of type int4" }))
+# What the row format reads passes: a Bool from an integer, a float from an
+# integer, a Dec from numeric, a nullable field by its inner type.
+expect fits(Truth, "int4") and fits(Float, "int8") and fits(Exact, "numeric") and !fits(Int, "numeric") and !fits(Truth, "text")
+expect field_kind(Named("Builtin.Try", [I64, TagUnion([{ name: "Null", payloads: [] }])], I64)) == Int
+# Without the driver's columns, only duplicates are checked.
+expect Decode.shape({ rows: [], affected: 0, tag: "" }, idx) == Ok({})
 
 # ---------------------------------------------------------------------------
 # Tests: rows as a driver returns them, decoded into Roc types.

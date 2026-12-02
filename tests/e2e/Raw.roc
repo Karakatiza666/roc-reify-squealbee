@@ -66,7 +66,16 @@ Raw :: [].{
 		# A field with no column in the reply.
 		missing : Sql.Prepared(Sql.Db(d, c), List({ id : I64, age : I64 }))
 		missing = Sql.Unchecked.query("SELECT id FROM raw_people WHERE id = ${Int(1)}")
-		$out = $out.append(equal("unchecked: a missing column is Decode", conn.run!(missing), Err(Decode({ column: "age", expected: "a value", found: "NULL or no column" }))))
+		# A driver that gives the reply's columns (PostgreSQL) refuses it before
+		# any row is read (03 R302); the others when the row is read.
+		got_missing = conn.run!(missing)
+		$out = $out.append(
+			if got_missing == Err(Decode({ column: "age", expected: "a column", found: "no column of that name" })) {
+				{ name: "unchecked: a missing column is Decode (the reply check)", problem: Ok({}) }
+			} else {
+				equal("unchecked: a missing column is Decode", got_missing, Err(Decode({ column: "age", expected: "a value", found: "NULL or no column" })))
+			},
+		)
 
 		gone : Sql.Prepared(Sql.Db(d, c), Sql.Written)
 		gone = Sql.Unchecked.execute("DROP TABLE raw_people")

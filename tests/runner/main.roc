@@ -97,6 +97,14 @@ people_count = Sql.from(people).totals(|rows| { n: rows.len() }).ready_value()
 first_dynamic : Sql.Prepared(Lite, Try(Named, [NotFound]))
 first_dynamic = Sql.from(people).select(|p| { name: p.name, team: Sql.null(p.?team), born: p.born }).dynamic().ready_one()
 
+## At most one row (03 R297): `LIMIT 2`, and the count of the reply's rows
+## decides between the row, `NotFound` and `MoreThanOne`.
+single_older : I64 -> Sql.Prepared(Lite, Try(Named, [NotFound, MoreThanOne]))
+single_older = |min| Sql.from(people).filter(|p| p.id > min).select(|p| { name: p.name, team: Sql.null(p.?team), born: p.born }).ready_single()
+
+single_dynamic : Sql.Prepared(Lite, Try(Named, [NotFound, MoreThanOne]))
+single_dynamic = Sql.from(people).select(|p| { name: p.name, team: Sql.null(p.?team), born: p.born }).dynamic().ready_single()
+
 ## Phase 15 (03 R285 to R291): a page and its total, a script, a text with a NUL.
 paged_people : Sql.Prepared(Lite, Sql.Page(Named))
 paged_people = Sql.from(people).select(|p| { name: p.name, team: Sql.null(p.?team), born: p.born }).ready_paged()
@@ -519,6 +527,23 @@ main! = |_args| {
 	echo!("# ready_one of a dynamic statement: LIMIT 1 as a placeholder\n")
 	dyn_row = conn.run!(first_dynamic)
 	$all = check!("dynamic ready_one", dyn_row == Ok(Ok({ name: "ann", team: Ok(3), born: date(1990, 5, 17) })), Str.inspect(dyn_row)) and $all
+
+	echo!("# ready_single: LIMIT 2, and two rows are MoreThanOne\n")
+	two_rows = conn.run!(single_older(1))
+	$all = check!("ready_single, MoreThanOne", two_rows == Ok(Err(MoreThanOne)), Str.inspect(two_rows)) and $all
+
+	echo!("# ready_single with one row: the row\n")
+	lone = lite!(|_| Ok(reply([[cell("born", Text("1990-05-17")), cell("name", Text("ann")), cell("team", Int(3))]]))) ? |_| Exit(2)
+	single_row = lone.run!(single_older(1))
+	$all = check!("ready_single", single_row == Ok(Ok({ name: "ann", team: Ok(3), born: date(1990, 5, 17) })), Str.inspect(single_row)) and $all
+
+	echo!("# ready_single with no row: NotFound\n")
+	no_single = empty.run!(single_older(1))
+	$all = check!("ready_single, NotFound", no_single == Ok(Err(NotFound)), Str.inspect(no_single)) and $all
+
+	echo!("# ready_single of a dynamic statement: LIMIT 2 as a placeholder\n")
+	dyn_single = conn.run!(single_dynamic)
+	$all = check!("dynamic ready_single", dyn_single == Ok(Err(MoreThanOne)), Str.inspect(dyn_single)) and $all
 
 	echo!("# ready_value: the one row of totals\n")
 	counted_value = conn.run!(people_count)

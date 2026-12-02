@@ -696,7 +696,15 @@ Dialect :: {}.{
 	Request : { sql : Str, params : List(Dialect.Param), columns : List(Str), returns_rows : Bool }
 
 	## `tag` is the command tag: PostgreSQL answers the `COMMIT` of an aborted transaction with `ROLLBACK`.
-	Reply : { rows : List(Dialect.Row), affected : U64, tag : Str }
+	## `columns` (optional) is the reply's columns in order, also when it has
+	## no rows: each one's name and the engine's name of its type (PostgreSQL:
+	## `int8`, `text`, `timestamptz`, `int4[]`, `oid:<n>` for a type with no
+	## name here). `Sql.Unchecked.query` checks a reply's shape against it
+	## (03 R302); a driver that leaves it out keeps compiling.
+	Reply : { rows : List(Dialect.Row), affected : U64, tag : Str, columns ?: List(Dialect.ColumnInfo) }
+
+	## A column of a reply: its name, and the engine's name of its type.
+	ColumnInfo : { name : Str, type_name : Str }
 
 	## What the server said, as a driver gives it, before classification.
 	## `code` and `message` are required; a driver gives the other fields it

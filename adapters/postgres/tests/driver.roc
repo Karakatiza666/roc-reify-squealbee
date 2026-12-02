@@ -124,6 +124,7 @@ run! = |{}| {
 	$checks = $checks.concat(timeouts!(base))
 	$checks = $checks.concat(flights!(base))
 	$checks = $checks.concat(named!(base, "", Bool.True))
+	$checks = $checks.concat(shapes!(base))
 
 	# The simple protocol: several statements in one text.
 	match PgCli.open!(base) {
@@ -677,6 +678,69 @@ named! = |base, prefix, direct| {
 	$out = $out.append(equal("${prefix}two reads in one flight", (two, writes!({})), (Ok((2, 3)), 2)))
 	_ = conn.run!(Sql.Unchecked.execute("DROP TABLE named_flight"))
 	conn.close!()
+	$out
+}
+
+# At most one row, the reply check of `Sql.Unchecked.query` and raw rows
+# (03 R297, R301, R302).
+
+Tagged : { k : I64, tag : Str }
+
+tagged : Sql.Table(Pg, Tagged, Tagged)
+tagged = Sql.table("sg")
+
+single_tag : Str -> Sql.Prepared(Pg, Try(Tagged, [NotFound, MoreThanOne]))
+single_tag = |t| Sql.from(tagged).filter(|x| x.tag == t).ready_single()
+
+wrong_kind : Sql.Prepared(Pg, List({ k : I64 }))
+wrong_kind = Sql.Unchecked.query("SELECT 'x'::text AS k WHERE false")
+
+no_column : Sql.Prepared(Pg, List({ k : I64 }))
+no_column = Sql.Unchecked.query("SELECT 1::int8 AS j WHERE false")
+
+two_named : Sql.Prepared(Pg, List({ a : I64 }))
+two_named = Sql.Unchecked.query("SELECT 1::int8 AS a, 2::int8 AS a")
+
+fitting : Sql.Prepared(Pg, List({ k : I64, tag : Str, ok : Bool, n : Try(Str, [Null]) }))
+fitting = Sql.Unchecked.query("SELECT k, tag, k > 1 AS ok, NULL::text AS n FROM sg WHERE false")
+
+dump : Sql.Prepared(Pg, Sql.Unchecked.Rows)
+dump = Sql.Unchecked.rows("SELECT k, tag, NULL::text AS n, '\\x01ff'::bytea AS y, 1.50::numeric AS m FROM sg ORDER BY k")
+
+dump_none : Sql.Prepared(Pg, Sql.Unchecked.Rows)
+dump_none = Sql.Unchecked.rows("SELECT k, tag FROM sg WHERE k < ${Int(0)}")
+
+shapes! : PgCli.Config => List(Check)
+shapes! = |base| {
+	conn : Sql.Conn(Pg)
+	conn = match Sql.connect!(PgCli.driver(base)) {
+		Ok(x) => x
+		Err(e) => return [("shapes: connect", Err(Str.inspect(e)))]
+	}
+	var $out = []
+	_ = conn.run!(Sql.Unchecked.execute("CREATE TEMP TABLE sg (k int8 PRIMARY KEY, tag text)"))
+	_ = conn.run!(Sql.Unchecked.execute("INSERT INTO sg VALUES (1, 'a'), (2, 'b'), (3, 'b'), (4, 'b')"))
+
+	# ready_single: LIMIT 2; no row, one row, more rows than one.
+	$out = $out.append(equal("ready_single, no row", conn.run!(single_tag("z")), Ok(Err(NotFound))))
+	$out = $out.append(equal("ready_single, one row", conn.run!(single_tag("a")), Ok(Ok({ k: 1, tag: "a" }))))
+	$out = $out.append(equal("ready_single, three rows", conn.run!(single_tag("b")), Ok(Err(MoreThanOne))))
+
+	# The reply check: no rows, and still the column's type is refused.
+	$out = $out.append(equal("an empty reply whose column has the wrong type", conn.run!(wrong_kind), Err(Decode({ column: "k", expected: "an integer", found: "a column of type text" }))))
+	$out = $out.append(equal("an empty reply with no column for a field", conn.run!(no_column), Err(Decode({ column: "k", expected: "a column", found: "no column of that name" }))))
+	$out = $out.append(equal("two columns of one name", conn.run!(two_named), Err(Decode({ column: "a", expected: "one column of this name", found: "2 columns" }))))
+	$out = $out.append(equal("an empty reply that fits", conn.run!(fitting), Ok([])))
+
+	# Raw rows: the columns in order, the cells as text, a row read into a type.
+	raw = conn.run!(dump)
+	$out = $out.append(equal("raw rows: the columns", raw.map_ok(|r| r.columns), Ok(["k", "tag", "n", "y", "m"])))
+	$out = $out.append(equal("raw rows: a row as text", raw.map_ok(|r| (r.rows.first() ?? []).map(|c| Sql.Unchecked.cell_text(c.cell))), Ok(["1", "a", "", "\\x01ff", "1.50"])))
+	first : Try(Try(Tagged, Sql.Error), Sql.Error)
+	first = raw.map_ok(|r| Sql.Unchecked.read(r.rows.first() ?? []))
+	$out = $out.append(equal("raw rows: a row read into a type", first, Ok(Ok({ k: 1, tag: "a" }))))
+	$out = $out.append(equal("raw rows: a cell by name", raw.map_ok(|r| Sql.Unchecked.cell(r.rows.last() ?? [], "tag")), Ok(Ok(Text("b")))))
+	$out = $out.append(equal("raw rows: no rows, and the columns", conn.run!(dump_none), Ok({ columns: ["k", "tag"], rows: [] })))
 	$out
 }
 

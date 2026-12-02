@@ -161,6 +161,24 @@ expect prolific(3).to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT 
 expect prolific(3).params() == Ok([[Int(3)]])
 # snippet end: unchecked
 
+# snippet: raw_rows
+## Rows of a shape known only when the program runs: the column names, and
+## each row's cells. Here, one CSV line per row (no quoting, for brevity).
+dump : Sql.Prepared(Pg, Sql.Unchecked.Rows)
+dump = Sql.Unchecked.rows("SELECT * FROM authors ORDER BY id")
+
+csv : Sql.Unchecked.Rows -> List(Str)
+csv = |r| [Str.join_with(r.columns, ",")].concat(r.rows.map(|row| Str.join_with(row.map(|c| Sql.Unchecked.cell_text(c.cell)), ",")))
+
+## One row read into a type, as `query` reads it; one cell by name.
+first_author : Sql.Unchecked.Rows -> Try(Author, Sql.Error)
+first_author = |r| Sql.Unchecked.read(r.rows.first() ?? [])
+
+expect csv({ columns: ["id", "name"], rows: [[{ name: "id", cell: Int(1) }, { name: "name", cell: Text("Ann") }]] }) == ["id,name", "1,Ann"]
+expect first_author({ columns: ["id", "name"], rows: [[{ name: "id", cell: Int(1) }, { name: "name", cell: Text("Ann") }]] }) == Ok({ id: 1, name: "Ann" })
+expect Sql.Unchecked.cell([{ name: "id", cell: Int(1) }], "name") == Err(NoColumn("name"))
+# snippet end: raw_rows
+
 # snippet: unchecked_pieces
 ## Text that the program builds: give each part as a piece. A `Text` piece
 ## is sent as it is, so it must never hold text from outside the program.
@@ -211,6 +229,11 @@ post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
 best_title : I64 -> Sql.Prepared(Pg, Try(Str, [NotFound]))
 best_title = |author| Sql.from(posts).filter(|p| p.author == author).order_by(|p| p.score, Desc).select(|p| p.title).ready_one()
 
+## At most one row: the row, `NotFound`, or `MoreThanOne` when the
+## title you believed unique is not.
+titled : Str -> Sql.Prepared(Pg, Try(Post, [NotFound, MoreThanOne]))
+titled = |title| Sql.from(posts).filter(|p| p.title == title).ready_single()
+
 ## One value: `totals` always gives one row.
 post_count : I64 -> Sql.Prepared(Pg, U64)
 post_count = |author| Sql.from(posts).filter(|p| p.author == author).totals(|rows| rows.len()).ready_value()
@@ -220,7 +243,30 @@ expect match post(7).to_sql() {
 	Ok([step]) => step.sql.ends_with(" LIMIT 1")
 	_ => Bool.False
 }
+
+# `ready_single` adds `LIMIT 2`: the engine stops at the second row.
+expect match titled("Hello").to_sql() {
+	Ok([step]) => step.sql.ends_with(" LIMIT 2")
+	_ => Bool.False
+}
 # snippet end: one
+
+# `ready_single` on a row lock and on a set operation: `LIMIT 2` too.
+locked_post : I64 -> Sql.Prepared(Pg, Try(Post, [NotFound, MoreThanOne]))
+locked_post = |id| Sql.from(posts).filter(|p| p.id == id).for_update().ready_single()
+
+any_name : Str -> Sql.Prepared(Pg, Try({ label : Str }, [NotFound, MoreThanOne]))
+any_name = |n| Sql.from(authors).filter(|a| a.name == n).select(|a| { label: a.name }).union(Sql.from(posts).filter(|p| p.title == n).select(|p| { label: p.title })).ready_single()
+
+expect match locked_post(1).to_sql() {
+	Ok([step]) => step.sql.ends_with(" LIMIT 2 FOR UPDATE")
+	_ => Bool.False
+}
+
+expect match any_name("x").to_sql() {
+	Ok([step]) => step.sql.ends_with(" LIMIT 2")
+	_ => Bool.False
+}
 
 Comment : { id : I64, post : I64, body : Str }
 

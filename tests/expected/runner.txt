@@ -83,6 +83,19 @@ ok    ready_one, NotFound
 # ready_one of a dynamic statement: LIMIT 1 as a placeholder
   > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" LIMIT ?1  [Int(1)]
 ok    dynamic ready_one
+# ready_single: LIMIT 2, and two rows are MoreThanOne
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id") LIMIT 2  [Int(1)]
+ok    ready_single, MoreThanOne
+# ready_single with one row: the row
+  > PRAGMA foreign_keys = ON
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id") LIMIT 2  [Int(1)]
+ok    ready_single
+# ready_single with no row: NotFound
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id") LIMIT 2  [Int(1)]
+ok    ready_single, NotFound
+# ready_single of a dynamic statement: LIMIT 2 as a placeholder
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" LIMIT ?1  [Int(2)]
+ok    dynamic ready_single
 # ready_value: the one row of totals
   > SELECT count(*) AS "n" FROM "people" AS "t1"
 ok    ready_value
