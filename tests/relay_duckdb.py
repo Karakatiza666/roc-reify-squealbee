@@ -264,10 +264,11 @@ T_BOOLEAN, T_FLOAT, T_DOUBLE, T_VARCHAR, T_BLOB, T_LIST, T_STRUCT, T_MAP, T_ARRA
 T_INTS = {2, 3, 4, 5, 6, 7, 8, 9, 16, 32}
 T_TIMESTAMP_TZ, T_UUID = 31, 27
 T_TIMESTAMP, T_DATE, T_TIME, T_HUGEINT, T_DECIMAL, T_ENUM, T_UHUGEINT = 12, 13, 14, 16, 19, 23, 32
-# The value API gives no text for these (UUID, TIMESTAMPTZ), or DuckDB's own
+# The value API gives no text for these (UUID, TIMESTAMPTZ), a NULL ENUM as
+# not NULL with the text "" (F-15m), or DuckDB's own
 # text where the driver contract wants JSON (LIST, 03 R420): a result with one
 # is read by data chunks.
-T_CHUNKED = {T_TIMESTAMP_TZ, T_UUID, T_LIST}
+T_CHUNKED = {T_TIMESTAMP_TZ, T_UUID, T_LIST, T_ENUM}
 # The names of the reply's `columns` (`Dialect.Reply.columns`, 03 R421): the
 # logical type's, a DECIMAL with its width and scale, a LIST as `T[]`, a type
 # with an alias (JSON) by its alias.

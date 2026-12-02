@@ -142,7 +142,7 @@ schemas! = |conn| {
 	joined : Sql.Prepared(Duck, List({ email : Str, code : Str }))
 	joined = Sql.from(app_accts).join(audit_accts, |a, e| a.id == e.acct).select(|(a, e)| { email: a.email, code: e.code }).ready()
 	read = conn.run!(joined)
-	clean = conn.verify!(accts_schema)
+	clean = conn.verify!(accts_schema).map_ok(of_schemas)
 	# `unique_columns`: DuckDB names the key's columns only; the column
 	# `email` is a key of `app.accts` and of `plain_accts`, `code` of `audit.accts` alone.
 	again! = |w| match conn.run!(w) {
@@ -156,7 +156,7 @@ schemas! = |conn| {
 	# Drift: a column added by hand to `audit.accts` is reported; a table of a
 	# schema the definitions do not name is not.
 	hand = ["ALTER TABLE audit.accts ADD COLUMN extra BIGINT", "CREATE SCHEMA other", "CREATE TABLE other.t (a BIGINT)"].map_try!(|s| exec!(conn, s))
-	drift = conn.verify!(accts_schema)
+	drift = conn.verify!(accts_schema).map_ok(of_schemas)
 	[]
 		.concat(check("schemas: Sql.create of tables of two schemas", made, Ok({})))
 		.concat(check("schemas: a row in each, the identity from the schema's sequence", wrote, Ok([1, 1])))
@@ -402,11 +402,13 @@ natives! = |outer| {
 		.concat(check("native enum: a captured label in a filter", conn.run!(by_mood(Mood.from_tag(Happy))), Ok([2])))
 		.concat(check("native enum: read back", conn.run!(all), Ok([{ id: 1, mood: Mood.from_tag(Calm), maybe: Err(Null) }, { id: 2, mood: Mood.from_tag(Happy), maybe: Ok(Mood.from_tag(Calm)) }])))
 		.concat(check("native enum: a label the type does not have", bad_code, Ok("Conversion Error")))
-		.concat(check("native enum: verify! sees the type's name, no drift", conn.verify!(feelings_schema), Ok([])))
+		.concat(check("native enum: verify! sees the type's name, no drift", conn.verify!(feelings_schema).map_ok(|ds| ds.drop_if(is_extra_table)), Ok([])))
 }
 
 ## A driver over a connection of another database type: each request runs
-## as an unchecked statement with its values. No transactions.
+## as an unchecked statement with its values. `begin!` sends no `BEGIN`
+## (the relay would then hold its connection) and answers `COMMIT` and
+## `ROLLBACK` itself: the statements of a "transaction" are not atomic.
 over : Sql.Conn(Duck) -> Dialect.Driver
 over = |outer| {
 	acquire!: |{}| Ok(over_connection(outer)),
@@ -416,8 +418,28 @@ over = |outer| {
 over_connection : Sql.Conn(Duck) -> Dialect.Connection
 over_connection = |outer| {
 	execute!: |request| relayed!(outer, request),
-	begin!: |_| Err(Protocol("no transactions on this driver")),
+	begin!: |_| {
+		pinned : Dialect.Pinned
+		pinned = { execute!: |request| if (["COMMIT", "ROLLBACK"].contains(request.sql)) Ok({ rows: [], affected: 0, tag: request.sql }) else relayed!(outer, request) }
+		Ok(pinned)
+	},
 	release!: |{}| {},
+}
+
+## The drift without the tables of the session's schema that the other
+## checks of this app made (by name), so that a table of another schema shows.
+of_schemas : List(Sql.Drift) -> List(Sql.Drift)
+of_schemas = |ds| ds.drop_if(
+	|d| match d {
+		ExtraTable(name) => ["dl", "ep", "ec", "sc", "lists", "prices", "price_lists"].contains(name)
+		_ => Bool.False
+	},
+)
+
+is_extra_table : Sql.Drift -> Bool
+is_extra_table = |d| match d {
+	ExtraTable(_) => Bool.True
+	_ => Bool.False
 }
 
 relayed! : Sql.Conn(Duck), Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)
