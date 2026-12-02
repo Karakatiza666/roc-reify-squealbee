@@ -6,6 +6,8 @@
 # on the host's network, listening on 127.0.0.1:$PG_BOUNCER_PORT (default
 # PG_PORT + 1000). Its config is under .tmp/pgbouncer/. `auth_type = trust`:
 # the server's own login rule (trust for postgres on 127.0.0.1) applies.
+# PG_BOUNCER_PREPARED: its max_prepared_statements (default 200, PgBouncer's
+# own default since 1.22; 0 turns named statements off).
 # Usage: scripts/pg_bouncer.sh start | stop
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
@@ -29,6 +31,7 @@ auth_file = /etc/pgbouncer/userlist.txt
 pool_mode = transaction
 default_pool_size = 2
 track_extra_parameters = search_path
+max_prepared_statements = ${PG_BOUNCER_PREPARED:-200}
 EOF
 	echo '"postgres" ""' >"$dir/userlist.txt"
 	docker rm -f "$name" >/dev/null 2>&1 || true

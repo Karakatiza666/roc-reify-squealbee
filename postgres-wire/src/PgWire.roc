@@ -11,7 +11,7 @@ import Scram
 ## | `execute!` | Parse, Bind, Describe, Execute, Sync (the extended protocol, unnamed statement and portal); until ReadyForQuery |
 ## | `simple!` | Query (the simple protocol, several statements in one text); until ReadyForQuery |
 ## | `pipeline!` | Parse, Bind, Describe, Execute for each of several statements, then one Sync, in one write; until ReadyForQuery |
-## | `prepare!` | Parse of a named statement, Sync; until ReadyForQuery (a name the session has already is success) |
+## | `prepare!` | Close (statement), Parse of a named statement, Sync; until ReadyForQuery |
 ## | `execute_prepared!` | Bind (of a named statement), Describe, Execute, Sync; until ReadyForQuery |
 ## | `status!` | Sync alone: the session's transaction status, from ReadyForQuery |
 ## | `terminate!` | Terminate |
@@ -286,16 +286,19 @@ PgWire :: [].{
 		}
 	}
 
-	## Prepares `sql` on the session under the name `name` (Parse, Sync): from
-	## then on `execute_prepared!` runs it with no parse. The name lasts until
-	## the session ends (or `DEALLOCATE`). A name that the session has already
-	## (SQLSTATE 42P05) is success. A byte 0 in the name or the text is
-	## `Protocol`, and nothing is sent.
+	## Prepares `sql` on the session under the name `name` (Close of the
+	## statement `name`, Parse, Sync, in one write): from then on
+	## `execute_prepared!` runs it with no parse. The name lasts until the
+	## session ends (or `DEALLOCATE`). A statement that the session has under
+	## the name already is replaced: the server does not refuse a Close of a
+	## name it does not have, and PgBouncer closes a client that parses a name
+	## twice. A 42P05 ("already exists") is success too. A byte 0 in the name
+	## or the text is `Protocol`, and nothing is sent.
 	prepare! : PgWire.Transport, Str, Str => Try({}, PgWire.Error)
 	prepare! = |stream, name, sql| {
 		PgWire.nul_free("statement name", name)?
 		PgWire.nul_free("statement text", sql)?
-		send!(stream, PgWire.parse_named(name, sql).concat(PgWire.message('S', [])))?
+		send!(stream, PgWire.prepared_message(name, sql))?
 		match PgWire.receive!(stream) {
 			Ok(_) => Ok({})
 			Err(Server(e)) if e.code == "42P05" => Ok({})
@@ -312,6 +315,10 @@ PgWire :: [].{
 		send!(stream, PgWire.bound(name, params).concat(PgWire.message('S', [])))?
 		PgWire.receive!(stream)
 	}
+
+	## The messages of `prepare!`: Close (statement `name`), Parse, Sync.
+	prepared_message : Str, Str -> List(U8)
+	prepared_message = |name, sql| PgWire.message('C', ['S'].concat(cstr(name))).concat(PgWire.parse_named(name, sql)).concat(PgWire.message('S', []))
 
 	## Parse of a named statement, with no parameter types (the server infers them).
 	parse_named : Str, Str -> List(U8)
@@ -495,9 +502,9 @@ PgWire :: [].{
 					_ => Err(Protocol("a ReadyForQuery with an unknown status"))
 				}
 			# ParameterStatus, NoticeResponse, ParseComplete, BindComplete,
-			# NoData, EmptyQueryResponse, ParameterDescription,
+			# CloseComplete, NoData, EmptyQueryResponse, ParameterDescription,
 			# NotificationResponse, PortalSuspended.
-			'S' | 'N' | '1' | '2' | 'n' | 'I' | 't' | 'A' | 's' => Ok(Ignored)
+			'S' | 'N' | '1' | '2' | '3' | 'n' | 'I' | 't' | 'A' | 's' => Ok(Ignored)
 			_ => Err(Protocol("an unexpected backend message `${Str.from_utf8_lossy([kind])}`"))
 		}
 }
@@ -535,6 +542,9 @@ expect {
 
 # Parse of a named statement: the name, the text, no parameter types.
 expect PgWire.parse_named("r1", "SELECT 1") == ['P', 0, 0, 0, 18, 'r', '1', 0].concat("SELECT 1".to_utf8()).concat([0, 0, 0])
+
+# prepare!: Close of the statement "r1", its Parse, one Sync.
+expect PgWire.prepared_message("r1", "SELECT 1") == ['C', 0, 0, 0, 8, 'S', 'r', '1', 0].concat(PgWire.parse_named("r1", "SELECT 1")).concat(['S', 0, 0, 0, 4])
 
 # Bind of the statement "r1" with one value: portal "", source "r1", no
 # format codes, one value, no result format codes; then Describe and Execute.

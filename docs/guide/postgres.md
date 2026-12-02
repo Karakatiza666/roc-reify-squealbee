@@ -120,6 +120,42 @@ PgBouncer in transaction pooling mode (`pool_mode = transaction`) gives each tra
 | Migrations | Connect directly to PostgreSQL, not through PgBouncer: the runner holds a session advisory lock between its transactions, and transaction mode keeps no session state | Documentation |
 | TLS to a remote server | A PgBouncer on `127.0.0.1` with `server_tls_sslmode = verify-full` is a TLS tunnel for the driver | Documentation |
 
+## Named statements
+
+`conn.prepare!(p)` prepares the statements of `p` on the session under a name, and gives a `Conn` that knows the names. From then on, `run!` of a statement with the same text sends only its values (Bind and Execute): the server does not parse or plan the text again. Use it in a worker that runs one statement many times. `p`'s values only fill the text, so any value does (`note_by_id(0)`).
+
+<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_prepare -->
+```roc
+note_by_id : I64 -> Sql.Prepared(Pg, Try(Note, [NotFound]))
+note_by_id = |id| Sql.from(pg_notes).filter(|n| n.id == id).ready_one()
+
+## A worker that reads many notes by id: the server parses the text once.
+bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), Sql.Error)
+bodies_of! = |conn, ids| {
+	named = conn.prepare!(note_by_id(0))?
+	var $out = []
+	for id in ids {
+		match named.run!(note_by_id(id))? {
+			Ok(note) => {
+				$out = $out.append(note.body)
+			}
+			Err(NotFound) => {}
+		}
+	}
+	Ok($out)
+}
+```
+
+| Item | Rule |
+| --- | --- |
+| Name | `r` and the first 24 hex digits of the text's SHA-256: one text has one name on the session. A second `prepare!` of the same text on the returned `Conn` sends nothing; on another `Conn` of the same session it prepares the text again under its name (Close, then Parse, in one round trip) |
+| How long | Until the session ends. The `Conn` before `prepare!` does not use the names; a `Tx` of the returned `Conn` does |
+| Lost names | After `DEALLOCATE ALL` or `DISCARD ALL` the server answers 26000; the driver prepares the text again and runs it once more |
+| Flights | The steps of an `atomic()` payload and of a sequence of reads go in one flight (`run_all!`) with unnamed statements, as without `prepare!` |
+| Scripts | `Sql.Unchecked.script` is not prepared |
+| A table changes | The server plans the statement again by itself. A migration that changes the type of a column that a prepared read gives makes the server answer 0A000 ("cached plan must not change result type", PostgreSQL's documentation): open a new session after such a migration |
+| Other drivers | A driver without `prepare!` and `execute_named!` (`Dialect.Connection`) gives the connection back unchanged, and the statements run as before |
+
 ## SCRAM passwords
 
 The driver sends the password as its UTF-8 bytes and does not apply SASLprep. Use an ASCII password, or Unicode text that SASLprep does not change (NFKC, no mapped or prohibited characters). Else the login fails with "password authentication failed", and the error says that the driver does not apply SASLprep. It never logs in with a wrong password.

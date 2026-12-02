@@ -49,7 +49,9 @@ Postgres :: {}.{
 			{ prim: Code.prim(Postgres.ilike), name: "Postgres.ilike", lower: |l| Ok(Call({ name: "ilike", args: l.args, distinct: Bool.False })) },
 			{ prim: Code.prim(Postgres.now_tz), name: "Postgres.now_tz", lower: |_| Ok(Call({ name: "now", args: [], distinct: Bool.False })) },
 		],
-		# Timestamps are read and written in UTC (05 §8.1).
+		# Timestamps are read and written in UTC (05 §8.1). The package's
+		# PostgreSQL drivers send TimeZone=UTC at login and name this statement
+		# in `Connection.preset`, so it runs only for other drivers (03 R376).
 		on_connect: ["SET TimeZone = 'UTC'"],
 		classify: Dialect.postgres_classify,
 	}

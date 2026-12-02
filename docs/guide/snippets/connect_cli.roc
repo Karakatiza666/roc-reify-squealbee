@@ -35,6 +35,27 @@ lite_notes = Sql.table("notes")
 
 # snippet end: types
 
+# snippet: postgres_prepare
+note_by_id : I64 -> Sql.Prepared(Pg, Try(Note, [NotFound]))
+note_by_id = |id| Sql.from(pg_notes).filter(|n| n.id == id).ready_one()
+
+## A worker that reads many notes by id: the server parses the text once.
+bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), Sql.Error)
+bodies_of! = |conn, ids| {
+	named = conn.prepare!(note_by_id(0))?
+	var $out = []
+	for id in ids {
+		match named.run!(note_by_id(id))? {
+			Ok(note) => {
+				$out = $out.append(note.body)
+			}
+			Err(NotFound) => {}
+		}
+	}
+	Ok($out)
+}
+# snippet end: postgres_prepare
+
 main! : List(OsStr) => Try({}, _)
 main! = |_args| {
 	# snippet: sqlite
