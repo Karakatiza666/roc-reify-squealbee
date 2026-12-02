@@ -13,7 +13,7 @@
 # on the platforms' own SQLite (scripts/e2e.sh: they need the compiler and the
 # platforms), and on the other SQLite builds in scripts/ci_local.sh.
 #
-# PARTS="core apps mnc drivers e2e e2e-server e2e-uniques docs" runs only the named parts (default: all
+# PARTS="core apps mnc drivers e2e e2e-server e2e-uniques e2e-dialects docs" runs only the named parts (default: all
 # of them). Locally each part fits in one capped job of at most 600 s, where the
 # whole run does not.
 set -euo pipefail
@@ -150,6 +150,7 @@ roc_capped check tests/e2e/numeric.roc
 roc_capped check tests/e2e/arrays.roc
 roc_capped check tests/e2e/rows.roc
 roc_capped check tests/e2e/nested.roc
+roc_capped check tests/e2e/dialects.roc
 roc_capped check tests/import/main.roc
 roc_capped check tests/search/cli.roc
 fi
@@ -158,6 +159,9 @@ E2E_PARTS=cli scripts/e2e.sh
 fi
 if part e2e-uniques; then
 E2E_PARTS=uniques scripts/e2e.sh
+fi
+if part e2e-dialects; then
+E2E_PARTS=dialects scripts/e2e.sh
 fi
 if part e2e-server; then
 E2E_PARTS=server scripts/e2e.sh
