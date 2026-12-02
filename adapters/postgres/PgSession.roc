@@ -478,8 +478,159 @@ cell = |oid, v| match v {
 				}
 			16 => Bool(t == "t")
 			17 => Bytes(unhex(t.drop_prefix("\\x")))
-			_ => Text(t)
+			_ =>
+				match array_element(oid) {
+					Ok(kind) => Text(array_json(t, kind) ?? t)
+					Err(_) => Text(t)
+				}
 		}
+}
+
+# ---------------------------------------------------------------------------
+# Arrays (03 R300): a one-dimensional array of a known element type reaches
+# `Decode` as the text of a JSON array, which its nested-list path reads into
+# a `List`. Every loop moves forward or stops.
+
+## How JSON writes the elements of an array type: numbers and booleans as
+## themselves, the rest as strings of the element's text.
+array_element : U32 -> Try([Number, Boolean, String], [NotArray])
+array_element = |oid| match oid {
+	# bool[]
+	1000 => Ok(Boolean)
+	# int2[], int4[], int8[], float4[], float8[]
+	1005 | 1007 | 1016 | 1021 | 1022 => Ok(Number)
+	# text[], varchar[], bpchar[], numeric[], date[], time[], timestamp[], timestamptz[], uuid[], jsonb[]
+	1009 | 1015 | 1014 | 1231 | 1182 | 1183 | 1115 | 1185 | 2951 | 3807 => Ok(String)
+	_ => Err(NotArray)
+}
+
+## The array text of PostgreSQL (`{1,NULL,"a b"}`) as the text of a JSON array
+## (`[1,null,"a b"]`). `Err` for what has no JSON form here: a
+## multi-dimensional array, an array with bounds (`[2:3]={..}`), a float `NaN`
+## or `Infinity`; the cell then stays the server's text.
+array_json : Str, [Number, Boolean, String] -> Try(Str, Str)
+array_json = |text, kind| {
+	items = array_items(text)?
+	parts = items.map_try(
+		|item| match item {
+			Null => Ok("null")
+			Item(x) => element_json(x, kind)
+		},
+	)?
+	Ok("[${Str.join_with(parts, ",")}]")
+}
+
+## The elements of a one-dimensional array text: unquoted `NULL` is `Null`;
+## a quoted element keeps its text, with `\` taking the next byte as it is.
+array_items : Str -> Try(List([Null, Item(Str)]), Str)
+array_items = |text| {
+	b = text.to_utf8()
+	match b.first() {
+		Ok('{') => {}
+		Ok('[') => return Err("an array with bounds")
+		_ => return Err("text that is not an array")
+	}
+	if b == ['{', '}'] {
+		return Ok([])
+	}
+	var $i = 1
+	var $items = []
+	while $i < b.len() {
+		match b.get($i) {
+			Ok('{') => return Err("a multi-dimensional array")
+			Ok('"') => {
+				var $j = $i + 1
+				var $acc = []
+				var $closed = Bool.False
+				while $j < b.len() and !$closed {
+					c = b.get($j) ?? 0
+					if c == '\\' and $j + 1 < b.len() {
+						$acc = $acc.append(b.get($j + 1) ?? 0)
+						$j = $j + 2
+					} else if c == '"' {
+						$closed = Bool.True
+						$j = $j + 1
+					} else {
+						$acc = $acc.append(c)
+						$j = $j + 1
+					}
+				}
+				if !$closed {
+					return Err("an array that ends inside a quoted element")
+				}
+				$items = $items.append(Item(Str.from_utf8($acc) ? |_| "an element that is not UTF-8"))
+				$i = $j
+			}
+			_ => {
+				var $j = $i
+				var $acc = []
+				var $escaped = Bool.False
+				while $j < b.len() and b.get($j) != Ok(',') and b.get($j) != Ok('}') {
+					c = b.get($j) ?? 0
+					if c == '\\' and $j + 1 < b.len() {
+						$acc = $acc.append(b.get($j + 1) ?? 0)
+						$escaped = Bool.True
+						$j = $j + 2
+					} else {
+						$acc = $acc.append(c)
+						$j = $j + 1
+					}
+				}
+				word = Str.from_utf8($acc) ? |_| "an element that is not UTF-8"
+				if word == "" and !$escaped {
+					return Err("an array with an empty element at byte ${$i.to_str()}")
+				}
+				$items = $items.append(if (!$escaped and word.with_ascii_uppercased() == "NULL") Null else Item(word))
+				$i = $j
+			}
+		}
+		match b.get($i) {
+			Ok(',') => {
+				$i = $i + 1
+			}
+			Ok('}') => return if ($i + 1 == b.len()) Ok($items) else Err("text after the array's `}`")
+			_ => return Err("an array with no `,` or `}` at byte ${$i.to_str()}")
+		}
+	}
+	Err("an array that ends inside its braces")
+}
+
+## One element as JSON.
+element_json : Str, [Number, Boolean, String] -> Try(Str, Str)
+element_json = |x, kind| match kind {
+	Number => if (json_number(x)) Ok(x) else Err("the element ${x}, which is not a JSON number")
+	Boolean => if (x == "t") Ok("true") else if (x == "f") Ok("false") else Err("the element ${x}, which is not a boolean")
+	String => Ok(json_string(x))
+}
+
+## A number as PostgreSQL writes an integer or a float, in JSON's form: not
+## `NaN`, `Infinity` or `-Infinity`.
+json_number : Str -> Bool
+json_number = |x| {
+	b = x.to_utf8()
+	digits = if (b.first() == Ok('-')) b.drop_first(1) else b
+	starts = match digits.first() {
+		Ok(c) => c >= '0' and c <= '9'
+		Err(_) => Bool.False
+	}
+	starts and b.all(|c| (c >= '0' and c <= '9') or c == '-' or c == '+' or c == '.' or c == 'e' or c == 'E')
+}
+
+## A text as a JSON string: `"` and `\` escaped, control bytes as `\u00XX`.
+json_string : Str -> Str
+json_string = |x| {
+	escaped = x.to_utf8().fold(
+		[],
+		|acc, c|
+			if c == '"' or c == '\\' {
+				acc.concat(['\\', c])
+			} else if c < 0x20 {
+				acc.concat("\\u00${Md5.to_hex([c])}".to_utf8())
+			} else {
+				acc.append(c)
+			},
+	)
+	"\"${Str.from_utf8(escaped) ?? ""}\""
 }
 
 unhex : Str -> List(U8)
@@ -513,6 +664,28 @@ expect affected("SELECT 5") == 0
 expect unhex("\\x00ff10".drop_prefix("\\x")) == [0, 255, 16]
 expect cell(20, Text("-7")) == Int(-7)
 expect cell(17, Text("\\x6869")) == Bytes([104, 105])
+# Arrays (03 R300): one dimension, as JSON; NULL elements; quotes, `,`, `"`, `\`, control bytes.
+expect cell(1016, Text("{1,NULL,-3}")) == Text("[1,null,-3]")
+expect cell(1007, Text("{}")) == Text("[]")
+expect cell(1000, Text("{t,f,NULL}")) == Text("[true,false,null]")
+expect cell(1022, Text("{1.5,-0,1e+100,-2.5e-05}")) == Text("[1.5,-0,1e+100,-2.5e-05]")
+expect cell(1009, Text("{a,\"b c\",\"q\\\"x\",\"back\\\\slash\",NULL,\"NULL\",\"x,y\",\"\",é,\"{}\"}")) == Text("[\"a\",\"b c\",\"q\\\"x\",\"back\\\\slash\",null,\"NULL\",\"x,y\",\"\",\"é\",\"{}\"]")
+expect cell(1009, Text("{\"a\tb\"}")) == Text("[\"a\\u0009b\"]")
+expect cell(1009, Text("{null,Null}")) == Text("[null,null]")
+expect cell(1231, Text("{1.50,NaN}")) == Text("[\"1.50\",\"NaN\"]")
+expect cell(1182, Text("{2024-02-29,NULL}")) == Text("[\"2024-02-29\",null]")
+expect cell(1185, Text("{\"2024-02-29 10:00:00+00\"}")) == Text("[\"2024-02-29 10:00:00+00\"]")
+# What has no JSON form stays the server's text: two dimensions, bounds, NaN, broken text.
+expect cell(1007, Text("{{1,2},{3,4}}")) == Text("{{1,2},{3,4}}")
+expect cell(1007, Text("[2:3]={1,2}")) == Text("[2:3]={1,2}")
+expect cell(1022, Text("{1.5,NaN}")) == Text("{1.5,NaN}")
+expect cell(1022, Text("{-Infinity}")) == Text("{-Infinity}")
+expect cell(1016, Text("{1,2")) == Text("{1,2")
+expect cell(1016, Text("{1,,2}")) == Text("{1,,2}")
+expect cell(1009, Text("{\"a}")) == Text("{\"a}")
+expect cell(1009, Text("{a}x")) == Text("{a}x")
+# A column that is not an array keeps its text.
+expect cell(25, Text("{a,b}")) == Text("{a,b}")
 expect param(Bytes([104, 105])) == Text("\\x6869")
 expect param(Bool(Bool.True)) == Text("t")
 # A server error with only a code and a message, as PgWire gives it.
