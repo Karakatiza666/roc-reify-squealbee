@@ -119,7 +119,7 @@ expect num("1.5").to_str() != num("1.50").to_str()
 expect Sql.Numeric.from_str("1e3").is_err()
 ```
 
-A captured value binds as its text, `$1::NUMERIC`. PostgreSQL's `NaN` and `Infinity` are not `Sql.Numeric` values: reading one is a `Decode` error. PostgreSQL has no negative zero, and neither has `Sql.Numeric`: `-0.00` is `0.00`. In a nested list (a list field read from another table) a value arrives as a JSON number, so only a whole number reads; a value with places is a `Decode` error there.
+A captured value binds as its text, `$1::NUMERIC`. PostgreSQL's `NaN` and `Infinity` are not `Sql.Numeric` values: reading one is a `Decode` error. PostgreSQL has no negative zero, and neither has `Sql.Numeric`: `-0.00` is `0.00`. A nested list (a list field read from another table) cannot hold a `Sql.Numeric`: the build stops (`the column type Sql.Numeric in a nested list has no form yet`), as for a `Dec`. A list column of `Sql.Numeric` (`NUMERIC[]`) reads back exactly ([Lists on PostgreSQL](#lists-on-postgresql)).
 
 ## Lists on PostgreSQL
 
