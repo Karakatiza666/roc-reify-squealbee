@@ -5,13 +5,28 @@ SQLite: the app writes each request as one line of JSON on stdout, the relay
 writes each answer as one line of JSON on its stdin.
 
 A line from the app is a request (connection 0), or
-`{"conn": n, "pinned": b, "request": r}`. A request is
+`{"conn": n, "pinned": b, "request": r}`, or a script
+`{"conn": n, "pinned": b, "script": text}` (a text of several statements
+with no values, `Dialect.Connection.script!`, 03 R419). A request is
 `{"sql", "params", "columns", "returns_rows"}`. An answer is one of:
 
-  {"Reply": {"rows": [[{"name", "cell"}, ..], ..], "affected": n, "tag": t}}
-  {"Server": {"code": c, "message": m}}
+  {"Reply": {"rows": [[{"name", "cell"}, ..], ..], "affected": n, "tag": t,
+             "columns": [{"name", "type_name"}, ..]}}
+                    (`columns` is optional: a relay that knows the reply's
+                     column types gives them, `Dialect.Reply.columns`)
+  {"Server": {"code": c, "message": m, ..}}
+                    (and any optional field of `Dialect.ServerFailure` that
+                     the relay has: `detail`, `hint`, `position`, `context`,
+                     `schema`, `table`, `column`, `data_type`, `constraint`)
   "InTransaction"   (the busy guard of 03 Q5: an unpinned request on a
                      connection inside a transaction)
+
+The pipe driver of tests/e2e/dialects.roc parses each answer straight into
+the `Dialect` records, so every field given here reaches `Sql.Error.info`
+and the reply check. A script runs through the connection's `script(text)`,
+which returns an answer (`script_reply()` or `server(..)`); a relay whose
+connections have no `script` answers `no_script()`: `Server` with code
+`relay-script`. The busy guard and the time limit apply to scripts too.
 
 Connections: connection 0 has a database of its own; connections 1 and 2
 share a second database, 3 and 4 a third (group (n + 1) // 2), as in
@@ -158,8 +173,33 @@ def marker_index(name):
     return pred
 
 
-def server(code, message):
-    return {'Server': {'code': str(code), 'message': message}}
+# The optional fields of `Dialect.ServerFailure` (the app reads them when present).
+SERVER_FIELDS = ('detail', 'hint', 'position', 'context', 'schema', 'table', 'column', 'data_type', 'constraint')
+
+
+def server(code, message, **fields):
+    """A `Server` answer. Each keyword is an optional field of
+    `Dialect.ServerFailure`; an empty text (or None) is left out, so that the
+    app reads it as absent."""
+    out = {'code': str(code), 'message': message}
+    for k, v in fields.items():
+        if k not in SERVER_FIELDS:
+            raise ValueError('not a ServerFailure field: %s' % k)
+        if v is None or v == '':
+            continue
+        out[k] = int(v) if k == 'position' else str(v)
+    return {'Server': out}
+
+
+def script_reply():
+    """The answer to a script that ran: no rows, nothing counted."""
+    return {'Reply': {'rows': [], 'affected': 0, 'tag': 'SCRIPT'}}
+
+
+def no_script():
+    """The answer of a relay whose connections run no scripts."""
+    return server('relay-script', 'this relay runs no scripts',
+                  hint='a relay runs a script when its connection has script(text)')
 
 
 def first_word(sql):
@@ -194,7 +234,10 @@ class Relay:
         return c
 
     def answer(self, line):
-        if isinstance(line, dict) and 'request' in line:
+        script = None
+        if isinstance(line, dict) and 'script' in line:
+            n, pinned, script = int(line['conn']), bool(line['pinned']), str(line['script'])
+        elif isinstance(line, dict) and 'request' in line:
             n, pinned, request = int(line['conn']), bool(line['pinned']), line['request']
         else:
             n, pinned, request = 0, True, line
@@ -205,6 +248,9 @@ class Relay:
         if not pinned and c.in_transaction():
             return 'InTransaction'
         try:
+            if script is not None:
+                run = getattr(c, 'script', None)
+                return no_script() if run is None else run(script)
             return c.execute(request)
         except Timeout:
             c.kill()

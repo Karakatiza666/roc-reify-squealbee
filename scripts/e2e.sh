@@ -30,6 +30,12 @@
 # of tests/relay/mssql_contend.sql (a real deadlock, 1205), then two
 # migration runners at once (scripts/race.sh mssql). It needs the container
 # of scripts/mssql_local.sh.
+# With the LIBRARY duckdb, mysql or mssql, E2E_RELAY_PARTS="cli uniques
+# nested race dialects rows" (default all) splits the run the same way:
+# dialects runs tests/e2e/dialects.roc (the common checks and the engine's
+# module, 03 R422, R423) and rows runs tests/e2e/rows.roc through the relay.
+# Without LIBRARY, the part dialects runs tests/e2e/dialects.roc on
+# basic-cli's SQLite (`dialects lite FILE`).
 #
 # Each build and run is capped (scripts/capped.sh); the binaries and the
 # server's database file stay under .tmp/e2e/.
@@ -53,7 +59,8 @@ build_nested() {
 # and uniques (tests/e2e/uniques.roc, which key a unique violation names,
 # 03 R270: a small app of its own, built and run with each LIBRARY too).
 # The uniques part also builds and runs tests/e2e/rows.roc (ready_single, raw
-# rows and the reply check, 03 R297, R301, R302) on basic-cli's SQLite.
+# rows and the reply check, 03 R297, R301, R302) on basic-cli's SQLite. The
+# part dialects builds and runs tests/e2e/dialects.roc (03 R422).
 e2e_part() {
 	[ -z "${E2E_PARTS:-}" ] && return 0
 	case " $E2E_PARTS " in *" $1 "*) return 0 ;; esac
@@ -67,6 +74,24 @@ pg_part() {
 	[ -z "${E2E_PG_PARTS:-}" ] && return 0
 	case " $E2E_PG_PARTS " in *" $1 "*) return 0 ;; esac
 	return 1
+}
+
+relay_part() {
+	[ -z "${E2E_RELAY_PARTS:-}" ] && return 0
+	case " $E2E_RELAY_PARTS " in *" $1 "*) return 0 ;; esac
+	return 1
+}
+
+# Builds the app $1 from $2, unless E2E_NO_BUILD=1 and its binary is there
+# (one app per job: build it alone with `$ROC build $2 --output=.tmp/e2e/$1`,
+# then run with E2E_NO_BUILD=1, N-15.11).
+build_one() {
+	local app="$1" src="$2"
+	[ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/$app" ] && return 0
+	roc_capped build "$src" --output="$out/$app" >"$out/$app.build.log" 2>&1 || {
+		cat "$out/$app.build.log"
+		exit 1
+	}
 }
 
 # Whether the selected parts run the app $1 (cli, search or uniques), so that
@@ -87,7 +112,7 @@ runs_app() {
 		case "$lib" in
 		# cli pg, uniques pg: the part cli.
 		postgres) [ "$app" != search ] && pg_part cli && return 0 ;;
-		duckdb | mysql | mssql) [ "$app" != search ] && return 0 ;;
+		duckdb | mysql | mssql) [ "$app" != search ] && relay_part "$app" && return 0 ;;
 		# A SQLite library: tests/e2e.py runs cli and search.
 		*) [ "$app" != uniques ] && return 0 ;;
 		esac
@@ -100,23 +125,22 @@ build_app() {
 	local app="$1" src="$2"
 	shift 2
 	runs_app "$app" "$@" || return 0
-	[ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/$app" ] && return 0
-	roc_capped build "$src" --output="$out/$app" >"$out/$app.build.log" 2>&1 || {
-		cat "$out/$app.build.log"
-		exit 1
-	}
+	build_one "$app" "$src"
 }
 
 build_app uniques tests/e2e/uniques.roc "$@"
 if [ "$#" = 0 ] && e2e_part uniques; then
 	echo "# unique keys, basic-cli's SQLite"
 	"$CAPPED" 2G 60 "$out/uniques" lite
-	roc_capped build tests/e2e/rows.roc --output="$out/rows" >"$out/rows.build.log" 2>&1 || {
-		cat "$out/rows.build.log"
-		exit 1
-	}
+	build_one rows tests/e2e/rows.roc
 	echo "# one row, raw rows, the reply check, basic-cli's SQLite"
 	"$CAPPED" 2G 60 "$out/rows" lite
+fi
+if [ "$#" = 0 ] && e2e_part dialects; then
+	build_one dialects tests/e2e/dialects.roc
+	echo "# the common checks and SQLite's own (tests/e2e/dialects.roc), basic-cli's SQLite"
+	rm -f "$out/dialects.sqlite"
+	"$CAPPED" 2G 60 "$out/dialects" lite "$out/dialects.sqlite"
 fi
 build_app cli tests/e2e/cli.roc "$@"
 build_app search tests/search/cli.roc "$@"
@@ -176,10 +200,7 @@ else
 			# `ready_single`, raw rows and the reply check (03 R297, R301,
 			# R302; tests/e2e/rows.roc, an app of its own).
 			if pg_part rows; then
-			roc_capped build tests/e2e/rows.roc --output="$out/rows" >"$out/rows.build.log" 2>&1 || {
-				cat "$out/rows.build.log"
-				exit 1
-			}
+			build_one rows tests/e2e/rows.roc
 			echo "# one row, raw rows, the reply check, PostgreSQL"
 			"$CAPPED" 2G 60 "$out/rows" pg
 			fi
@@ -240,44 +261,96 @@ else
 		if [ "$lib" = duckdb ]; then
 			# 03 R138, R135: libduckdb (memory_limit 1GB, 2 threads) and a
 			# second session that makes a real write-write conflict.
+			if relay_part cli; then
 			echo "# DuckDB, transactions and migrations"
 			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib --contend tests/relay/duckdb_contend.sql "$out/cli" duck
+			fi
+			if relay_part uniques; then
 			echo "# unique keys, DuckDB"
 			"$CAPPED" 2G 120 python3 -I tests/relay_duckdb.py --lib "$out/uniques" duck
+			fi
+			if relay_part nested; then
 			echo "# DuckDB, nested lists (03 R250)"
 			build_nested
 			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib "$out/nested" duck
+			fi
+			if relay_part dialects; then
+			build_one dialects tests/e2e/dialects.roc
+			echo "# the common checks and DuckDB's own (tests/e2e/dialects.roc)"
+			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/dialects" duck
+			fi
+			if relay_part rows; then
+			build_one rows tests/e2e/rows.roc
+			echo "# one row, raw rows, the reply check, DuckDB"
+			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/rows" duck
+			fi
 			continue
 		fi
 		if [ "$lib" = mysql ]; then
 			# 03 R135: a second session that makes a real deadlock (1213).
+			if relay_part cli; then
 			echo "# MySQL, transactions and migrations"
 			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py --contend tests/relay/mysql_contend.sql "$out/cli" my
+			fi
+			if relay_part uniques; then
 			echo "# unique keys, MySQL"
 			"$CAPPED" 2G 120 python3 -I tests/relay_mysql.py "$out/uniques" my
+			fi
+			if relay_part nested; then
 			echo "# MySQL, nested lists (03 R250)"
 			build_nested
 			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py "$out/nested" my
+			fi
+			if relay_part dialects; then
+			build_one dialects tests/e2e/dialects.roc
+			echo "# the common checks and MySQL's own (tests/e2e/dialects.roc)"
+			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/dialects" my
+			fi
+			if relay_part rows; then
+			build_one rows tests/e2e/rows.roc
+			echo "# one row, raw rows, the reply check, MySQL"
+			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/rows" my
+			fi
+			if relay_part race; then
 			echo "# two migration runners at once, MySQL"
 			scripts/race.sh mysql
 			echo "# two migration runners that interleave sections, MySQL (03 R165)"
 			scripts/race.sh mysql-interleave
+			fi
 			continue
 		fi
 		if [ "$lib" = mssql ]; then
 			# 03 R135: a second session with DEADLOCK_PRIORITY HIGH makes a real deadlock (1205).
+			if relay_part cli; then
 			echo "# SQL Server, transactions and migrations"
 			"$CAPPED" 4G 600 python3 -I tests/relay_mssql.py --contend tests/relay/mssql_contend.sql "$out/cli" ms
+			fi
+			if relay_part uniques; then
 			echo "# unique keys, SQL Server"
 			"$CAPPED" 2G 120 python3 -I tests/relay_mssql.py "$out/uniques" ms
+			fi
+			if relay_part nested; then
 			echo "# SQL Server, nested lists (03 R250)"
 			build_nested
 			"$CAPPED" 4G 300 python3 -I tests/relay_mssql.py "$out/nested" ms
+			fi
+			if relay_part dialects; then
+			build_one dialects tests/e2e/dialects.roc
+			echo "# the common checks and SQL Server's own (tests/e2e/dialects.roc)"
+			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/dialects" ms
+			fi
+			if relay_part rows; then
+			build_one rows tests/e2e/rows.roc
+			echo "# one row, raw rows, the reply check, SQL Server"
+			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/rows" ms
+			fi
+			if relay_part race; then
 			echo "# two concurrent MERGE upserts, SQL Server (and the mutant without HOLDLOCK)"
 			"$CAPPED" 2G 400 python3 -I tests/mssql_merge_race.py
 			"$CAPPED" 2G 400 python3 -I tests/mssql_merge_race.py --mutant
 			echo "# two migration runners at once, SQL Server"
 			scripts/race.sh mssql
+			fi
 			continue
 		fi
 		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/cli" "$lib"

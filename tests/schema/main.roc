@@ -18,6 +18,7 @@ import sql.Duckdb
 import sql.Mysql
 import sql.Mssql
 import sql.Migrate
+import SecondCases
 
 Pg : Postgres.Db({})
 
@@ -666,23 +667,25 @@ line = |c, target| {
 			Err(_) => []
 		},
 	)
-	step_json = |s| "{\"sql\":${js(s.sql)},\"plan\":[]}"
+	setup_lines = match c.schema {
+		Keys => keys_setup(target)
+		Stamps => stamps_setup(target)
+		Ledger => Sql.schema_text([ledger_def]).split_on("\n").keep_if(|l| !l.is_empty())
+		Main => setup(target)
+	}
+	case_line({ name: c.name, target, setup: setup_lines, steps: steps.map(|s| s.sql), refused: c.refused, want: c.want })
+}
+
+## One line of tests/schema.py: a case of `cases` on one target, or a case of
+## tests/schema/SecondCases.roc as it is.
+case_line : SecondCases.Case -> Str
+case_line = |c| {
+	step_json = |sql| "{\"sql\":${js(sql)},\"plan\":[]}"
 	fields = [
 		"\"case\":${js(c.name)}",
-		"\"target\":${js(target)}",
-		"\"setup\":${
-			json_list(
-				(
-					match c.schema {
-						Keys => keys_setup(target)
-						Stamps => stamps_setup(target)
-						Ledger => Sql.schema_text([ledger_def]).split_on("\n").keep_if(|l| !l.is_empty())
-						Main => setup(target)
-					}
-				).map(js),
-			)
-		}",
-		"\"steps\":${json_list(steps.map(step_json))}",
+		"\"target\":${js(c.target)}",
+		"\"setup\":${json_list(c.setup.map(js))}",
+		"\"steps\":${json_list(c.steps.map(step_json))}",
 		"\"refused\":${if (c.refused == "") "null" else js(c.refused)}",
 		"\"expect_objects\":${json_list(c.want)}",
 	]
@@ -703,6 +706,9 @@ main! = |_args| {
 		for target in c.on {
 			echo!(line(c, target))
 		}
+	}
+	for c in SecondCases.cases {
+		echo!(case_line(c))
 	}
 	Ok({})
 }
