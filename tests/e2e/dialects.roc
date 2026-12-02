@@ -68,7 +68,7 @@ main! = |args| {
 			common.concat(own("duckdb", SecondDuck.checks!(conn)))
 		}
 		["my"] => {
-			conn : Sql.Conn(Mysql.Db({}))
+			conn : Sql.Conn(SecondMy.Db)
 			conn = Sql.connect!(pipe_driver(0)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
 			common = common!(conn, "CREATE TABLE dl (a BIGINT PRIMARY KEY, b VARCHAR(20) NOT NULL)", Refused, SecondMy.scripts, Answers)
 			common.concat(own("mysql", SecondMy.checks!(conn)))
