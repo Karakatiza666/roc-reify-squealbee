@@ -122,8 +122,8 @@ PgImport :: [].{
 				$setup = $setup.append("CREATE TYPE ${e.shown} AS ENUM (${Str.join_with(e.labels.map(|l| "'${l.replace_each("'", "''")}'"), ", ")})")
 				$natives = $natives.append((tname, e.shown))
 				tags = !e.labels.is_empty() and e.labels.all(tag_ok)
-				$types = $types.append({ sql: e.shown, roc: tname, tags })
-				$codecs = $codecs.append(if (tags) tag_enum_text(e, tname) else str_enum_text(e, tname))
+				$types = $types.append({ sql: e.shown, roc: "${module_name}.${tname}", tags })
+				$codecs = $codecs.append(if (tags) tag_enum_text(e, tname) else str_enum_text(e, tname, "${module_name}.${tname}"))
 			}
 		}
 		for d in cat.domains {
@@ -143,13 +143,13 @@ PgImport :: [].{
 				checks = d.checks.map(|c| " CONSTRAINT \"${c.name.replace_each("\"", "\"\"")}\" ${c.text}")
 				$setup = $setup.append("CREATE DOMAIN ${d.shown} AS ${d.base}${default}${not_null}${Str.join_with(checks, "")}")
 				$natives = $natives.append((tname, d.shown))
-				$types = $types.append({ sql: d.shown, roc: tname, tags: Bool.False })
+				$types = $types.append({ sql: d.shown, roc: "${module_name}.${tname}", tags: Bool.False })
 				$codecs = $codecs.append(domain_text(d, tname, base.roc))
 			}
 		}
 
 		# Tables.
-		taken = $types.map(|t| t.roc).concat([module_name, "${module_name}Dialect"])
+		taken = $natives.map(|(t, _)| t).concat([module_name, "${module_name}Dialect", "Db"])
 		var $written = []
 		for t in cat.tables {
 			value = table_value(t)
@@ -291,8 +291,8 @@ PgImport :: [].{
 				}
 			}
 			handle = if (t.current) "Sql.table(\"${t.name}\")" else "Sql.table_in(\"${t.schema}\", \"${t.name}\")"
-			$blocks = $blocks.append("\t${w.value} : Sql.Table(${module_name}.Db, ${w.row}, New${w.row})\n\t${w.value} = ${handle}\n")
-			$rows = $rows.append("${w.row} : { ${Str.join_with($row_fields, ", ")} }\n\nNew${w.row} : { ${Str.join_with($new_fields, ", ")} }\n")
+			$blocks = $blocks.append("\t${w.value} : Sql.Table(${module_name}.Db, ${module_name}.${w.row}, ${module_name}.New${w.row})\n\t${w.value} = ${handle}\n")
+			$rows = $rows.append("\t## A row of ${name}.\n\t${w.row} : { ${Str.join_with($row_fields, ", ")} }\n\n\t## An insert into ${name}.\n\tNew${w.row} : { ${Str.join_with($new_fields, ", ")} }\n")
 			$defs = $defs.append("\t\t${w.value}.define()${Str.join_with($chain, "")}.done(),\n")
 		}
 
@@ -330,6 +330,8 @@ PgImport :: [].{
 			.concat($blocks.map(|b| "\n${b}"))
 			.concat(["\n", "\t## Every table, for `plan`, `verify!` and `adopt`.\n", "\tschema : List(Sql.Defined(${module_name}.Db))\n"])
 			.concat(schema_list)
+			.concat($rows.map(|r| "\n${r}"))
+			.concat($codecs.map(|c| "\n${indented(c)}"))
 			.append("}\n")
 		dialect =
 			if natives.is_empty() {
@@ -337,15 +339,13 @@ PgImport :: [].{
 			} else {
 				["\n", "${module_name}Dialect :: {}.{\n", "\tsql_config : {} -> Sql.Config\n", "\tsql_config = |{}| ${module_name}.config\n", "}\n"]
 			}
-		proxies = natives.map(|(roc, _)| "\n${snake(roc)}_type : Code.Proxy(${roc})\n${snake(roc)}_type = Code.proxy()\n")
+		proxies = natives.map(|(roc, _)| "\n${snake(roc)}_type : Code.Proxy(${module_name}.${roc})\n${snake(roc)}_type = Code.proxy()\n")
 		text = Str.join_with(
 			header
 				.concat(listed)
 				.concat(imports)
 				.concat(body)
 				.concat(dialect)
-				.concat($rows.map(|r| "\n${r}"))
-				.concat($codecs.map(|c| "\n${c}"))
 				.concat(proxies),
 			"",
 		)
@@ -494,23 +494,23 @@ tag_enum_text : PgImport.Enum, Str -> Str
 tag_enum_text = |e, tname| "## The enum ${e.shown}.\n${tname} := [${Str.join_with(e.labels, ", ")}].{\n\tis_eq : _\n\tparser_for : _\n\tencoder_for : _\n}\n"
 
 ## An enum with a label that is not a tag name: an opaque `Str`.
-str_enum_text : PgImport.Enum, Str -> Str
-str_enum_text = |e, t|
+str_enum_text : PgImport.Enum, Str, Str -> Str
+str_enum_text = |e, bare, t|
 	Str.join_with(
 		[
 			"## The enum ${e.shown}. A label is not a Roc tag name, so a value is its\n",
 			"## label as text; `from_str` checks it.\n",
-			"${t} :: Str.{\n",
+			"${bare} :: Str.{\n",
 			"\n",
 			"\t## The labels, in the enum's order.\n",
 			"\tlabels : List(Str)\n",
 			"\tlabels = [${Str.join_with(e.labels.map(roc_string), ", ")}]\n",
 			"\n",
 			"\tfrom_str : Str -> Try(${t}, [NotALabel(Str)])\n",
-			"\tfrom_str = |text| if (${t}.labels.contains(text)) Ok(${t}.(text)) else Err(NotALabel(text))\n",
+			"\tfrom_str = |text| if (${t}.labels.contains(text)) Ok(${bare}.(text)) else Err(NotALabel(text))\n",
 			"\n",
 			"\tto_str : ${t} -> Str\n",
-			"\tto_str = |${t}.(text)| text\n",
+			"\tto_str = |${bare}.(text)| text\n",
 			"\n",
 			"\tis_eq : ${t}, ${t} -> Bool\n",
 			"\tis_eq = |a, b| a.to_str() == b.to_str()\n",
@@ -635,3 +635,9 @@ expect default_code("now()", "Postgres.Timestamptz", []) == Err(NotLiteral)
 expect default_code("'{}'::text[]", "List(Str)", []) == Err(NotLiteral)
 expect PgImport.requests(["app"]).map_ok(|r| r.len()) == Ok(6)
 expect PgImport.requests(["App"]).is_err()
+
+## Each line that is not empty, one tab further in.
+indented : Str -> Str
+indented = |text| Str.join_with(text.split_on("\n").map(|l| if (l == "") l else "\t${l}"), "\n")
+
+expect indented("a\n\nb\n") == "\ta\n\n\tb\n"

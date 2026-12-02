@@ -255,7 +255,7 @@ Postgres :: {}.{
 	## the package, and a captured value binds as `$n::name`. `t` is a nominal
 	## or opaque type of your own that reads and binds as a column type does:
 	## a tag union without payloads whose tag names are the enum's labels
-	## exactly (`Mood := [Calm, Happy].{ is_eq : _, parser_for : _, encoder_for : _ }`),
+	## exactly (`Mood := [Calm, Happy]` with `is_eq`, `parser_for` and `encoder_for` derived),
 	## an opaque `Str` with its own `parser_for` and `encoder_for` for labels
 	## that are not tag names (`in_progress`), or a wrapped type for a domain
 	## (`PositiveInt := I32.{ .. }`). `name` is the type's name as SQL writes
