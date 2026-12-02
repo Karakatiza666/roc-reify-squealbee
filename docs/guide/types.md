@@ -16,6 +16,7 @@ The column type of each Roc type, for each dialect. Where a SQL type holds more 
 | `Str` | `TEXT` | `TEXT` | `VARCHAR` | `LONGTEXT`; `VARCHAR(255)` in a key or an index | `NVARCHAR(MAX)`; `NVARCHAR(450)` in a key or an index |
 | `List(U8)` | `BYTEA` | `BLOB` | `BLOB` | `LONGBLOB`; `VARBINARY(255)` in a key or an index | `VARBINARY(MAX)`; `VARBINARY(900)` in a key or an index |
 | A tag union with no payloads | `TEXT` with a `CHECK` of the tag names | The same | `VARCHAR` with the same `CHECK` | `VARCHAR(n)` with the same `CHECK`, `n` the longest name | `NVARCHAR(n)` with the same `CHECK`, `n` the longest name |
+| A type of your own mapped by `Postgres.native_type` | The database's enum or domain, with no `CHECK` ([below](#native-enum-and-domain-columns)) | Refused | Refused | Refused | Refused |
 | `Sql.Date` | `DATE` | `TEXT` in the package's fixed-width form | `DATE` | `DATE` | `DATE` |
 | `Sql.Time` | `TIME` | The same | `TIME` | `TIME(6)` | `TIME(6)` |
 | `Sql.Timestamp` | `TIMESTAMP` | The same | `TIMESTAMP` | `DATETIME(6)` | `DATETIME2(6)` |
@@ -120,6 +121,133 @@ expect Sql.Numeric.from_str("1e3").is_err()
 ```
 
 A captured value binds as its text, `$1::NUMERIC`. PostgreSQL's `NaN` and `Infinity` are not `Sql.Numeric` values: reading one is a `Decode` error. PostgreSQL has no negative zero, and neither has `Sql.Numeric`: `-0.00` is `0.00`. A nested list (a list field read from another table) cannot hold a `Sql.Numeric`: the build stops (`the column type Sql.Numeric in a nested list has no form yet`), as for a `Dec`. A list column of `Sql.Numeric` (`NUMERIC[]`) reads back exactly ([Lists on PostgreSQL](#lists-on-postgresql)).
+
+## Native enum and domain columns
+
+A tag union without payloads is a `TEXT` column with a `CHECK` of its tag names. A database made by hand often has its own types instead: an enum (`CREATE TYPE mood AS ENUM ..`) or a domain (`CREATE DOMAIN ..`). On PostgreSQL, `Postgres.native_type(proxy, name, Code.prim(T.is_eq))` maps a Roc type `T` of your own to such a type (`==` on it becomes SQL `=`), and the plugin `Postgres.native_types(types, setup)` adds the mappings and the statements that make the types to the config:
+
+<!-- snippet: docs/guide/snippets/native.roc#types -->
+```roc
+## `CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')`: the labels are tag names.
+## Opaque, so `==` (its own `is_eq`) reaches the translator by name; its
+## codecs write and read the label.
+Mood :: [Calm, Happy, Sad].{
+	from_tag : [Calm, Happy, Sad] -> Mood
+	from_tag = |t| Mood.(t)
+
+	tag : Mood -> [Calm, Happy, Sad]
+	tag = |Mood.(t)| t
+
+	to_str : Mood -> Str
+	to_str = |Mood.(t)| match t {
+		Calm => "Calm"
+		Happy => "Happy"
+		Sad => "Sad"
+	}
+
+	from_str : Str -> Try(Mood, [NotALabel(Str)])
+	from_str = |text| match text {
+		"Calm" => Ok(Mood.(Calm))
+		"Happy" => Ok(Mood.(Happy))
+		"Sad" => Ok(Mood.(Sad))
+		_ => Err(NotALabel(text))
+	}
+
+	is_eq : Mood, Mood -> Bool
+	is_eq = |Mood.(a), Mood.(b)| a == b
+
+	## Bound as its label, `$1::mood`.
+	encoder_for : Sql.BindFormat -> (Mood, List(U8) -> Try(List(U8), []))
+	encoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)
+
+	parser_for : encoding -> (state -> Try({ value : Mood, rest : state }, err))
+		where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+	parser_for = |encoding| |state| {
+		got = encoding.parse_str(state)?
+		match Mood.from_str(got.value) {
+			Ok(v) => Ok({ value: v, rest: got.rest })
+			Err(_) => Err(encoding.invalid_value(state))
+		}
+	}
+}
+
+## `CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)`: an opaque `I32`.
+PositiveInt :: I32.{
+	from_value : I32 -> PositiveInt
+	from_value = |v| PositiveInt.(v)
+
+	value : PositiveInt -> I32
+	value = |PositiveInt.(v)| v
+
+	is_eq : PositiveInt, PositiveInt -> Bool
+	is_eq = |PositiveInt.(a), PositiveInt.(b)| a == b
+
+	## Bound as its digits, `$1::positive_int`; read as an `I32`.
+	encoder_for : Sql.BindFormat -> (PositiveInt, List(U8) -> Try(List(U8), []))
+	encoder_for = |_| |PositiveInt.(v), out| Sql.bind_text(v.to_str(), out)
+
+	parser_for : encoding -> (state -> Try({ value : PositiveInt, rest : state }, err))
+		where [encoding.parse_i32 : encoding, state -> Try({ value : I32, rest : state }, err)]
+	parser_for = |encoding| |state| {
+		got = encoding.parse_i32(state)?
+		Ok({ value: PositiveInt.(got.value), rest: got.rest })
+	}
+}
+
+mood_type : Code.Proxy(Mood)
+mood_type = Code.proxy()
+
+positive_int_type : Code.Proxy(PositiveInt)
+positive_int_type = Code.proxy()
+
+## The config: each Roc type and the SQL name of its type, and the statements
+## that make the types (`Sql.setup`).
+config : Sql.Config
+config = Postgres.config([
+	Postgres.native_types(
+		[Postgres.native_type(mood_type, "mood", Code.prim(Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(PositiveInt.is_eq))],
+		["CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)"],
+	),
+])
+
+App :: {}.{
+	sql_config : {} -> Sql.Config
+	sql_config = |{}| config
+}
+
+Pg : Sql.Db(App, Postgres.Caps({ native_types : {} }))
+
+```
+
+A column of a mapped type is written with the type's name in DDL, with no `CHECK` of the package (the database checks the labels or the domain's rule), and a captured value binds with a cast to it:
+
+<!-- snippet: docs/guide/snippets/native.roc#table -->
+```roc
+Person : { id : I64, mood : Mood, age : Try(PositiveInt, [Null]) }
+
+people : Sql.Table(Pg, Person, { mood : Mood, age ?: PositiveInt })
+people = Sql.table("people")
+
+# `"mood" mood NOT NULL`, `"age" positive_int`: no CHECK of the package.
+people_def : Sql.Defined(Pg)
+people_def = people.define().identity(|p| p.id).done()
+
+# A captured value binds as `$1::mood`.
+in_mood : Mood -> Sql.Prepared(Pg, List(I64))
+in_mood = |m| Sql.from(people).filter(|p| p.mood == m).select(|p| p.id).ready()
+
+```
+
+| Rule | Why |
+| --- | --- |
+| The Roc type is opaque (`::`), with `is_eq` written by hand (`is_eq = \|Mood.(a), Mood.(b)\| a == b`); `native_type` takes `Code.prim(Mood.is_eq)` | A function of an opaque type reaches the translator by name, so `m == p.mood` in a lambda becomes SQL `=` through it. The translator reads the body of a nominal (`:=`) type's `is_eq`, a `match` with no SQL form, and a derived `is_eq : _` has no name for `Code.prim`. A structural `[Calm, Happy]` stays a `TEXT` column with a `CHECK` |
+| A value in a lambda is a captured value (`in_mood(Mood.from_tag(Happy))`), not `Mood.from_tag(Happy)` written inside the lambda | A call of the type's own function inside a lambda has no SQL form |
+| An enum's tag names are its labels exactly, and its `encoder_for` and `parser_for` write and read the label as text (`Sql.bind_text`, `parse_str`); a domain's read its base type (`parse_i32`) | A derived codec of an opaque type has no parameter form (`Bind({ message: "this value has no SQL parameter form", .. })`) |
+| An enum with a label that is not a tag name (`in_progress`) is an opaque `Str` with its own `parser_for` and `encoder_for` (`Sql.bind_text`) | A label mapping is not designed yet; `MigrateCli import` writes such a type |
+| `name` is the SQL name as `format_type` writes it: `mood`, or `app.task_state` for a type outside the session's `search_path` | `verify!` compares the column's type in that form |
+| PostgreSQL only: on another dialect the config does not compile (`plugin conflict: the plugin native_types ..`) | Only PostgreSQL has these types in the package |
+
+The setup statements are not in the snapshot or a plan. `Sql.setup({})` runs them (for tests); a migration file holds them by hand, at its top, as for a plugin ([Migrations](migrations.md#plugin-setup-statements)). A label added to an enum later (`ALTER TYPE .. ADD VALUE`) is a hand-written statement too, and it cannot be used in the transaction that adds it.
 
 ## Lists on PostgreSQL
 

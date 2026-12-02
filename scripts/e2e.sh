@@ -61,8 +61,8 @@ e2e_part() {
 }
 # E2E_NO_BUILD=1 reuses the cli and search binaries already in .tmp/e2e/, so
 # that one job builds them (`E2E_BUILD_ONLY=1 scripts/e2e.sh x`) and each
-# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric arrays rows server
-# http race" (default all) splits the LIBRARY `postgres` the same way.
+# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric arrays rows import
+# server http race" (default all) splits the LIBRARY `postgres` the same way.
 pg_part() {
 	[ -z "${E2E_PG_PARTS:-}" ] && return 0
 	case " $E2E_PG_PARTS " in *" $1 "*) return 0 ;; esac
@@ -182,6 +182,21 @@ else
 			}
 			echo "# one row, raw rows, the reply check, PostgreSQL"
 			"$CAPPED" 2G 60 "$out/rows" pg
+			fi
+			# `MigrateCli import` and `adopt`, native enum and domain columns
+			# (03 R305, R306; tests/import/main.roc, an app of its own). It
+			# writes its module and plan under $out/import-files.
+			if pg_part import; then
+			if ! { [ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/import" ]; }; then
+			roc_capped build tests/import/main.roc --output="$out/import" >"$out/import.build.log" 2>&1 || {
+				cat "$out/import.build.log"
+				exit 1
+			}
+			fi
+			rm -rf "$out/import-files"
+			mkdir -p "$out/import-files"
+			echo "# import, adopt, native enum and domain columns, PostgreSQL"
+			"$CAPPED" 2G 60 "$out/import" "$out/import-files"
 			fi
 			# The same checks through the basic-webserver driver (PgServer,
 			# Phase 10b), and its limit of 64 streams.

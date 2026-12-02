@@ -134,6 +134,10 @@ Sql :: {}.{
 			if spec.capabilities.contains(p.capability) {
 				$found = $found.append("the plugin ${p.name} declares the capability ${p.capability}, which the dialect ${spec.name} already has")
 			}
+			# Native enum and domain types are PostgreSQL's (03 R305).
+			if p.name == "native_types" and spec.name != "postgres" {
+				$found = $found.append("the plugin native_types (`Postgres.native_types`) is for PostgreSQL; ${spec.name} has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)")
+			}
 			for x in p.types {
 				if spec.types.any(|y| y.type == x.type) or Sql.column_types.any(|y| y.type == x.type) {
 					$found = $found.append("the plugin ${p.name} maps the type ${x.name}, which the package or the dialect ${spec.name} already maps")
@@ -2888,6 +2892,36 @@ Sql :: {}.{
 				}
 			}
 			Ok({ ran: $ran, adopted: $adopted, ahead: decided.ahead })
+		}
+
+		## Records the migration file as applied, and runs none of its
+		## statements (03 R306): for a database that already has what the file
+		## makes, such as the first plan of a schema that `MigrateCli import`
+		## read from it. Check first that the database is the schema
+		## (`verify!`). It makes the history table when there is none and
+		## writes the file's row in the runners' lock, as `migrate!` records a
+		## squashed file. A file already in the history, and a file of another
+		## dialect, are `Migration` errors.
+		adopt! : Conn(db), Sql.Migration => Try({}, Sql.Error)
+		adopt! = |conn, Migration.(m)| {
+			Conn.(c) = conn
+			file = m.file
+			if file.dialect != c.facts.dialect {
+				return Err(Migration({ name: file.name, problem: Text("the file is for ${file.dialect}, and the connection is ${c.facts.dialect}") }))
+			}
+			run_job! = |job| {
+				mig_lock!(c)?
+				result = mig_result(conn.transaction!({}, |Tx.(t)| mig_job!(t, job)))
+				released = mig_unlock!(c)
+				out = result?
+				released?
+				Ok(out)
+			}
+			_ = run_job!(History)?
+			match run_job!(Adopt(file))? {
+				Mine => Ok({})
+				_ => Err(Migration({ name: file.name, problem: Text("the file is in the history already; `adopt!` records a file that no runner has recorded") }))
+			}
 		}
 
 		## The differences between a schema and the live database (05 §9.6):

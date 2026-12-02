@@ -2,6 +2,7 @@ import pf.OsStr
 import pf.Path
 import pf.Stdout
 import sql.Sql
+import PgImport
 
 ## The migration tool of an app (05 §9, 03 R275): the commands that plan,
 ## check and apply the migration files, for an app's `migrate.roc` on
@@ -26,6 +27,8 @@ import sql.Sql
 ## | `squash NAME` | One file in the place of all of them, planned from an empty database, whose header names the files it replaces; removes those files and writes the module again |
 ## | `up ARGS..` | Connects with `connect!(ARGS)`, applies the files the database does not have, then compares the database with the schema (`verify!`) |
 ## | `verify ARGS..` | Connects and compares, and applies nothing |
+## | `import NAME ARGS..` (`--schema S`, repeatable) | PostgreSQL: reads the catalog of the session's schema and of each `S`, and writes the Roc module `NAME` (a path such as `Schema.roc`, which must not exist): per table a row type, an insert type and a `define()` chain; per enum and domain a type and `Postgres.native_types`. What it cannot write is listed at the top of the module and printed |
+## | `adopt NAME ARGS..` (`--accept-drift`) | Records the file `<folder>/migrations/NAME.sql` in the history without running it (`conn.adopt!`), after `verify!` finds the database equal to the schema; with drift it prints it and refuses, unless `--accept-drift` |
 ##
 ## The module (`module_file`, such as `Migrations.roc`) is written by the tool:
 ## it imports the snapshot and each file (Roc reads no folder at build time,
@@ -61,6 +64,8 @@ MigrateCli :: [].{
 			["squash", name] => squash!(tool, name)
 			["up", .. as rest] => up!(tool, rest, Apply)
 			["verify", .. as rest] => up!(tool, rest, Compare)
+			["import", path, .. as rest] => import!(tool, path, rest)
+			["adopt", name, .. as rest] => adopt!(tool, name, rest)
 			_ => Err(usage)
 		}
 		match done {
@@ -106,6 +111,22 @@ MigrateCli :: [].{
 		Ok(Str.join_with(lines, ""))
 	}
 
+	## The module name of a path that `import` writes: `db/Schema.roc` is
+	## `Schema`, a capital and then letters and digits.
+	module_name_of : Str -> Try(Str, Str)
+	module_name_of = |path| {
+		base = match path.split_last("/") {
+			Ok(x) => x.after
+			Err(_) => path
+		}
+		name = base.drop_suffix(".roc")
+		ok = match name.to_utf8() {
+			[first, ..] if first >= 'A' and first <= 'Z' => name.to_utf8().all(|b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9'))
+			_ => Bool.False
+		}
+		if (ok and base.ends_with(".roc")) Ok(name) else Err("`${path}`: the module is a `.roc` file whose name is a capital and then letters and digits, such as Schema.roc")
+	}
+
 	## The name of the next file: `name` when it starts with a digit, else
 	## the next number of `names` (four digits), `_`, and `name`.
 	next_name : List(Str), Str -> Str
@@ -123,7 +144,7 @@ MigrateCli :: [].{
 Options : { mode : [KeepData, DropData], renames : List((Str, Str, Str)), tables : List((Str, Str)) }
 
 usage : Str
-usage = "usage: plan NAME [--drop] [--rename table.from=to].. [--rename-table old=new].. | check | files | squash NAME | up [ARGS].. | verify [ARGS].."
+usage = "usage: plan NAME [--drop] [--rename table.from=to].. [--rename-table old=new].. | check | files | squash NAME | up [ARGS].. | verify [ARGS].. | import MODULE.roc [--schema S].. [ARGS].. | adopt NAME [--accept-drift] [ARGS].."
 
 ## Writes the next file, the new snapshot and the module.
 plan! : MigrateCli.Tool(Sql.Db(d, c)), Str, Options => Try({}, Str) where [d.Sql.Dialect]
@@ -251,6 +272,111 @@ up! = |tool, rest, what| {
 	} else {
 		Err("the database differs from the schema:\n${Str.join_with(split.other.map(Sql.drift_text), "\n")}")
 	}
+}
+
+## Reads the catalog of a PostgreSQL database and writes the module `path`
+## (03 R306); prints what it could not write.
+import! : MigrateCli.Tool(Sql.Db(d, c)), Str, List(Str) => Try({}, Str) where [d.Sql.Dialect]
+import! = |tool, path, rest| {
+	D : d
+	postgres_only(D.sql_config({}).spec().name)?
+	module_name = MigrateCli.module_name_of(path)?
+	(schemas, args) = schema_options(rest)?
+	if Path.unix(path).exists!().map_err(Str.inspect)? {
+		return Err("${path} exists: `import` writes a new module; remove it or name another")
+	}
+	requests = PgImport.requests(schemas)?
+	connect! = tool.connect!
+	conn = connect!(args)?
+	var $replies = []
+	for text in requests {
+		got = conn.run!(raw_rows(text))
+		match got {
+			Ok(r) => {
+				$replies = $replies.append(r.rows)
+			}
+			Err(e) => {
+				conn.close!()
+				return Err("the catalog: ${Str.inspect(e)}")
+			}
+		}
+	}
+	conn.close!()
+	catalog = PgImport.read($replies)
+	out = PgImport.module_text(module_name, schemas, catalog)
+	write!(path, out.text)?
+	for n in out.unwritten {
+		say!("not written: ${n}")?
+	}
+	say!("Wrote ${path}: ${catalog.tables.len().to_str()} tables, ${catalog.enums.len().to_str()} enums, ${catalog.domains.len().to_str()} domains; ${out.unwritten.len().to_str()} items not written (listed at its top). Next: `plan NAME`, then `adopt NAME`.")
+}
+
+## `import` reads PostgreSQL's catalog only.
+postgres_only : Str -> Try({}, Str)
+postgres_only = |dialect| if (dialect == "postgres") Ok({}) else Err("`import` reads the catalog of PostgreSQL; this app's database is ${dialect}")
+
+## An unchecked statement of the importer's text, whose rows are read as they come.
+raw_rows : Str -> Sql.Prepared(Sql.Db(d, c), Sql.Unchecked.Rows) where [d.Sql.Dialect]
+raw_rows = |text| Sql.Unchecked.rows(Sql.Unchecked.pieces([Text(text)]))
+
+## The `--schema S` options, and the other arguments (for `connect!`).
+schema_options : List(Str) -> Try((List(Str), List(Str)), Str)
+schema_options = |rest| {
+	var $schemas = []
+	var $args = []
+	var $next = Arg
+	for a in rest {
+		match $next {
+			Schema => {
+				$schemas = $schemas.append(a)
+				$next = Arg
+			}
+			Arg =>
+				if a == "--schema" {
+					$next = Schema
+				} else {
+					$args = $args.append(a)
+				}
+		}
+	}
+	match $next {
+		Arg => Ok(($schemas, $args))
+		Schema => Err("a schema name is missing after `--schema`")
+	}
+}
+
+## Records the file `NAME` without running it, after `verify!` (03 R306).
+adopt! : MigrateCli.Tool(Sql.Db(d, c)), Str, List(Str) => Try({}, Str) where [d.Sql.Dialect]
+adopt! = |tool, name, rest| {
+	accept = rest.contains("--accept-drift")
+	args = rest.keep_if(|a| a != "--accept-drift")
+	file = "${tool.folder}/migrations/${name}.sql"
+	text = Path.unix(file).read_utf8!().map_err(|e| "cannot read ${file}: ${Str.inspect(e)}")?
+	migration = Sql.migration(name, text).map_err(Str.inspect)?
+	connect! = tool.connect!
+	conn = connect!(args)?
+	drift = match conn.verify!(tool.schema) {
+		Ok(d) => d
+		Err(e) => {
+			conn.close!()
+			return Err(Str.inspect(e))
+		}
+	}
+	split = Sql.kept_drift(drift, [])
+	for d in split.not_compared {
+		say!(Sql.drift_text(d))?
+	}
+	for d in split.other {
+		say!("drift: ${Sql.drift_text(d)}")?
+	}
+	if !split.other.is_empty() and !accept {
+		conn.close!()
+		return Err("the database differs from the schema (above): make them equal, or record the file anyway with --accept-drift")
+	}
+	adopted = conn.adopt!(migration)
+	conn.close!()
+	_ = adopted.map_err(Str.inspect)?
+	say!("Recorded ${name} in the history of the database; none of its statements ran.")
 }
 
 ## The names of the `.sql` files in the folder's `migrations/`, in order.
@@ -460,3 +586,9 @@ expect
 			\\}
 			\\
 		)
+expect MigrateCli.module_name_of("db/Schema.roc") == Ok("Schema")
+expect MigrateCli.module_name_of("schema.roc").is_err()
+expect MigrateCli.module_name_of("Schema").is_err()
+expect schema_options(["--schema", "app", "host", "--schema", "audit"]) == Ok((["app", "audit"], ["host"]))
+expect schema_options(["--schema"]).is_err()
+expect postgres_only("sqlite").is_err() and postgres_only("postgres") == Ok({})

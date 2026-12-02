@@ -150,6 +150,7 @@ roc_capped check tests/e2e/numeric.roc
 roc_capped check tests/e2e/arrays.roc
 roc_capped check tests/e2e/rows.roc
 roc_capped check tests/e2e/nested.roc
+roc_capped check tests/import/main.roc
 roc_capped check tests/search/cli.roc
 fi
 if part e2e; then

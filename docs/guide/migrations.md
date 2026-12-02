@@ -47,8 +47,25 @@ main! = |args| MigrateCli.main!(
 | `squash NAME` | One file in the place of all of them: planned from an empty database, its header names the files it replaces, and they are removed. A database that applied all of them records it and does not run it; an empty database runs it. It refuses while the snapshot is not the schema, or while a `KeepData` file kept a table or a column (plan a `--drop` file first). Statements written by hand in the old files (a plugin's setup, an edit) are not in it: copy them over before you commit |
 | `up ARGS..` | `connect!(ARGS)`, then the files the database does not have, then `verify!`: what a `KeepData` file kept and what `verify!` cannot compare are printed, other drift exits 1 |
 | `verify ARGS..` | The same, without applying a file |
+| `import NAME ARGS..` (`--schema S`, repeatable) | PostgreSQL: reads the catalog of the session's schema and of each `S`, and writes the Roc module `NAME` (such as `db/Schema.roc`) ([below](#start-from-an-existing-database)) |
+| `adopt NAME ARGS..` (`--accept-drift`) | Records `<folder>/migrations/NAME.sql` in the history without running it, after `verify!` finds the database equal to the schema |
 
 Roc reads no folder at build time (a file import names one file), so the list of files is code: `Migrations.roc` imports the snapshot and each file, and gives `snapshot`, `files` and `all` (the files parsed), which the app applies at start. The tool writes it; do not edit it. It imports the package as `sql`, and `folder` is inside the module's folder. To start an app, make an empty `db/schema.sql` and a `Migrations.roc` as the tool writes it with no file (`files = []`), then run `plan init`.
+
+## Start from an existing database
+
+A database made by hand, or by another tool, can come under the package's migrations (PostgreSQL). The tool writes the Roc schema from the catalog, and the first plan is recorded as applied, not run:
+
+| Step | Command | What happens |
+| --- | --- | --- |
+| Import | `roc tools/migrate.roc -- import db/Schema.roc --schema app ARGS..` | Reads the catalog of the session's schema (`current_schema()`) and of `app`, and writes `db/Schema.roc`: per table a row type, an insert type (`?:` for an identity, a column with a default the module writes, a nullable column), `Sql.table` or `Sql.table_in`, and a `define()` chain (`identity`, `primary_key`, `unique`, `unique_index`, `references` with its action, `index` of columns, `numeric`, `default` of a literal); per enum a tag union (labels that are tag names) or an opaque `Str`; per domain over a type of the package a wrapper type; `Postgres.native_types` with the `CREATE TYPE` and `CREATE DOMAIN` statements ([types](types.md#native-enum-and-domain-columns)); and `schema` |
+| Read the list | The top of the module, and the tool's output | Each line is something it did not write as it is in the database: a `CHECK`, a default that is not a literal, an index of an expression, a key or index whose name differs from the package's name, a type with no Roc form (written `Str`), `VARCHAR(n)` (written `Str`, a `TEXT` column) |
+| Make them agree | Edit the module, or the database | Rename the keys and indexes to the package's names, add a `check`, or change the column; until then `verify!` reports them |
+| Plan | `plan init`, then write the `native_types` setup statements at the top of the file | The first file, `0001_init.sql`, from an empty snapshot. The setup statements are not in a plan; an empty database needs them before its tables. Edit the file before `adopt`: the history keeps its checksum, and a later change is `Changed` |
+| Adopt | `adopt 0001_init ARGS..` | `verify!` first: with drift it prints it and records nothing (`--accept-drift` records anyway); then `conn.adopt!` writes the history row of `0001_init` and runs none of its statements |
+| Deploy | As before | `migrate!` skips `0001_init` on that database, and runs it on an empty one |
+
+Use the module as the app's schema module from then on; `import` refuses to write over a file.
 
 ## The CI snapshot check
 

@@ -249,6 +249,57 @@ Postgres :: {}.{
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Postgres.spec, plugins, tables)
 
+	## A column type that the database defines (`CREATE TYPE mood AS ENUM ..`,
+	## `CREATE DOMAIN ..`), for the plugin of `native_types` (03 R305): a
+	## column of the Roc type `t` is written `name` in DDL, with no `CHECK` of
+	## the package, and a captured value binds as `$n::name`. `t` is an opaque
+	## type of your own over a tag union without payloads whose tag names are
+	## the enum's labels exactly (`Mood :: [Calm, Happy]`), over a `Str` for
+	## labels that are not tag names (`in_progress`), or over the base type of
+	## a domain (`PositiveInt :: I32`). Its `encoder_for` and `parser_for` are
+	## its own: bound as text (`Sql.bind_text`), read with `parse_str` (an
+	## enum) or the base's parser (`parse_i32`); derived ones have no
+	## parameter form. `name` is the type's name as SQL writes it:
+	## `mood`, or `app.state` for a type of another schema.
+	##
+	## `equal` is `Code.prim(T.is_eq)` of the type's own `is_eq`, written by
+	## hand (`is_eq = |Mood.(a), Mood.(b)| a == b`): a function of an opaque
+	## type reaches the translator by name, so `==` on the type in a lambda
+	## is SQL's `=`. A derived `is_eq : _` has no name for `Code.prim`.
+	##
+	## ```roc
+	## mood : Code.Proxy(Mood)
+	## mood = Code.proxy()
+	##
+	## Postgres.native_type(mood, "mood", Code.prim(Mood.is_eq))
+	## ```
+	native_type : Code.Proxy(t), Str, Code.PrimId -> Postgres.NativeType
+	native_type = |_, name, equal| {
+		proxy : Code.Proxy(t)
+		proxy = Code.proxy()
+		column = native_column(Code.ty_of(proxy), Code.type_id(proxy), name)
+		{ column, equal: { prim: equal, name: "${column.name}.is_eq", lower: same_instant } }
+	}
+
+	## A native column type (`native_type`): the column type, and the type's
+	## `==` as SQL's `=` (Roc's meaning for absent values, 03 U7).
+	NativeType : { column : Dialect.ColumnType, equal : Dialect.Function }
+
+	## The plugin of the database's own column types (`native_type`) and the
+	## statements that make them (`CREATE TYPE`, `CREATE DOMAIN`), which
+	## `Sql.setup` runs in order; a migration file holds them by hand (03
+	## R62). Its capability is `native_types`:
+	## `Sql.Db(AppDialect, Postgres.Caps({ native_types : {} }))`. PostgreSQL
+	## only: on another dialect it is a plugin conflict.
+	native_types : List(Postgres.NativeType), List(Str) -> Dialect.Plugin
+	native_types = |types, setup| {
+		..Dialect.plugin("native_types", "native_types"),
+		types: types.map(|x| x.column),
+		functions: types.map(|x| x.equal),
+		nodes: [native_setup_node],
+		ddl: setup.map(|text| Ext({ plugin: "native_types", name: "setup", args: [], attrs: [{ key: "sql", value: text }] })),
+	}
+
 	## PostgreSQL with no plugins.
 	Plain :: {}.{
 		sql_config : {} -> Sql.Config
@@ -261,6 +312,49 @@ Postgres :: {}.{
 
 lock_key : Str
 lock_key = "7239431266073416525"
+
+## The column type of `native_type`: the type's identity and name (its
+## `Named` form where it is described from inside its own module), written
+## `name`.
+native_column : Code.Ty, Code.TypeId, Str -> Dialect.ColumnType
+native_column = |ty, id, name| {
+	if !native_name_ok(name) {
+		crash "Postgres.native_type: `${name}` is not a type name: letters, digits and `_`, with one `.` after a schema"
+	}
+	match ty {
+		Opaque(n, _, _) | Named(n, _, _) => { type: id, name: n, sql_type: Named(name) }
+		_ => crash "Postgres.native_type: the type ${ty.name()} has no name of its own; a native type is an opaque (`::`) type"
+	}
+}
+
+## A setup statement of `native_types`, written as it is.
+native_setup_node : Dialect.Node
+native_setup_node = {
+	name: "setup",
+	dialects: ["postgres"],
+	render: |_, node, _| match node.attrs {
+		[{ key: "sql", value }] => Ok(Dialect.Pieces.text(value))
+		_ => Err(Invalid("a setup statement of native_types has one `sql` text"))
+	},
+}
+
+## A type name of `native_type`: `name` or `schema.name`, each part letters,
+## digits and `_`, not starting with a digit.
+native_name_ok : Str -> Bool
+native_name_ok = |name| {
+	part_ok = |p| match p.to_utf8() {
+		[first, ..] if !(first >= '0' and first <= '9') => p.to_utf8().all(|b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_')
+		_ => Bool.False
+	}
+	match name.split_on(".") {
+		[one] => part_ok(one)
+		[schema, one] => part_ok(schema) and part_ok(one)
+		_ => Bool.False
+	}
+}
+
+expect native_name_ok("mood") and native_name_ok("app.task_state") and native_name_ok("_x1")
+expect !native_name_ok("") and !native_name_ok("1x") and !native_name_ok("a.b.c") and !native_name_ok("mood; DROP") and !native_name_ok("a.")
 
 rows_request : Str, List(Str) -> Dialect.Request
 rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }

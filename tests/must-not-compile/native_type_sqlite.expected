@@ -1,0 +1,3 @@
+native_type_sqlite.roc:35:1
+compile time crash
+plugin conflict: the plugin native_types (`Postgres.native_types`) is for PostgreSQL; sqlite has no native enum or domain types
