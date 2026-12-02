@@ -451,7 +451,7 @@ user_schemas = "database_name = current_database() AND schema_name NOT IN ('info
 ## native enum column with its labels, the snapshot with the type's name.
 ## Of two such types, the one of the table's schema, then the first by name.
 column_type : Str
-column_type = "COALESCE((SELECT ty.type_name FROM duckdb_types() AS ty WHERE ty.database_name = current_database() AND ty.logical_type = 'ENUM' AND NOT ty.internal AND concat('ENUM(', array_to_string(list_transform(ty.labels, x -> concat(chr(39), replace(x, chr(39), chr(39) || chr(39)), chr(39))), ', '), ')') = c.data_type ORDER BY ty.schema_name <> c.schema_name, ty.type_name LIMIT 1), c.data_type)"
+column_type = "COALESCE((SELECT ty.type_name FROM duckdb_types() AS ty WHERE ty.database_name = current_database() AND ty.logical_type = 'ENUM' AND NOT ty.internal AND concat('ENUM(', array_to_string(list_transform(ty.labels, lambda x: concat(chr(39), replace(x, chr(39), chr(39) || chr(39)), chr(39))), ', '), ')') = c.data_type ORDER BY ty.schema_name <> c.schema_name, ty.type_name LIMIT 1), c.data_type)"
 
 catalog_requests : List(Dialect.Request)
 catalog_requests = [

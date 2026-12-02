@@ -319,8 +319,34 @@ Mood :: [Calm, Happy].{
 	is_eq : Mood, Mood -> Bool
 	is_eq = |Mood.(a), Mood.(b)| a == b
 
-	parser_for : _
-	encoder_for : _
+	to_str : Mood -> Str
+	to_str = |Mood.(t)| match t {
+		Calm => "Calm"
+		Happy => "Happy"
+	}
+
+	from_str : Str -> Try(Mood, [NotALabel(Str)])
+	from_str = |text| match text {
+		"Calm" => Ok(Mood.(Calm))
+		"Happy" => Ok(Mood.(Happy))
+		_ => Err(NotALabel(text))
+	}
+
+	to_inspect : Mood -> Str
+	to_inspect = |m| m.to_str()
+
+	encoder_for : Sql.BindFormat -> (Mood, List(U8) -> Try(List(U8), []))
+	encoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)
+
+	parser_for : encoding -> (state -> Try({ value : Mood, rest : state }, err))
+		where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+	parser_for = |encoding| |state| {
+		got = encoding.parse_str(state)?
+		match Mood.from_str(got.value) {
+			Ok(v) => Ok({ value: v, rest: got.rest })
+			Err(_) => Err(encoding.invalid_value(state))
+		}
+	}
 }
 
 mood_proxy : Code.Proxy(Mood)

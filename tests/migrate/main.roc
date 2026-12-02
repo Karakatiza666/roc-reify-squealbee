@@ -842,6 +842,39 @@ expect
 		Err(_) => Bool.False
 	}
 
+# DuckDB (03 R402, R403): a plan from nothing makes the schema, the
+# identity's sequence in it, and the table; a move between schemas with
+# `renaming_table` fails with the renderer's text (no SET SCHEMA on DuckDB).
+duck_app_accts : Sql.Table(Duck, Acct, { email : Str })
+duck_app_accts = Sql.table_in("app", "accts")
+
+duck_audit_accts : Sql.Table(Duck, Acct, { email : Str })
+duck_audit_accts = Sql.table_in("audit", "accts")
+
+duck_acct_def : Sql.Table(Duck, Acct, { email : Str }) -> Sql.Defined(Duck)
+duck_acct_def = |t| t.define().identity(|a| a.id).unique(|a| a.email).done()
+
+duck_moved : Str
+duck_moved = match Sql.plan(Sql.schema_text([duck_acct_def(duck_app_accts)]), [duck_acct_def(duck_audit_accts)]).map_ok(|p| p.renaming_table("app.accts", "audit.accts").map_ok(|q| q.statements(KeepData))) {
+	Ok(r) => Str.inspect(r)
+	Err(e) => Str.inspect(e)
+}
+
+expect
+	match Sql.plan("", [duck_acct_def(duck_app_accts)]) {
+		Ok(p) =>
+			p.statements(KeepData)
+				== [
+					[
+						"CREATE SCHEMA IF NOT EXISTS \"app\"",
+						"CREATE SEQUENCE \"app\".\"accts_id_seq\"",
+						"CREATE TABLE \"app\".\"accts\" (\"id\" BIGINT NOT NULL DEFAULT (nextval('app.accts_id_seq')), \"email\" VARCHAR NOT NULL, PRIMARY KEY (\"id\"), CONSTRAINT \"accts_email_unique\" UNIQUE (\"email\"))",
+					],
+				]
+		Err(_) => Bool.False
+	}
+expect duck_moved.contains("moving a table to another schema (DuckDB has no ALTER TABLE .. SET SCHEMA) has no form on duckdb")
+
 # Moved and renamed: SET SCHEMA, then RENAME TO in the new schema, and the
 # names that follow the table's.
 expect
