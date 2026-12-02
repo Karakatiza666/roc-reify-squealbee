@@ -779,16 +779,21 @@ kind_words = |kind| match kind {
 
 ## Whether a field of `kind` reads a column of the type `type_name`, as the
 ## drivers give its cells (an integer type as `Int`, a float as `Real`,
-## `bool` as `Bool`, `bytea` as `Bytes`, every other type as text).
+## `bool` as `Bool`, `bytea` as `Bytes`, every other type as text). The
+## names are PostgreSQL's and the other engines' (03 R421), in any ASCII
+## case, with a `(..)` part (`decimal(10,2)`, `varchar(50)`) or `unsigned`
+## left out; a name it does not know passes.
 fits : Kind, Str -> Bool
 fits = |kind, type_name| {
-	column = match type_name {
+	column = match type_base(type_name) {
 		"int2" | "int4" | "int8" | "oid" => Int
-		"float4" | "float8" => Float
-		"bool" => Truth
-		"bytea" => Raw
-		"numeric" => Exact
+		"tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "hugeint" | "utinyint" | "usmallint" | "uinteger" | "ubigint" => Int
+		"float4" | "float8" | "float" | "real" | "double" => Float
+		"bool" | "boolean" | "bit" => Truth
+		"bytea" | "blob" | "varbinary" | "binary" | "longblob" => Raw
+		"numeric" | "decimal" => Exact
 		"text" | "varchar" | "bpchar" | "name" | "date" | "time" | "timestamp" | "timestamptz" | "uuid" | "json" | "jsonb" => Words
+		"char" | "nvarchar" | "nchar" | "tinytext" | "mediumtext" | "longtext" | "string" | "datetime" | "datetime2" | "datetimeoffset" | "timestamp with time zone" | "uniqueidentifier" | "enum" => Words
 		other if other.ends_with("[]") => Words
 		_ => Any
 	}
@@ -800,6 +805,26 @@ fits = |kind, type_name| {
 		(Truth, c) => c == Truth or c == Int
 		(Words, c) => c == Exact or c == Words
 		(Raw, c) => c == Raw
+	}
+}
+
+## A type name as `fits` matches it: ASCII lowercase, without a `(..)` part
+## and without a trailing `unsigned`; a list type (`[]`) as it is.
+type_base : Str -> Str
+type_base = |type_name| {
+	lower = type_name.with_ascii_lowercased().trim()
+	if lower.ends_with("[]") {
+		lower
+	} else {
+		bare = match lower.split_first("(") {
+			Ok(x) =>
+				match x.after.split_first(")") {
+					Ok(y) => Str.concat(x.before.trim(), y.after)
+					Err(_) => x.before
+				}
+			Err(_) => lower
+		}
+		bare.trim().drop_suffix(" unsigned").trim()
 	}
 }
 
@@ -826,6 +851,18 @@ expect shaped([info("id", "int8"), info("name", "int4")], [], idx) == Err(Decode
 # What the row format reads passes: a Bool from an integer, a float from an
 # integer, a Dec from numeric, a nullable field by its inner type.
 expect fits(Truth, "int4") and fits(Float, "int8") and fits(Exact, "numeric") and !fits(Int, "numeric") and !fits(Truth, "text")
+# The other engines' names (03 R421): DuckDB, MySQL, SQL Server, in any case,
+# with a `(..)` part or `unsigned`. An integer field does not read any of the
+# text, exact, float or bytes names; a text field does not read an integer.
+expect ["tinyint", "smallint", "mediumint", "int", "integer", "bigint", "hugeint", "utinyint", "usmallint", "uinteger", "ubigint", "BIGINT", "int(11)", "bigint unsigned"].all(|n| fits(Int, n) and !fits(Words, n))
+expect ["boolean", "bool", "bit", "BOOLEAN"].all(|n| fits(Truth, n) and !fits(Int, n) and !fits(Words, n))
+expect ["float", "real", "double", "DOUBLE"].all(|n| fits(Float, n) and !fits(Int, n) and !fits(Words, n))
+expect ["decimal", "numeric", "DECIMAL(38,18)", "decimal(10, 2)"].all(|n| fits(Exact, n) and fits(Words, n) and !fits(Int, n))
+expect ["varchar", "char", "nvarchar", "nchar", "text", "tinytext", "mediumtext", "longtext", "string", "date", "time", "datetime", "datetime2", "datetimeoffset", "timestamp", "timestamp with time zone", "uuid", "uniqueidentifier", "json", "enum", "VARCHAR", "nvarchar(max)", "varchar(50)", "datetime2(6)", "time(6)", "TIMESTAMP WITH TIME ZONE", "enum('a','b')", "BIGINT[]"].all(|n| fits(Words, n) and !fits(Int, n) and !fits(Raw, n))
+expect ["blob", "varbinary", "binary", "longblob", "bytea", "BLOB", "varbinary(max)"].all(|n| fits(Raw, n) and !fits(Words, n) and !fits(Int, n))
+expect fits(Int, "geometry") and fits(Words, "INTERVAL")
+expect shaped([info("id", "BIGINT"), info("name", "VARCHAR")], [], idx) == Ok({})
+expect shaped([info("id", "nvarchar(max)"), info("name", "nvarchar(max)")], [], idx) == Err(Decode({ column: "id", expected: "an integer", found: "a column of type nvarchar(max)" }))
 expect field_kind(Named("Builtin.Try", [I64, TagUnion([{ name: "Null", payloads: [] }])], I64)) == Int
 # Without the driver's columns, only duplicates are checked.
 expect Decode.shape({ rows: [], affected: 0, tag: "" }, idx) == Ok({})

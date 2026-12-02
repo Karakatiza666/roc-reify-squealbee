@@ -10,6 +10,7 @@ app [] { sql: "../../src/internal.roc" }
 
 import sql.Ast
 import sql.Dialect
+import sql.Duckdb
 import sql.Sql
 import sql.Sqlite
 
@@ -76,6 +77,15 @@ UnorderedDb : Sql.Db(Unordered, Sqlite.Caps({}))
 
 PositionalDb : Sql.Db(Positional, Sqlite.Caps({}))
 
+## DuckDB's spec with `numeric_any` (03 R407): a captured `Sql.Numeric` is
+## written `DECIMAL(38, 18)`; a value that does not fit is a `Bind` error.
+Exact :: {}.{
+	sql_config : {} -> Sql.Config
+	sql_config = |{}| Sql.config({ ..Duckdb.spec, numeric_any: { precision: 38, scale: 18 } }, [])
+}
+
+ExactDb : Sql.Db(Exact, Duckdb.Caps({}))
+
 ## `DELETE FROM "people" WHERE "id" = <id>`.
 delete : I64 -> Ast.Stmt
 delete = |id| Delete({ ctes: [], schema: "", table: "people", alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: Column({ source: "t1", name: "id" }), right: Literal(Int(id.to_i128())) })), returning: [] })
@@ -137,6 +147,18 @@ twice = Sql.from_ast(
 	}),
 	Sql.read_rows,
 )
+
+## A captured `Sql.Numeric` in a filter, and captured rows that hold one.
+Order : { id : I64, total : Sql.Numeric }
+
+orders : Sql.Table(ExactDb, Order, Order)
+orders = Sql.table("orders")
+
+above : Sql.Numeric -> Sql.Prepared(ExactDb, List(I64))
+above = |least| Sql.from(orders).filter(|o| o.total > least).select(|o| o.id).ready()
+
+add_orders : List(Order) -> Sql.Prepared(ExactDb, Sql.Written)
+add_orders = |os| Sql.insert_many(orders, os).ready()
 
 # ---------------------------------------------------------------------------
 # The scripted driver: it prints each request and answers it from the script.
@@ -257,6 +279,24 @@ main! = |_args| {
 	echo!("# positional_placeholders: an input read twice is two placeholders and two plan entries\n")
 	plan = twice.to_sql().map_ok(|xs| xs.map(|x| (x.sql, x.plan.len())))
 	$all = check!("positional", plan == Ok([("SELECT \"t1\".\"id\" AS \"id\" FROM \"people\" AS \"t1\" WHERE ((\"t1\".\"a\" = ?) OR (\"t1\".\"b\" = ?))", 2)]), Str.inspect(plan)) and $all
+
+	echo!("# numeric_any: a captured Sql.Numeric is DECIMAL(38, 18) in the text and in the slot plan; a value that does not fit is a Bind error, and nothing is sent (03 R407)\n")
+	num = |text| Sql.Numeric.from_str(text) ?? Sql.Numeric.from_i64(0)
+	form = above(num("1.5")).to_sql().map_ok(|xs| xs.map(|x| (x.sql, x.plan.map(|e| e.ty))))
+	$all = check!("numeric_any, form", form == Ok([("SELECT \"t1\".\"id\" AS \"value\" FROM \"orders\" AS \"t1\" WHERE ($1::DECIMAL(38, 18) < \"t1\".\"total\")", [Numeric({ precision: 38, scale: 18 })])]), Str.inspect(form)) and $all
+	fits = above(num("-12345678901234567890.500000000000000000")).params()
+	$all = check!("numeric_any, fits", fits == Ok([[Text("-12345678901234567890.500000000000000000")]]), Str.inspect(fits)) and $all
+	places = above(num("1.0000000000000000001")).params()
+	$all = check!("numeric_any, too many places", places == Err(Bind({ slot: 0, message: "the value 1.0000000000000000001 does not fit DECIMAL(38, 18), the form of a captured Sql.Numeric on this dialect; it is not rounded" })), Str.inspect(places)) and $all
+	digits = above(num("123456789012345678901")).params().is_err()
+	$all = check!("numeric_any, too many integer digits", digits, Str.inspect(digits)) and $all
+	rows = add_orders([{ id: 1, total: num("2.5") }, { id: 2, total: num("0.0000000000000000001") }])
+	row_plan = rows.to_sql().map_ok(|xs| xs.map(|x| x.plan.map(|e| e.ty)))
+	$all = check!("numeric_any, captured rows", row_plan == Ok([[BigInt, Numeric({ precision: 38, scale: 18 }), BigInt, Numeric({ precision: 38, scale: 18 })]]) and rows.params().is_err(), Str.inspect((row_plan, rows.params()))) and $all
+	ex : Sql.Conn(ExactDb)
+	ex = Sql.connect!(scripted(fk_on_two)) ? |_| Exit(2)
+	sent = ex.run!(above(num("1.0000000000000000001")))
+	$all = check!("numeric_any, nothing sent", sent.is_err(), Str.inspect(sent)) and $all
 
 	if $all {
 		echo!("all adapter cases passed\n")

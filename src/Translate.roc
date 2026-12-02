@@ -57,7 +57,11 @@ Translate :: {}.{
 	##
 	## `functions` are the plugins' functions (`Dialect.Function`): a call of
 	## one is lowered by the plugin, with its arguments translated first.
-	Env : { prims : List({ prim : Code.PrimId, form : Builtins.Form }), dec : Try({}, Str), stored : Try({}, Str), types : List(Translate.ColumnType), functions : List(Translate.Function) }
+	##
+	## `refused` are the functions that have no exact form on the dialect
+	## named `dialect` (`Spec.refused_prims`, 03 R408): a call of one stops the
+	## build with the reason, before `prims` and `functions` are looked at.
+	Env : { prims : List({ prim : Code.PrimId, form : Builtins.Form }), dec : Try({}, Str), stored : Try({}, Str), types : List(Translate.ColumnType), functions : List(Translate.Function), refused : List({ prim : Code.PrimId, why : Str }), dialect : Str }
 
 	## A plugin function of `Env`: the same record as `Dialect.Function`.
 	Function : { prim : Code.PrimId, name : Str, lower : { args : List(Ast.Expr), nullable : List(Bool), result : Code.Ty } -> Try(Ast.Expr, Str) }
@@ -720,7 +724,14 @@ apply = |cx, f, args| match f {
 }
 
 prim : Cx, { owner : Str, method : Str, id : Code.PrimId, evidence : List(Code.Evidence) }, List(Code.Tree), Code.Ty -> Try(Translate.Ev, Fail)
-prim = |cx, p, args, ty| match cx.env.prims.find_first(|e| e.prim == p.id) {
+prim = |cx, p, args, ty| match cx.env.refused.find_first(|x| x.prim == p.id) {
+	Ok(x) => Err({ why: "`${p.owner}.${p.method}` has no exact form on ${cx.env.dialect}: ${x.why}", at: Prim(p.id) })
+	Err(_) => known(cx, p, args, ty)
+}
+
+## A function the dialect does not refuse: a form of `prims`, or a plugin's.
+known : Cx, { owner : Str, method : Str, id : Code.PrimId, evidence : List(Code.Evidence) }, List(Code.Tree), Code.Ty -> Try(Translate.Ev, Fail)
+known = |cx, p, args, ty| match cx.env.prims.find_first(|e| e.prim == p.id) {
 	Ok(entry) => {
 		vals = evs(cx, args)?
 		match form(cx, entry.form, vals, ty) {

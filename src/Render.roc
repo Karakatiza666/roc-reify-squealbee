@@ -207,7 +207,7 @@ Render :: {}.{
 							index = at - mark_base
 							field = rows.fields.find_first(|f| f.index == index)
 							match field {
-								Ok(f) => { name: quoted, cell: Field({ index, optional: f.optional, ty: f.ty, key: Bool.False }), parts }
+								Ok(f) => { name: quoted, cell: Field({ index, optional: f.optional, ty: Dialect.slot_type(spec, f.ty), key: Bool.False }), parts }
 								Err(_) => return Err(Invalid("a cell of an insert reads no field of the row"))
 							}
 						}

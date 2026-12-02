@@ -75,14 +75,24 @@ Bind :: {}.{
 			}
 		Dec(d) => Ok(Text(d.to_str()))
 		Bool(b) => Ok(Bool(b))
-		Str(s) => Ok(Text(s))
+		# Only a `Sql.Numeric` binds as text in a slot of an exact decimal type
+		# with a precision: the form `Spec.numeric_any` gave it (03 R407).
+		Str(s) =>
+			match ty {
+				Numeric(n) if n.precision > 0 => fitted(s, n).map_ok(|_| Text(s))
+				_ => Ok(Text(s))
+			}
 		List(items) =>
 			match ty {
 				Bytes => items.map_try(byte).map_ok(|bs| Bytes(bs))
-				ArrayOf(_) =>
-					match lists {
-						JsonArray => items.map_try(json_item).map_ok(|xs| Text("[${Str.join_with(xs, ",")}]"))
-						ArrayLiteral => items.map_try(array_item).map_ok(|xs| Text("{${Str.join_with(xs, ",")}}"))
+				ArrayOf(item_ty) =>
+					match items_fitted(items, item_ty) {
+						Err(why) => Err(why)
+						Ok(_) =>
+							match lists {
+								JsonArray => items.map_try(json_item).map_ok(|xs| Text("[${Str.join_with(xs, ",")}]"))
+								ArrayLiteral => items.map_try(array_item).map_ok(|xs| Text("{${Str.join_with(xs, ",")}}"))
+							}
 					}
 				_ => Err("a list is bound only as bytes or as a list parameter")
 			}
@@ -346,6 +356,60 @@ read_items = |bytes, at, names| {
 	Ok(($items, $at + 1))
 }
 
+## `Ok` when the decimal text `s` (`[-]digits[.digits]`, as `Sql.Numeric`
+## writes it) is exactly a value of `DECIMAL(precision, scale)`: no more
+## places than `scale` (trailing zeros do not count) and no more integer
+## digits than `precision - scale` (leading zeros do not count). A value that
+## does not fit is refused, never rounded (03 R407).
+fitted : Str, { precision : U16, scale : U16 } -> Try({}, Str)
+fitted = |s, n| {
+	(whole, part) = match s.drop_prefix("-").drop_prefix("+").split_first(".") {
+		Ok(x) => (x.before, x.after)
+		Err(_) => (s.drop_prefix("-").drop_prefix("+"), "")
+	}
+	var $int_digits = 0
+	var $leading = Bool.True
+	for c in whole.to_utf8() {
+		if !$leading or c != '0' {
+			$leading = Bool.False
+			$int_digits = $int_digits + 1
+		}
+	}
+	var $places = 0
+	var $k = 0
+	for c in part.to_utf8() {
+		$k = $k + 1
+		if c != '0' {
+			$places = $k
+		}
+	}
+	if $places > n.scale.to_u64() or $int_digits + n.scale.to_u64() > n.precision.to_u64() {
+		Err("the value ${s} does not fit DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()}), the form of a captured Sql.Numeric on this dialect; it is not rounded")
+	} else {
+		Ok({})
+	}
+}
+
+## `Ok` unless the list's items are `Sql.Numeric` texts in an array of
+## `DECIMAL(precision, scale)` and one does not fit it: then why.
+items_fitted : List(Code.Value), Ast.SqlType -> Try({}, Str)
+items_fitted = |items, item_ty| match item_ty {
+	Numeric(n) if n.precision > 0 => {
+		for item in items {
+			match item {
+				Str(s) | Wrap(Str(s)) =>
+					match fitted(s, n) {
+						Err(why) => return Err(why)
+						Ok(_) => {}
+					}
+				_ => {}
+			}
+		}
+		Ok({})
+	}
+	_ => Ok({})
+}
+
 byte : Code.Value -> Try(U8, Str)
 byte = |v| match v {
 	Int(n) if n >= 0 and n <= 255 => Ok(n.to_u8_wrap())
@@ -431,6 +495,20 @@ expect Bind.param(List([Frac(1.5), Frac(-0.25)]), ArrayOf(Double), ArrayLiteral)
 expect Bind.param(List([Frac(F64.nan)]), ArrayOf(Double), ArrayLiteral).is_err()
 expect Bind.param(List([Dec(1.5)]), ArrayOf(Numeric({ precision: 39, scale: 18 })), JsonArray) == Ok(Text("[\"1.5\"]"))
 expect Bind.param(List([Wrap(Str("2024-02-29"))]), ArrayOf(Date), ArrayLiteral) == Ok(Text("{\"2024-02-29\"}"))
+
+# A `Sql.Numeric` (its text) in a slot of `Spec.numeric_any`'s form (03 R407):
+# a value that fits binds as it is, trailing and leading zeros do not count;
+# more places or more integer digits are refused, never rounded. Precision 0
+# (PostgreSQL's `NUMERIC`) checks nothing.
+expect Bind.param(Str("-12345678901234567890.123456789012345678"), Numeric({ precision: 38, scale: 18 }), JsonArray) == Ok(Text("-12345678901234567890.123456789012345678"))
+expect Bind.param(Str("0001.50000000000000000000"), Numeric({ precision: 38, scale: 18 }), JsonArray) == Ok(Text("0001.50000000000000000000"))
+expect Bind.param(Str("1.0000000000000000001"), Numeric({ precision: 38, scale: 18 }), JsonArray) == Err("the value 1.0000000000000000001 does not fit DECIMAL(38, 18), the form of a captured Sql.Numeric on this dialect; it is not rounded")
+expect Bind.param(Str("123456789012345678901"), Numeric({ precision: 38, scale: 18 }), JsonArray).is_err()
+expect Bind.param(Str("12345678901234567890"), Numeric({ precision: 38, scale: 18 }), JsonArray).is_ok()
+expect Bind.param(Str("1.0000000000000000001"), Numeric({ precision: 0, scale: 0 }), JsonArray) == Ok(Text("1.0000000000000000001"))
+expect Bind.param(Encoded(encoded("0.5")), Numeric({ precision: 2, scale: 0 }), JsonArray).is_err()
+expect Bind.param(List([Str("1.5"), Str("2.25")]), ArrayOf(Numeric({ precision: 65, scale: 1 })), JsonArray) == Err("the value 2.25 does not fit DECIMAL(65, 1), the form of a captured Sql.Numeric on this dialect; it is not rounded")
+expect Bind.param(List([Str("1.5"), Str("2.5")]), ArrayOf(Numeric({ precision: 65, scale: 1 })), JsonArray) == Ok(Text("[\"1.5\",\"2.5\"]"))
 
 # A plan: inputs, earlier inputs, an extra; a missing extra names its slot.
 expect {
