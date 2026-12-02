@@ -410,7 +410,7 @@ Schema :: {}.{
 		(executed, pre) =
 			match (spec.migrations.identity, identity) {
 				(Sequence, Ok(id)) => {
-					seq = Dialect.sequence_name(d.table, id)
+					seq = Dialect.sequence_of(spec, d.schema, d.table, id)
 					next = Call({ name: "nextval", args: [Literal(Text(seq))], distinct: Bool.False })
 					cols = columns_done.map(|c| if (c.name == id) { ..c, generated: No, default: Ok(next) } else c)
 					(CreateTable({ schema: d.schema, name: d.table, if_absent: Bool.False, columns: cols, constraints }), [rendered(spec, plugins, CreateSequence({ name: seq }))?])
@@ -507,6 +507,18 @@ Schema :: {}.{
 						}
 					Err(_) => Err(NotInSchema(reported))
 				}
+		}
+	}
+
+	## The one key of the tables whose columns are exactly `columns`, in any
+	## order (03 R401): for an engine that names a repeated key's columns
+	## but not the key (DuckDB). None, or keys of two tables: `Unnamed`.
+	unique_by_columns : List(Schema.Table), List(Str) -> Try({ table : Str, columns : List(Str) }, [Unnamed])
+	unique_by_columns = |tables, columns| {
+		found = tables.join_map(keys_of).keep_if(|k| !columns.is_empty() and same_set(k.columns, columns))
+		match found {
+			[k, .. as rest] if rest.all(|x| x.table == k.table) => Ok({ table: k.table, columns: k.columns })
+			_ => Err(Unnamed)
 		}
 	}
 }

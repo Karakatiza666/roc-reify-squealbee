@@ -12,7 +12,10 @@ connection, so connections 1 and 2 are two connections of one process and
 can meet a write-write conflict. Parameters are bound with `duckdb_bind_*`;
 the cells come from the value API with the column types of the result, or
 from data chunks for a result with a UUID or TIMESTAMPTZ column, which the
-value API gives as empty text (20 F-12.2.x). A
+value API gives as empty text (20 F-12.2.x), or a LIST column, whose cell is
+the text of a JSON array (03 R300, R420). A reply of rows has `columns`, the
+names and type names of the result (03 R421). A script (`{"script": ..}`,
+03 R419) runs through `duckdb_query`. A
 request over its time limit is interrupted (`duckdb_interrupt`).
 
 `--contend FILE` (03 R135): the first line of FILE is `match: <text>`; the
@@ -260,8 +263,21 @@ class Conn:
 T_BOOLEAN, T_FLOAT, T_DOUBLE, T_VARCHAR, T_BLOB, T_LIST, T_STRUCT, T_MAP, T_ARRAY = 1, 10, 11, 17, 18, 24, 25, 26, 33
 T_INTS = {2, 3, 4, 5, 6, 7, 8, 9, 16, 32}
 T_TIMESTAMP_TZ, T_UUID = 31, 27
-# The value API gives no text for these: a result with one is read by data chunks.
-T_CHUNKED = {T_TIMESTAMP_TZ, T_UUID}
+T_TIMESTAMP, T_DATE, T_TIME, T_HUGEINT, T_DECIMAL, T_ENUM, T_UHUGEINT = 12, 13, 14, 16, 19, 23, 32
+# The value API gives no text for these (UUID, TIMESTAMPTZ), a NULL ENUM as
+# not NULL with the text "" (F-15m), or DuckDB's own
+# text where the driver contract wants JSON (LIST, 03 R420): a result with one
+# is read by data chunks.
+T_CHUNKED = {T_TIMESTAMP_TZ, T_UUID, T_LIST, T_ENUM}
+# The names of the reply's `columns` (`Dialect.Reply.columns`, 03 R421): the
+# logical type's, a DECIMAL with its width and scale, a LIST as `T[]`, a type
+# with an alias (JSON) by its alias.
+TYPE_NAMES = {1: 'BOOLEAN', 2: 'TINYINT', 3: 'SMALLINT', 4: 'INTEGER', 5: 'BIGINT', 6: 'UTINYINT',
+              7: 'USMALLINT', 8: 'UINTEGER', 9: 'UBIGINT', 10: 'FLOAT', 11: 'DOUBLE', 12: 'TIMESTAMP',
+              13: 'DATE', 14: 'TIME', 15: 'INTERVAL', 16: 'HUGEINT', 17: 'VARCHAR', 18: 'BLOB',
+              20: 'TIMESTAMP_S', 21: 'TIMESTAMP_MS', 22: 'TIMESTAMP_NS', 23: 'ENUM', 25: 'STRUCT',
+              26: 'MAP', 27: 'UUID', 28: 'UNION', 29: 'BIT', 30: 'TIME WITH TIME ZONE',
+              31: 'TIMESTAMP WITH TIME ZONE', 32: 'UHUGEINT', 33: 'ARRAY', 35: 'BIGNUM', 36: '"NULL"'}
 CHUNK_INTS = {2: ctypes.c_int8, 3: ctypes.c_int16, 4: ctypes.c_int32, 5: ctypes.c_int64,
               6: ctypes.c_uint8, 7: ctypes.c_uint16, 8: ctypes.c_uint32, 9: ctypes.c_uint64}
 
@@ -332,6 +348,18 @@ def library():
         'duckdb_destroy_data_chunk': ([ctypes.POINTER(vp)], None),
         'duckdb_value_blob': ([rp, u64, u64], DuckBlob),
         'duckdb_free': ([vp], None),
+        'duckdb_column_logical_type': ([rp, u64], vp),
+        'duckdb_get_type_id': ([vp], ci),
+        'duckdb_destroy_logical_type': ([ctypes.POINTER(vp)], None),
+        'duckdb_logical_type_get_alias': ([vp], vp),
+        'duckdb_decimal_width': ([vp], ctypes.c_uint8),
+        'duckdb_decimal_scale': ([vp], ctypes.c_uint8),
+        'duckdb_decimal_internal_type': ([vp], ci),
+        'duckdb_enum_internal_type': ([vp], ci),
+        'duckdb_enum_dictionary_size': ([vp], ctypes.c_uint32),
+        'duckdb_enum_dictionary_value': ([vp, u64], vp),
+        'duckdb_list_type_child_type': ([vp], vp),
+        'duckdb_list_vector_get_child': ([vp], vp),
         'duckdb_library_version': ([], cp),
     }
     for name, (args, res) in sig.items():
@@ -380,16 +408,118 @@ def utc_text(micros):
     return '%04d-%02d-%02d %02d:%02d:%02d%s+00' % (t.year, t.month, t.day, t.hour, t.minute, t.second, frac)
 
 
-def chunk_cell(typ, data, valid, r):
-    """One cell of a data chunk's vector."""
+def describe(lib, lt):
+    """A logical type as the chunk reader needs it: `id`, `name` (for the
+    reply's `columns`), and for a DECIMAL its scale and storage, for an ENUM
+    its labels and storage, for a LIST its element's description."""
+    tid = lib.duckdb_get_type_id(lt)
+    out = {'id': tid, 'name': TYPE_NAMES.get(tid, 'TYPE%d' % tid)}
+    if tid == T_DECIMAL:
+        width, scale = lib.duckdb_decimal_width(lt), lib.duckdb_decimal_scale(lt)
+        out.update(name='DECIMAL(%d,%d)' % (width, scale), scale=scale, store=lib.duckdb_decimal_internal_type(lt))
+    elif tid == T_ENUM:
+        out['store'] = lib.duckdb_enum_internal_type(lt)
+        out['labels'] = [lib_text(lib, lib.duckdb_enum_dictionary_value(lt, i)) for i in range(lib.duckdb_enum_dictionary_size(lt))]
+    elif tid == T_LIST:
+        child = ctypes.c_void_p(lib.duckdb_list_type_child_type(lt))
+        try:
+            out['item'] = describe(lib, child)
+        finally:
+            lib.duckdb_destroy_logical_type(ctypes.byref(child))
+        out['name'] = out['item']['name'] + '[]'
+    alias = lib_text(lib, lib.duckdb_logical_type_get_alias(lt))
+    if alias:
+        out['name'] = alias
+    return out
+
+
+def column_types(lib, res, ncol):
+    """The description of each column of a result."""
+    out = []
+    for c in range(ncol):
+        lt = ctypes.c_void_p(lib.duckdb_column_logical_type(res, c))
+        try:
+            out.append(describe(lib, lt))
+        finally:
+            lib.duckdb_destroy_logical_type(ctypes.byref(lt))
+    return out
+
+
+def stored_int(store, data, r):
+    """The integer at row r of a vector whose values are stored as `store`
+    (a type id: an integer type, HUGEINT as two 64-bit halves)."""
+    if store in (T_HUGEINT, T_UHUGEINT):
+        p = ctypes.cast(data, ctypes.POINTER(ctypes.c_uint64))
+        upper = p[2 * r + 1]
+        if store == T_HUGEINT and upper >= 1 << 63:
+            upper -= 1 << 64
+        return (upper << 64) | p[2 * r]
+    return ctypes.cast(data, ctypes.POINTER(CHUNK_INTS[store]))[r]
+
+
+def decimal_text(n, scale):
+    """A DECIMAL's text from its scaled integer: `3.37500`, `-0.005`."""
+    digits = str(abs(n)).rjust(scale + 1, '0')
+    text = digits[:len(digits) - scale] + ('.' + digits[len(digits) - scale:] if scale else '')
+    return ('-' if n < 0 else '') + text
+
+
+def date_text(days):
+    import datetime
+    return (datetime.date(1970, 1, 1) + datetime.timedelta(days=days)).isoformat()
+
+
+def time_text(micros):
+    seconds, frac = divmod(micros, 1000000)
+    text = '%02d:%02d:%02d' % (seconds // 3600, seconds // 60 % 60, seconds % 60)
+    return text + ('.%06d' % frac).rstrip('0') if frac else text
+
+
+def timestamp_text(micros):
+    days, rest = divmod(micros, 86400 * 1000000)
+    return date_text(days) + ' ' + time_text(rest)
+
+
+def json_item(cell):
+    """A list element's cell as JSON (03 R300): numbers and booleans as
+    themselves, the rest as strings of their text, NULL as null."""
+    if cell == 'Null':
+        return None
+    (tag, v), = cell.items()
+    if tag in ('Int', 'Bool'):
+        return v
+    if tag == 'Real':
+        if v != v or v in (float('inf'), float('-inf')):
+            raise ValueError('a list element %r has no JSON form' % v)
+        return v
+    if tag == 'Text':
+        return v
+    raise ValueError('the relay reads no list of %s elements' % tag)
+
+
+def chunk_cell(info, vec, data, valid, r):
+    """One cell of a data chunk's vector, of the column described by `info`."""
+    lib = library()
+    typ = info['id']
     if valid and not (valid[r // 64] >> (r % 64)) & 1:
         return 'Null'
     if typ == T_BOOLEAN:
         return {'Bool': bool(ctypes.cast(data, ctypes.POINTER(ctypes.c_uint8))[r])}
-    if typ in CHUNK_INTS:
-        return {'Int': ctypes.cast(data, ctypes.POINTER(CHUNK_INTS[typ]))[r]}
+    if typ in CHUNK_INTS or typ in (T_HUGEINT, T_UHUGEINT):
+        n = stored_int(typ, data, r)
+        return {'Int': n} if -(1 << 63) <= n < (1 << 63) else {'Text': str(n)}
     if typ in (T_FLOAT, T_DOUBLE):
         return {'Real': ctypes.cast(data, ctypes.POINTER(ctypes.c_float if typ == T_FLOAT else ctypes.c_double))[r]}
+    if typ == T_DECIMAL:
+        return {'Text': decimal_text(stored_int(info['store'], data, r), info['scale'])}
+    if typ == T_ENUM:
+        return {'Text': info['labels'][stored_int(info['store'], data, r)]}
+    if typ == T_DATE:
+        return {'Text': date_text(ctypes.cast(data, ctypes.POINTER(ctypes.c_int32))[r])}
+    if typ == T_TIME:
+        return {'Text': time_text(ctypes.cast(data, ctypes.POINTER(ctypes.c_int64))[r])}
+    if typ == T_TIMESTAMP:
+        return {'Text': timestamp_text(ctypes.cast(data, ctypes.POINTER(ctypes.c_int64))[r])}
     if typ == T_TIMESTAMP_TZ:
         return {'Text': utc_text(ctypes.cast(data, ctypes.POINTER(ctypes.c_int64))[r])}
     if typ == T_UUID:
@@ -403,7 +533,18 @@ def chunk_cell(typ, data, valid, r):
         n = ctypes.c_uint32.from_address(base).value
         raw = ctypes.string_at(base + 4, n) if n <= 12 else ctypes.string_at(ctypes.c_void_p.from_address(base + 8).value, n)
         return {'Bytes': list(raw)} if typ == T_BLOB else {'Text': raw.decode()}
-    raise ValueError('the relay reads no column type %d in a result with a UUID or TIMESTAMPTZ' % typ)
+    if typ == T_LIST:
+        # duckdb_list_entry: an offset and a length into the child vector; the
+        # cell is the text of a JSON array (03 R300, R420).
+        if info['item']['id'] in (T_LIST, T_STRUCT, T_MAP, T_ARRAY, T_BLOB):
+            raise ValueError('the relay reads no list of %s elements' % info['item']['name'])
+        p = ctypes.cast(data, ctypes.POINTER(ctypes.c_uint64))
+        offset, length = p[2 * r], p[2 * r + 1]
+        child = lib.duckdb_list_vector_get_child(vec)
+        cdata, cvalid = lib.duckdb_vector_get_data(child), lib.duckdb_vector_get_validity(child)
+        items = [json_item(chunk_cell(info['item'], child, cdata, cvalid, k)) for k in range(offset, offset + length)]
+        return {'Text': json.dumps(items, separators=(',', ':'), ensure_ascii=False)}
+    raise ValueError('the relay reads no column of type %s by data chunks' % info['name'])
 
 
 class LibConn:
@@ -468,9 +609,9 @@ class LibConn:
             return {'Typed': {'type_name': 'duckdb', 'text': text}}
         return {'Text': text}
 
-    def chunked(self, res, types):
+    def chunked(self, res, infos):
         """The rows of a result read by data chunks (the value API cannot be
-        mixed with them): the scalar types the tests use, UUID and TIMESTAMPTZ."""
+        mixed with them): a result with a UUID, TIMESTAMPTZ or LIST column."""
         lib = self.lib
         out = []
         for k in range(lib.duckdb_result_chunk_count(res)):
@@ -478,14 +619,45 @@ class LibConn:
             try:
                 size = lib.duckdb_data_chunk_get_size(chunk)
                 cols = []
-                for c, typ in enumerate(types):
+                for c, info in enumerate(infos):
                     vec = lib.duckdb_data_chunk_get_vector(chunk, c)
-                    cols.append((typ, lib.duckdb_vector_get_data(vec), lib.duckdb_vector_get_validity(vec)))
+                    cols.append((info, vec, lib.duckdb_vector_get_data(vec), lib.duckdb_vector_get_validity(vec)))
                 for r in range(size):
-                    out.append([chunk_cell(typ, data, valid, r) for typ, data, valid in cols])
+                    out.append([chunk_cell(info, vec, data, valid, r) for info, vec, data, valid in cols])
             finally:
                 lib.duckdb_destroy_data_chunk(ctypes.byref(chunk))
         return out
+
+    def script(self, text):
+        """A script (03 R419): the whole text through `duckdb_query`, which
+        runs its statements in turn and stops at the first error; the
+        statements before it stay (each commits alone outside a
+        transaction). A failed script that began a transaction of its own
+        leaves it open and aborted, so the relay rolls it back when the
+        connection was in none."""
+        if self.open_error:
+            return rc.server(*self.open_error)
+        lib = self.lib
+        res = DuckResult()
+        timer = threading.Timer(rc.REQUEST_SECONDS, lambda: lib.duckdb_interrupt(self.con))
+        timer.start()
+        started = time.monotonic()
+        try:
+            state = lib.duckdb_query(self.con, text.encode(), ctypes.byref(res))
+            try:
+                if state == 0:
+                    return rc.script_reply()
+                if time.monotonic() - started >= rc.REQUEST_SECONDS:
+                    raise rc.Timeout()
+                why = lib.duckdb_result_error(ctypes.byref(res))
+                answer = rc.server(*error_of(why.decode() if why else 'the script failed'))
+            finally:
+                lib.duckdb_destroy_result(ctypes.byref(res))
+        finally:
+            timer.cancel()
+        if not self.depth and re.search(r'(^|;)\s*(BEGIN|START)\b', text, re.IGNORECASE):
+            self.run('ROLLBACK', [], False)
+        return answer
 
     def run(self, sql, params, returns_rows):
         """One statement: prepared and bound, or (a statement with no
@@ -529,16 +701,21 @@ class LibConn:
                         return rc.server('relay-rows', 'more than %d rows' % rc.MAX_ROWS)
                     names = [lib.duckdb_column_name(ctypes.byref(res), c).decode() for c in range(ncol)]
                     types = [lib.duckdb_column_type(ctypes.byref(res), c) for c in range(ncol)]
+                    infos = column_types(lib, ctypes.byref(res), ncol)
+                    columns = [{'name': names[c], 'type_name': infos[c]['name']} for c in range(ncol)]
                     if T_CHUNKED & set(types):
                         try:
-                            rows = [[{'name': names[c], 'cell': cell} for c, cell in enumerate(r)] for r in self.chunked(res, types)]
+                            rows = [[{'name': names[c], 'cell': cell} for c, cell in enumerate(r)] for r in self.chunked(res, infos)]
                         except ValueError as e:
                             return rc.server('relay-type', str(e))
                     else:
                         for r in range(nrow):
                             rows.append([{'name': names[c], 'cell': self.cell(ctypes.byref(res), c, r, types[c])} for c in range(ncol)])
                 affected = 0 if returns_rows else lib.duckdb_rows_changed(ctypes.byref(res))
-                return {'Reply': {'rows': rows, 'affected': affected, 'tag': rc.tag_of(sql)}}
+                reply = {'rows': rows, 'affected': affected, 'tag': rc.tag_of(sql)}
+                if returns_rows:
+                    reply['columns'] = columns
+                return {'Reply': reply}
             finally:
                 lib.duckdb_destroy_result(ctypes.byref(res))
         finally:

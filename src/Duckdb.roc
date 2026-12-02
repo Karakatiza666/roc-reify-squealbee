@@ -19,8 +19,9 @@ import Batch
 Duckdb :: {}.{
 
 	## The capabilities of DuckDB 2.0.1. `extra` adds a plugin's. No `row_locks`
-	## and no `savepoints` (19 G44, 03 R113).
-	Caps(extra) : { duckdb : {}, returning : {}, distinct_on : {}, right_join : {}, on_conflict : {}, ..extra }
+	## and no `savepoints` (19 G44, 03 R113). `schemas`: `Sql.table_in` (03
+	## R402), without a foreign key to another schema or a move (R403).
+	Caps(extra) : { duckdb : {}, returning : {}, distinct_on : {}, right_join : {}, on_conflict : {}, schemas : {}, ..extra }
 
 	## The database type of an application with no plugins: `Duck : Duckdb.Db({})`.
 	Db(extra) : Sql.Db(Duckdb.Plain, Duckdb.Caps(extra))
@@ -57,6 +58,7 @@ Duckdb :: {}.{
 		migrations: {
 			transactional_ddl: Bool.True,
 			alter: Copy,
+			sequence_in_schema: Bool.True,
 			rebuild_outside: { before: [], after: [] },
 			drop_dependents: Bool.False,
 			identity: Sequence,
@@ -65,13 +67,15 @@ Duckdb :: {}.{
 			lock: { poll: Err(None), in_tx: [] },
 			catalog: Duckdb.catalog,
 		},
-		capabilities: ["duckdb", "returning", "distinct_on", "right_join", "on_conflict"],
+		capabilities: ["duckdb", "returning", "distinct_on", "right_join", "on_conflict", "schemas"],
 		# `Postgres.Timestamptz` is DuckDB's `TIMESTAMPTZ`, an instant (03 R123).
 		types: Postgres.spec.types,
 		functions: Postgres.spec.?functions ?? [],
 		# `TIMESTAMPTZ` text is read in the session's time zone (19 §4).
 		on_connect: ["SET TimeZone = 'UTC'"],
 		classify: Duckdb.classify,
+		# A captured `Sql.Numeric` is `DECIMAL(38, 18)`, the widest form (03 R407).
+		numeric_any: { precision: 38, scale: 18 },
 	}
 
 	## The `BEGIN` of `conn.transaction!`. DuckDB has snapshot isolation only,
@@ -84,6 +88,14 @@ Duckdb :: {}.{
 	## error type in `code` (`Constraint Error`) and the rest in `message`;
 	## both are read with ASCII case ignored. No form names the constraint, so
 	## `Unique` has `""` (03 R137).
+	##
+	## The fields of `info` that the driver left empty are filled from the
+	## English message (03 R397, R398), never over the driver's: a repeated
+	## key's columns (`column` `a, b`, `detail` `Duplicate key "a: 1, b: x"`),
+	## a foreign key's columns as the message names them (`detail` the whole
+	## sentence), a check's table (`detail` `CHECK((age > 0))`), a not-null
+	## column's table and name. A value with `, ` or `: ` in it can make the
+	## columns of a key wrong; the class is still right.
 	classify : Dialect.ServerFailure -> Dialect.ServerError
 	classify = |f| {
 		info = Dialect.info_of(f)
@@ -91,13 +103,35 @@ Duckdb :: {}.{
 		text = f.message.with_ascii_lowercased()
 		if code == "constraint error" {
 			if text.contains("duplicate key") {
-				Unique({ constraint: "", info })
+				# `Duplicate key "id: 1" violates primary key constraint.`
+				detail = match f.message.split_last("\" ") {
+					Ok(x) if x.before.contains("key \"") => "${x.before}\""
+					_ => ""
+				}
+				Unique({ constraint: "", info: fill(info, { table: "", column: key_columns(f.message), constraint: "", detail }) })
 			} else if text.contains("foreign key") {
-				ForeignKey({ constraint: "", info })
+				# `Violates foreign key constraint because key "id: 9" does not exist in the referenced table`
+				ForeignKey({ constraint: "", info: fill(info, { table: "", column: key_columns(f.message), constraint: "", detail: f.message }) })
 			} else if text.contains("check constraint") {
-				Check({ constraint: "", info })
+				# `CHECK constraint failed on table "a" with expression CHECK((age > 0))`
+				table = match f.message.split_first("table \"") {
+					Ok(x) => x.after.split_first("\" ").map_ok(|y| y.before) ?? ""
+					Err(_) => ""
+				}
+				detail = f.message.split_first(" with expression ").map_ok(|x| x.after) ?? ""
+				Check({ constraint: "", info: fill(info, { table, column: "", constraint: "", detail }) })
 			} else if text.contains("not null") {
-				NotNull({ column: "", info })
+				# `NOT NULL constraint failed: a.n`
+				(table, column) = match f.message.split_last(": ") {
+					Ok(x) =>
+						match x.after.split_last(".") {
+							Ok(y) => (y.before, y.after)
+							Err(_) => ("", x.after)
+						}
+					Err(_) => ("", "")
+				}
+				filled = fill(info, { table, column, constraint: "", detail: "" })
+				NotNull({ column: filled.column, info: filled })
 			} else {
 				Other(info)
 			}
@@ -113,7 +147,9 @@ Duckdb :: {}.{
 
 	## The catalog that `verify!` reads (19 G50): `duckdb_tables()`,
 	## `duckdb_columns()`, `duckdb_constraints()` and `duckdb_indexes()` of
-	## the current database and schema. The catalog shows no identity (a
+	## the current database, every schema but `information_schema` and
+	## `pg_catalog`; `current` is `current_schema()` (03 R402). A native enum
+	## column has its type's name (03 R416). The catalog shows no identity (a
 	## sequence default) and no foreign key action.
 	catalog : Dialect.Catalog
 	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.False, strict: Bool.False } })
@@ -127,6 +163,10 @@ Duckdb :: {}.{
 			_ => (Dialect.standard.stmt)(r, s)
 		},
 		expr: |r, e| match e {
+			# A list is bound as one JSON array text (`list_param: JsonArray`):
+			# DuckDB reads `'{..}'` as no list, and only its JSON cast reads
+			# every element form (03 R420).
+			Slot({ ty: ArrayOf(item), .. }) => Ok(cat([t("CAST(CAST("), (Dialect.standard.expr)(r, e)?, t(" AS JSON) AS "), r.sql_type(ArrayOf(item))?, t(")")]))
 			Slot(s) => typed(r, e, s.ty)
 			Extra(x) => typed(r, e, x.ty)
 			# A list bound as one JSON text (20 P4): `$1` is the bare placeholder.
@@ -152,23 +192,35 @@ Duckdb :: {}.{
 		sql_type: |r, ty| match ty {
 			Text | Varchar(_) => Ok(t("VARCHAR"))
 			Double => Ok(t("DOUBLE"))
-			# DuckDB's widest DECIMAL has 38 digits: a `Dec` holds 20 integer digits (19 §2.5).
 			Numeric(n) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
-			Numeric(n) => Ok(t("DECIMAL(${(if (n.precision > 38) 38 else n.precision).to_str()}, ${n.scale.to_str()})"))
+			# DuckDB's widest DECIMAL has 38 digits. `Dec` is `(39, 18)`, which
+			# keeps the form `DECIMAL(38, 18)` (20 integer digits, 19 §2.5); any
+			# other precision above 38 is refused, not clamped (03 R406).
+			Numeric({ precision: 39, scale: 18 }) => Ok(t("DECIMAL(38, 18)"))
+			Numeric(n) if n.precision > 38 => Err(NoForm({ what: "`DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()})` (the most precision is 38: `Def.numeric`)", dialect: r.dialect() }))
+			Numeric(n) => Ok(t("DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()})"))
 			Bytes => Ok(t("BLOB"))
 			Jsonb => Ok(t("JSON"))
 			_ => (Dialect.standard.sql_type)(r, ty)
 		},
 		ddl: |r, d| match d {
 			CreateTable(x) => {
-				constraints = x.constraints.map_try(|k| fk_action(r, k))?
+				constraints = x.constraints.map_try(|k| fk_action(r, x.schema, k))?
 				(Dialect.standard.ddl)(r, CreateTable({ ..x, constraints }))
 			}
+			CreateSnapTable(x) if x.constraints.any(|k| k.kind == ForeignKey and k.ref_schema != x.schema) => Err(NoForm({ what: other_schema_fk, dialect: r.dialect() }))
 			CreateIndex(x) if x.filter.is_ok() => Err(NoForm({ what: "a partial index (an index with a filter)", dialect: r.dialect() }))
-			CreateSnapTable(x) => (Dialect.standard.ddl)(r, CreateSnapTable({ ..x, columns: x.columns.map(|c| sequence_column(x.name, c)) }))
+			CreateSnapTable(x) => (Dialect.standard.ddl)(r, CreateSnapTable({ ..x, columns: x.columns.map(|c| sequence_column(x.schema, x.name, c)) }))
 			AlterColumn({ change: DropIdentity, .. }) | AlterColumn({ change: AddIdentity, .. }) => Err(NoForm({ what: "a change of an identity column in place", dialect: r.dialect() }))
 			AddConstraint(_) | DropConstraint(_) | RenameConstraint(_) => Err(NoForm({ what: "ALTER TABLE .. ADD, DROP or RENAME CONSTRAINT", dialect: r.dialect() }))
 			RenameIndex(_) => Err(NoForm({ what: "ALTER INDEX .. RENAME", dialect: r.dialect() }))
+			# DuckDB 2.0.1 has no `ALTER TABLE .. SET SCHEMA` (03 R403).
+			SetSchema(_) => Err(NoForm({ what: "moving a table to another schema (DuckDB has no ALTER TABLE .. SET SCHEMA)", dialect: r.dialect() }))
+			# The sequence of an identity column of a table of a schema is in
+			# that schema: its name is `<schema>.<table>_<column>_seq`, as
+			# `nextval` reads it (`Dialect.sequence_name_in`).
+			CreateSequence(x) => Ok(cat([t("CREATE SEQUENCE "), sequence_ident(r, x.name)?]))
+			DropSequence(x) => Ok(cat([t("DROP SEQUENCE "), sequence_ident(r, x.name)?]))
 			_ => (Dialect.standard.ddl)(r, d)
 		},
 	}
@@ -202,6 +254,31 @@ Duckdb :: {}.{
 t : Str -> Dialect.Pieces
 t = |s| Dialect.Pieces.text(s)
 
+## The fields of `info` the driver left empty, from the message (03 R397).
+fill : Dialect.ServerInfo, { table : Str, column : Str, constraint : Str, detail : Str } -> Dialect.ServerInfo
+fill = |info, more| {
+	or_else = |given, found| if (given.is_empty()) found else given
+	{
+		..info,
+		table: or_else(info.table, more.table),
+		column: or_else(info.column, more.column),
+		constraint: or_else(info.constraint, more.constraint),
+		detail: or_else(info.detail, more.detail),
+	}
+}
+
+## The columns of the key that a constraint message quotes, `key "a: 1, b: x"`:
+## `a, b`; "" when it quotes none (03 R398).
+key_columns : Str -> Str
+key_columns = |message| match message.split_first("key \"") {
+	Ok(x) => {
+		quoted = x.after.split_last("\"").map_ok(|y| y.before) ?? x.after
+		names = quoted.split_on(", ").keep_oks(|part| part.split_first(": ").map_ok(|y| y.before)).keep_if(|n| !n.is_empty() and !n.contains(" "))
+		Str.join_with(names, ", ")
+	}
+	Err(_) => ""
+}
+
 cat : List(Dialect.Pieces) -> Dialect.Pieces
 cat = |ps| Dialect.Pieces.concat(ps)
 
@@ -209,10 +286,24 @@ cat = |ps| Dialect.Pieces.concat(ps)
 typed : Dialect.Renderer, Ast.Expr, Ast.SqlType -> Try(Dialect.Pieces, Dialect.RenderError)
 typed = |r, e, ty| Ok(cat([(Dialect.standard.expr)(r, e)?, t("::"), r.sql_type(ty)?]))
 
+## What DuckDB 2.0.1 refuses: "Creating foreign keys across different
+## schemas or catalogs is not supported" (03 R403).
+other_schema_fk : Str
+other_schema_fk = "a foreign key to a table of another schema (DuckDB: not supported)"
+
+## A sequence's name, `"s"."t_id_seq"` when it has a schema (`s.t_id_seq`).
+sequence_ident : Dialect.Renderer, Str -> Try(Dialect.Pieces, Dialect.RenderError)
+sequence_ident = |r, name| match name.split_first(".") {
+	Ok(x) => r.qualified(x.before, x.after)
+	Err(_) => r.ident(name)
+}
+
 ## DuckDB has only `NO ACTION` and `RESTRICT`, which act the same with no
-## deferred checks: `RESTRICT` is written `NO ACTION`, the others are refused (19 G38).
-fk_action : Dialect.Renderer, Ast.TableConstraint -> Try(Ast.TableConstraint, Dialect.RenderError)
-fk_action = |r, k| match k {
+## deferred checks: `RESTRICT` is written `NO ACTION`, the others are refused
+## (19 G38). A foreign key to a table of another schema is refused (03 R403).
+fk_action : Dialect.Renderer, Str, Ast.TableConstraint -> Try(Ast.TableConstraint, Dialect.RenderError)
+fk_action = |r, schema, k| match k {
+	ForeignKey(f) if f.schema != schema => Err(NoForm({ what: other_schema_fk, dialect: r.dialect() }))
 	ForeignKey(f) => {
 		on_delete = match f.on_delete {
 			NoAction | Restrict => NoAction
@@ -229,10 +320,10 @@ fk_action = |r, k| match k {
 ## 20 P10): the canonical `GENERATED BY DEFAULT AS IDENTITY` (03 R112) becomes
 ## `DEFAULT (nextval('<t>_<c>_seq'))`. A copy's new table (`<t>_reify_new`,
 ## 03 R132) uses the sequence of the table it replaces.
-sequence_column : Str, Ast.SnapColumn -> Ast.SnapColumn
-sequence_column = |table, c|
+sequence_column : Str, Str, Ast.SnapColumn -> Ast.SnapColumn
+sequence_column = |schema, table, c|
 	if c.identity {
-		seq = Dialect.sequence_name(table.drop_suffix("_reify_new"), c.name)
+		seq = Dialect.sequence_name_in(schema, table.drop_suffix("_reify_new"), c.name)
 		{ ..c, text: "${c.text.replace_first(" GENERATED BY DEFAULT AS IDENTITY", "")} DEFAULT (nextval(${Dialect.sql_string(seq) ?? "''"}))" }
 	} else {
 		c
@@ -348,17 +439,29 @@ unqualified = |e, names| match e {
 rows_request : Str, List(Str) -> Dialect.Request
 rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
 
-## The current database and schema; DuckDB lists its own views in `duckdb_columns()` too.
+## The tables of the current database, of every schema but DuckDB's own
+## (03 R402); DuckDB lists its own views in `duckdb_columns()` too.
 here : Str
-here = "database_name = current_database() AND schema_name = current_schema() AND NOT internal"
+here = "${user_schemas} AND NOT internal"
+
+user_schemas : Str
+user_schemas = "database_name = current_database() AND schema_name NOT IN ('information_schema', 'pg_catalog')"
+
+## A column's type, with an `ENUM(..)` written as the name of the enum type
+## of `duckdb_types()` with the same labels (03 R416): the catalog writes a
+## native enum column with its labels, the snapshot with the type's name.
+## Of two such types, the one of the table's schema, then the first by name.
+column_type : Str
+column_type = "COALESCE((SELECT ty.type_name FROM duckdb_types() AS ty WHERE ty.database_name = current_database() AND ty.logical_type = 'ENUM' AND NOT ty.internal AND concat('ENUM(', array_to_string(list_transform(ty.labels, lambda x: concat(chr(39), replace(x, chr(39), chr(39) || chr(39)), chr(39))), ', '), ')') = c.data_type ORDER BY ty.schema_name <> c.schema_name, ty.type_name LIMIT 1), c.data_type)"
 
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
-	rows_request("SELECT table_name AS \"table\" FROM duckdb_tables() WHERE ${here} ORDER BY 1", ["table"]),
-	rows_request("SELECT c.table_name AS \"table\", c.column_name AS \"column\", c.data_type AS \"type\", NOT c.is_nullable AS \"not_null\", COALESCE(c.column_default, '') AS \"default\" FROM duckdb_columns() AS c JOIN duckdb_tables() AS t ON t.table_oid = c.table_oid WHERE t.database_name = current_database() AND t.schema_name = current_schema() AND NOT t.internal ORDER BY c.table_name, c.column_index", ["table", "column", "type", "not_null", "default"]),
-	rows_request("SELECT table_name AS \"table\", constraint_type AS \"kind\", array_to_string(constraint_column_names, ',') AS \"columns\", COALESCE(referenced_table, '') AS \"ref_table\", array_to_string(referenced_column_names, ',') AS \"ref_columns\" FROM duckdb_constraints() WHERE database_name = current_database() AND schema_name = current_schema() AND constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') ORDER BY 1, constraint_index", ["table", "kind", "columns", "ref_table", "ref_columns"]),
-	rows_request("SELECT table_name AS \"table\", index_name AS \"name\" FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = current_schema() ORDER BY 1, 2", ["table", "name"]),
-	rows_request("SELECT table_name AS \"table\", constraint_name AS \"name\", expression AS \"check\" FROM duckdb_constraints() WHERE database_name = current_database() AND schema_name = current_schema() AND constraint_type = 'CHECK' ORDER BY 1, 2", ["table", "name", "check"]),
+	rows_request("SELECT schema_name AS \"schema\", table_name AS \"table\", schema_name = current_schema() AS \"current\" FROM duckdb_tables() WHERE ${here} ORDER BY 1, 2", ["schema", "table", "current"]),
+	rows_request("SELECT c.schema_name AS \"schema\", c.table_name AS \"table\", c.column_name AS \"column\", ${column_type} AS \"type\", NOT c.is_nullable AS \"not_null\", COALESCE(c.column_default, '') AS \"default\" FROM duckdb_columns() AS c JOIN duckdb_tables() AS t ON t.table_oid = c.table_oid WHERE t.database_name = current_database() AND t.schema_name NOT IN ('information_schema', 'pg_catalog') AND NOT t.internal ORDER BY c.schema_name, c.table_name, c.column_index", ["schema", "table", "column", "type", "not_null", "default"]),
+	# A foreign key references a table of its own schema (DuckDB refuses others).
+	rows_request("SELECT schema_name AS \"schema\", table_name AS \"table\", constraint_type AS \"kind\", array_to_string(constraint_column_names, ',') AS \"columns\", COALESCE(referenced_table, '') AS \"ref_table\", array_to_string(referenced_column_names, ',') AS \"ref_columns\" FROM duckdb_constraints() WHERE ${user_schemas} AND constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') ORDER BY 1, 2, constraint_index", ["schema", "table", "kind", "columns", "ref_table", "ref_columns"]),
+	rows_request("SELECT schema_name AS \"schema\", table_name AS \"table\", index_name AS \"name\" FROM duckdb_indexes() WHERE ${user_schemas} ORDER BY 1, 2, 3", ["schema", "table", "name"]),
+	rows_request("SELECT schema_name AS \"schema\", table_name AS \"table\", constraint_name AS \"name\", expression AS \"check\" FROM duckdb_constraints() WHERE ${user_schemas} AND constraint_type = 'CHECK' ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
 
 ## The live tables of the replies of `catalog_requests`. A foreign key's
@@ -373,11 +476,12 @@ live_tables = |replies| {
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
+			schema = Dialect.cell_text(tr, "schema")
 			name = Dialect.cell_text(tr, "table")
-			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name)
+			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name and Dialect.cell_text(x, "schema") == schema)
 			{
-				schema: "",
-				current: Bool.True,
+				schema,
+				current: Dialect.cell_bool(tr, "current"),
 				name,
 				strict: Bool.False,
 				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False, default: Dialect.cell_text(x, "default") }),
@@ -389,11 +493,11 @@ live_tables = |replies| {
 							"UNIQUE" => Unique
 							_ => ForeignKey
 						}
-						on_delete = match kind {
-							ForeignKey => "NO ACTION"
-							_ => ""
+						(on_delete, ref_schema) = match kind {
+							ForeignKey => ("NO ACTION", schema)
+							_ => ("", "")
 						}
-						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: "", ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete }
+						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema, ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete }
 					},
 				),
 				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
@@ -439,7 +543,7 @@ column = |name, ty| { name, ty, nullable: Bool.False, default: Err(None), genera
 
 expect (Duckdb.spec.placeholder)(0) == "$1"
 expect Sql.config_of(users).spec().name == "duckdb"
-expect Sql.config_of(users).capabilities() == ["duckdb", "returning", "distinct_on", "right_join", "on_conflict"]
+expect Sql.config_of(users).capabilities() == ["duckdb", "returning", "distinct_on", "right_join", "on_conflict", "schemas"]
 
 # Placeholders: `$N::T`, numbered densely by first use; DuckDB's type names.
 expect sql(read(And([Compare({ op: Lt, left: Slot({ at: 1, ty: BigInt }), right: col("a") }), Compare({ op: Gt, left: Slot({ at: 0, ty: Text }), right: col("b") }), Compare({ op: Eq, left: col("c"), right: Slot({ at: 1, ty: BigInt }) }), Compare({ op: Eq, left: col("d"), right: Slot({ at: 2, ty: Bytes }) }), Compare({ op: Eq, left: col("e"), right: Slot({ at: 3, ty: Numeric({ precision: 39, scale: 18 }) }) })]))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (($1::BIGINT < \"t1\".\"a\") AND ($2::VARCHAR > \"t1\".\"b\") AND (\"t1\".\"c\" = $1::BIGINT) AND (\"t1\".\"d\" = $3::BLOB) AND (\"t1\".\"e\" = $4::DECIMAL(38, 18)))"
@@ -470,6 +574,45 @@ expect {
 		and sql(fk(Cascade)) == "ERROR: ON DELETE CASCADE has no form on duckdb"
 }
 expect sql(Ddl(CreateIndex({ schema: "", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(Literal(Bool(Bool.True))) }))) == "ERROR: a partial index (an index with a filter) has no form on duckdb"
+
+# `Def.numeric` (03 R406): `DECIMAL(p, s)` up to 38; `(39, 18)` is `Dec`'s
+# `DECIMAL(38, 18)`; another precision above 38 is refused, not clamped.
+expect {
+	ty = |p, s| sql(Ddl(CreateTable({ schema: "", name: "k", if_absent: Bool.False, columns: [column("d", Numeric({ precision: p, scale: s }))], constraints: [] })))
+	ty(30, 2) == "CREATE TABLE \"k\" (\"d\" DECIMAL(30, 2) NOT NULL)"
+		and ty(38, 38) == "CREATE TABLE \"k\" (\"d\" DECIMAL(38, 38) NOT NULL)"
+		and ty(39, 18) == "CREATE TABLE \"k\" (\"d\" DECIMAL(38, 18) NOT NULL)"
+		and ty(40, 2) == "ERROR: `DECIMAL(40, 2)` (the most precision is 38: `Def.numeric`) has no form on duckdb"
+		and ty(39, 2) == "ERROR: `DECIMAL(39, 2)` (the most precision is 38: `Def.numeric`) has no form on duckdb"
+}
+
+# A captured `Sql.Numeric` (precision 0) is `DECIMAL(38, 18)` (03 R407), and
+# the plan carries that form for the bind check.
+expect sql(read(Compare({ op: Gt, left: col("a"), right: Slot({ at: 0, ty: Numeric({ precision: 0, scale: 0 }) }) }))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (\"t1\".\"a\" > $1::DECIMAL(38, 18))"
+
+# A list value is bound as JSON text and cast through JSON (03 R420).
+expect sql(read(Compare({ op: Eq, left: col("a"), right: Slot({ at: 0, ty: ArrayOf(Text) }) }))) == "SELECT \"t1\".\"id\" AS \"id\" FROM \"t\" AS \"t1\" WHERE (\"t1\".\"a\" = CAST(CAST($1 AS JSON) AS VARCHAR[]))"
+expect prepared(read(Compare({ op: Eq, left: col("a"), right: Slot({ at: 0, ty: ArrayOf(BigInt) }) }))).to_sql().map_ok(|steps| steps.map(|s| s.plan)) == Ok([[{ from: Input(0), ty: ArrayOf(BigInt) }]])
+
+# Schemas (03 R402, R403): qualified names; `CREATE SCHEMA`; no move to
+# another schema; no foreign key to a table of another schema; the sequence
+# of an identity column in the table's schema.
+expect sql(Ddl(CreateSchema({ name: "app" }))) == "CREATE SCHEMA IF NOT EXISTS \"app\""
+expect sql(Ddl(SetSchema({ schema: "app", table: "t", to: "audit" }))) == "ERROR: moving a table to another schema (DuckDB has no ALTER TABLE .. SET SCHEMA) has no form on duckdb"
+expect sql(Ddl(CreateSequence({ name: "app.t_id_seq" }))) == "CREATE SEQUENCE \"app\".\"t_id_seq\"" and sql(Ddl(DropSequence({ name: "t_id_seq" }))) == "DROP SEQUENCE \"t_id_seq\""
+expect Dialect.sequence_name_in("app", "t", "id") == "app.t_id_seq" and Dialect.sequence_name_in("", "t", "id") == "t_id_seq"
+expect {
+	fk = |home, there| Ddl(CreateTable({ schema: home, name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: there, table: "p", ref_columns: ["id"], on_delete: NoAction, on_update: NoAction })] }))
+	sql(fk("app", "app")) == "CREATE TABLE \"app\".\"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"app\".\"p\" (\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION)"
+		and sql(fk("app", "")) == "ERROR: a foreign key to a table of another schema (DuckDB: not supported) has no form on duckdb"
+		and sql(fk("", "app")) == "ERROR: a foreign key to a table of another schema (DuckDB: not supported) has no form on duckdb"
+}
+expect {
+	fk = { key: "c_p_fkey", kind: ForeignKey, text: "CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\")", columns: ["p"], ref_schema: "", ref_table: "p", ref_columns: ["id"], refs: "\"p\" (\"id\")", on_delete: "NO ACTION" }
+	id = { name: "id", text: "\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.True }
+	sql(Ddl(CreateSnapTable({ schema: "app", name: "c", columns: [], constraints: [fk], strict: Bool.False }))) == "ERROR: a foreign key to a table of another schema (DuckDB: not supported) has no form on duckdb"
+		and sql(Ddl(CreateSnapTable({ schema: "app", name: "items", columns: [id], constraints: [], strict: Bool.False }))) == "CREATE TABLE \"app\".\"items\" (\"id\" BIGINT NOT NULL DEFAULT (nextval('app.items_id_seq')))"
+}
 
 # A plan's new table: the canonical identity is a sequence default (19 G36);
 # a copy's new table uses the sequence of the table it replaces (03 R132).
@@ -637,31 +780,51 @@ expect expanded_on(Postgres.spec, ["f"], Bool.False, [key_row(1, Int(1), "x"), k
 expect Duckdb.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only: Bool.False }) == { begin: "BEGIN", enter: [], leave: [] }
 expect Duckdb.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.True }).begin == "BEGIN TRANSACTION READ ONLY"
 
-# Classification by message text, case ignored (20 F-12.0.12, 03 R137).
+# Classification by message text, case ignored (20 F-12.0.12, 03 R137), with
+# the fields of `info` that the message gives (03 R397, R398; the probe texts).
+classified : Str, Str -> Dialect.ServerError
+classified = |code, message| Duckdb.classify({ code, message })
+
+with_info : Str, Str, { table : Str, column : Str, detail : Str } -> Dialect.ServerInfo
+with_info = |code, message, more| { ..Dialect.info_of({ code, message }), table: more.table, column: more.column, detail: more.detail }
+
 expect {
-	f : Dialect.ServerFailure
-	f = { code: "Constraint Error", message: "Duplicate key \"id: 1\" violates primary key constraint." }
-	Duckdb.classify(f) == Unique({ constraint: "", info: Dialect.info_of(f) })
+	m = "Duplicate key \"id: 1\" violates primary key constraint."
+	classified("Constraint Error", m) == Unique({ constraint: "", info: with_info("Constraint Error", m, { table: "", column: "id", detail: "Duplicate key \"id: 1\"" }) })
 }
 expect {
-	f : Dialect.ServerFailure
-	f = { code: "Constraint Error", message: "PRIMARY KEY or UNIQUE constraint violation: duplicate key \"1, a\"" }
-	Duckdb.classify(f) == Unique({ constraint: "", info: Dialect.info_of(f) })
+	m = "Duplicate key \"email: x@y\" violates unique constraint."
+	classified("Constraint Error", m) == Unique({ constraint: "", info: with_info("Constraint Error", m, { table: "", column: "email", detail: "Duplicate key \"email: x@y\"" }) })
 }
 expect {
-	f : Dialect.ServerFailure
-	f = { code: "Constraint Error", message: "Violates foreign key constraint because key \"id: 99\" does not exist in the referenced table" }
-	Duckdb.classify(f) == ForeignKey({ constraint: "", info: Dialect.info_of(f) })
+	m = "Duplicate key \"a: 1, b: x\" violates primary key constraint."
+	classified("Constraint Error", m) == Unique({ constraint: "", info: with_info("Constraint Error", m, { table: "", column: "a, b", detail: "Duplicate key \"a: 1, b: x\"" }) })
 }
 expect {
-	f : Dialect.ServerFailure
-	f = { code: "Constraint Error", message: "CHECK constraint failed on table \"e\" with expression CHECK((c > 0))" }
-	Duckdb.classify(f) == Check({ constraint: "", info: Dialect.info_of(f) })
+	m = "PRIMARY KEY or UNIQUE constraint violation: duplicate key \"1, a\""
+	classified("Constraint Error", m) == Unique({ constraint: "", info: Dialect.info_of({ code: "Constraint Error", message: m }) })
 }
 expect {
+	m = "Violates foreign key constraint because key \"id: 9\" does not exist in the referenced table"
+	classified("Constraint Error", m) == ForeignKey({ constraint: "", info: with_info("Constraint Error", m, { table: "", column: "id", detail: m }) })
+}
+expect {
+	m = "Violates foreign key constraint because key \"a: 9, b: zz\" does not exist in the referenced table"
+	classified("Constraint Error", m) == ForeignKey({ constraint: "", info: with_info("Constraint Error", m, { table: "", column: "a, b", detail: m }) })
+}
+expect {
+	m = "CHECK constraint failed on table \"a\" with expression CHECK((age > 0))"
+	classified("Constraint Error", m) == Check({ constraint: "", info: with_info("Constraint Error", m, { table: "a", column: "", detail: "CHECK((age > 0))" }) })
+}
+expect {
+	m = "NOT NULL constraint failed: a.n"
+	classified("Constraint Error", m) == NotNull({ column: "n", info: with_info("Constraint Error", m, { table: "a", column: "n", detail: "" }) })
+}
+# A field the driver gave is kept (03 R397).
+expect {
 	f : Dialect.ServerFailure
-	f = { code: "Constraint Error", message: "NOT NULL constraint failed: e.n" }
-	Duckdb.classify(f) == NotNull({ column: "", info: Dialect.info_of(f) })
+	f = { code: "Constraint Error", message: "NOT NULL constraint failed: a.n", table: "app.a", detail: "d" }
+	Duckdb.classify(f) == NotNull({ column: "n", info: { ..Dialect.info_of(f), column: "n" } })
 }
 expect {
 	f : Dialect.ServerFailure

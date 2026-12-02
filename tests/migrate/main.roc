@@ -739,6 +739,16 @@ expect uq(uq_lite, "uq_pairs.a, uq_pairs.b") == key("uq_pairs", ["a", "b"])
 expect uq(uq_lite, "uq_pairs.x, uq_pairs.y") == key("uq_pairs", ["y", "x"])
 # DuckDB names no key (03 R137); a key the schema does not have; not a unique error.
 expect uq(uq_duck, "") == Err(Unnamed)
+# DuckDB names the key's columns (`info.column`, 03 R401): the one key with exactly those columns.
+uq_cols : List(Sql.Defined(db)), Str -> Try({ table : Str, columns : List(Str) }, [NotUnique, Unnamed, NotInSchema(Str)])
+uq_cols = |schema, columns| Sql.unique_columns(schema, Server(Unique({ constraint: "", info: { ..Dialect.info_of({ code: "Constraint Error", message: "m" }), column: columns } })))
+expect uq_cols(uq_duck, "email") == key("uq_people", ["email"])
+expect uq_cols(uq_duck, "badge") == key("uq_people", ["badge"])
+expect uq_cols(uq_duck, "id") == key("uq_people", ["id"])
+expect uq_cols(uq_duck, "a, b") == key("uq_pairs", ["a", "b"])
+expect uq_cols(uq_duck, "x, y") == key("uq_pairs", ["y", "x"])
+expect uq_cols(uq_duck, "a") == Err(Unnamed)
+expect uq_cols(uq_duck, "email, badge") == Err(Unnamed)
 expect uq(uq_pg, "uq_people_name_index") == Err(NotInSchema("uq_people_name_index"))
 expect uq(uq_lite, "uq_people.email, uq_people.badge") == Err(NotInSchema("uq_people.email, uq_people.badge"))
 expect uq(uq_lite, "uq_pairs.a") == Err(NotInSchema("uq_pairs.a"))
@@ -831,6 +841,39 @@ expect
 				)
 		Err(_) => Bool.False
 	}
+
+# DuckDB (03 R402, R403): a plan from nothing makes the schema, the
+# identity's sequence in it, and the table; a move between schemas with
+# `renaming_table` fails with the renderer's text (no SET SCHEMA on DuckDB).
+duck_app_accts : Sql.Table(Duck, Acct, { email : Str })
+duck_app_accts = Sql.table_in("app", "accts")
+
+duck_audit_accts : Sql.Table(Duck, Acct, { email : Str })
+duck_audit_accts = Sql.table_in("audit", "accts")
+
+duck_acct_def : Sql.Table(Duck, Acct, { email : Str }) -> Sql.Defined(Duck)
+duck_acct_def = |t| t.define().identity(|a| a.id).unique(|a| a.email).done()
+
+duck_moved : Str
+duck_moved = match Sql.plan(Sql.schema_text([duck_acct_def(duck_app_accts)]), [duck_acct_def(duck_audit_accts)]).map_ok(|p| p.renaming_table("app.accts", "audit.accts").map_ok(|q| q.statements(KeepData))) {
+	Ok(r) => Str.inspect(r)
+	Err(e) => Str.inspect(e)
+}
+
+expect
+	match Sql.plan("", [duck_acct_def(duck_app_accts)]) {
+		Ok(p) =>
+			p.statements(KeepData)
+				== [
+					[
+						"CREATE SCHEMA IF NOT EXISTS \"app\"",
+						"CREATE SEQUENCE \"app\".\"accts_id_seq\"",
+						"CREATE TABLE \"app\".\"accts\" (\"id\" BIGINT NOT NULL DEFAULT (nextval('app.accts_id_seq')), \"email\" VARCHAR NOT NULL, PRIMARY KEY (\"id\"), CONSTRAINT \"accts_email_unique\" UNIQUE (\"email\"))",
+					],
+				]
+		Err(_) => Bool.False
+	}
+expect duck_moved.contains("moving a table to another schema (DuckDB has no ALTER TABLE .. SET SCHEMA) has no form on duckdb")
 
 # Moved and renamed: SET SCHEMA, then RENAME TO in the new schema, and the
 # names that follow the table's.

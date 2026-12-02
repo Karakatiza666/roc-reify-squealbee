@@ -11,7 +11,7 @@ import sql.Mssql
 ## `unique_index`, a composite primary key and a composite `unique` (its
 ## columns in another order than the table's) fails with a `Unique` error
 ## that `Sql.unique_columns` maps to that key's table and columns; on DuckDB,
-## which names no key (03 R137), each is `Unnamed`.
+## which names no key (03 R137), by the columns its message names (R401).
 Uniques :: [].{
 
 	Pg : Postgres.Db({})
