@@ -18,6 +18,7 @@ import sql.Mssql
 import Case
 import Polarity
 import Rules
+import SecondCases
 import Translated
 
 ## A test plugin: a node on both dialects, a node on PostgreSQL only, and the
@@ -280,12 +281,12 @@ step_values_json = |step, values| {
 }
 
 main! = |_args| {
-	for c in Polarity.cases.concat(Rules.cases) {
+	for c in Polarity.cases.concat(Rules.cases).concat(SecondCases.rules) {
 		for target in c.on {
 			echo!(line(c, target))
 		}
 	}
-	for c in Translated.cases {
+	for c in Translated.cases.concat(SecondCases.translated) {
 		for r in c.renders {
 			echo!(tr_line(c, r))
 		}
@@ -301,7 +302,7 @@ sql_of = |steps| match steps {
 }
 
 first_sql : Str, Str -> Str
-first_sql = |name, target| match Polarity.cases.concat(Rules.cases).find_first(|c| c.name == name) {
+first_sql = |name, target| match Polarity.cases.concat(Rules.cases).concat(SecondCases.rules).find_first(|c| c.name == name) {
 	Ok(c) => match c.stmts.last() {
 		Ok(s) => sql_of(render(target, c.plain, s))
 		Err(_) => "no statement"

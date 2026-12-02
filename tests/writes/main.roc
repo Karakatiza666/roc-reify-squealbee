@@ -25,6 +25,7 @@ import sql.Sqlite
 import sql.Duckdb
 import sql.Mysql
 import sql.Mssql
+import SecondCases
 
 Pg : Postgres.Db({})
 
@@ -1423,28 +1424,43 @@ line = |c, target, fails| {
 }
 
 line_of : M, Str, Try(List(Str), [None]), Bool, Bool -> Str
-line_of = |c, target, returned, ordered, fails| {
-	writes = c.writes
-	check = c.check
+line_of = |c, target, returned, ordered, fails| case_line({
+	name: c.name,
+	shape: c.shape,
+	target,
+	setup: setup(target, c.tables),
+	seed: if (c.tables == "members") seed(target) else [],
+	writes: c.writes,
+	returning: returned,
+	ordered,
+	check: c.check,
+	want: c.want,
+	fails,
+})
+
+## One line of tests/writes.py: a case of this file on one target, or a case
+## of tests/writes/SecondCases.roc as it is.
+case_line : SecondCases.Case -> Str
+case_line = |c| {
 	fields = [
 		"\"case\":${js(c.name)}",
 		"\"shape\":${js(c.shape)}",
-		"\"target\":${js(target)}",
-		"\"setup\":${json_list(setup(target, c.tables).map(js))}",
-		"\"seed\":${json_list((if (c.tables == "members") seed(target) else []).map(js))}",
-		"\"writes\":${json_list(writes.map(steps_json))}",
+		"\"target\":${js(c.target)}",
+		"\"setup\":${json_list(c.setup.map(js))}",
+		"\"seed\":${json_list(c.seed.map(js))}",
+		"\"writes\":${json_list(c.writes.map(steps_json))}",
 		"\"returning\":${
-			match returned {
+			match c.returning {
 				Ok(rows) => json_list(rows)
 				Err(_) => "null"
 			}
 		}",
-		"\"ordered\":${if (ordered) "true" else "false"}",
-		"\"check\":${steps_json(check)}",
+		"\"ordered\":${if (c.ordered) "true" else "false"}",
+		"\"check\":${steps_json(c.check)}",
 		"\"expect_objects\":${json_list(c.want)}",
 	]
 		# The last write must fail on the engine or before it, and keep nothing (03 R147).
-		.concat(if (fails) ["\"fails\":true"] else [])
+		.concat(if (c.fails) ["\"fails\":true"] else [])
 	"{${Str.join_with(fields, ",")}}\n"
 }
 
@@ -1464,6 +1480,9 @@ main! = |_args| {
 	}
 	for c in ms_cases {
 		echo!(line_of(c.m, "mssql", c.returned, c.ordered, c.fails))
+	}
+	for c in SecondCases.cases {
+		echo!(case_line(c))
 	}
 	Ok({})
 }
