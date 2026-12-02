@@ -442,7 +442,7 @@ with_values = |sql, params| {
 	var $out = []
 	var $text = ""
 	var $rest = sql
-	for _ in 0.U64.until(1000) {
+	for _ in (0.U64).until(1000) {
 		match $rest.split_first("$") {
 			Err(_) => break
 			Ok(x) => {
