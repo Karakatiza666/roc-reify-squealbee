@@ -1327,6 +1327,20 @@ Ms : Mssql.Db({})
 users : Sql.Table(Ms, { id : I64 }, { id : I64 })
 users = Sql.table("users")
 
+## A table of the schema `app` (03 R402).
+app_users : Sql.Table(Ms, { id : I64, name : Str }, { name : Str })
+app_users = Sql.table_in("app", "users")
+
+app_users_def : Sql.Defined(Ms)
+app_users_def = app_users.define().identity(|u| u.id).done()
+
+# `Sql.create` makes the schema first, in SQL Server's form (03 R405).
+expect
+	match Sql.create([app_users_def]).to_sql() {
+		Ok(steps) => steps.map(|s| s.sql).take_first(2) == ["IF SCHEMA_ID(N'app') IS NULL EXEC(N'CREATE SCHEMA [app]')", "CREATE SEQUENCE [users_id_seq] AS BIGINT START WITH 1 INCREMENT BY 1"]
+		Err(_) => Bool.False
+	}
+
 ## The finished text of one statement, or the error's message.
 sql : Ast.Stmt -> Str
 sql = |s| match prepared(s).to_sql() {

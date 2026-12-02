@@ -74,6 +74,12 @@ Schema :: {}.{
 
 		## The names of the indexes this table adds to the database's namespace.
 		index_names : List(Str),
+
+		## The dialect's statement that makes the table's schema when it is
+		## missing (`Ast.CreateSchema`: PostgreSQL `CREATE SCHEMA IF NOT
+		## EXISTS`, SQL Server `IF SCHEMA_ID(..) IS NULL EXEC(..)`), or "" for a
+		## table with no schema (03 R304, R405).
+		schema_create : Str,
 	}
 
 	## The start of a definition.
@@ -411,9 +417,10 @@ Schema :: {}.{
 				_ => (create, [])
 			}
 		create_text = rendered(spec, plugins, executed)?
+		schema_create = if (d.schema.is_empty()) "" else rendered(spec, plugins, CreateSchema({ name: d.schema }))?
 		index_texts = indexes.map_try(|x| rendered(spec, plugins, x))?
 		snap_index_texts = indexes.map_try(|x| rendered({ ..spec, quote_ident: Dialect.sql_ident }, plugins, x))?
-		Ok({ schema: d.schema, name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names })
+		Ok({ schema: d.schema, name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names, schema_create })
 	}
 
 	## The checks of a whole schema list, and its snapshot text (05 §9.1): the
@@ -470,9 +477,8 @@ Schema :: {}.{
 	statements = |tables| {
 		_ = Schema.text(tables)?
 		ordered = by_references(tables)?
-		# The schemas of `Sql.table_in` first (03 R304); only PostgreSQL has them.
-		schemas = tables.map(|t| t.schema).keep_if(|s| !s.is_empty()).fold([], |acc, s| if (acc.contains(s)) acc else acc.append(s))
-		made = schemas.map_try(|s| Dialect.sql_ident(s).map_ok(|q| "CREATE SCHEMA IF NOT EXISTS ${q}")).map_err(|e| e.message())?
+		# The schemas of `Sql.table_in` first (03 R304), in the dialect's form (03 R405).
+		made = tables.map(|t| t.schema_create).keep_if(|x| !x.is_empty()).fold([], |acc, x| if (acc.contains(x)) acc else acc.append(x))
 		Ok(made.concat(ordered.join_map(|t| t.pre_texts.append(t.create_text))).concat(ordered.join_map(|t| t.index_texts)))
 	}
 
