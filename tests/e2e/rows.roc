@@ -76,7 +76,7 @@ main! = |args| {
 			conn : Sql.Conn(Duck)
 			conn = Sql.connect!(pipe_driver(0)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
 			_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE rw (k BIGINT PRIMARY KEY, tag VARCHAR NOT NULL)"))
-			checks!(conn, Untyped)
+			checks!(conn, Typed("BIGINT"))
 		}
 		"my" => {
 			conn : Sql.Conn(My)
