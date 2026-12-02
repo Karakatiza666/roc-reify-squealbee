@@ -1,0 +1,3 @@
+table_in_empty_schema.roc:14:1
+compile time crash
+Sql.table_in: the schema of the table `users` is empty; a table of the session's `search_path` is `Sql.table("users")`

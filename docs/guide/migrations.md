@@ -164,9 +164,22 @@ A plugin's setup statements (`CREATE EXTENSION`, FTS5's `CREATE VIRTUAL TABLE`) 
 
 | Dialect | Statements |
 | --- | --- |
-| PostgreSQL | `CREATE TABLE`, `ADD COLUMN`, the `ALTER COLUMN` forms (type, `SET`/`DROP NOT NULL`, `SET`/`DROP DEFAULT`), `DROP CONSTRAINT` and `ADD ..` for keys and checks, `RENAME COLUMN`, `ALTER TABLE .. RENAME TO` |
+| PostgreSQL | `CREATE TABLE`, `ADD COLUMN`, the `ALTER COLUMN` forms (type, `SET`/`DROP NOT NULL`, `SET`/`DROP DEFAULT`), `DROP CONSTRAINT` and `ADD ..` for keys and checks, `RENAME COLUMN`, `ALTER TABLE .. RENAME TO`, `ALTER TABLE .. SET SCHEMA`, `CREATE SCHEMA IF NOT EXISTS` |
 | SQLite | `CREATE TABLE .. STRICT`, `ADD COLUMN`, `DROP COLUMN` and `RENAME COLUMN` where SQLite allows them; any other change rebuilds the table (a new table, the rows copied, the old one dropped, the new one renamed, with foreign keys off around the transaction and `PRAGMA foreign_key_check` before `COMMIT`). A NOT NULL column with the clock as its default (`default_now`) is a rebuild: SQLite's `ADD COLUMN` takes a constant default only |
 
 A person must decide: a NOT NULL column with no default on a table with rows (`-- reify: edit`), a type change that can lose values, and a dropped column or table (`KeepData`, the default, keeps it until a `--drop` plan). A dropped and an added column of the same type is a `MaybeRenamed` warning: plan it with `--rename`.
+
+### Tables of schemas (PostgreSQL)
+
+A table of `Sql.table_in("app", "users")` is `"app"."users"` in the snapshot and in every statement of a plan ([schemas](postgres.md#schemas-and-search_path)). Its identity is the schema and the name: `app.users` and `audit.users` are two tables.
+
+| Change | The plan writes |
+| --- | --- |
+| The first table of a schema | `CREATE SCHEMA IF NOT EXISTS "app"` at the start of the file. A plan never drops a schema |
+| A table moved to another schema | A drop and a create (a `MaybeRenamedTable` warning); with `--rename-table app.users=audit.users`, `ALTER TABLE "app"."users" SET SCHEMA "audit"` (its indexes move with it), which keeps the rows |
+| Moved and renamed | `--rename-table app.users=audit.people`: `SET SCHEMA`, then `ALTER TABLE "audit"."users" RENAME TO "people"` |
+| A column of a table of a schema renamed | `--rename app.users.email=mail`: the column is after the last `.` |
+
+A table of a schema cannot move to the session's schema in a plan: `--rename-table app.users=users` is refused, since the session's schema has no name in the plan. The other way, `--rename-table users=app.users`, is `SET SCHEMA "app"`.
 
 `Sql.create(schema)` is for tests and throwaway databases.

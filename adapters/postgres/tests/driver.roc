@@ -136,6 +136,7 @@ run! = |{}| {
 	}
 
 	$checks = $checks.concat(session!(base))
+	$checks = $checks.concat(schemas!(base))
 	match Env.var_str!(OsStr.from_str("PG_BOUNCER_PORT")) {
 		Ok(port) => {
 			$checks = $checks.concat(bouncer!({ ..base, port: U16.from_str(port) ?? 0 }))
@@ -609,4 +610,78 @@ config! = |{}| {
 		database: "postgres",
 		password: env!("PGPASSWORD", ""),
 	}
+}
+
+## Tables of schemas (03 R304): `Sql.create` makes the schemas and the
+## tables; writes and reads name `"r304_app"."accts"`; `verify!` is clean,
+## reports a drift in a schema the definitions name, and not a table of
+## another schema; two `accts` with one key name are told apart by
+## `unique_columns`. The session's schema is `r304_home`, an empty one, so
+## that tables of other checks are not in the drift.
+Acct : { id : I64, email : Str }
+
+app_accts : Sql.Table(Pg, Acct, { email : Str })
+app_accts = Sql.table_in("r304_app", "accts")
+
+audit_accts : Sql.Table(Pg, Acct, { email : Str })
+audit_accts = Sql.table_in("r304_audit", "accts")
+
+acct_schema : List(Sql.Defined(Pg))
+acct_schema = [
+	app_accts.define().identity(|a| a.id).unique(|a| a.email).done(),
+	audit_accts.define().identity(|a| a.id).unique(|a| a.email).done(),
+]
+
+add_app : Str -> Sql.Prepared(Pg, Sql.Written)
+add_app = |email| Sql.insert(app_accts, { email: email }).ready()
+
+add_audit : Str -> Sql.Prepared(Pg, Sql.Written)
+add_audit = |email| Sql.insert(audit_accts, { email: email }).ready()
+
+app_emails : Sql.Prepared(Pg, List(Str))
+app_emails = Sql.from(app_accts).order_by(|a| a.email, Asc).select(|a| a.email).ready()
+
+both_emails : Sql.Prepared(Pg, List({ ours : Str, theirs : Str }))
+both_emails = Sql.from(app_accts).join(audit_accts, |a, b| a.email == b.email).select(|(a, b)| { ours: a.email, theirs: b.email }).ready()
+
+rename_app : Str, Str -> Sql.Prepared(Pg, Sql.Written)
+rename_app = |from, to| Sql.update(app_accts, |a| a.email == from, |a| { ..a, email: to }).ready()
+
+drop_app : Str -> Sql.Prepared(Pg, Sql.Written)
+drop_app = |email| Sql.delete(app_accts, |a| a.email == email).ready()
+
+schemas! : PgCli.Config => List(Check)
+schemas! = |base| {
+	conn : Sql.Conn(Pg)
+	conn = match Sql.connect!(PgCli.driver({ ..base, settings: [("search_path", "r304_home")] })) {
+		Ok(x) => x
+		Err(e) => return [("connect for the schema checks", Err(e.to_str()))]
+	}
+	_ = conn.run!(Sql.Unchecked.execute("DROP SCHEMA IF EXISTS r304_app, r304_audit, r304_other, r304_home CASCADE"))
+	_ = conn.run!(Sql.Unchecked.execute("CREATE SCHEMA r304_home"))
+	_ = conn.run!(Sql.Unchecked.execute("CREATE SCHEMA r304_other"))
+	_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE r304_other.stray (x int)"))
+	created = conn.run!(Sql.create(acct_schema))
+	added = [conn.run!(add_app("a@b.c")), conn.run!(add_audit("a@b.c")), conn.run!(add_app("d@e.f"))].map(|r| r.map_ok(|w| w.affected).map_err(|e| e.to_str()))
+	updated = conn.run!(rename_app("d@e.f", "g@h.i"))
+	deleted = conn.run!(drop_app("zzz"))
+	read = conn.run!(app_emails)
+	joined = conn.run!(both_emails)
+	clean = conn.verify!(acct_schema)
+	app_dup = conn.run!(add_app("a@b.c"))
+	audit_dup = conn.run!(add_audit("a@b.c"))
+	_ = conn.run!(Sql.Unchecked.execute("ALTER TABLE r304_app.accts ADD COLUMN extra int"))
+	drifted = conn.verify!(acct_schema)
+	_ = conn.run!(Sql.Unchecked.execute("DROP SCHEMA r304_app, r304_audit, r304_other, r304_home CASCADE"))
+	[
+		equal("schemas: Sql.create makes the schemas and the tables", created.map_err(|e| e.to_str()), Ok({})),
+		equal("schemas: inserts into two schemas", added, [Ok(1), Ok(1), Ok(1)]),
+		equal("schemas: an update and a delete", [updated, deleted].map(|r| r.map_ok(|w| w.affected).map_err(|e| e.to_str())), [Ok(1), Ok(0)]),
+		equal("schemas: a read of a table of a schema", read.map_err(|e| e.to_str()), Ok(["a@b.c", "g@h.i"])),
+		equal("schemas: a join across two schemas", joined.map_err(|e| e.to_str()), Ok([{ ours: "a@b.c", theirs: "a@b.c" }])),
+		equal("schemas: verify! is clean, and another schema is not drift", clean.map_err(|e| e.to_str()), Ok([])),
+		equal("schemas: verify! reports a drift in a schema the definitions name", drifted.map_err(|e| e.to_str()), Ok([ExtraColumn({ table: "r304_app.accts", column: "extra" })])),
+		equal("schemas: unique_columns tells apart two tables of one name (app)", app_dup.map_err(|e| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_app.accts", columns: ["email"] }))),
+		equal("schemas: unique_columns tells apart two tables of one name (audit)", audit_dup.map_err(|e| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_audit.accts", columns: ["email"] }))),
+	]
 }
