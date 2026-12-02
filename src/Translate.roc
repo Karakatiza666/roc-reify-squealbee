@@ -267,6 +267,9 @@ Translate :: {}.{
 				Ok(m) => Ok(m.sql_type)
 				Err(_) => Translate.sql_type_in(backing, types)
 			}
+		ListOf(U8) => Ok(Bytes)
+		# A list column (03 R300, R361): an array of its item's type.
+		ListOf(item) => Translate.sql_type_in(item, types).map_ok(|x| ArrayOf(x))
 		_ => Translate.sql_type(ty)
 	}
 

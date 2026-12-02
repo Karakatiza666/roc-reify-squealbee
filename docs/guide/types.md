@@ -23,7 +23,7 @@ The column type of each Roc type, for each dialect. Where a SQL type holds more 
 | `Sql.Uuid` | `UUID` | `TEXT` | `UUID` | `CHAR(36)` | `CHAR(36)` |
 | `Sql.Numeric` | `NUMERIC`; `NUMERIC(p, s)` with `Def.numeric` ([below](#exact-decimals-of-any-size)) | Refused | Not yet: refused without `Def.numeric` | Not yet, as DuckDB | Not yet, as DuckDB |
 | `Sql.JsonOf(a)` | `JSONB` | `TEXT` with `CHECK (json_valid(..))`, which needs `json1` | `JSON` | `JSON` | `NVARCHAR(MAX)` with `CHECK (ISJSON(..) = 1)` |
-| A list of an item type that needs no `CHECK`: `List(I64)`, `List(Str)`, `List(Bool)`, `List(F64)`, `List(Sql.Date)`, .. | An array: `BIGINT[]`, `TEXT[]`, .. | Refused: use `Sql.JsonOf(List(a))` | An array, as PostgreSQL (`VARCHAR[]`, ..) | Refused, as SQLite | Refused, as SQLite |
+| A list of an item type that needs no `CHECK`: `List(I64)`, `List(Str)`, `List(Bool)`, `List(F64)`, `List(Sql.Date)`, .. | An array: `BIGINT[]`, `TEXT[]`, ..; reads back as a `List` ([below](#lists-on-postgresql)) | Refused: use `Sql.JsonOf(List(a))` | An array, as PostgreSQL (`VARCHAR[]`, ..); not read back yet | Refused, as SQLite | Refused, as SQLite |
 
 On MySQL and SQL Server a text column has a binary collation (`utf8mb4_0900_bin`, `Latin1_General_100_BIN2`), so `'a' = 'A'` is false there, as in Roc. On SQLite and DuckDB text compares by its bytes. On PostgreSQL a text column takes the database's collation: `=` is exact, but `<` and `ORDER BY` follow the collation's locale, so text sorts as in Roc only in a database made with the `C` locale (`initdb --locale=C`, or `CREATE DATABASE .. LOCALE 'C' TEMPLATE template0`). See [PostgreSQL](postgres.md#text-order-follows-the-databases-collation).
 
@@ -120,6 +120,18 @@ expect Sql.Numeric.from_str("1e3").is_err()
 ```
 
 A captured value binds as its text, `$1::NUMERIC`. PostgreSQL's `NaN` and `Infinity` are not `Sql.Numeric` values: reading one is a `Decode` error. PostgreSQL has no negative zero, and neither has `Sql.Numeric`: `-0.00` is `0.00`. In a nested list (a list field read from another table) a value arrives as a JSON number, so only a whole number reads; a value with places is a `Decode` error there.
+
+## Lists on PostgreSQL
+
+A list column is an array (`BIGINT[]`, `TEXT[]`, `BOOLEAN[]`, `DOUBLE PRECISION[]`, `DATE[]`, ..). An insert writes a `List` value into it (an update sets it from a captured list of integers or of `Str`), and a query reads it back as a `List` of its item type, an empty array as `[]`. The driver gives the array to the package as the text of a JSON array, so a raw query (`Sql.Unchecked.query`) reads arrays of `SMALLINT`, `INTEGER`, `BIGINT`, `REAL`, `DOUBLE PRECISION`, `BOOLEAN`, `TEXT`, `VARCHAR`, `CHAR`, `NUMERIC`, `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `UUID` and `JSONB` too.
+
+| Value in the database | Read as `List(a)` |
+| --- | --- |
+| `{}` | `[]` |
+| A `NULL` element | A `Decode` error (it names the element's column, `value`, not the list's); `List(Try(a, [Null]))` reads it as `Err(Null)` (a raw query only: a list column of nullable items has no column type) |
+| A two-dimensional array, an array with bounds (`[2:3]={..}`), a float `NaN` or `Infinity` element | A `Decode` error that names the column: JSON has no form for them |
+
+A `Str` read from an array column gets the JSON text (`["a","b"]`), not PostgreSQL's (`{a,b}`).
 
 ## Dates and times on SQLite
 

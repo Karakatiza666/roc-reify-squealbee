@@ -13,7 +13,7 @@ import sql.Dialect
 ## | Login | trust; SCRAM-SHA-256; `md5` and cleartext only when `allow` names them (03 R92) |
 ## | Statements | The extended protocol, unnamed statement, text format |
 ## | Parameters | `Bool` as `t`/`f`, `Bytes` as `\x` hex, the rest as text; type OID 0 (03 R88) |
-## | Results | `int2`, `int4`, `int8`, `oid` as `Int`; `float4`, `float8` as `Real`; `bool`; `bytea` as `Bytes`; the rest as `Text` |
+## | Results | `int2`, `int4`, `int8`, `oid` as `Int`; `float4`, `float8` as `Real`; `bool`; `bytea` as `Bytes`; a one-dimensional array of `bool`, an integer, a float, `text`, `varchar`, `bpchar`, `numeric`, a date or time type, `uuid` or `jsonb` as `Text` of a JSON array (03 R300); the rest as `Text` |
 ## | Busy guard | An unpinned statement first sends a Sync; a status other than idle is `InTransaction` (03 Q5, R33, R80) |
 ## | Flights | `run_all!` sends several statements and one Sync in one write (`PgWire.pipeline!`): unpinned, after the busy guard's Sync, 2 round trips for any number of statements, one implicit transaction |
 ## | Scripts | `script!` sends a text of several statements with the simple protocol (`PgWire.simple!`) |
