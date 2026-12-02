@@ -109,6 +109,9 @@ These checks run where a definition, a schema list or a config is evaluated. Wri
 | `ON DELETE SET DEFAULT` on MySQL | `` schema refused: the table `posts`: ON DELETE SET DEFAULT has no form on mysql `` | Use `SetNull`, `Cascade`, `Restrict` or `NoAction` | `tests/must-not-compile/mysql_fk_set_default.roc` |
 | A `Postgres.Timestamptz` column on MySQL | `the type Postgres.Timestamptz has no column type` | Store a `Sql.Timestamp` in UTC | `tests/must-not-compile/mysql_timestamptz.roc` |
 | `ON DELETE CASCADE` (or `SetNull`, `SetDefault`) on DuckDB | `` schema refused: the table `posts`: ON DELETE CASCADE has no form on duckdb `` | Use `Restrict` or `NoAction`, and delete the child rows first ([DuckDB](duckdb.md)) | `tests/must-not-compile/duckdb_fk_cascade.roc` |
+| On DuckDB, a foreign key from a table of one schema to a table of another (`Sql.table_in`, or a table of the session's schema) | `` schema refused: the table `entries`: a foreign key to a table of another schema (DuckDB: not supported) has no form on duckdb `` | Keep the two tables in one schema: DuckDB 2.0.1 refuses foreign keys across schemas ([DuckDB](duckdb.md#schemas)) | `tests/must-not-compile/duckdb_fk_other_schema.roc` |
+| On DuckDB, `Def.numeric(c, p, s)` with a precision above 38 (but `(39, 18)`, the form of `Dec`) | `` `DECIMAL(40, 2)` (the most precision is 38: `Def.numeric`) has no form on duckdb `` | Give a precision of 38 or less ([DuckDB](duckdb.md#exact-decimals)) | |
+| On DuckDB, a plan that moves a table to another schema (`--rename-table s.t=u.t`) | `moving a table to another schema (DuckDB has no ALTER TABLE .. SET SCHEMA) has no form on duckdb` | Plan without the rename: the table is dropped and made in the other schema, with the plan's warning about its rows ([DuckDB](duckdb.md#schemas)) | |
 | A row lock (`for_update`) on SQL Server | `type mismatch` with `row_locks: {}` and `Mssql.Caps({})` | Use a `Serializable` transaction ([SQL Server](mssql.md)) | `tests/must-not-compile/mssql_row_lock.roc` |
 | A `GROUPS` window frame on SQL Server | `a GROUPS window frame has no form on mssql` | Use `ROWS` | `tests/must-not-compile/mssql_groups_frame.roc` |
 | A `Postgres.Timestamptz` column on SQL Server | `the type Postgres.Timestamptz has no column type` | Store a `Sql.Timestamp` in UTC | `tests/must-not-compile/mssql_timestamptz.roc` |
@@ -151,6 +154,7 @@ You can run the config checks from a test or a tool, with no schema list: `Sql.c
 | `Server(Serialization(_))`, `Deadlock(_)`, `Busy(_)`, `BusySnapshot(_)` | A conflict with another session (SQL Server: 3960 and 1205). Inside `transaction!` these are retried | Outside a transaction, try again or use `transaction!` |
 | `Server(LockNotAvailable(_))` | PostgreSQL `55P03`: a lock with `NOWAIT` or a `lock_timeout`. MySQL 1205 (a lock wait timeout) and 3572 (`NOWAIT`); SQL Server 1222 (a lock timeout). None of them is retried | Try again later |
 | `Server(Other(info))` | Any other server error. `info.code` is its SQLSTATE, SQLite code, error number or DuckDB error type; `info.message` the engine's text | Read `info.code` |
+| `Bind({ slot, message })` with `does not fit DECIMAL(38, 18), the form of a captured Sql.Numeric on this dialect; it is not rounded` | A `Sql.Numeric` that a lambda captures has the widest form of the engine (DuckDB `DECIMAL(38, 18)`); a value with more than 18 places or more than 20 integer digits is refused before anything is sent, never rounded ([DuckDB](duckdb.md#exact-decimals)) | Round the value in Roc first, or compare in Roc after the read |
 | `Decode({ column, expected, found })` | A value does not fit the Roc type: a number out of range, a NULL for a required field, a text that is not a date | Make the row type agree with the table; check the migrations ran (`verify!`) |
 | `Decode({ column, expected: "a valid value", found: "the text \"NaN\"" })` | A `Sql.Numeric` read of PostgreSQL's `NaN` or `Infinity`, which are not numbers it holds; or of a value with places in a nested list, which arrives as a JSON number (`expected: "an exact number (a Sql.Numeric)"`) | Keep `NaN` out of the column (a `CHECK`), or read it as `Str` with `Sql.Unchecked.query` ([types](types.md#exact-decimals-of-any-size)) |
 | `Decode({ column, expected, found })` from `Sql.Unchecked.query` | A column of the reply does not fit its field (a text read into an `I64`: `expected: "an integer (I64)", found: "the text \"O'Brien\""`, on all five engines), or the reply has no column of a field's name (`expected: "a value", found: "NULL or no column"`). Nothing checks the text against the result type before it runs | Name each column of the `SELECT` as its field (`AS name`), and give each field the type of its column ([queries](queries.md#raw-sql-sqlunchecked)) |
@@ -190,7 +194,7 @@ You can run the config checks from a test or a tool, with no schema list: `Sql.c
 
 ### What the server said
 
-Every class of a `Server(..)` error carries `info : Dialect.ServerInfo`, all that the server said about it. A field that the engine or its driver did not give is `""` (`position` is 0). The PostgreSQL drivers give every field ([PostgreSQL driver](postgres.md#server-errors)); the other drivers give `code` and `message`.
+Every class of a `Server(..)` error carries `info : Dialect.ServerInfo`, all that the server said about it. A field that the engine or its driver did not give is `""` (`position` is 0). The PostgreSQL drivers give every field ([PostgreSQL driver](postgres.md#server-errors)); the other drivers give `code` and `message`, and the dialect's classifier fills the fields that the engine's message names: [DuckDB](duckdb.md#server-errors).
 
 On SQLite, `Dialect.sqlite_classify` fills `table`, `column` and `constraint` from the message when the driver left them empty ([SQLite](sqlite.md#server-errors)).
 
@@ -245,7 +249,7 @@ client_fault = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 | Result | When |
 | --- | --- |
 | `Ok({ table, columns })` | The key of the schema, its columns in the order of its definition |
-| `Err(Unnamed)` | DuckDB: its message names no constraint, and its key text holds the repeated values, which the error does not carry (03 R137). Tell the keys apart before the write (a read of the value), or give a table one unique key |
+| `Err(Unnamed)` | DuckDB: its message names no constraint (03 R137), only the key's columns (`info.column`, `email` or `a, b`); `unique_columns` takes the one key of the schema with exactly those columns (03 R401), and gives `Unnamed` when no key or the keys of two tables have them. Give the keys of such tables other columns, or tell them apart before the write |
 | `Err(NotInSchema(name))` | A key that the schema does not define, such as an index made by hand, or one that keeps an old table's name after a table rename on MySQL or SQL Server (which do not rename constraints) |
 | `Err(NotUnique)` | Another error |
 

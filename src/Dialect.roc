@@ -192,6 +192,12 @@ Dialect :: {}.{
 		## changed column, with `change: Whole(changes)`.
 		alter_column ?: [EachChange, WholeColumn],
 
+		## Optional, default `Bool.False`: with `identity: Sequence`, the
+		## sequence of a table of a schema is in that schema
+		## (`<schema>.<table>_<column>_seq`, DuckDB, 03 R447); without it the
+		## sequence has no schema (`Dialect.sequence_of`).
+		sequence_in_schema ?: Bool,
+
 		## Optional: the `CREATE TABLE IF NOT EXISTS` of the history table
 		## `_reify_sql_migration` in the dialect's spelling (19 G53). Default:
 		## PostgreSQL's text. The runner's other history statements quote
@@ -691,6 +697,19 @@ Dialect :: {}.{
 	## schema, the plan and the dialect's compiler name it the same way.
 	sequence_name : Str, Str -> Str
 	sequence_name = |table, column| "${table}_${column}_seq"
+
+	## As `sequence_name`, for a table of the schema `schema`: the sequence is
+	## in that schema, `<schema>.<table>_<column>_seq`, as `nextval` reads it
+	## (03 R402); with `schema` "" it is `sequence_name`. A dialect's
+	## `CreateSequence` writes the part before the first `.` as the schema.
+	sequence_name_in : Str, Str, Str -> Str
+	sequence_name_in = |schema, table, column| if (schema.is_empty()) Dialect.sequence_name(table, column) else "${schema}.${Dialect.sequence_name(table, column)}"
+
+	## The sequence of an identity column as the plan and `Sql.create` name
+	## it: `sequence_name_in` on a dialect whose `Migrations` set
+	## `sequence_in_schema`, else `sequence_name` (no schema).
+	sequence_of : Dialect.Spec, Str, Str, Str -> Str
+	sequence_of = |spec, schema, table, column| if (spec.migrations.?sequence_in_schema ?? Bool.False) Dialect.sequence_name_in(schema, table, column) else Dialect.sequence_name(table, column)
 
 	## `'text'`, with quotes doubled. NUL is refused: neither engine keeps it in text.
 	sql_string : Str -> Try(Str, Dialect.RenderError)

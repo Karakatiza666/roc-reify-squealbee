@@ -105,6 +105,14 @@ INSERT INTO amounts VALUES (1, '1.50', '2.25', '1.5'), (2, '-0.005', '3', NULL),
  (4, '-0.00', '0', '0.000'), (5, '2.5', '-2.5', NULL), (6, '-1.005', '1.005', '-1.005'),
  (7, '999999999999999999999.999999999999999999', '-0.15', '1.50');
 """,
+    # Phase 15, DuckDB (package M): `DECIMAL(p, s)` columns, each value with
+    # its column's scale; the rows of `dk_rows` in tests/differential/SecondCases.roc.
+    'numeric_duckdb': """
+CREATE TABLE amounts (id BIGINT PRIMARY KEY, a DECIMAL(20, 3) NOT NULL, b DECIMAL(20, 2) NOT NULL, c DECIMAL(10, 3));
+INSERT INTO amounts VALUES (1, '1.500', '2.25', '1.500'), (2, '-0.005', '3.00', NULL),
+ (3, '12345678901234567.890', '0.01', '-7.000'), (4, '0.000', '0.00', '0.000'), (5, '2.500', '-2.50', NULL),
+ (6, '-1.005', '1.01', '-1.005'), (7, '99999999999999999.999', '-0.15', '1.500');
+""",
     # Phase 15, SQL Server (`Def.numeric`, 03 R406): the same rows as
     # `ms_amount_rows` in tests/differential/SecondCases.roc.
     'numeric_mssql': """

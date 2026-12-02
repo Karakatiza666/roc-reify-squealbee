@@ -289,8 +289,8 @@ Postgres :: {}.{
 	## statements that make them (`CREATE TYPE`, `CREATE DOMAIN`), which
 	## `Sql.setup` runs in order; a migration file holds them by hand (03
 	## R62). Its capability is `native_types`:
-	## `Sql.Db(AppDialect, Postgres.Caps({ native_types : {} }))`. PostgreSQL
-	## only: on another dialect it is a plugin conflict.
+	## `Sql.Db(AppDialect, Postgres.Caps({ native_types : {} }))`. PostgreSQL,
+	## DuckDB (`CREATE TYPE .. AS ENUM`, 03 R416) and MySQL; on SQLite and SQL Server it is a plugin conflict (03 R415).
 	native_types : List(Postgres.NativeType), List(Str) -> Dialect.Plugin
 	native_types = |types, setup| {
 		..Dialect.plugin("native_types", "native_types"),
@@ -331,7 +331,7 @@ native_column = |ty, id, name| {
 native_setup_node : Dialect.Node
 native_setup_node = {
 	name: "setup",
-	dialects: ["postgres"],
+	dialects: ["postgres", "duckdb"],
 	render: |_, node, _| match node.attrs {
 		[{ key: "sql", value }] => Ok(Dialect.Pieces.text(value))
 		_ => Err(Invalid("a setup statement of native_types has one `sql` text"))

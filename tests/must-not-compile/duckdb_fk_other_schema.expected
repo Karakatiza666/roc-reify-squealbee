@@ -1,0 +1,3 @@
+duckdb_fk_other_schema.roc:23:1
+compile time crash
+schema refused: the table `entries`: a foreign key to a table of another schema (DuckDB: not supported) has no form on duckdb
