@@ -69,12 +69,45 @@ pg_part() {
 	return 1
 }
 
-if { [ "$#" != 0 ] || e2e_part uniques; } && ! { [ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/uniques" ]; }; then
-roc_capped build tests/e2e/uniques.roc --output="$out/uniques" >"$out/uniques.build.log" 2>&1 || {
-	cat "$out/uniques.build.log"
-	exit 1
+# Whether the selected parts run the app $1 (cli, search or uniques), so that
+# a run builds only what it runs (N-15.22): `E2E_PG_PARTS=numeric` builds
+# neither cli nor search. E2E_BUILD_ONLY=1 with a LIBRARY builds all three.
+runs_app() {
+	local app="$1" lib
+	shift
+	if [ "$#" = 0 ]; then
+		case "$app" in
+		cli | search) e2e_part cli ;;
+		*) e2e_part uniques ;;
+		esac
+		return
+	fi
+	[ -n "${E2E_BUILD_ONLY:-}" ] && return 0
+	for lib in "$@"; do
+		case "$lib" in
+		# cli pg, uniques pg: the part cli.
+		postgres) [ "$app" != search ] && pg_part cli && return 0 ;;
+		duckdb | mysql | mssql) [ "$app" != search ] && return 0 ;;
+		# A SQLite library: tests/e2e.py runs cli and search.
+		*) [ "$app" != uniques ] && return 0 ;;
+		esac
+	done
+	return 1
 }
-fi
+# Builds the app $1 from $2 when the selected parts run it, unless
+# E2E_NO_BUILD=1 and its binary is there.
+build_app() {
+	local app="$1" src="$2"
+	shift 2
+	runs_app "$app" "$@" || return 0
+	[ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/$app" ] && return 0
+	roc_capped build "$src" --output="$out/$app" >"$out/$app.build.log" 2>&1 || {
+		cat "$out/$app.build.log"
+		exit 1
+	}
+}
+
+build_app uniques tests/e2e/uniques.roc "$@"
 if [ "$#" = 0 ] && e2e_part uniques; then
 	echo "# unique keys, basic-cli's SQLite"
 	"$CAPPED" 2G 60 "$out/uniques" lite
@@ -85,16 +118,8 @@ if [ "$#" = 0 ] && e2e_part uniques; then
 	echo "# one row, raw rows, the reply check, basic-cli's SQLite"
 	"$CAPPED" 2G 60 "$out/rows" lite
 fi
-if { [ "$#" != 0 ] || e2e_part cli; } && ! { [ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/cli" ] && [ -x "$out/search" ]; }; then
-roc_capped build tests/e2e/cli.roc --output="$out/cli" >"$out/cli.build.log" 2>&1 || {
-	cat "$out/cli.build.log"
-	exit 1
-}
-roc_capped build tests/search/cli.roc --output="$out/search" >"$out/search.build.log" 2>&1 || {
-	cat "$out/search.build.log"
-	exit 1
-}
-fi
+build_app cli tests/e2e/cli.roc "$@"
+build_app search tests/search/cli.roc "$@"
 if [ -n "${E2E_BUILD_ONLY:-}" ]; then
 	build_nested
 	exit 0
