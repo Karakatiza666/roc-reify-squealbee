@@ -64,6 +64,24 @@ Dialect :: {}.{
 		## as the comparisons of `Postgres.Timestamptz` (03 R24).
 		functions ?: List(Dialect.Function),
 
+		## Optional, absent: none. Functions and operators of the package that
+		## have no exact form on this engine, by identity (`Code.prim`), each
+		## with the reason: a lambda that calls one stops the build with
+		## "`Sql.Numeric.times` has no exact form on mysql: <why>" (03 R408).
+		## For an engine whose arithmetic gives another result than Roc's,
+		## such as `Sql.Numeric.times` on MySQL (its scale is capped at 30).
+		refused_prims ?: List({ prim : Code.PrimId, why : Str }),
+
+		## Optional, absent: none. The form of a captured `Sql.Numeric` (03
+		## R407): a value of a lambda has no column, so its placeholder has no
+		## precision; with this field it is written as `DECIMAL(precision,
+		## scale)`, the widest form of the engine (DuckDB `{ precision: 38,
+		## scale: 18 }`). A value that does not fit that form (more places, or
+		## more integer digits) is a `Bind` error before anything is sent; it is
+		## never rounded. Without the field such a placeholder is the
+		## renderer's matter (PostgreSQL `$1::NUMERIC`, or a refusal).
+		numeric_any ?: { precision : U16, scale : U16 },
+
 		## Statements a connection runs when it opens, before each plugin's
 		## (05 §11): `SET TimeZone = 'UTC'`, `PRAGMA foreign_keys = ON`.
 		on_connect : List(Str),
@@ -325,8 +343,14 @@ Dialect :: {}.{
 		stmt : Dialect.Renderer, Ast.Stmt -> Try(Dialect.Pieces, Dialect.RenderError)
 		stmt = |r, s| (r.spec.compiler.stmt)(r, s)
 
+		## An expression. A placeholder of a `Sql.Numeric` value reaches the
+		## dialect's hook with the type `Dialect.slot_type` gives it (03 R407).
 		expr : Dialect.Renderer, Ast.Expr -> Try(Dialect.Pieces, Dialect.RenderError)
-		expr = |r, e| (r.spec.compiler.expr)(r, e)
+		expr = |r, e| match e {
+			Slot(s) => (r.spec.compiler.expr)(r, Slot({ ..s, ty: Dialect.slot_type(r.spec, s.ty) }))
+			InSlot(i) => (r.spec.compiler.expr)(r, InSlot({ ..i, item: Dialect.slot_type(r.spec, i.item) }))
+			_ => (r.spec.compiler.expr)(r, e)
+		}
 
 		source : Dialect.Renderer, Ast.Source -> Try(Dialect.Pieces, Dialect.RenderError)
 		source = |r, s| (r.spec.compiler.source)(r, s)
@@ -577,7 +601,22 @@ Dialect :: {}.{
 	## What a dialect without a `NUMERIC` of any precision refuses: a
 	## `Sql.Numeric` column or value without `Def.numeric` (03 R298, R309).
 	numeric_refused : Str
-	numeric_refused = "a `Sql.Numeric` without `Def.numeric` (an exact decimal of any precision; only PostgreSQL has it yet)"
+	numeric_refused = "a `Sql.Numeric` without `Def.numeric` (an exact decimal of any precision: PostgreSQL's `NUMERIC`; DuckDB, MySQL and SQL Server need `Def.numeric(c, p, s)`)"
+
+	## The SQL type a placeholder of type `ty` takes on the dialect of `spec`:
+	## a `Sql.Numeric` value (precision 0), alone or as the item of a list,
+	## takes the form `numeric_any` when the spec sets it (03 R407); any
+	## other type is itself.
+	slot_type : Dialect.Spec, Ast.SqlType -> Ast.SqlType
+	slot_type = |spec, ty| match spec.?numeric_any {
+		Ok(form) =>
+			match ty {
+				Numeric(n) if n.precision == 0 => Numeric(form)
+				ArrayOf(Numeric(n)) if n.precision == 0 => ArrayOf(Numeric(form))
+				_ => ty
+			}
+		Err(_) => ty
+	}
 
 	## A plugin that adds only a capability: start from it and set the other fields.
 	## `{ ..Dialect.plugin("tenancy", "tenancy"), extras: [..], transforms: [..] }`

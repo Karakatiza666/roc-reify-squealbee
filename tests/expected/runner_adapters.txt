@@ -54,4 +54,12 @@ ok    captured, no RETURNING, one statement
 ok    captured, one transaction
 # positional_placeholders: an input read twice is two placeholders and two plan entries
 ok    positional
+# numeric_any: a captured Sql.Numeric is DECIMAL(38, 18) in the text and in the slot plan; a value that does not fit is a Bind error, and nothing is sent (03 R407)
+ok    numeric_any, form
+ok    numeric_any, fits
+ok    numeric_any, too many places
+ok    numeric_any, too many integer digits
+ok    numeric_any, captured rows
+  > SET TimeZone = 'UTC'
+ok    numeric_any, nothing sent
 all adapter cases passed

@@ -134,9 +134,16 @@ Sql :: {}.{
 			if spec.capabilities.contains(p.capability) {
 				$found = $found.append("the plugin ${p.name} declares the capability ${p.capability}, which the dialect ${spec.name} already has")
 			}
-			# Native enum and domain types are PostgreSQL's (03 R305).
-			if p.name == "native_types" and spec.name != "postgres" {
-				$found = $found.append("the plugin native_types (`Postgres.native_types`) is for PostgreSQL; ${spec.name} has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)")
+			# Native enum and domain types: PostgreSQL's, DuckDB's `CREATE TYPE`,
+			# MySQL's inline `ENUM` (03 R305, R415).
+			if p.name == "native_types" and !["postgres", "duckdb", "mysql"].contains(spec.name) {
+				$found = $found.append(
+					if spec.name == "mssql" {
+						"the plugin native_types is for PostgreSQL, DuckDB and MySQL; SQL Server has no enum types and cannot CAST to an alias type: use a tag union without payloads"
+					} else {
+						"the plugin native_types (`Postgres.native_types`) is for PostgreSQL; ${spec.name} has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"
+					},
+				)
 			}
 			for x in p.types {
 				if spec.types.any(|y| y.type == x.type) or Sql.column_types.any(|y| y.type == x.type) {
@@ -3408,7 +3415,7 @@ env_for = |cfg| {
 		Ok(_) => Ok({})
 		Err(e) => Err(e.message())
 	}
-	{ prims: Sql.prims, dec, stored: Ok({}), types: Sql.types_of(cfg), functions: Sql.numeric_functions.concat(cfg.spec().?functions ?? []).concat(cfg.plugins().join_map(|p| p.functions)) }
+	{ prims: Sql.prims, dec, stored: Ok({}), types: Sql.types_of(cfg), functions: Sql.numeric_functions.concat(cfg.spec().?functions ?? []).concat(cfg.plugins().join_map(|p| p.functions)), refused: cfg.spec().?refused_prims ?? [], dialect: cfg.spec().name }
 }
 
 explicit : [NullsFirst, NullsLast] -> [ByDirection, NullsFirst, NullsLast]
@@ -5636,6 +5643,10 @@ expect Sql.conflicts(test_spec, [plugin("a", "vec", []), plugin("b", "vec", [])]
 expect Sql.conflicts(test_spec, [plugin("a", "a", [{ name: "tenant", ty: BigInt }]), plugin("b", "b", [{ name: "tenant", ty: Text }])]) == ["the plugins a and b both declare the extra tenant"]
 expect Sql.conflicts(test_spec, [plugin("a", "returning", [])]) == ["the plugin a declares the capability returning, which the dialect test already has"]
 expect Sql.config(test_spec, [plugin("a", "a", [])]).capabilities() == ["test", "returning", "a"]
+# `native_types` on PostgreSQL, DuckDB and MySQL only (03 R415).
+expect ["postgres", "duckdb", "mysql"].all(|name| Sql.conflicts({ ..test_spec, name }, [plugin("native_types", "native_types", [])]) == [])
+expect Sql.conflicts({ ..test_spec, name: "mssql" }, [plugin("native_types", "native_types", [])]) == ["the plugin native_types is for PostgreSQL, DuckDB and MySQL; SQL Server has no enum types and cannot CAST to an alias type: use a tag union without payloads"]
+expect Sql.conflicts({ ..test_spec, name: "sqlite" }, [plugin("native_types", "native_types", [])]) == ["the plugin native_types (`Postgres.native_types`) is for PostgreSQL; sqlite has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"]
 
 # Functions, types and nodes (05 §7.6).
 fn_plugin : Str, Str, Code.PrimId -> Dialect.Plugin
