@@ -39,8 +39,8 @@ SecondCases :: [].{
 	mssql = [
 		{ name: "schemas_create_mssql", target: "mssql", setup: ms_steps(Sql.create(ms_schema).to_sql()), steps: ms_writes.concat(ms_steps(ms_joined.to_sql())), refused: "", want: ms_joined_rows },
 		{ name: "schemas_plan_mssql", target: "mssql", setup: ms_planned, steps: ms_writes.concat(ms_steps(ms_joined.to_sql())), refused: "", want: ms_joined_rows },
-		{ name: "schemas_fk_other_schema_mssql", target: "mssql", setup: ms_steps(Sql.create(ms_schema).to_sql()), steps: ["INSERT INTO [orders] ([item], [count]) VALUES (9, 1)"], refused: "fk", want: [] },
-		{ name: "decimal_round_trip_mssql", target: "mssql", setup: ms_steps(Sql.create([ms_prices_def]).to_sql()), steps: ["INSERT INTO [prices] ([amount], [rate]) VALUES (12.345, 1.5), (-0.5, 123456789012345678.123456789012345678)", "SELECT [id], CAST([amount] AS NVARCHAR(50)) AS [amount], CAST([rate] AS NVARCHAR(50)) AS [rate] FROM [prices]"], refused: "", want: ["{\"id\":1,\"amount\":\"12.35\",\"rate\":\"1.500000000000000000\"}", "{\"id\":2,\"amount\":\"-0.50\",\"rate\":\"123456789012345678.123456789012345678\"}"] },
+		{ name: "schemas_fk_other_schema_mssql", target: "mssql", setup: ms_steps(Sql.create(ms_schema).to_sql()), steps: ["INSERT INTO [ms_lab].[tags] ([id], [label]) VALUES (7, N'red')", "INSERT INTO [orders] ([item], [tag], [count]) VALUES (9, 7, 1)"], refused: "fk", want: [] },
+		{ name: "decimal_round_trip_mssql", target: "mssql", setup: ms_steps(Sql.create([ms_prices_def]).to_sql()), steps: ["INSERT INTO [prices] ([amount], [rate]) VALUES (12.345, 1.5), (-0.5, 123456789012345678.123456789012345678)", "SELECT N'x' + CAST([amount] AS NVARCHAR(50)) AS [amount], [id], N'x' + CAST([rate] AS NVARCHAR(50)) AS [rate] FROM [prices]"], refused: "", want: ["{\"amount\":\"x12.35\",\"id\":1,\"rate\":\"x1.500000000000000000\"}", "{\"amount\":\"x-0.50\",\"id\":2,\"rate\":\"x123456789012345678.123456789012345678\"}"] },
 		{ name: "decimal_too_large_mssql", target: "mssql", setup: ms_steps(Sql.create([ms_prices_def]).to_sql()), steps: ["INSERT INTO [prices] ([amount], [rate]) VALUES (12345678901234567890123456789.00, 0)"], refused: "range", want: [] },
 	]
 }

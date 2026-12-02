@@ -45,8 +45,8 @@ SecondCases :: [].{
 	## render (03 R406).
 	mssql : List(Case.T)
 	mssql = [
-		{ ..Case.base, name: "numeric_precision_mssql", rule: "numeric", on: ["mssql"], stmts: [ms_decimal_table(40, 2)], error: "SQL Server's most precision is 38" },
-		{ ..Case.base, name: "numeric_dec_form_mssql", rule: "numeric", on: ["mssql"], stmts: [ms_decimal_table(39, 18), Ddl(DropTable({ schema: "", name: "dn", if_present: Bool.False }))], want: [] },
+		{ ..Case.base, name: "numeric_precision_mssql", rule: "mssql_numeric_ddl", on: ["mssql"], stmts: [ms_decimal_table(40, 2)], error: "SQL Server's most precision is 38" },
+		{ ..Case.base, name: "numeric_dec_form_mssql", rule: "mssql_numeric_ddl", on: ["mssql"], stmts: [ms_decimal_table(39, 18), Ddl(DropTable({ schema: "", name: "dn", if_present: Bool.False }))], want: [] },
 	]
 
 	## `Sql.Numeric` on SQL Server (03 R407, R408), on the fixture
