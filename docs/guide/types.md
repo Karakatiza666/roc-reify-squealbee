@@ -168,14 +168,12 @@ positive_int_type = Code.proxy()
 ## The config: each Roc type and the SQL name of its type, and the statements
 ## that make the types (`Sql.setup`).
 config : Sql.Config
-config = Postgres.config(
-	[
-		Postgres.native_types(
-			[Postgres.native_type(mood_type, "mood", Code.prim(Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(PositiveInt.is_eq))],
-			["CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)"],
-		),
-	],
-)
+config = Postgres.config([
+	Postgres.native_types(
+		[Postgres.native_type(mood_type, "mood", Code.prim(Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(PositiveInt.is_eq))],
+		["CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)"],
+	),
+])
 
 App :: {}.{
 	sql_config : {} -> Sql.Config
@@ -183,6 +181,7 @@ App :: {}.{
 }
 
 Pg : Sql.Db(App, Postgres.Caps({ native_types : {} }))
+
 ```
 
 A column of a mapped type is written with the type's name in DDL, with no `CHECK` of the package (the database checks the labels or the domain's rule), and a captured value binds with a cast to it:
