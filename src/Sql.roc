@@ -294,7 +294,7 @@ Sql :: {}.{
 	## A handle for the table `name` in the schema `schema`: `"app"."users"`
 	## in every statement, its DDL and the migration plans (03 R304). A table
 	## of `Sql.table` has no schema: the session's `search_path` finds it.
-	## Needs the capability `schemas` (PostgreSQL). An empty schema, or a
+	## Needs the capability `schemas` (PostgreSQL, DuckDB, MySQL, SQL Server). An empty schema, or a
 	## byte 0 in either name, stops the build (a table handle is a top-level
 	## constant).
 	##
@@ -620,7 +620,7 @@ Sql :: {}.{
 	## preferred. It
 	## reads the names that the package gives keys in DDL (`<t>_pkey`,
 	## `<t>_<columns>_unique`), MySQL's `<t>.PRIMARY` and SQLite's
-	## `<t>.<column>` list. DuckDB names no key (03 R137): `Unnamed`. A key
+	## `<t>.<column>` list. DuckDB names no key (03 R137) but its columns: the one key with exactly those columns, else `Unnamed` (R401). A key
 	## that the schema does not define, such as an index made by hand, is
 	## `NotInSchema` with the engine's name; another error is `NotUnique`.
 	## A table of `Sql.table_in` is `table: "<schema>.<name>"`.
@@ -639,8 +639,16 @@ Sql :: {}.{
 			# of the schema it names, else one with no schema (the `search_path`'s).
 			exact = tables.keep_if(|t| t.name == info.table and t.schema == info.schema and !info.schema.is_empty())
 			named = if (exact.is_empty()) tables.keep_if(|t| t.name == info.table and t.schema.is_empty()) else exact
-			match Schema.unique_key(if (named.is_empty()) tables else named, constraint) {
+			among = if (named.is_empty()) tables else named
+			match Schema.unique_key(among, constraint) {
 				Ok(k) => Ok(k)
+				# No name, but the key's columns (DuckDB, 03 R401): the one key
+				# with exactly those columns.
+				Err(Unnamed) if !info.column.is_empty() =>
+					match Schema.unique_by_columns(among, info.column.split_on(", ")) {
+						Ok(k) => Ok(k)
+						Err(Unnamed) => Err(Unnamed)
+					}
 				Err(Unnamed) => Err(Unnamed)
 				Err(NotInSchema(n)) => Err(NotInSchema(n))
 			}

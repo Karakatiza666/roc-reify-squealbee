@@ -692,6 +692,13 @@ Dialect :: {}.{
 	sequence_name : Str, Str -> Str
 	sequence_name = |table, column| "${table}_${column}_seq"
 
+	## As `sequence_name`, for a table of the schema `schema`: the sequence is
+	## in that schema, `<schema>.<table>_<column>_seq`, as `nextval` reads it
+	## (03 R402); with `schema` "" it is `sequence_name`. A dialect's
+	## `CreateSequence` writes the part before the first `.` as the schema.
+	sequence_name_in : Str, Str, Str -> Str
+	sequence_name_in = |schema, table, column| if (schema.is_empty()) Dialect.sequence_name(table, column) else "${schema}.${Dialect.sequence_name(table, column)}"
+
 	## `'text'`, with quotes doubled. NUL is refused: neither engine keeps it in text.
 	sql_string : Str -> Try(Str, Dialect.RenderError)
 	sql_string = |s|

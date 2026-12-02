@@ -61,7 +61,7 @@ main! = |args| {
 		"duck" => {
 			conn : Sql.Conn(Uniques.Duck)
 			conn = Sql.connect!(pipe_driver(0)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
-			Uniques.run!(conn, Uniques.duck_schema, Bool.False, report!)
+			Uniques.run!(conn, Uniques.duck_schema, Bool.True, report!)
 		}
 		"my" => {
 			conn : Sql.Conn(Uniques.My)
