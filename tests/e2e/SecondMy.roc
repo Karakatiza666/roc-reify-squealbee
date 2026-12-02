@@ -101,6 +101,14 @@ texts! = |conn, text| {
 	conn.run!(p).map_ok(|r| r.rows.map(|row| row.map(|x| Sql.Unchecked.cell_text(x.cell))))
 }
 
+## The drift that `verify!` finds, without the tables of the session's
+## database that the other checks made (`dl`, `my_p`, ..).
+drift! : Sql.Conn(My), List(Sql.Defined(My)) => Try(List(Str), Sql.Error)
+drift! = |conn, ds| {
+	others = ["dl", "my_c", "my_p", "my_prices", "my_feelings", "my_s", "my_accts", "my_items", "my_moved"]
+	conn.verify!(ds).map_ok(|found| found.map(Sql.drift_text).drop_if(|line| others.any(|t| line == "the table `${t}` is not in the schema")))
+}
+
 ## A server error's class with its name, and the `info` fields of the
 ## message (03 R397).
 Seen : { class : Str, code : Str, schema : Str, table : Str, column : Str, constraint : Str, detail : Str }
@@ -216,7 +224,7 @@ schemas! = |conn| {
 		conn.run!(Sql.insert(items, { acct: 1 }).ready()).map_ok(|_| {}),
 	]
 	joined = conn.run!(notes_of)
-	clean = conn.verify!(defs).map_ok(|ds| ds.map(Sql.drift_text))
+	clean = drift!(conn, defs)
 	ours = conn.run!(Sql.insert(accts, { email: "s@x" }).ready())
 	theirs = conn.run!(Sql.insert(other_accts, { email: "o@x" }).ready())
 	key_of = |r| match r {
@@ -227,7 +235,7 @@ schemas! = |conn| {
 	_ = exec!(conn, "ALTER TABLE reify_n_second.my_notes ADD COLUMN extra INT")
 	_ = exec!(conn, "CREATE DATABASE reify_n_unrelated")
 	_ = exec!(conn, "CREATE TABLE reify_n_unrelated.stray (a INT)")
-	drifted = conn.verify!(defs).map_ok(|ds| ds.map(Sql.drift_text))
+	drifted = drift!(conn, defs)
 	# A move to the second database keeps the rows.
 	_ = conn.run!(Sql.create([acct_def(moved_here)]))
 	_ = conn.run!(Sql.insert(moved_here, { email: "m@x" }).ready())
@@ -297,7 +305,7 @@ decimals! = |conn| {
 		Err(Bind({ message, .. })) => if (message.contains("does not fit DECIMAL(65, 30)")) "bind" else message
 		other => Str.inspect(other)
 	}
-	verified = conn.verify!([prices_def]).map_ok(|ds| ds.map(Sql.drift_text))
+	verified = drift!(conn, [prices_def])
 	check("decimals: the table", created, Ok({}))
 		.concat(check("decimals: the rows", written, List.repeat(Ok({}), 2)))
 		.concat(check("decimals: DECIMAL(65, 30) and DECIMAL(30, 2) read back with their scale", read, Ok([(wide, "1.50"), ("-0.000000000000000000000000000001", "-2.25")])))
@@ -332,7 +340,7 @@ enums! = |conn| {
 	read = conn.run!(Sql.from(feelings).order_by(|f| f.id, Asc).ready()).map_ok(|fs| fs.map(|f| f.mood.to_str()))
 	bad = seen(exec!(conn, "INSERT INTO my_feelings (mood) VALUES ('calm')"))
 	column_type = texts!(conn, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'my_feelings' AND COLUMN_NAME = 'mood'")
-	verified = conn.verify!([feelings_def]).map_ok(|ds| ds.map(Sql.drift_text))
+	verified = drift!(conn, [feelings_def])
 	check("enums: the table", created, Ok({}))
 		.concat(check("enums: the rows", written, List.repeat(Ok({}), 3)))
 		.concat(check("enums: the column is ENUM('Calm','Happy')", column_type, Ok([["enum('Calm','Happy')"]])))

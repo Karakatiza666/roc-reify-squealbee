@@ -1206,6 +1206,9 @@ My : Mysql.Db({})
 users : Sql.Table(My, { id : I64 }, { id : I64 })
 users = Sql.table("users")
 
+audit_log : Sql.Table(My, { id : I64 }, {})
+audit_log = Sql.table_in("audit", "log")
+
 ## The finished text of one statement, or the error's message.
 sql : Ast.Stmt -> Str
 sql = |s| match prepared(s).to_sql() {
@@ -1465,6 +1468,7 @@ expect {
 		and sql(Update({ ctes: [], schema: "app", table: "w", alias: "t1", set: [{ column: "a", value: Literal(Int(2)) }], from: Err(None), filter: Err(None), returning: [] })) == "UPDATE `app`.`w` AS `t1` SET `a` = 2"
 		and sql(Delete({ ctes: [], schema: "app", table: "w", alias: "t1", using: Err(None), filter: Err(None), returning: [] })) == "DELETE FROM `app`.`w` AS `t1`"
 }
+expect Sql.create([audit_log.define().identity(|x| x.id).done()]).to_sql().map_ok(|steps| steps.map(|x| x.sql)) == Ok(["CREATE DATABASE IF NOT EXISTS `audit` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", "CREATE TABLE `audit`.`log` (`id` BIGINT AUTO_INCREMENT NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"])
 expect planned(CreateSchema({ name: "audit" })) == "CREATE DATABASE IF NOT EXISTS `audit` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"
 expect planned(SetSchema({ schema: "app", table: "t", to: "audit" })) == "RENAME TABLE `app`.`t` TO `audit`.`t`" and planned(SetSchema({ schema: "", table: "t", to: "audit" })) == "RENAME TABLE `t` TO `audit`.`t`"
 expect planned(RenameTable({ schema: "audit", from: "t", to: "u" })) == "RENAME TABLE `audit`.`t` TO `audit`.`u`"
