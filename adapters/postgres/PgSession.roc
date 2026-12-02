@@ -445,6 +445,52 @@ reply = |r| {
 	rows: r.rows.map(|x| row(r.columns, x)),
 	affected: affected(r.tag),
 	tag: r.tag,
+	columns: r.columns.map(|c| { name: c.name, type_name: type_name(c.oid) }),
+}
+
+## The name of a column's type from its OID (03 R302): the built-in types the
+## package reads, their one-dimensional arrays as `<elem>[]`, else `oid:<n>`.
+type_name : U32 -> Str
+type_name = |oid| match oid {
+	16 => "bool"
+	17 => "bytea"
+	19 => "name"
+	20 => "int8"
+	21 => "int2"
+	23 => "int4"
+	25 => "text"
+	26 => "oid"
+	114 => "json"
+	700 => "float4"
+	701 => "float8"
+	1042 => "bpchar"
+	1043 => "varchar"
+	1082 => "date"
+	1083 => "time"
+	1114 => "timestamp"
+	1184 => "timestamptz"
+	1700 => "numeric"
+	2950 => "uuid"
+	3802 => "jsonb"
+	1000 => "bool[]"
+	1001 => "bytea[]"
+	1005 => "int2[]"
+	1007 => "int4[]"
+	1009 => "text[]"
+	1014 => "bpchar[]"
+	1015 => "varchar[]"
+	1016 => "int8[]"
+	1021 => "float4[]"
+	1022 => "float8[]"
+	1115 => "timestamp[]"
+	1182 => "date[]"
+	1183 => "time[]"
+	1185 => "timestamptz[]"
+	1231 => "numeric[]"
+	2951 => "uuid[]"
+	199 => "json[]"
+	3807 => "jsonb[]"
+	_ => "oid:${oid.to_str()}"
 }
 
 param : Dialect.Param -> PgWire.Value
@@ -508,6 +554,10 @@ affected = |tag| {
 }
 
 expect affected("INSERT 0 3") == 3
+expect type_name(20) == "int8"
+expect type_name(1007) == "int4[]"
+expect type_name(600) == "oid:600"
+expect reply({ columns: [{ name: "a", oid: 23 }, { name: "b", oid: 25 }], rows: [], tag: "SELECT 0", status: Idle }).?columns == Ok([{ name: "a", type_name: "int4" }, { name: "b", type_name: "text" }])
 expect affected("UPDATE 2") == 2
 expect affected("SELECT 5") == 0
 expect unhex("\\x00ff10".drop_prefix("\\x")) == [0, 255, 16]

@@ -1377,7 +1377,10 @@ Sql :: {}.{
 		## A statement that returns rows, each read as a `row`: a record whose
 		## fields name the columns of the reply, as a builder's rows are read.
 		## A column that is missing or does not fit its field is a `Decode`
-		## error when the statement runs.
+		## error when the statement runs. Before any row is read, two columns
+		## of one name are a `Decode` error; when the driver gives the reply's
+		## columns (PostgreSQL), so are a field with no column and a column
+		## whose type the field cannot read, also when there are no rows (03 R302).
 		query : Sql.Unchecked.Raw -> Sql.Prepared(Sql.Db(d, c), List(row)) where [d.Sql.Dialect, row.Sql.Readable]
 		query = |raw| {
 			D : d
@@ -1385,7 +1388,59 @@ Sql :: {}.{
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
 			x = unchecked_step((D.sql_config({}).spec().placeholder), raw.to_pieces(), result_columns(ty))
-			Prepared.(Code.Bound.of(Box.box(Ok({ steps: [x.step], pre: x.pre, read: read_list, nullable: Decode.nullable_columns(ty), atomic: Bool.False, batches: [] }))))
+			Prepared.(Code.Bound.of(Box.box(Ok({ steps: [x.step], pre: x.pre, read: read_unchecked, nullable: Decode.nullable_columns(ty), atomic: Bool.False, batches: [] }))))
+		}
+
+		## Rows read as they come (03 R301): the column names in order, and
+		## each row's cells by name. `columns` is the reply's columns when the
+		## driver gives them (PostgreSQL), else the names of the first row
+		## (none for a reply with no rows).
+		Rows : { columns : List(Str), rows : List(Dialect.Row) }
+
+		## A statement whose rows are read as they come, for an admin page or
+		## an export whose columns the program does not know when it is built.
+		## Read a cell with `cell`, as text with `cell_text`, or a whole row
+		## into a type with `read`.
+		##
+		## ```roc
+		## dump : Sql.Prepared(Pg, Sql.Unchecked.Rows)
+		## dump = Sql.Unchecked.rows("SELECT * FROM authors")
+		## ```
+		rows : Sql.Unchecked.Raw -> Sql.Prepared(Sql.Db(d, c), Sql.Unchecked.Rows) where [d.Sql.Dialect]
+		rows = |raw| {
+			D : d
+			# `*`: the request returns rows, whose columns the statement decides.
+			x = unchecked_step((D.sql_config({}).spec().placeholder), raw.to_pieces(), ["*"])
+			Prepared.(Code.Bound.of(Box.box(Ok({ steps: [x.step], pre: x.pre, read: read_raw_rows, nullable: [], atomic: Bool.False, batches: [] }))))
+		}
+
+		## The cell of the column `name` in a row.
+		cell : Dialect.Row, Str -> Try(Dialect.Cell, [NoColumn(Str)])
+		cell = |r, name| match r.find_first(|c| c.name == name) {
+			Ok(c) => Ok(c.cell)
+			Err(_) => Err(NoColumn(name))
+		}
+
+		## A cell as text: NULL as "", bytes as `\x` and lowercase hex, numbers
+		## and booleans as Roc writes them, a typed value as its text.
+		cell_text : Dialect.Cell -> Str
+		cell_text = |c| match c {
+			Null => ""
+			Bool(b) => if (b) "true" else "false"
+			Int(n) => n.to_str()
+			Real(f) => f.to_str()
+			Text(t) => t
+			Bytes(bs) => hex_text(bs)
+			Typed(x) => x.text
+		}
+
+		## One row read into a type, as `query` reads its rows: a column for
+		## each field, by name.
+		read : Dialect.Row -> Try(row, Sql.Error) where [row.Sql.Readable]
+		read = |r| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			Decode.row(r, Decode.nullable_columns(Code.ty_of(proxy))).map_err(decode_error)
 		}
 
 		## The text of a script: a string literal, which has no `${..}` (a
@@ -4265,6 +4320,47 @@ read_list = |nullable, replies| match replies {
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
 }
 
+## The decoder of `Sql.Unchecked.query` (03 R302): the reply's shape against
+## the row type (`Decode.shape`), then its rows. A top-level function with no
+## captures (03 R201).
+read_unchecked : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
+read_unchecked = |nullable, replies| match replies {
+	[reply] => {
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		match Decode.shape(reply, Code.ty_of(proxy)) {
+			Ok({}) => Decode.rows(reply, nullable).map_err(decode_error)
+			Err(p) => Err(decode_error(p))
+		}
+	}
+	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
+}
+
+## The decoder of `Sql.Unchecked.rows` (03 R301): the rows as they came, and
+## the column names from the reply's columns or its first row.
+read_raw_rows : List(Str), List(Dialect.Reply) -> Try(Sql.Unchecked.Rows, Sql.Error)
+read_raw_rows = |_, replies| match replies {
+	[reply] => {
+		columns = match reply.?columns {
+			Ok(cs) => cs.map(|c| c.name)
+			Err(_) => (reply.rows.first() ?? []).map(|c| c.name)
+		}
+		Ok({ columns, rows: reply.rows })
+	}
+	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
+}
+
+## Bytes as `\x` and two lowercase hex digits each (`Sql.Unchecked.cell_text`).
+hex_text : List(U8) -> Str
+hex_text = |bs| {
+	digits = "0123456789abcdef".to_utf8()
+	var $out = ['\\', 'x']
+	for b in bs {
+		$out = $out.append(digits.get((b // 16).to_u64()) ?? '0').append(digits.get((b % 16).to_u64()) ?? '0')
+	}
+	Str.from_utf8($out) ?? ""
+}
+
 ## The decoder of `ready_one` (03 R230): the first row of the one reply, or
 ## `NotFound` when it has none. A top-level function with no captures (03 R201).
 # Written with `rows.first()`, not a match on `read_list`'s result with the
@@ -5398,8 +5494,8 @@ expect {
 
 # Decoding the column types (R10): each reads its text form, NULL only through
 # `Try(_, [Null])`, and any other text is refused with the column's name.
-cell : Str, Dialect.Cell -> { name : Str, cell : Dialect.Cell }
-cell = |name, c| { name, cell: c }
+col_cell : Str, Dialect.Cell -> { name : Str, cell : Dialect.Cell }
+col_cell = |name, c| { name, cell: c }
 
 Stamped : { day : Sql.Date, at : Sql.Timestamp, clock : Sql.Time, key : Sql.Uuid, doc : Sql.JsonOf({ a : I64, b : List(Str) }) }
 
@@ -5407,7 +5503,7 @@ stamped : Dialect.Row -> Try(Stamped, Decode.Problem)
 stamped = |r| Decode.row(r, [])
 
 stamped_row : Str, Str, Str, Str -> Dialect.Row
-stamped_row = |day, at, clock, key| [cell("day", Text(day)), cell("at", Text(at)), cell("clock", Text(clock)), cell("key", Text(key)), cell("doc", Text("{\"a\":1,\"b\":[\"x\"]}"))]
+stamped_row = |day, at, clock, key| [col_cell("day", Text(day)), col_cell("at", Text(at)), col_cell("clock", Text(clock)), col_cell("key", Text(key)), col_cell("doc", Text("{\"a\":1,\"b\":[\"x\"]}"))]
 
 expect {
 	r = stamped(stamped_row("2024-02-29", "1969-12-31 23:59:59.5", "23:59:59.999999", "0f6c1b4e-2d3a-4b5c-8d9e-0a1b2c3d4e5f"))
@@ -5425,21 +5521,21 @@ expect stamped(stamped_row("2023-02-28", "2020-01-01T00:00:00Z", "00:00:00", "0F
 # A date stored as a number is refused, not converted.
 expect {
 	r : Try({ day : Sql.Date }, Decode.Problem)
-	r = Decode.row([cell("day", Int(19000))], [])
+	r = Decode.row([col_cell("day", Int(19000))], [])
 	r == Err(Decode({ column: "day", expected: "text", found: "the integer 19000" }))
 }
 
 # JSON that is not the declared shape.
 expect {
 	r : Try({ doc : Sql.JsonOf({ a : I64 }) }, Decode.Problem)
-	r = Decode.row([cell("doc", Text("{\"a\":\"one\"}"))], [])
+	r = Decode.row([col_cell("doc", Text("{\"a\":\"one\"}"))], [])
 	r.is_err()
 }
 
 # Nullable and optional column types: NULL is `Err(Null)`, or an absent field.
 expect {
 	r : Try({ day : Try(Sql.Date, [Null]), key ?: Sql.Uuid }, Decode.Problem)
-	r = Decode.row([cell("day", Null), cell("key", Null)], ["day"])
+	r = Decode.row([col_cell("day", Null), col_cell("key", Null)], ["day"])
 	match r {
 		Ok(x) => x.day == Err(Null) and x.?key.is_err()
 		Err(_) => Bool.False
@@ -5448,7 +5544,7 @@ expect {
 
 expect {
 	r : Try({ id : I64, key ?: Sql.Uuid }, Decode.Problem)
-	r = Decode.row([cell("id", Int(3)), cell("key", Text("11111111-2222-4333-8444-555555555555"))], [])
+	r = Decode.row([col_cell("id", Int(3)), col_cell("key", Text("11111111-2222-4333-8444-555555555555"))], [])
 	match r {
 		Ok(x) => x.id == 3 and x.?key.map_ok(|k| k.to_str()) == Ok("11111111-2222-4333-8444-555555555555")
 		Err(_) => Bool.False
@@ -5466,22 +5562,43 @@ expect {
 # `Sql.Numeric` (03 R298): text with its scale, an integer; `NaN` and a real are refused.
 expect {
 	r : Try({ n : Sql.Numeric, i : Sql.Numeric, o : Try(Sql.Numeric, [Null]) }, Decode.Problem)
-	r = Decode.row([cell("n", Text("-1.50")), cell("i", Int(-7)), cell("o", Null)], ["o"])
+	r = Decode.row([col_cell("n", Text("-1.50")), col_cell("i", Int(-7)), col_cell("o", Null)], ["o"])
 	r.map_ok(|x| (x.n.to_str(), x.i.to_str(), x.o.is_err())) == Ok(("-1.50", "-7", Bool.True))
 }
 
 expect {
 	r : Try({ n : Sql.Numeric }, Decode.Problem)
-	r = Decode.row([cell("n", Text("NaN"))], [])
+	r = Decode.row([col_cell("n", Text("NaN"))], [])
 	r.map_ok(|x| x.n.to_str()) == Err(Decode({ column: "n", expected: "a valid value", found: "the text \"NaN\"" }))
 }
 
 expect {
 	r : Try({ n : Sql.Numeric }, Decode.Problem)
-	r = Decode.row([cell("n", Real(1.5))], [])
+	r = Decode.row([col_cell("n", Real(1.5))], [])
 	r.map_ok(|x| x.n.to_str()) == Err(Decode({ column: "n", expected: "an exact number (a Sql.Numeric)", found: "the real 1.5" }))
 }
 
 # A captured number binds as its text; `+` and `round_to` keep PostgreSQL's scales.
 expect Sql.Numeric.from_str("1.50").map_ok(|x| (x + Sql.Numeric.from_i64(2)).round_to(3).to_str()) == Ok("3.500")
 expect Sql.Numeric.from_dec(-2.25).to_str() == "-2.25"
+
+# Raw rows and the reply check of `Sql.Unchecked` (03 R301, R302).
+expect Sql.Unchecked.cell_text(Null) == "" and Sql.Unchecked.cell_text(Bytes([0, 171, 255])) == "\\x00abff" and Sql.Unchecked.cell_text(Bool(Bool.True)) == "true" and Sql.Unchecked.cell_text(Int(-3)) == "-3" and Sql.Unchecked.cell_text(Typed({ type_name: "uuid", text: "u" })) == "u"
+expect Sql.Unchecked.cell([col_cell("a", Int(1))], "a") == Ok(Int(1)) and Sql.Unchecked.cell([col_cell("a", Int(1))], "b") == Err(NoColumn("b"))
+expect {
+	r : Try({ a : I64, b : Try(Str, [Null]) }, Sql.Error)
+	r = Sql.Unchecked.read([col_cell("b", Null), col_cell("a", Int(4))])
+	r == Ok({ a: 4, b: Err(Null) })
+}
+expect read_raw_rows([], [{ rows: [[col_cell("x", Int(1)), col_cell("y", Text("t"))]], affected: 0, tag: "" }]) == Ok({ columns: ["x", "y"], rows: [[col_cell("x", Int(1)), col_cell("y", Text("t"))]] })
+expect read_raw_rows([], [{ rows: [], affected: 0, tag: "", columns: [{ name: "x", type_name: "int8" }] }]) == Ok({ columns: ["x"], rows: [] })
+expect {
+	r : Try(List({ a : I64 }), Sql.Error)
+	r = read_unchecked([], [{ rows: [], affected: 0, tag: "SELECT 0", columns: [{ name: "a", type_name: "text" }] }])
+	r == Err(Decode({ column: "a", expected: "an integer", found: "a column of type text" }))
+}
+expect {
+	r : Try(List({ a : I64 }), Sql.Error)
+	r = read_unchecked([], [{ rows: [[col_cell("a", Int(1)), col_cell("a", Int(2))]], affected: 0, tag: "SELECT 1" }])
+	r == Err(Decode({ column: "a", expected: "one column of this name", found: "2 columns" }))
+}
