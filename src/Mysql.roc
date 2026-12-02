@@ -249,6 +249,10 @@ Mysql :: {}.{
 			Call({ name: "strpos", args: [x, y], distinct: Bool.False }) => Ok(cat([t("INSTR("), r.expr(x)?, t(", "), r.expr(y)?, t(")")]))
 			# No `translate`; `LOWER` and `UPPER` map every letter of Unicode.
 			Call({ name: "translate", args: [x, Literal(Text(from)), Literal(Text(to))], distinct: Bool.False }) => r.expr(Dialect.translated(x, from, to))
+			# `round_to` with places that are not a literal: MySQL keeps the
+			# scale of the input (`ROUND(2.25, ?)` with 1 is `2.30`, Roc's is
+			# `2.3`), so it has no exact form (03 R460).
+			Call({ name: "round", args: [_, Cast({ to: Integer, .. })], distinct: Bool.False }) => Err(NoForm({ what: "`Sql.Numeric.round_to` with places that are not a literal (MySQL keeps the input's scale when the places are a parameter; write the places as a number)", dialect: r.dialect() }))
 			Aggregate(a) => aggregate(r, a)
 			Cast(c) => Ok(cat([t("CAST("), r.expr(c.value)?, t(" AS "), cast_type(r, c.to)?, t(")")]))
 			# Not the session time zone (19 §4).
@@ -1518,6 +1522,13 @@ expect {
 }
 expect sql(read(Compare({ op: Gt, left: col("d"), right: Slot({ at: 0, ty: Numeric({ precision: 0, scale: 0 }) }) }))) == "SELECT `t1`.`id` AS `id` FROM `t` AS `t1` WHERE (`t1`.`d` > CAST(? AS DECIMAL(65, 30)))"
 expect Mysql.spec.?numeric_any == Ok({ precision: 65, scale: 30 }) and (Mysql.spec.?refused_prims ?? []).map(|x| x.prim) == [Code.prim(Sql.Numeric.times)]
+
+# round_to: literal places only (03 R460).
+expect {
+	out = |places| sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Call({ name: "round", args: [col("b"), places], distinct: Bool.False }) }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) }))
+	out(Literal(Int(1))) == "SELECT round(`t1`.`b`, 1) AS `v` FROM `t` AS `t1`"
+		and out(Cast({ value: Slot({ at: 0, ty: BigInt }), to: Integer })).starts_with("ERROR: `Sql.Numeric.round_to` with places that are not a literal")
+}
 
 # An enum column (03 R417): its text, and no CAST to it.
 expect enum_text(["happy", "in_progress", "it's"]) == "ENUM('happy','in_progress','it''s')"

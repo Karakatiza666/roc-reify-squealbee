@@ -5,6 +5,7 @@
 ## translator builds from lambdas (`Case.Tr`: renders of that target only).
 ## tests/differential/main.roc prints them after the others, so a list that
 ## stays empty leaves tests/expected/differential.jsonl as it was.
+import sql.Ast
 import sql.Sql
 import sql.Mysql
 import Case
@@ -33,9 +34,26 @@ SecondCases :: [].{
 	duckdb_translated : List(Case.Tr)
 	duckdb_translated = []
 
-	## MySQL (`mysql`).
+	## MySQL (`mysql`). `round_to` with places that are not a literal (03
+	## R460): MySQL keeps the input's scale (`ROUND(2.25, ?)` with 1 is
+	## `2.30`), so the renderer refuses it.
 	mysql : List(Case.T)
-	mysql = []
+	mysql = [
+		{
+			name: "numeric_mysql_round_captured_refused",
+			rule: "numeric",
+			fixture: "numeric_mysql",
+			on: ["mysql"],
+			stmts: [Select({ ..Ast.select, outputs: [{ alias: "v", value: Call({ name: "round", args: [Column({ source: "t1", name: "b" }), Cast({ value: Slot({ at: 0, ty: BigInt }), to: Integer })], distinct: Bool.False }) }], source: Ok(Table({ schema: "", name: "amounts", alias: "t1" })) })],
+			inputs: [I(1)],
+			extras: [],
+			check: "",
+			want: [],
+			ordered: Bool.False,
+			error: "`Sql.Numeric.round_to` with places that are not a literal",
+			plain: Bool.False,
+		},
+	]
 
 	## `Sql.Numeric` on MySQL (03 R406 to R408): the arithmetic that MySQL
 	## computes as Roc does, on `DECIMAL(30, 3)` and `DECIMAL(30, 2)` columns
