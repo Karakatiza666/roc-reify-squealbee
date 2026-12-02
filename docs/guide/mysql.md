@@ -75,7 +75,8 @@ A `Sql.Numeric` column needs `Def.numeric(c, p, s)`: it is `DECIMAL(p, s)`. MySQ
 | `==`, `<`, `<=`, `>`, `>=` | Yes |
 | `+`, `-`, unary `-` | Yes. The scale of the result is the larger scale; a result too large for `DECIMAL(65, ..)` is error 1690 |
 | `*` | Refused at build time: MySQL caps the scale of a product at 30 places and can give a wrong product with no error. Multiply in Roc after the read, or use `Dec` |
-| `round_to(x, s)` | `ROUND(x, s)`, half away from zero (`ROUND(-1.555, 2)` is `-1.56`) |
+| `round_to(x, s)` with `s` a number in the code | `ROUND(x, s)`, half away from zero (`ROUND(-1.555, 2)` is `-1.56`) |
+| `round_to(x, s)` with `s` a captured value | Refused when the statement renders: with a parameter for the places, MySQL keeps the scale of `x` (`ROUND(2.25, ?)` with 1 is `2.30`, Roc's is `2.3`). Write the places as a number |
 
 A captured `Sql.Numeric` has no column, so it is bound as `CAST(? AS DECIMAL(65, 30))`, MySQL's widest form (03 R407). A value with more than 30 places or more than 35 integer digits does not fit: `run!` gives `Bind({ message: "the value .. does not fit DECIMAL(65, 30), ..", .. })` before anything is sent. It is never rounded.
 
