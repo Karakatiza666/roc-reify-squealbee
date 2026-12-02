@@ -481,7 +481,7 @@ fixture = |text| Sql.Unchecked.script(Sql.Unchecked.Script.from_text(text))
 expect seed.to_sql().map_ok(|steps| steps.map(|s| (s.sql, s.kind))) == Ok([("INSERT INTO authors (name) VALUES ('Ann; the first'); INSERT INTO authors (name) VALUES ('Bo')", Script)])
 ```
 
-A driver needs `script!` for it (the PostgreSQL drivers have it); on the SQLite drivers of this package a script is ``Unsupported("this driver cannot run a script: its connection has no `script!`")`` and nothing is sent ([errors](errors.md#run-time-errors)). A statement text that holds the byte 0 is refused before it is sent, on every driver.
+A driver needs `script!` for it (the PostgreSQL drivers and `SqliteCli` have it, [SQLite](sqlite.md#scripts)); on `SqliteServer` a script is ``Unsupported("this driver cannot run a script: its connection has no `script!`")`` and nothing is sent ([errors](errors.md#run-time-errors)). A statement text that holds the byte 0 is refused before it is sent, on every driver.
 
 ## Types
 
