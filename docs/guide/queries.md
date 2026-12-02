@@ -348,7 +348,7 @@ expect others_popular([1, 2], 3).checked().is_ok()
 
 ## Sequences and round trips
 
-`then`, `Sql.all`, `ready_paged()` and `atomic()` put statements in one `Prepared`. Each statement keeps its own text and its own result. What the runner sends depends on the steps and on the driver: a driver with `run_all!` (the PostgreSQL drivers of this package) sends several statements in one write, a flight, and reads their replies together.
+`then`, `Sql.all`, `ready_paged()` and `atomic()` put statements in one `Prepared`. Each statement keeps its own text and its own result. What the runner sends depends on the steps and on the driver: a driver with `run_all!` (the PostgreSQL drivers of this package; [a driver of your own](postgres.md#a-driver-of-your-own)) sends several statements in one write, a flight, and reads their replies together.
 
 | Sequence | PostgreSQL drivers (`run_all!`) | Other drivers |
 | --- | --- | --- |
@@ -439,7 +439,7 @@ On PostgreSQL the placeholders have no type, so the server infers each one from 
 
 ### Rows of any shape
 
-`Sql.Unchecked.rows(text)` reads rows whose columns the program does not know when it is built, such as an admin page or an export: the result is `Sql.Unchecked.Rows`, `{ columns, rows }`, the column names in order and each row as `Dialect.Row` (a list of `{ name, cell }`). `columns` comes from the driver's reply when it gives the columns (PostgreSQL: also for no rows), else from the first row (none for no rows). `Sql.Unchecked.cell(row, name)` is one cell (`Err(NoColumn(name))` when the row has none), `Sql.Unchecked.cell_text(cell)` a cell as text (`NULL` as `""`, bytes as `\x` and hex, numbers and booleans as Roc writes them), and `Sql.Unchecked.read(row)` one row read into a type, as `query` reads it.
+`Sql.Unchecked.rows(text)` reads rows whose columns the program does not know when it is built, such as an admin page or an export: the result is `Sql.Unchecked.Rows`, `{ columns, rows }`, the column names in order and each row as `Dialect.Row` (a list of `{ name, cell }`). `columns` comes from the driver's reply when it gives the columns (PostgreSQL: also for no rows; [a driver of your own](postgres.md#a-driver-of-your-own)), else from the first row (none for no rows). `Sql.Unchecked.cell(row, name)` is one cell (`Err(NoColumn(name))` when the row has none), `Sql.Unchecked.cell_text(cell)` a cell as text (`NULL` as `""`, bytes as `\x` and hex, numbers and booleans as Roc writes them), and `Sql.Unchecked.read(row)` one row read into a type, as `query` reads it.
 
 <!-- snippet: docs/guide/snippets/queries.roc#raw_rows -->
 ```roc

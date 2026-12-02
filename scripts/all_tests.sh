@@ -169,6 +169,8 @@ if part docs; then
 # cases (scripts/doc_snippets.py fails when a text differs). Every snippet app
 # compiles, and its expects pass; a shell snippet parses.
 python3 -I scripts/doc_snippets.py "$REPO" README.md docs/guide/*.md >"$TMPDIR/snippets.txt"
+# Each relative link and anchor of the docs names a file and a heading that exist.
+python3 -I scripts/doc_links.py README.md docs/guide/*.md postgres-wire/README.md examples/README.md
 for f in docs/guide/snippets/*.roc; do
 	grep -q '^app ' "$f" || continue
 	roc_capped check "$f"

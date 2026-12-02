@@ -40,6 +40,8 @@ top_posts = |min, n|
 
 ## The guide
 
+The [guide index](docs/guide/README.md) lists every section of every page. The [API reference](https://karakatiza666.github.io/roc-reify-squealbee/) gives each function and type of the five packages, from their doc comments (`roc docs`); the workflow `.github/workflows/docs.yml` builds it from `main`, and `scripts/api_docs.sh` builds the same pages locally, into `.tmp/api-docs/`.
+
 | Page | Topics |
 | --- | --- |
 | [Setup](docs/guide/setup.md) | The compiler, the bundles and their URLs, database types, connect, notes on this compiler |
@@ -67,6 +69,7 @@ Each Roc block in this README and in the guide is a file under `docs/guide/snipp
 | Compiler | the `reify` branch of [Karakatiza666/roc](https://github.com/Karakatiza666/roc) at `088b75882c` (`nightly-reify-2026-11-27-088b758`), pinned in `.roc-version` |
 | Engines in CI | PostgreSQL 15; PostgreSQL 15 with pgvector; SQLite 3.37.2 built without JSON1; the current SQLite; the SQLite of basic-cli 0.28.1 and basic-webserver 0.22.0; DuckDB 2.0.1; MySQL 8.4. SQL Server 2022 runs in `scripts/ci_local.sh` only |
 | Tests | `scripts/all_tests.sh`; the CI steps on this machine: `scripts/ci_local.sh [--budget]` |
+| API reference | `scripts/api_docs.sh [OUT]`: `roc docs` for each of the five packages, and an index page |
 | Bundles | `scripts/bundle.sh` builds the five release bundles; `scripts/bundle_test.sh` serves them on `127.0.0.1` and builds the consumers against their URLs |
 
 Inside this repository the packages import each other by relative path (`"../../src/main.roc"`). `scripts/bundle.sh` replaces each relative path with the dependency's release URL in a copy, then bundles it.
@@ -80,7 +83,7 @@ Inside this repository the packages import each other by relative path (`"../../
 | `postgres-wire/` | roc-postgres-wire, the PostgreSQL protocol, a package of its own with its own README, tests and scripts |
 | `external/` | Plugins and a dialect outside the package, with their own tests: what a third party writes |
 | `examples/` | `main.roc` (the query API, printed as the SQL of all five dialects), `shop/` (a JSON API on PostgreSQL and basic-webserver), `tasks/` (a command-line app on SQLite and basic-cli); each app with its migration tool and files. See [examples/README.md](examples/README.md) |
-| `docs/guide/` | The user guide and its snippets |
+| `docs/guide/` | The user guide ([index](docs/guide/README.md)) and its snippets |
 | `docs/design/` | The design (`05-design.md`), the user's decisions (`03-decisions.md`), and the findings of each phase |
 | `tests/` | The test harness and its cases: differential, DDL, writes, runner, migrations, must-not-compile; the end-to-end apps of both platforms (`e2e/`, `search/`) |
 | `scripts/` | Tests, budget, CI, bundles, a private PostgreSQL 15 and SQLite 3.37.2 for local runs. Each heavy job runs in a memory-capped scope (`scripts/capped.sh`) |

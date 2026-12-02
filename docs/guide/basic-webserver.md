@@ -49,7 +49,7 @@ Each `PgServer` connect is a new login, about 5 ms on localhost. basic-webserver
 
 ## A health check
 
-`conn.ping!()` answers whether the database is there and the session is not in a transaction. On PostgreSQL it is one Sync.
+`conn.ping!()` answers whether the database is there and the session is not in a transaction. On PostgreSQL it is one Sync ([`ping!`](postgres.md#ping)).
 
 <!-- snippet: docs/guide/snippets/webserver.roc#health -->
 ```roc
