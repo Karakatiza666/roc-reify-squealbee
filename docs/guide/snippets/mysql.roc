@@ -64,3 +64,5 @@ by_mood = |m| Sql.from(feelings).filter(|f| f.mood == m).select(|f| f.id).ready(
 
 expect Sql.create([feelings_def]).to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["CREATE TABLE `feelings` (`id` BIGINT AUTO_INCREMENT NOT NULL, `mood` ENUM('Calm','Happy') NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"])
 expect by_mood(Mood.from_tag(Calm)).to_sql().map_ok(|steps| steps.map(|s| s.sql)) == Ok(["SELECT `t1`.`id` AS `value` FROM `feelings` AS `t1` WHERE (`t1`.`mood` = ?)"])
+
+main! = |_args| Ok({})
