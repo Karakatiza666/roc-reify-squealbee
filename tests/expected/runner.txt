@@ -477,6 +477,25 @@ ok    ping, SELECT 1 refused by the busy guard
 ok    ping, connection lost
 # a statement text with the byte 0: Unsupported, nothing is sent (03 R291)
 ok    NUL in the text
+# preset: the driver's login already set the time zone, so connect! does not send SET TimeZone
+# prepare!: the statement's text is prepared once under its name; a second prepare! of the same text sends nothing
+  > (prepare r00388049c41e374ad011151c) SELECT "t1"."name" AS "name" FROM "people" AS "t1" WHERE ($1::BIGINT < "t1"."id")
+# run! of a prepared text: by its name, only the values; another text as before
+  > (execute r00388049c41e374ad011151c)  [Int(5)]
+ok    named run
+  > DELETE FROM "people" AS "t1" WHERE ("t1"."id" = $1::BIGINT)  [Int(4)]
+ok    unprepared run
+# the Conn before prepare! has no names
+  > SELECT "t1"."name" AS "name" FROM "people" AS "t1" WHERE ($1::BIGINT < "t1"."id")  [Int(6)]
+ok    no names before prepare
+# a Tx of the prepared Conn runs it by its name too, on the pinned connection
+  > BEGIN
+  > (execute r00388049c41e374ad011151c)  [Int(7)]
+  > COMMIT
+ok    named run in a transaction
+# a driver with no prepare!: the connection is unchanged
+  > SELECT "t1"."born" AS "born", "t1"."name" AS "name", "t1"."team" AS "team" FROM "people" AS "t1" WHERE (?1 < "t1"."id")  [Int(3)]
+ok    no prepare!
 # close! gives the connection back
   > (release)
 all runner cases passed

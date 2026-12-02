@@ -11,6 +11,9 @@ import Scram
 ## | `execute!` | Parse, Bind, Describe, Execute, Sync (the extended protocol, unnamed statement and portal); until ReadyForQuery |
 ## | `simple!` | Query (the simple protocol, several statements in one text); until ReadyForQuery |
 ## | `pipeline!` | Parse, Bind, Describe, Execute for each of several statements, then one Sync, in one write; until ReadyForQuery |
+## | `prepare!` | Close (statement), Parse of a named statement, Sync; until ReadyForQuery |
+## | `execute_prepared!` | Bind (of a named statement), Describe, Execute, Sync; until ReadyForQuery |
+## | `prepare_execute!` | Close, Parse, Bind, Describe, Execute, Sync of a named statement in one write; until ReadyForQuery |
 ## | `status!` | Sync alone: the session's transaction status, from ReadyForQuery |
 ## | `terminate!` | Terminate |
 ## | `cancel!` | CancelRequest, on a second stream to the same server |
@@ -284,6 +287,85 @@ PgWire :: [].{
 		}
 	}
 
+	## Prepares `sql` on the session under the name `name` (Close of the
+	## statement `name`, Parse, Sync, in one write): from then on
+	## `execute_prepared!` runs it with no parse. The name lasts until the
+	## session ends (or `DEALLOCATE`). A statement that the session has under
+	## the name already is replaced: the server does not refuse a Close of a
+	## name it does not have, and PgBouncer closes a client that parses a name
+	## twice. A 42P05 ("already exists") is success too. A byte 0 in the name
+	## or the text is `Protocol`, and nothing is sent.
+	prepare! : PgWire.Transport, Str, Str => Try({}, PgWire.Error)
+	prepare! = |stream, name, sql| {
+		PgWire.nul_free("statement name", name)?
+		PgWire.nul_free("statement text", sql)?
+		send!(stream, PgWire.prepared_message(name, sql))?
+		match PgWire.receive!(stream) {
+			Ok(_) => Ok({})
+			Err(Server(e)) if e.code == "42P05" => Ok({})
+			Err(e) => Err(e)
+		}
+	}
+
+	## Runs the statement prepared under `name` with these values (Bind,
+	## Describe, Execute, Sync) and waits for its result, as `execute!`. A name
+	## that the session does not have is the server error 26000.
+	execute_prepared! : PgWire.Transport, Str, List(PgWire.Value) => Try(PgWire.Reply, PgWire.Error)
+	execute_prepared! = |stream, name, params| {
+		PgWire.nul_free("statement name", name)?
+		send!(stream, PgWire.bound(name, params).concat(PgWire.message('S', [])))?
+		PgWire.receive!(stream)
+	}
+
+	## Prepares `sql` under `name` and runs it with these values, in one write
+	## (Close, Parse, Bind, Describe, Execute, Sync), and waits for its result:
+	## for a session that lost the name (26000). Behind PgBouncer in
+	## transaction mode the write is one unit, so the statement runs on the
+	## server connection that parsed it.
+	prepare_execute! : PgWire.Transport, Str, Str, List(PgWire.Value) => Try(PgWire.Reply, PgWire.Error)
+	prepare_execute! = |stream, name, sql, params| {
+		PgWire.nul_free("statement name", name)?
+		PgWire.nul_free("statement text", sql)?
+		send!(stream, PgWire.prepared_run(name, sql, params))?
+		PgWire.receive!(stream)
+	}
+
+	## The messages of `prepare_execute!`: `prepare!`'s without its Sync, then
+	## `execute_prepared!`'s.
+	prepared_run : Str, Str, List(PgWire.Value) -> List(U8)
+	prepared_run = |name, sql, params| {
+		prep = PgWire.prepared_message(name, sql)
+		prep.take_first(prep.len() - 5).concat(PgWire.bound(name, params)).concat(PgWire.message('S', []))
+	}
+
+	## The messages of `prepare!`: Close (statement `name`), Parse, Sync.
+	prepared_message : Str, Str -> List(U8)
+	prepared_message = |name, sql| PgWire.message('C', ['S'].concat(cstr(name))).concat(PgWire.parse_named(name, sql)).concat(PgWire.message('S', []))
+
+	## Parse of a named statement, with no parameter types (the server infers them).
+	parse_named : Str, Str -> List(U8)
+	parse_named = |name, sql| PgWire.message('P', cstr(name).concat(cstr(sql)).concat(be16(0)))
+
+	## Bind of the unnamed portal to the statement `name`, Describe (portal) and
+	## Execute (no row limit), with no Sync: `extended` without its Parse and Sync.
+	bound : Str, List(PgWire.Value) -> List(U8)
+	bound = |name, params| {
+		values = params.fold(
+			[],
+			|acc, p| match p {
+				Null => acc.concat(be32(0xFFFFFFFF))
+				Text(t) => {
+					bytes = t.to_utf8()
+					acc.concat(be32(bytes.len().to_u32_wrap())).concat(bytes)
+				}
+			},
+		)
+		bind = PgWire.message('B', cstr("").concat(cstr(name)).concat(be16(0)).concat(be16(params.len().to_u16_wrap())).concat(values).concat(be16(0)))
+		describe = PgWire.message('D', ['P'].concat(cstr("")))
+		execute = PgWire.message('E', cstr("").concat(be32(0)))
+		bind.concat(describe).concat(execute)
+	}
+
 	## The session's transaction status: a Sync alone, answered by ReadyForQuery.
 	status! : PgWire.Transport => Try(PgWire.Status, PgWire.Error)
 	status! = |stream| {
@@ -442,9 +524,9 @@ PgWire :: [].{
 					_ => Err(Protocol("a ReadyForQuery with an unknown status"))
 				}
 			# ParameterStatus, NoticeResponse, ParseComplete, BindComplete,
-			# NoData, EmptyQueryResponse, ParameterDescription,
+			# CloseComplete, NoData, EmptyQueryResponse, ParameterDescription,
 			# NotificationResponse, PortalSuspended.
-			'S' | 'N' | '1' | '2' | 'n' | 'I' | 't' | 'A' | 's' => Ok(Ignored)
+			'S' | 'N' | '1' | '2' | '3' | 'n' | 'I' | 't' | 'A' | 's' => Ok(Ignored)
 			_ => Err(Protocol("an unexpected backend message `${Str.from_utf8_lossy([kind])}`"))
 		}
 }
@@ -471,6 +553,41 @@ expect {
 		$out
 	}
 	bytes == one.concat(two).concat(['S', 0, 0, 0, 4]) and kinds(bytes) == ['P', 'B', 'D', 'E', 'P', 'B', 'D', 'E', 'S']
+}
+
+# A named statement's messages are the unnamed ones with the name: Parse
+# names the statement, Bind names it as its source.
+expect {
+	params = [Text("a"), Null]
+	PgWire.extended("SELECT $1, $2", params) == PgWire.parse_named("", "SELECT $1, $2").concat(PgWire.bound("", params)).concat(['S', 0, 0, 0, 4])
+}
+
+# Parse of a named statement: the name, the text, no parameter types.
+expect PgWire.parse_named("r1", "SELECT 1") == ['P', 0, 0, 0, 18, 'r', '1', 0].concat("SELECT 1".to_utf8()).concat([0, 0, 0])
+
+# prepare!: Close of the statement "r1", its Parse, one Sync.
+expect PgWire.prepared_message("r1", "SELECT 1") == ['C', 0, 0, 0, 8, 'S', 'r', '1', 0].concat(PgWire.parse_named("r1", "SELECT 1")).concat(['S', 0, 0, 0, 4])
+
+# prepare_execute!: Close, Parse, Bind, Describe, Execute, one Sync.
+expect {
+	bytes = PgWire.prepared_run("r1", "SELECT $1", [Text("x")])
+	kinds = |b| {
+		var $at = 0
+		var $out = []
+		while $at < b.len() {
+			$out = $out.append(b.get($at) ?? 0)
+			$at = $at + 1 + (u32_at(b, $at + 1) ?? 0).to_u64()
+		}
+		$out
+	}
+	kinds(bytes) == ['C', 'P', 'B', 'D', 'E', 'S'] and bytes.drop_first(9).take_first(20) == PgWire.parse_named("r1", "SELECT $1")
+}
+
+# Bind of the statement "r1" with one value: portal "", source "r1", no
+# format codes, one value, no result format codes; then Describe and Execute.
+expect {
+	bytes = PgWire.bound("r1", [Text("x")])
+	bytes.take_first(21) == ['B', 0, 0, 0, 19, 0, 'r', '1', 0, 0, 0, 0, 1, 0, 0, 0, 1, 'x', 0, 0, 'D']
 }
 
 # The StartupMessage, with the session parameters after the fixed ones.

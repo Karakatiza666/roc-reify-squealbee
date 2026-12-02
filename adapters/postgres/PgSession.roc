@@ -11,7 +11,7 @@ import sql.Dialect
 ## | Item | What the session does |
 ## | --- | --- |
 ## | Login | trust; SCRAM-SHA-256; `md5` and cleartext only when `allow` names them (03 R92) |
-## | Statements | The extended protocol, unnamed statement, text format |
+## | Statements | The extended protocol, unnamed statement, text format; a statement of `conn.prepare!` by its name (Bind and Execute), prepared again once when the session lost it (26000) |
 ## | Parameters | `Bool` as `t`/`f`, `Bytes` as `\x` hex, the rest as text; type OID 0 (03 R88) |
 ## | Results | `int2`, `int4`, `int8`, `oid` as `Int`; `float4`, `float8` as `Real`; `bool`; `bytea` as `Bytes`; a one-dimensional array of `bool`, an integer, a float, `text`, `varchar`, `bpchar`, `numeric`, a date or time type, `uuid` or `jsonb` as `Text` of a JSON array (03 R300); the rest as `Text` |
 ## | Busy guard | An unpinned statement first sends a Sync; a status other than idle is `InTransaction` (03 Q5, R33, R80) |
@@ -249,6 +249,15 @@ PgSession :: [].{
 			PgSession.script!(stream, text)
 		},
 		status!: |{}| PgWire.status!(stream).map_err(PgSession.failure),
+		prepare!: |name, text| {
+			idle!(stream)?
+			PgWire.prepare!(stream, name, text).map_err(PgSession.failure)
+		},
+		execute_named!: |name, request| {
+			idle!(stream)?
+			PgSession.run_named!(stream, name, request)
+		},
+		preset: PgSession.preset,
 	}
 
 	## The connection inside a transaction that `begin!` opened: no busy guard.
@@ -257,6 +266,28 @@ PgSession :: [].{
 		execute!: |request| PgSession.run!(stream, request),
 		run_all!: |requests| PgSession.run_all!(stream, requests),
 		script!: |text| PgSession.script!(stream, text),
+		execute_named!: |name, request| PgSession.run_named!(stream, name, request),
+	}
+
+	## The statements of `Postgres`' `on_connect` that the login already did:
+	## `TimeZone` is a startup parameter, which PgBouncer keeps on every server
+	## connection, where a `SET` would reach one (03 R376).
+	preset : List(Str)
+	preset = ["SET TimeZone = 'UTC'"]
+
+	## Runs a request through the statement prepared under `name` (no busy
+	## guard). When the session does not have the name (26000: after
+	## `DEALLOCATE` or `DISCARD ALL`, or behind a pool without prepared
+	## statements), it prepares the request's text again and runs it once more,
+	## in one write (`PgWire.prepare_execute!`): behind PgBouncer that is one
+	## unit, so it runs on the server connection that parsed it (03 R375).
+	run_named! : PgWire.Transport, Str, Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)
+	run_named! = |stream, name, request| {
+		params = request.params.map(param)
+		match PgWire.execute_prepared!(stream, name, params) {
+			Err(Server(e)) if e.code == "26000" => PgWire.prepare_execute!(stream, name, request.sql, params).map_err(PgSession.failure).map_ok(reply)
+			other => other.map_err(PgSession.failure).map_ok(reply)
+		}
 	}
 
 	## Runs requests in one flight (`PgWire.pipeline!`) and maps the replies

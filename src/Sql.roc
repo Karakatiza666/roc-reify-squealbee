@@ -2495,7 +2495,9 @@ Sql :: {}.{
 			Ok(x) => x
 			Err(e) => return Err(driver_error(e, facts.classify))
 		}
-		for text in spec.on_connect.concat(cfg.plugins().join_map(|p| p.on_connect)) {
+		# A statement that the driver's login already did is not sent (03 R376).
+		preset = connection.?preset ?? []
+		for text in spec.on_connect.concat(cfg.plugins().join_map(|p| p.on_connect)).drop_if(|t| preset.contains(t)) {
 			match (connection.execute!)(plain(text)) {
 				Ok(_) => {}
 				Err(e) => {
@@ -2508,7 +2510,7 @@ Sql :: {}.{
 			Ok(f) => f
 			Err(MissingField) => |_| {}
 		}
-		Ok(Conn.({ connection, extras: [], facts, sleep! }))
+		Ok(Conn.({ connection, extras: [], facts, sleep!, prepared: [] }))
 	}
 
 	## A connection to a database of type `db` (05 §3.9, §11): a statement of
@@ -2540,6 +2542,27 @@ Sql :: {}.{
 		## runs; other drivers run `SELECT 1`. For a health check.
 		ping! : Conn(db) => Try({}, Sql.Error)
 		ping! = |Conn.(c)| conn_ping!(c)
+
+		## The connection, with the statements of `p` prepared on the server under
+		## a name: from then on `run!` of a statement with the same text sends only
+		## its values (PostgreSQL: Bind and Execute, with no Parse). For a worker
+		## that runs one statement many times. `p`'s values only fill the text
+		## (an insert of rows has one text per row count). The names last until
+		## the session ends; a `Tx` of the returned `Conn` uses them too. A driver
+		## without named statements (`prepare!` and `execute_named!`) returns the
+		## connection unchanged, and the statements run as before. The steps of
+		## an `atomic()` payload or of a sequence of reads go in one flight
+		## (`run_all!`), unnamed. Only on `Conn` (03 R303).
+		##
+		## ```roc
+		## conn2 = conn.prepare!(by_id(0))?
+		## for id in ids { _ = conn2.run!(by_id(id))? }
+		## ```
+		prepare! : Conn(db), Sql.Prepared(db, out) => Try(Conn(db), Sql.Error)
+		prepare! = |Conn.(c), Prepared.(b)| match Box.unbox(b.value()) {
+			Err(e) => Err(e)
+			Ok(p) => prepare_payload!(c, p, b.inputs()).map_ok(|x| Conn.(x))
+		}
 
 		## Gives the connection back to the driver.
 		close! : Conn(db) => {}
@@ -2780,6 +2803,7 @@ Sql :: {}.{
 		facts : Facts,
 		depth : U64,
 		attempt : U64,
+		prepared : List(Named),
 	}.{
 
 		## Which attempt of the transaction this is: 1, then 2 after the first
@@ -4425,7 +4449,11 @@ ConnState : {
 	extras : List({ name : Str, value : Dialect.Param }),
 	facts : Facts,
 	sleep! : U64 => {},
+	prepared : List(Named),
 }
+
+## A text that `Conn.prepare!` prepared on the session, and its name (03 R303).
+Named : { sql : Str, name : Str }
 
 ## A transaction's pinned connection, and how many savepoints are open.
 TxState : {
@@ -4434,6 +4462,7 @@ TxState : {
 	facts : Facts,
 	depth : U64,
 	attempt : U64,
+	prepared : List(Named),
 }
 
 ## A statement with no parameters and no result rows.
@@ -4571,6 +4600,74 @@ conn_ping! = |c| match c.connection.?status! {
 		_ = run_each!(c.connection.execute!, c.facts.classify, [{ sql: "SELECT 1", params: [], columns: [], returns_rows: Bool.True }])?
 		Ok({})
 	}
+}
+
+## `Conn.prepare!`: the texts of the payload's statements, as `run!` would
+## send them, prepared by the driver. A script step is not prepared.
+prepare_payload! : ConnState, Sql.Payload(out), List(Code.Value) => Try(ConnState, Sql.Error)
+prepare_payload! = |c, p, inputs| {
+	x = expanded(p, inputs)?
+	requests = requests_of(c.extras, c.facts, x.payload, x.inputs)?
+	conn_prepare!(c, prepared_texts(requests, x.payload.steps.map(|step| step.kind)))
+}
+
+## The texts of the requests that are not scripts, each once.
+prepared_texts : List(Dialect.Request), List(StepKind) -> List(Str)
+prepared_texts = |requests, kinds| {
+	var $out = []
+	var $i = 0
+	for r in requests {
+		if !is_script(kinds.get($i) ?? Write) and !$out.contains(r.sql) {
+			$out = $out.append(r.sql)
+		}
+		$i = $i + 1
+	}
+	$out
+}
+
+expect prepared_texts([plain("A"), plain("B"), plain("A"), plain("C")], [Read, Script, Write, Write]) == ["A", "C"]
+
+## Prepares each text that the connection does not have yet, with the
+## driver's `prepare!`. A driver without `prepare!` and `execute_named!`
+## leaves the connection as it is (03 R303).
+conn_prepare! : ConnState, List(Str) => Try(ConnState, Sql.Error)
+conn_prepare! = |c, texts| match (c.connection.?prepare!, c.connection.?execute_named!) {
+	(Ok(prepare!), Ok(_)) => {
+		var $prepared = c.prepared
+		for text in texts {
+			if !$prepared.any(|x| x.sql == text) {
+				name = statement_name(text)
+				match prepare!(name, text) {
+					Ok({}) => {
+						$prepared = $prepared.append({ sql: text, name })
+					}
+					Err(e) => return Err(driver_error(e, c.facts.classify))
+				}
+			}
+		}
+		Ok({ ..c, prepared: $prepared })
+	}
+	_ => Ok(c)
+}
+
+## The name of a prepared text: `r` and the first 24 hex digits of the
+## text's SHA-256, so one text has one name on every `Conn` of a session.
+statement_name : Str -> Str
+statement_name = |text| "r${Str.from_utf8_lossy(Crypto.SHA256.hash(text.to_utf8()).to_hex().to_utf8().take_first(24))}"
+
+expect statement_name("abc") == "rba7816bf8f01cfea414140de"
+
+## `execute!`, with a request whose text is prepared sent by its name through
+## `execute_named!`. A driver without `execute_named!`, or a connection with
+## nothing prepared, is `execute!` itself.
+named_execute : (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), Try((Str, Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), [MissingField]), List(Named) -> (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError))
+named_execute = |execute!, named, prepared| match named {
+	Ok(execute_named!) if !prepared.is_empty() =>
+		|r| match prepared.find_first(|x| x.sql == r.sql) {
+			Ok(x) => execute_named!(x.name, r)
+			Err(_) => execute!(r)
+		}
+	_ => execute!
 }
 
 ## A payload inside a transaction (`tx.run!`): the same requests on the
@@ -4743,14 +4840,14 @@ flies = |kinds| kinds.len() >= 2 and kinds.all(is_read)
 run_sequence! : ConnState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
 run_sequence! = |c, requests, kinds| match c.connection.?run_all! {
 	Ok(all!) if flies(kinds) => all!(requests).map_err(|f| flight_error(f, c.facts.classify))
-	_ => run_steps!(c.connection.execute!, c.connection.?script!, c.facts.classify, requests, kinds)
+	_ => run_steps!(named_execute(c.connection.execute!, c.connection.?execute_named!, c.prepared), c.connection.?script!, c.facts.classify, requests, kinds)
 }
 
 ## The same in a transaction, on its pinned connection.
 tx_sequence! : TxState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
 tx_sequence! = |t, requests, kinds| match t.pinned.?run_all! {
 	Ok(all!) if flies(kinds) => all!(requests).map_err(|f| flight_error(f, t.facts.classify))
-	_ => run_steps!(t.pinned.execute!, t.pinned.?script!, t.facts.classify, requests, kinds)
+	_ => run_steps!(named_execute(t.pinned.execute!, t.pinned.?execute_named!, t.prepared), t.pinned.?script!, t.facts.classify, requests, kinds)
 }
 
 ## The requests in one transaction (05 §6.3). With the driver's `run_all!`,
@@ -4772,10 +4869,11 @@ run_begun! = |c, requests, kinds| {
 		Ok(x) => x
 		Err(e) => return Err(driver_error(e, c.facts.classify))
 	}
+	exec! = named_execute(pinned.execute!, pinned.?execute_named!, c.prepared)
 	var $replies = []
 	var $i = 0
 	for r in requests {
-		match run_one!(pinned.execute!, pinned.?script!, kinds.get($i) ?? Write, r) {
+		match run_one!(exec!, pinned.?script!, kinds.get($i) ?? Write, r) {
 			Ok(reply) => {
 				$replies = $replies.append(reply)
 				$i = $i + 1
@@ -4836,7 +4934,7 @@ tx_open! = |c, mode, attempt| {
 		Ok(x) => x
 		Err(e) => return Err(driver_error(e, c.facts.classify))
 	}
-	t = { pinned, extras: c.extras, facts: c.facts, depth: 0, attempt }
+	t = { pinned, extras: c.extras, facts: c.facts, depth: 0, attempt, prepared: c.prepared }
 	for text in mode.enter {
 		match (pinned.execute!)(plain(text)) {
 			Ok(_) => {}
@@ -5003,7 +5101,7 @@ sp_run! = |t, requests, kinds| match t.pinned.?run_all! {
 sp_steps! : TxState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
 sp_steps! = |t, requests, kinds| {
 	inner = sp_open!(t)?
-	match run_steps!(inner.pinned.execute!, inner.pinned.?script!, inner.facts.classify, requests, kinds) {
+	match run_steps!(named_execute(inner.pinned.execute!, inner.pinned.?execute_named!, inner.prepared), inner.pinned.?script!, inner.facts.classify, requests, kinds) {
 		Ok(replies) => {
 			sp_release!(inner)?
 			Ok(replies)

@@ -116,9 +116,49 @@ PgBouncer in transaction pooling mode (`pool_mode = transaction`) gives each tra
 | `statement_timeout` | PgBouncer refuses a startup parameter it does not track: `Server(Other({ code: "08P01", message: "unsupported startup parameter: statement_timeout" }))`. Leave the option out and set it on the role (`ALTER ROLE app SET statement_timeout = '30s'`) | Checked (the refusal) |
 | `search_path` and other `settings` | Refused the same way, unless PgBouncer names them in `track_extra_parameters` (1.20+; for example `track_extra_parameters = search_path`), or set them on the role | Checked (`search_path` tracked, `lock_timeout` refused) |
 | Busy guard | Works: a transaction keeps its server connection, and the probe reports it | Checked |
+| `SET TimeZone = 'UTC'` of `Postgres`' `on_connect` | Not sent by `PgCli` and `PgServer`: their login sends `TimeZone` as a startup parameter, and the connection names the statement in `preset`, so `Sql.connect!` sends no statement | Checked (no write at connect; `TimeZone` is `UTC`) |
+| Named statements (`conn.prepare!`) | Work. `prepare!` sends Close, then Parse: PgBouncer 1.26.1 closes a client that parses a name it already prepared ("prepared statement name is already in use"). With `max_prepared_statements` above 0 (200 is PgBouncer's default since 1.22) PgBouncer prepares the statement on each server connection itself. With 0, a server connection that lacks the name answers 26000, and the driver prepares and runs the statement in one write, which PgBouncer keeps on one server connection | Checked with 200 and with 0: 1,000 runs give their rows; a second `prepare!` of a name; a run on the other server connection of the pool |
+| Flights (`run_all!`) | Work: a flight ends with one Sync, so PgBouncer keeps it on one server connection. An `atomic()` flight whose third insert fails keeps none; two reads are one flight (2 round trips with the busy guard) | Checked |
 | `SET` in a plugin's `on_connect` | Reaches one server connection only: use `SET LOCAL` inside a transaction, or the role | Documentation |
 | Migrations | Connect directly to PostgreSQL, not through PgBouncer: the runner holds a session advisory lock between its transactions, and transaction mode keeps no session state | Documentation |
 | TLS to a remote server | A PgBouncer on `127.0.0.1` with `server_tls_sslmode = verify-full` is a TLS tunnel for the driver | Documentation |
+
+## Named statements
+
+`conn.prepare!(p)` prepares the statements of `p` on the session under a name, and gives a `Conn` that knows the names. From then on, `run!` of a statement with the same text sends only its values (Bind and Execute): the server does not parse or plan the text again. Use it in a worker that runs one statement many times. `p`'s values only fill the text, so any value does (`note_by_id(0)`).
+
+<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_prepare -->
+```roc
+note_by_id : I64 -> Sql.Prepared(Pg, Try(Note, [NotFound]))
+note_by_id = |id| Sql.from(pg_notes).filter(|n| n.id == id).ready_one()
+
+## A worker that reads many notes by id: the server parses the text once.
+bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), Sql.Error)
+bodies_of! = |conn, ids| {
+	named = conn.prepare!(note_by_id(0))?
+	var $out = []
+	for id in ids {
+		match named.run!(note_by_id(id))? {
+			Ok(note) => {
+				$out = $out.append(note.body)
+			}
+			Err(NotFound) => {}
+		}
+	}
+	Ok($out)
+}
+
+```
+
+| Item | Rule |
+| --- | --- |
+| Name | `r` and the first 24 hex digits of the text's SHA-256: one text has one name on the session. A second `prepare!` of the same text on the returned `Conn` sends nothing; on another `Conn` of the same session it prepares the text again under its name (Close, then Parse, in one round trip) |
+| How long | Until the session ends. The `Conn` before `prepare!` does not use the names; a `Tx` of the returned `Conn` does |
+| Lost names | After `DEALLOCATE ALL` or `DISCARD ALL` the server answers 26000; the driver prepares the text again and runs it once more, in one round trip |
+| Flights | The steps of an `atomic()` payload and of a sequence of reads go in one flight (`run_all!`) with unnamed statements, as without `prepare!` |
+| Scripts | `Sql.Unchecked.script` is not prepared |
+| A table changes | The server plans the statement again by itself. A migration that changes the type of a column that a prepared read gives makes the server answer 0A000 ("cached plan must not change result type", PostgreSQL's documentation): open a new session after such a migration |
+| Other drivers | A driver without `prepare!` and `execute_named!` (`Dialect.Connection`) gives the connection back unchanged, and the statements run as before |
 
 ## SCRAM passwords
 

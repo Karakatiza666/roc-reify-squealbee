@@ -4,7 +4,9 @@
 # simple protocol, a large result, and a statement timeout and a cancel
 # request (each waits about 1 s); flights, scripts and `ping!` through the
 # runner (03 R285 to R291), with the round trips counted by a transport that
-# notes each write in PGDRIVER_LOG. scripts/pg_driver.sh runs it.
+# notes each write in PGDRIVER_LOG; named statements (`conn.prepare!`, 03
+# R303) and the `on_connect` statement that the login already did (03 R376),
+# directly and through PgBouncer. scripts/pg_driver.sh runs it.
 #
 # Server: PGHOST (default 127.0.0.1), PGPORT (5432), PGUSER (postgres, a
 # superuser that logs in with trust or PGPASSWORD). With PG_AUTH=1 (the
@@ -121,6 +123,7 @@ run! = |{}| {
 
 	$checks = $checks.concat(timeouts!(base))
 	$checks = $checks.concat(flights!(base))
+	$checks = $checks.concat(named!(base, "", Bool.True))
 
 	# The simple protocol: several statements in one text.
 	match PgCli.open!(base) {
@@ -138,7 +141,9 @@ run! = |{}| {
 	$checks = $checks.concat(session!(base))
 	match Env.var_str!(OsStr.from_str("PG_BOUNCER_PORT")) {
 		Ok(port) => {
-			$checks = $checks.concat(bouncer!({ ..base, port: U16.from_str(port) ?? 0 }))
+			bouncer = { ..base, port: U16.from_str(port) ?? 0 }
+			$checks = $checks.concat(bouncer!(bouncer))
+			$checks = $checks.concat(named!(bouncer, "PgBouncer: ", Bool.False))
 		}
 		Err(_) => {
 			_ = Stdout.line!("skip  PgBouncer (PG_BOUNCER_PORT unset)")
@@ -515,6 +520,163 @@ flights! = |base| {
 			$out = $out.append(("ping! after pg_terminate_backend", Err(Str.inspect((a.map_ok(|_| {}), b)))))
 		}
 	}
+	$out
+}
+
+series : I64 -> Sql.Prepared(Pg, List({ n : I64 }))
+series = |k| Sql.Unchecked.query("SELECT g::int8 AS n FROM generate_series(1, ${Int(k)}) AS g")
+
+## A text that only the PgBouncer check prepares.
+pool_series : I64 -> Sql.Prepared(Pg, List({ n : I64 }))
+pool_series = |k| Sql.Unchecked.query("SELECT g::int8 AS n FROM generate_series(1, ${Int(k)}) AS g WHERE g > 0")
+
+## The statements of the protocol that the session has (not those of SQL `PREPARE`).
+protocol_prepared : Sql.Prepared(Pg, List({ n : I64 }))
+protocol_prepared = Sql.Unchecked.query("SELECT count(*)::int8 AS n FROM pg_prepared_statements WHERE NOT from_sql")
+
+## How many times the session ran its prepared statements (PostgreSQL 14+).
+prepared_runs : Sql.Prepared(Pg, List({ n : I64 }))
+prepared_runs = Sql.Unchecked.query("SELECT coalesce(sum(generic_plans + custom_plans), 0)::int8 AS n FROM pg_prepared_statements WHERE NOT from_sql")
+
+## The rows of `series(k)`.
+upto : I64 -> List({ n : I64 })
+upto = |k| {
+	var $out = []
+	var $n = 1
+	while $n <= k {
+		$out = $out.append({ n: $n })
+		$n = $n + 1
+	}
+	$out
+}
+
+insert_nf : I64 -> Sql.Prepared(Pg, Sql.Written)
+insert_nf = |k| Sql.Unchecked.execute("INSERT INTO named_flight VALUES (${Int(k)})")
+
+## Named statements (`conn.prepare!`, 03 R303), the session statements that
+## the login already did (03 R376), and flights, on `base`: directly
+## (`direct`, with the checks that read the session's own catalog) or
+## through PgBouncer. Each check's name starts with `prefix`.
+named! : PgCli.Config, Str, Bool => List(Check)
+named! = |base, prefix, direct| {
+	log = Path.unix(Env.var_str!(OsStr.from_str("PGDRIVER_LOG")) ?? "pgdriver-writes.log")
+	driver : Dialect.Driver
+	driver = {
+		acquire!: |{}| {
+			stream = PgCli.open!(base)?
+			Ok(PgSession.connection(counting(stream, log)))
+		},
+		shutdown!: |{}| {},
+	}
+	reset! = |{}| {
+		_ = Path.write_bytes!(log, [])
+		{}
+	}
+	writes! = |{}| Path.size_in_bytes!(log) ?? 0
+	var $out = []
+	reset!({})
+	conn : Sql.Conn(Pg)
+	conn = match Sql.connect!(driver) {
+		Ok(x) => x
+		Err(e) => return [("${prefix}named: connect", Err(Str.inspect(e)))]
+	}
+	# R376: `SET TimeZone` is not sent; the startup parameter holds.
+	$out = $out.append(equal("${prefix}connect! sends no statement (TimeZone is a startup parameter)", writes!({}), 0))
+	$out = $out.append(equal("${prefix}TimeZone is UTC with no SET", conn.run!(Sql.Unchecked.query("SELECT current_setting('TimeZone') AS tz")).map_ok(|rows| rows.map(|r| r.tz)), Ok(["UTC"])))
+
+	# prepare! twice of one text: one statement on the session.
+	prepared = match conn.prepare!(series(1)) {
+		Ok(c) => c.prepare!(series(2))
+		Err(e) => Err(e)
+	}
+	match prepared {
+		Ok(conn2) => {
+			if direct {
+				$out = $out.append(equal("${prefix}two prepare! of one text: one statement on the session", conn.run!(protocol_prepared).map_ok(|rows| rows.map(|r| r.n)), Ok([1])))
+			}
+			var $same = Bool.True
+			for k in 1..=1000 {
+				got = conn2.run!(series(k % 5 + 1))
+				if got != Ok(upto(k % 5 + 1)) {
+					$same = Bool.False
+				}
+			}
+			$out = $out.append(equal("${prefix}1,000 runs of a prepared read give its rows", $same, Bool.True))
+			if direct {
+				$out = $out.append(equal("${prefix}the 1,000 runs went through the named statement", conn.run!(prepared_runs).map_ok(|rows| rows.map(|r| r.n)), Ok([1000])))
+				# The session lost the name: it is prepared again, once.
+				_ = conn.run!(Sql.Unchecked.execute("DEALLOCATE ALL"))
+				$out = $out.append(equal("${prefix}after DEALLOCATE ALL a prepared read is prepared again", conn2.run!(series(3)).map_ok(|rows| rows.len()), Ok(3)))
+				$out = $out.append(equal("${prefix}after DEALLOCATE ALL: one statement again", conn.run!(protocol_prepared).map_ok(|rows| rows.map(|r| r.n)), Ok([1])))
+			}
+			# The Conn before prepare! does not know the name: the server's 42P05 is success.
+			again = conn.prepare!(series(1)).map_ok(|_| {}).map_err(|e| Str.inspect(e))
+			$out = $out.append(equal("${prefix}prepare! of a text the session has already", again, Ok({})))
+			in_tx = conn2.transaction!({}, |tx| tx.run!(series(4)).map_ok(|rows| rows.len()))
+			$out = $out.append(equal("${prefix}a prepared read in a transaction", in_tx, Ok(4)))
+		}
+		Err(e) => {
+			$out = $out.append(("${prefix}prepare!", Err(Str.inspect(e))))
+		}
+	}
+
+	# Through PgBouncer (a pool of two server connections, scripts/pg_bouncer.sh):
+	# h1 holds one in a transaction while the text is prepared on the other;
+	# h2 then holds that one, and h1 lets its own go, so the run goes to the
+	# server connection without the name. With max_prepared_statements = 0
+	# (PG_BOUNCER_PREPARED=0) the server says 26000, and the driver prepares
+	# and runs it in one write (03 R375).
+	if !direct {
+		match ((PgCli.driver(base).acquire!)({}), (PgCli.driver(base).acquire!)({})) {
+			(Ok(h1), Ok(h2)) => {
+				moved = match ((h1.begin!)("BEGIN")) {
+					Ok(p1) => {
+						_ = pinned_one!(p1, "SELECT 1")
+						prepared_here = conn.prepare!(pool_series(1))
+						held = match (h2.begin!)("BEGIN") {
+							Ok(p2) => {
+								_ = pinned_one!(p2, "SELECT 1")
+								Ok(p2)
+							}
+							Err(e) => Err(e)
+						}
+						_ = pinned_one!(p1, "COMMIT")
+						got = match prepared_here {
+							Ok(c) => c.run!(pool_series(3)).map_ok(|rows| rows.len()).map_err(|e| Str.inspect(e))
+							Err(e) => Err(Str.inspect(e))
+						}
+						match held {
+							Ok(p2) => {
+								_ = pinned_one!(p2, "COMMIT")
+								got
+							}
+							Err(e) => Err(Str.inspect(e))
+						}
+					}
+					Err(e) => Err(Str.inspect(e))
+				}
+				$out = $out.append(equal("${prefix}a name missing on the pool's server connection", moved, Ok(3)))
+				(h1.release!)({})
+				(h2.release!)({})
+			}
+			_ => {
+				$out = $out.append(("${prefix}a name missing on the pool's server connection: connect", Err("no connection")))
+			}
+		}
+	}
+
+	# Flights: one implicit transaction; reads in one flight.
+	_ = conn.run!(Sql.Unchecked.execute("DROP TABLE IF EXISTS named_flight"))
+	_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE named_flight (k int8 PRIMARY KEY)"))
+	failed = conn.run!(insert_nf(1).then(insert_nf(2)).then(insert_nf(1)).atomic()).is_err()
+	$out = $out.append(equal("${prefix}an atomic flight whose 3rd insert fails keeps none", (failed, conn.run!(count_of("named_flight")).map_ok(|rows| rows.map(|r| r.n))), (Bool.True, Ok([0]))))
+	kept = conn.run!(insert_nf(1).then(insert_nf(2)).atomic()).is_ok()
+	$out = $out.append(equal("${prefix}an atomic flight of 2 inserts keeps both", (kept, conn.run!(count_of("named_flight")).map_ok(|rows| rows.map(|r| r.n))), (Bool.True, Ok([2]))))
+	reset!({})
+	two = conn.run!(series(2).then(series(3)).atomic()).map_ok(|(a, b)| (a.len(), b.len()))
+	$out = $out.append(equal("${prefix}two reads in one flight", (two, writes!({})), (Ok((2, 3)), 2)))
+	_ = conn.run!(Sql.Unchecked.execute("DROP TABLE named_flight"))
+	conn.close!()
 	$out
 }
 

@@ -1,0 +1,3 @@
+prepare_on_tx.roc:24:10
+missing method
+The value's type, which does not have a method named prepare!, is: Sql.Tx(Pg)

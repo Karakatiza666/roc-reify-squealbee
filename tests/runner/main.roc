@@ -358,6 +358,40 @@ piped = |answer, status| {
 	{ acquire!: |{}| Ok(connection), shutdown!: |{}| {} }
 }
 
+## A driver with named statements (03 R303): `prepare!` prints the name and
+## the text, `execute_named!` prints the name and the values (no text: no
+## parse), on the connection and on the pinned one. `preset` names the
+## PostgreSQL `SET TimeZone` (03 R376), so `Sql.connect!` does not send it.
+named_driver : Script -> Dialect.Driver
+named_driver = |answer| {
+	run! = |req| {
+		echo!("  > ${req.sql}${params_text(req.params)}\n")
+		answer(req.sql)
+	}
+	named! = |name, req| {
+		echo!("  > (execute ${name})${params_text(req.params)}\n")
+		answer(req.sql)
+	}
+	pinned : Dialect.Pinned
+	pinned = { execute!: run!, execute_named!: named! }
+	connection : Dialect.Connection
+	connection = {
+		execute!: run!,
+		begin!: |text| {
+			echo!("  > ${text}\n")
+			Ok(pinned)
+		},
+		release!: |{}| echo!("  > (release)\n"),
+		prepare!: |name, text| {
+			echo!("  > (prepare ${name}) ${text}\n")
+			Ok({})
+		},
+		execute_named!: named!,
+		preset: ["SET TimeZone = 'UTC'"],
+	}
+	{ acquire!: |{}| Ok(connection), shutdown!: |{}| {} }
+}
+
 ## The count of a page: two rows' worth.
 paged : Script
 paged = |sql| if (sql.contains("count(*) AS \"total\"")) Ok(reply([[cell("total", Int(2))]])) else normal(sql)
@@ -766,6 +800,29 @@ main! = |_args| {
 	echo!("# a statement text with the byte 0: Unsupported, nothing is sent (03 R291)\n")
 	f20 = conn.run!(with_nul)
 	$all = check!("NUL in the text", f20 == Err(Unsupported("the statement text contains the byte 0")), Str.inspect(f20)) and $all
+
+	# Phase 15: named statements (03 R303) and the preset session statements (03 R376).
+	echo!("# preset: the driver's login already set the time zone, so connect! does not send SET TimeZone\n")
+	nq : Sql.Conn(Pg)
+	nq = Sql.connect!(named_driver(|sql| if (sql.starts_with("SELECT")) Ok(reply([[cell("name", Text("ann"))]])) else normal(sql))) ? |_| Exit(2)
+	echo!("# prepare!: the statement's text is prepared once under its name; a second prepare! of the same text sends nothing\n")
+	nq2 = nq.prepare!(pg_names(1)) ? |_| Exit(2)
+	nq3 = nq2.prepare!(pg_names(2)) ? |_| Exit(2)
+	echo!("# run! of a prepared text: by its name, only the values; another text as before\n")
+	n1 = nq3.run!(pg_names(5)).map_ok(|rows| rows.len())
+	$all = check!("named run", n1 == Ok(1), Str.inspect(n1)) and $all
+	n2 = nq3.run!(pg_delete(4)).map_ok(|x| x.affected)
+	$all = check!("unprepared run", n2 == Ok(1), Str.inspect(n2)) and $all
+	echo!("# the Conn before prepare! has no names\n")
+	n3 = nq.run!(pg_names(6)).map_ok(|rows| rows.len())
+	$all = check!("no names before prepare", n3 == Ok(1), Str.inspect(n3)) and $all
+	echo!("# a Tx of the prepared Conn runs it by its name too, on the pinned connection\n")
+	n4 = nq3.transaction!({}, |tx| tx.run!(pg_names(7))).map_ok(|rows| rows.len())
+	$all = check!("named run in a transaction", n4 == Ok(1), Str.inspect(n4)) and $all
+	echo!("# a driver with no prepare!: the connection is unchanged\n")
+	n5 = pq.prepare!(older_than(1)) ? |_| Exit(2)
+	n6 = n5.run!(older_than(3)).map_ok(|rows| rows.len())
+	$all = check!("no prepare!", n6 == Ok(2), Str.inspect(n6)) and $all
 
 	echo!("# close! gives the connection back\n")
 	conn.close!()

@@ -799,10 +799,13 @@ Dialect :: {}.{
 	##   failed statement.
 	## - `script!` (optional): runs a text of several statements as it is,
 	##   with no values (`Sql.Unchecked.script`).
+	## - `execute_named!` (optional): as `Connection.execute_named!`, inside
+	##   the transaction.
 	Pinned : {
 		execute! : Dialect.Request => Try(Dialect.Reply, Dialect.DriverError),
 		run_all! ?: List(Dialect.Request) => Try(List(Dialect.Reply), Dialect.StepFailure),
 		script! ?: Str => Try({}, Dialect.DriverError),
+		execute_named! ?: Str, Dialect.Request => Try(Dialect.Reply, Dialect.DriverError),
 	}
 
 	## A connection. `execute!` runs one statement. `begin!` starts a
@@ -819,6 +822,9 @@ Dialect :: {}.{
 	## | `run_all!` | Runs the requests as one unit, in one round trip where the engine can: all of them are kept, or none (PostgreSQL: one implicit transaction, closed by one Sync) | `BEGIN`, each request, `COMMIT` |
 	## | `script!` | Runs a text of several statements as it is, with no values | `Sql.Unchecked.script` is `Unsupported` |
 	## | `status!` | The session's transaction status, with no statement | `conn.ping!()` sends `SELECT 1` |
+	## | `prepare!` | Prepares the text (second argument) on the session under the name (first argument); a name that the session has already is success | `conn.prepare!(p)` changes nothing |
+	## | `execute_named!` | Runs the request through the statement prepared under the name: only its values are sent | as without `prepare!` |
+	## | `preset` | The statements of the dialect's or a plugin's `on_connect` that the driver's login already did; `Sql.connect!` does not send them | `Sql.connect!` sends every `on_connect` statement |
 	Connection : {
 		execute! : Dialect.Request => Try(Dialect.Reply, Dialect.DriverError),
 		begin! : Str => Try(Dialect.Pinned, Dialect.DriverError),
@@ -826,6 +832,9 @@ Dialect :: {}.{
 		run_all! ?: List(Dialect.Request) => Try(List(Dialect.Reply), Dialect.StepFailure),
 		script! ?: Str => Try({}, Dialect.DriverError),
 		status! ?: {} => Try([Idle, InTransaction, Failed], Dialect.DriverError),
+		prepare! ?: Str, Str => Try({}, Dialect.DriverError),
+		execute_named! ?: Str, Dialect.Request => Try(Dialect.Reply, Dialect.DriverError),
+		preset ?: List(Str),
 	}
 
 	## What an application builds from its platform's calls. The core imports no platform.
