@@ -7,7 +7,7 @@ The dialect `Sqlite` writes SQL for SQLite 3.37 and newer. Its database type is 
 | Item | On SQLite | What to do |
 | --- | --- | --- |
 | Optional features | `json1` (a list bound as one parameter, such as `IN` of a captured list; `Sql.JsonOf` columns) and `right_join` (`RIGHT` and `FULL JOIN`, from 3.39) are capabilities. Without them the build stops | Add them to the config and the type when your SQLite has them: `Sqlite.config([Sqlite.json1, Sqlite.right_join])` and `Sqlite.Caps({ json1 : {}, right_join : {} })` |
-| `Dec` | No exact decimal type: a `Dec` column, literal or capture stops the build | Store an `I64` in fixed units (cents), or an `F64` |
+| `Dec`, `Sql.Numeric` | No exact decimal type: a `Dec` or `Sql.Numeric` column, literal or capture stops the build ([below](#exact-decimals)) | Store an `I64` in fixed units (cents), or an `F64` |
 | Dates and times | Text of one fixed width, so text order is time order ([Types](types.md#dates-and-times-on-sqlite)) | Write dates through the package, or in its form |
 | `Postgres.Timestamptz` | No column type: the build stops | Store a `Sql.Timestamp` in UTC |
 | `DEFAULT` in `VALUES` | None. A `?:` field that a row leaves out is left out of its statement, so rows of other shapes go in other statements, all in one transaction | Nothing |
@@ -17,7 +17,42 @@ The dialect `Sqlite` writes SQL for SQLite 3.37 and newer. Its database type is 
 | Isolation levels | None: SQLite is serialisable, so `isolation` is ignored. `transaction!` starts with `BEGIN IMMEDIATE` (the write lock), or the `sqlite_mode` you give. A read-only transaction is `BEGIN DEFERRED` with `PRAGMA query_only` on | Nothing |
 | Busy | `SQLITE_BUSY` (5) is `Server(Busy(_))` and `SQLITE_BUSY_SNAPSHOT` (517) is `Server(BusySnapshot(_))`: `transaction!` retries both | Set a `busy_timeout` when you open the database |
 | The outer `Conn` in a transaction body | Not refused yet on `SqliteCli` and `SqliteServer` ([Transactions](transactions.md#do-not-use-the-outer-conn-in-the-body)) | Use `tx.run!` in the body |
-| Errors | 2067 and 1555 are `Unique` (the constraint is the text after `UNIQUE constraint failed: `, such as `users.email`), 787 `ForeignKey` (and 1811 for a `RESTRICT` action; SQLite names no constraint, so its `constraint` is `""`), 275 `Check` (its `constraint` is the name after `CHECK constraint failed: `), 1299 `NotNull` (its `column` is the column after the table, `email` of `users.email`). The `info` has `code` and `message` only | Nothing |
+| Errors | 2067 and 1555 are `Unique`, 787 `ForeignKey` (and 1811 for a `RESTRICT` action), 275 `Check`, 1299 `NotNull`, 5 `Busy`, 517 `BusySnapshot`. The class and `info` take the names in SQLite's message ([below](#server-errors)) | Nothing |
+
+## Server errors
+
+A driver gives SQLite's extended result code as `code` (`2067`, not the primary `19`) and its message; `SqliteCli` does, and `SqliteServer` recovers it from the message, since basic-webserver gives only the primary code. `Dialect.sqlite_classify` reads the code for the class and the message for the names, and fills the `info` fields that the driver left empty ([What the server said](errors.md#what-the-server-said)):
+
+| Code | SQLite's message | Class | `info` fields filled |
+| --- | --- | --- | --- |
+| 2067, 1555 | `UNIQUE constraint failed: a.email` (`a.p, a.q` for a key of two columns) | `Unique({ constraint: "a.email", .. })` | `table` `a`, `column` `email` (`p, q`) |
+| 1299 | `NOT NULL constraint failed: a.n` | `NotNull({ column: "n", .. })` | `table` `a`, `column` `n` |
+| 275 | `CHECK constraint failed: a_age_check` | `Check({ constraint: "a_age_check", .. })` | `constraint` `a_age_check` |
+| 787, 1811 | `FOREIGN KEY constraint failed` | `ForeignKey({ constraint: "", .. })` | none: SQLite names neither the key nor the table |
+
+A unique expression index (`UNIQUE constraint failed: index 'k'`) fills no field. A check without a name gives its expression as the name. SQLite has no `detail`: a value never appears. A syntax error has no position: neither platform gives `sqlite3_error_offset`.
+
+## Scripts
+
+`SqliteCli` has `script!`, on the connection and in a transaction: `Sql.Unchecked.script(text)` runs through the platform's `execute_script!`. SQLite runs each statement of the text in turn and stops at the first that fails, with that statement's error. The statements before it stay, unless the text has its own `BEGIN` or the script runs in `transaction!`, which rolls all of it back. A `;` inside a string literal is safe: SQLite splits the text itself. `SqliteServer` has no `script!` (basic-webserver's SQLite has no call for several statements): there a script is `Unsupported` and nothing is sent; run each statement with `Sql.Unchecked.execute`.
+
+## Exact decimals
+
+SQLite has no exact decimal type: a `NUMERIC` column stores a value as an integer or a REAL, and text order is wrong for numbers. So the build stops for a `Sql.Numeric` column (with or without `Def.numeric`) and for a captured `Sql.Numeric`, with `` `Sql.Numeric` (SQLite has no exact decimal type; store an I64 in fixed units, or use another dialect) has no form on sqlite ``, and for a `Dec` with `Dec (SQLite has no exact decimal type; ..)`. `Def.numeric(c, 39, 18)` is `Dec`'s own form, so it gives `Dec`'s text. Store an `I64` in fixed units (cents), or an `F64` where rounding is fine.
+
+## What a driver may add
+
+The optional fields of `Dialect.Connection` ([A dialect of your own](dialects.md#adapter)), on SQLite:
+
+| Field | On SQLite |
+| --- | --- |
+| `script!` | `SqliteCli` has it ([above](#scripts)); a driver over a platform with a call for several statements (`sqlite3_exec`) can give it |
+| `run_all!` | Not needed: SQLite runs in the process, so there are no round trips to save. Without it the runner sends `BEGIN`, each statement, `COMMIT` |
+| `status!` | Neither platform gives `sqlite3_get_autocommit`, so `ping!` sends `SELECT 1` |
+| `prepare!`, `execute_named!` | Not needed: both platforms keep the prepared statements of each connection (basic-cli at most 32; basic-webserver `max_cached_statements_per_connection`), so `conn.prepare!` changes nothing |
+| `preset` | Nothing to give: SQLite has no login. A pragma goes in a plugin's `on_connect` |
+| A connection URL, login settings, a pooler, server trust | None: the database is a file that the app opens (`Sqlite.open!`). `SqliteServer`'s pool is the platform's |
+| `Reply.columns` | Neither platform gives the columns of an empty result or a column's declared type, so the reply check reads only the rows (a repeated name) |
 
 ## Migrations
 
