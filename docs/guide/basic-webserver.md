@@ -20,23 +20,27 @@ Context : { pg : PgServer.Config }
 respond! = |_request, context| {
 	conn = match Sql.connect!(PgServer.driver(context.pg)) {
 		Ok(c) => c
-		Err(e) => return unavailable(e)
+		Err(e) => return unavailable!(e)
 	}
 	seen = conn.run!(owners({}))
 	conn.close!()
 	match seen {
 		Ok(names) => text(200, Str.join_with(names, "\n"))
 		# An error is a value: the server goes on. A `crash` would end the process.
-		Err(e) => text(500, Str.inspect(e))
+		# Its text is for the log: it can name tables and values.
+		Err(e) => {
+			_ = Stderr.line!("internal error: ${e.to_str()}")
+			text(500, "internal error")
+		}
 	}
 }
 
 ## The process has at most 64 open TCP streams. The next connect is
 ## `Connection(..CapacityExhausted..)`: answer HTTP 503.
-unavailable : Sql.Error -> Try(Server.Outcome, _)
-unavailable = |e| {
-	why = Str.inspect(e)
-	text(if (why.contains("CapacityExhausted")) 503 else 500, why)
+unavailable! : Sql.Error => Try(Server.Outcome, _)
+unavailable! = |e| {
+	_ = Stderr.line!("cannot connect: ${e.to_str()}")
+	if (Str.inspect(e).contains("CapacityExhausted")) text(503, "busy, try again") else text(500, "internal error")
 }
 
 ```
@@ -56,13 +60,16 @@ health! = |config| {
 	conn : Sql.Conn(Pg)
 	conn = match Sql.connect!(PgServer.driver(config)) {
 		Ok(c) => c
-		Err(e) => return unavailable(e)
+		Err(e) => return unavailable!(e)
 	}
 	alive = conn.ping!()
 	conn.close!()
 	match alive {
 		Ok({}) => text(200, "ok")
-		Err(e) => text(503, Str.inspect(e))
+		Err(e) => {
+			_ = Stderr.line!("health: ${e.to_str()}")
+			text(503, "unavailable")
+		}
 	}
 }
 
@@ -70,7 +77,7 @@ health! = |config| {
 
 ## At most 64 streams
 
-The platform keeps at most 64 open TCP streams in one process, for all of the app's `Tcp` use. While 64 are open, the next `connect!` fails at once with a `Connection` error whose text names `CapacityExhausted`. Answer it with HTTP 503 (`unavailable` above).
+The platform keeps at most 64 open TCP streams in one process, for all of the app's `Tcp` use. While 64 are open, the next `connect!` fails at once with a `Connection` error whose text names `CapacityExhausted`. Answer it with HTTP 503 (`unavailable!` above).
 
 ## `max_handlers`
 
@@ -96,7 +103,7 @@ init! = || {
 
 A Roc `crash` in a handler ends the whole process, with every request in it: basic-webserver 0.22.0 does not answer 500 and go on. This includes the run-time crash of a statement that the translator refuses when the program runs (a chain that runs at run time; see [queries](queries.md#run-time-values)).
 
-- Return errors as values in handlers (`Err(..)` or an HTTP 500 response). The server logs a handler's `Err` and goes on.
+- Return errors as values in handlers (`Err(..)` or an HTTP 500 response). The server logs a handler's `Err` and goes on. Write the error's `to_str()` to the log (stderr) and send a generic 500 body: the text can name tables, columns and values.
 - Run the server under a supervisor that restarts it: for example systemd with `Restart=always`, or a container restart policy (`restart: always`).
 
 ## The SCRAM nonce

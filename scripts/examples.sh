@@ -73,6 +73,11 @@ postgres)
 		echo "examples.sh: the server's init! ran a file that migrate.roc -- up had applied" >&2
 		status=1
 	}
+	# The 500 of tests/shop_http.py: its body is generic, the error is in the log.
+	grep -q '^internal error: ' "$out/shop.log" || {
+		echo "examples.sh: the server's log has no 'internal error: ' line for the 500" >&2
+		status=1
+	}
 	if [ "$status" != 0 ]; then
 		cat "$out/shop.log"
 		exit "$status"

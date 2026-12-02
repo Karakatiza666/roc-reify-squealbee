@@ -10,6 +10,7 @@ app [Context, program] {
 import pf.Env
 import pf.OsStr
 import pf.Server
+import pf.Stderr
 import http.Response
 import sql.Sql
 import sql.Postgres
@@ -56,23 +57,27 @@ init! = || {
 respond! = |_request, context| {
 	conn = match Sql.connect!(PgServer.driver(context.pg)) {
 		Ok(c) => c
-		Err(e) => return unavailable(e)
+		Err(e) => return unavailable!(e)
 	}
 	seen = conn.run!(owners({}))
 	conn.close!()
 	match seen {
 		Ok(names) => text(200, Str.join_with(names, "\n"))
 		# An error is a value: the server goes on. A `crash` would end the process.
-		Err(e) => text(500, Str.inspect(e))
+		# Its text is for the log: it can name tables and values.
+		Err(e) => {
+			_ = Stderr.line!("internal error: ${e.to_str()}")
+			text(500, "internal error")
+		}
 	}
 }
 
 ## The process has at most 64 open TCP streams. The next connect is
 ## `Connection(..CapacityExhausted..)`: answer HTTP 503.
-unavailable : Sql.Error -> Try(Server.Outcome, _)
-unavailable = |e| {
-	why = Str.inspect(e)
-	text(if (why.contains("CapacityExhausted")) 503 else 500, why)
+unavailable! : Sql.Error => Try(Server.Outcome, _)
+unavailable! = |e| {
+	_ = Stderr.line!("cannot connect: ${e.to_str()}")
+	if (Str.inspect(e).contains("CapacityExhausted")) text(503, "busy, try again") else text(500, "internal error")
 }
 
 # snippet end: respond
@@ -85,13 +90,16 @@ health! = |config| {
 	conn : Sql.Conn(Pg)
 	conn = match Sql.connect!(PgServer.driver(config)) {
 		Ok(c) => c
-		Err(e) => return unavailable(e)
+		Err(e) => return unavailable!(e)
 	}
 	alive = conn.ping!()
 	conn.close!()
 	match alive {
 		Ok({}) => text(200, "ok")
-		Err(e) => text(503, Str.inspect(e))
+		Err(e) => {
+			_ = Stderr.line!("health: ${e.to_str()}")
+			text(503, "unavailable")
+		}
 	}
 }
 
