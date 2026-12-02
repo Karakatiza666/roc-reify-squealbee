@@ -95,6 +95,7 @@ Translated :: {}.{
 		both("single_one", "one_row", [pg(q_single_name("bob")), duck(q_single_name("bob")), my(q_single_name("bob")), ms(q_single_name("bob")), lite(q_single_name("bob"))], card_rows.keep_if(|c| c.name == "bob")),
 		both("single_two", "one_row", [pg(q_single_name("ann")), duck(q_single_name("ann")), my(q_single_name("ann")), ms(q_single_name("ann")), lite(q_single_name("ann"))], card_rows.keep_if(|c| c.name == "ann")),
 		ordered("single_stops_at_two", "one_row", [pg(q_single_above(2)), duck(q_single_above(2)), my(q_single_above(2)), ms(q_single_above(2)), lite(q_single_above(2))], card_rows.keep_if(|c| c.score > 2).sort_by(|c| c.id).take_first(2).map(|c| { id: c.id, name: c.name })),
+		both("single_union", "one_row", [pg(q_single_union("red")), duck(q_single_union("red")), my(q_single_union("red")), ms(q_single_union("red")), lite(q_single_union("red"))], [{ label: "red" }]),
 		ordered("single_dynamic", "one_row", [pg(search(sorted(ByScore, Bool.True)).ready_single()), duck(search(sorted(ByScore, Bool.True)).ready_single()), my(search(sorted(ByScore, Bool.True)).ready_single()), ms(search(sorted(ByScore, Bool.True)).ready_single()), lite(search(sorted(ByScore, Bool.True)).ready_single())], searched(sorted(ByScore, Bool.True)).take_first(2)),
 		both("value_totals", "one_row", [pg(q_value_totals({})), duck(q_value_totals({})), my(q_value_totals({})), ms(q_value_totals({})), lite(q_value_totals({}))], [totals_out(people_rows)]),
 		both("value_totals_empty", "one_row", [pg(q_value_totals_empty(99)), duck(q_value_totals_empty(99)), my(q_value_totals_empty(99)), ms(q_value_totals_empty(99)), lite(q_value_totals_empty(99))], [totals_out(people_rows.keep_if(|p| p.id > 99))]),
@@ -690,6 +691,8 @@ q_one_offset = |n| Sql.from(cards({})).order_by(|c| c.score, Asc).order_by(|c| c
 q_single_name = |name| Sql.from(cards({})).filter(|c| c.name == name).ready_single()
 
 q_single_above = |min| Sql.from(cards({})).filter(|c| c.score > min).order_by(|c| c.id, Asc).select(|c| { id: c.id, name: c.name }).ready_single()
+
+q_single_union = |n| Sql.from(people({})).filter(|p| p.name == n).select(|p| { label: p.name }).union(Sql.from(teams({})).filter(|t| t.title == n).select(|t| { label: t.title })).ready_single()
 
 q_value_totals = |{}| Sql.from(people({})).totals(totals_out).ready_value()
 

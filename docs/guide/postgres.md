@@ -181,6 +181,8 @@ A driver is a record of effects, `Dialect.Driver`: `acquire!` opens a connection
 
 A connection (`Dialect.Connection`) has three optional fields; without them the runner falls back: `run_all!` (several requests in one round trip; without it `BEGIN`, each request, `COMMIT`), `script!` (a text of several statements; without it a script is `Unsupported`) and `status!` (the session's transaction status; without it `ping!` runs `SELECT 1`). A transaction's `Dialect.Pinned` has `run_all!` and `script!` too. Give each connection and pinned record that you build its type, as a named value: `connection : Dialect.Connection`, and inside `begin!` `pinned : Dialect.Pinned`. Without the annotation the record's type has no optional fields, and putting it in a `Dialect.Driver` is a type error ("This record has no run_all! field"). A record written directly as the result of a function whose annotation names the type is not always enough: name the inner `Pinned` too.
 
+A reply (`Dialect.Reply`) has one optional field, `columns`: the reply's columns in order, each `{ name, type_name }` with the engine's name of its type (`int8`, `text`, `int4[]`; this package's PostgreSQL drivers give `oid:<n>` for a type they do not name). A driver that gives it lets `Sql.Unchecked.query` check a reply's shape also when it has no rows, and `Sql.Unchecked.rows` name the columns of an empty reply ([queries](queries.md#raw-sql-sqlunchecked)); without it only duplicate column names are checked. Give a reply that a helper builds its type (`Dialect.Reply`), as for the connection.
+
 <!-- snippet: docs/guide/snippets/driver.roc#driver -->
 ```roc
 ## `acquire!` opens a connection, `shutdown!` ends the driver, and `sleep!`
