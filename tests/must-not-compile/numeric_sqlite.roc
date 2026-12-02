@@ -1,5 +1,5 @@
 # Must not compile: a captured `Sql.Numeric` in a query of a SQLite database:
-# without `Def.numeric` it has no form there yet (03 R298, R309).
+# SQLite has no exact decimal type (03 R298, R309, R411).
 # Control: tests/must-compile/numeric_sqlite.roc (the same query on PostgreSQL).
 app [] { sql: "../../src/main.roc" }
 

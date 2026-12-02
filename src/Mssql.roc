@@ -19,7 +19,8 @@ Mssql :: {}.{
 
 	## The capabilities of SQL Server 2022. `extra` adds a plugin's. No
 	## `row_locks` (table hints only) and no `distinct_on` (19 §3.5, 03 R113).
-	Caps(extra) : { mssql : {}, returning : {}, right_join : {}, on_conflict : {}, savepoints : {}, ..extra }
+	## `schemas`: `Sql.table_in` (03 R402, R405).
+	Caps(extra) : { mssql : {}, returning : {}, right_join : {}, on_conflict : {}, savepoints : {}, schemas : {}, ..extra }
 
 	## The database type of an application with no plugins: `Ms : Mssql.Db({})`.
 	Db(extra) : Sql.Db(Mssql.Plain, Mssql.Caps(extra))
@@ -62,12 +63,33 @@ Mssql :: {}.{
 			unique_nulls: One,
 			history_table: "IF OBJECT_ID(N'_reify_sql_migration', N'U') IS NULL CREATE TABLE [_reify_sql_migration] ([name] NVARCHAR(450) COLLATE ${Mssql.collation} NOT NULL, [checksum] NVARCHAR(64) COLLATE ${Mssql.collation} NOT NULL, [sections] INT NOT NULL, [done] INT NOT NULL, [kind] NVARCHAR(16) COLLATE ${Mssql.collation} NOT NULL, [applied_at] DATETIME2(6), CONSTRAINT [_reify_sql_migration_pkey] PRIMARY KEY ([name]))",
 		},
-		capabilities: ["mssql", "returning", "right_join", "on_conflict", "savepoints"],
+		capabilities: ["mssql", "returning", "right_join", "on_conflict", "savepoints", "schemas"],
 		# No `Postgres.Timestamptz`: `DATETIMEOFFSET` keeps the offset (03 R123).
 		types: [],
 		# `XACT_ABORT` stays off; `QUOTED_IDENTIFIER` and `ANSI_NULLS` are on in every current client (19 §4).
 		on_connect: [],
 		classify: Mssql.classify,
+		# A captured `Sql.Numeric` is a `DECIMAL(38, 18)` (03 R407).
+		numeric_any: { precision: 38, scale: 18 },
+		# Above precision 38 the engine cuts the scale of `+`, `-` and `*`
+		# (`DECIMAL(38, 20) * DECIMAL(38, 20)` has 6 places), and `ROUND`
+		# keeps the input's scale (`1.560`): none gives Roc's result (03 R408).
+		refused_prims: Mssql.refused_prims,
+	}
+
+	## The `Sql.Numeric` operations a lambda cannot use on SQL Server (03
+	## R408): `+`, `-`, `*` and `round_to`. The comparisons and unary `-`
+	## (which keeps its operand's type) stay; do the arithmetic in Roc after
+	## the read, or use `Dec`.
+	refused_prims : List({ prim : Code.PrimId, why : Str })
+	refused_prims = {
+		cut = "SQL Server cuts the scale of a result above 38 digits of precision (do the arithmetic in Roc after the read, or use Dec)"
+		[
+			{ prim: Code.prim(Sql.Numeric.plus), why: cut },
+			{ prim: Code.prim(Sql.Numeric.minus), why: cut },
+			{ prim: Code.prim(Sql.Numeric.times), why: cut },
+			{ prim: Code.prim(Sql.Numeric.round_to), why: "SQL Server's ROUND keeps the input's scale (1.560, not 1.56)" },
+		]
 	}
 
 	## The collation of every text column and literal: case and accent exact
@@ -134,16 +156,43 @@ Mssql :: {}.{
 	}
 
 	## SQL Server's classification (19 §2.8): the driver puts the error number
-	## in `code`. A key's name is read from the message.
+	## in `code`. The names are read from the message (03 R397, R398): a key's
+	## or a constraint's name, the table's schema and name, the column, and
+	## the duplicate value in `detail`; a field the driver gave is kept. A
+	## 547 names the referenced table for an `INSERT` or `UPDATE` (`FOREIGN
+	## KEY`), the referencing table for a `DELETE` (`REFERENCE`, 03 R400). A
+	## message in another language leaves the names "".
 	classify : Dialect.ServerFailure -> Dialect.ServerError
 	classify = |f| {
 		info = Dialect.info_of(f)
+		m = f.message
 		match f.code {
-			"2627" => Unique({ constraint: quoted_after(f.message, "constraint '"), info })
-			"2601" => Unique({ constraint: quoted_after(f.message, "unique index '"), info })
-			"547" if f.message.contains("FOREIGN KEY") or f.message.contains("REFERENCE") => ForeignKey({ constraint: "", info })
-			"547" if f.message.contains("CHECK") => Check({ constraint: "", info })
-			"515" => NotNull({ column: "", info })
+			"2627" => {
+				k = quoted_after(m, "constraint '")
+				Unique({ constraint: k, info: filled(info, object_name(between(m, "object '", "'")), "", k, duplicate_value(m)) })
+			}
+			"2601" => {
+				k = quoted_after(m, "unique index '")
+				Unique({ constraint: k, info: filled(info, object_name(between(m, "object '", "'")), "", k, duplicate_value(m)) })
+			}
+			"547" if m.contains("FOREIGN KEY") or m.contains("REFERENCE") => {
+				k = between(m, "constraint \"", "\"")
+				ForeignKey({ constraint: k, info: filled(info, object_name(between(m, "table \"", "\"")), between(m, "column '", "'"), k, "") })
+			}
+			"547" if m.contains("CHECK") => {
+				k = between(m, "constraint \"", "\"")
+				Check({ constraint: k, info: filled(info, object_name(between(m, "table \"", "\"")), between(m, "column '", "'"), k, "") })
+			}
+			"515" => {
+				c = between(m, "column '", "'")
+				# `table 'D.S.T'`: the database first.
+				whole = between(m, "table '", "'")
+				in_db = match whole.split_first(".") {
+					Ok(x) => x.after
+					Err(_) => whole
+				}
+				NotNull({ column: c, info: filled(info, object_name(in_db), c, "", "") })
+			}
 			"1205" => Deadlock({ info: info })
 			"3960" => Serialization({ info: info })
 			"1222" => LockNotAvailable({ info: info })
@@ -166,8 +215,9 @@ Mssql :: {}.{
 	}
 
 	## The catalog that `verify!` reads (19 G50): `sys.tables`, `sys.columns`,
-	## the keys and the indexes. Identity is a sequence default, which the
-	## catalog does not show as identity.
+	## the keys and the indexes, of every schema but SQL Server's own; a table
+	## of `SCHEMA_NAME()` is the session's (03 R402). Identity is a sequence
+	## default, which the catalog does not show as identity.
 	catalog : Dialect.Catalog
 	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.False, strict: Bool.False } })
 
@@ -256,7 +306,11 @@ Mssql :: {}.{
 			Double => Ok(t("FLOAT"))
 			# The widest DECIMAL has 38 digits: a `Dec` holds 20 integer digits (19 §2.5).
 			Numeric(n) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
-			Numeric(n) => Ok(t("DECIMAL(${(if (n.precision > 38) 38 else n.precision).to_str()}, ${n.scale.to_str()})"))
+			# `(39, 18)` is `Dec`'s form, kept as `DECIMAL(38, 18)`; any other
+			# precision above 38 is refused, never cut (03 R406).
+			Numeric(n) if n.precision == 39 and n.scale == 18 => Ok(t("DECIMAL(38, 18)"))
+			Numeric(n) if n.precision > 38 => Err(NoForm({ what: "`DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()})` (SQL Server's most precision is 38: `Def.numeric(c, p, s)` with p at most 38)", dialect: r.dialect() }))
+			Numeric(n) => Ok(t("DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()})"))
 			Text | Json | Jsonb => Ok(t("NVARCHAR(MAX)"))
 			Varchar(n) => Ok(t("NVARCHAR(${n.to_str()})"))
 			Bytes => Ok(t("VARBINARY(MAX)"))
@@ -307,6 +361,47 @@ quoted_after = |message, before| match message.split_first(before) {
 			Err(_) => parts.after
 		}
 	Err(_) => ""
+}
+
+## The text between `before` and the next `close` in `message`, or "".
+between : Str, Str, Str -> Str
+between = |message, before, close| match message.split_first(before) {
+	Ok(parts) =>
+		match parts.after.split_first(close) {
+			Ok(x) => x.before
+			Err(_) => ""
+		}
+	Err(_) => ""
+}
+
+## An object's name as a message writes it, `dbo.users`: its schema and its
+## name (no schema: "").
+object_name : Str -> { schema : Str, table : Str }
+object_name = |text| match text.split_first(".") {
+	Ok(x) => { schema: x.before, table: x.after }
+	Err(_) => { schema: "", table: text }
+}
+
+## `The duplicate key value is (V).`, the end of a 2627 or 2601: a data
+## value, so it goes to `detail` only (03 R137, R397).
+duplicate_value : Str -> Str
+duplicate_value = |message| match message.split_first("The duplicate key value is ") {
+	Ok(x) => "The duplicate key value is ${x.after}"
+	Err(_) => ""
+}
+
+## The info with the names a message gave, where the driver left "" (03 R397).
+filled : Dialect.ServerInfo, { schema : Str, table : Str }, Str, Str, Str -> Dialect.ServerInfo
+filled = |i, object, column, constraint, detail| {
+	keep = |given, found| if (given == "") found else given
+	{
+		..i,
+		schema: keep(i.schema, object.schema),
+		table: keep(i.table, object.table),
+		column: keep(i.column, column),
+		constraint: keep(i.constraint, constraint),
+		detail: keep(i.detail, detail),
+	}
 }
 
 ## Whether the renderer writes the canonical snapshot (`Sql.schema_text`
@@ -993,17 +1088,28 @@ index_key = |r, e| match e {
 	_ => Err(NoForm({ what: "an index on an expression", dialect: r.dialect() }))
 }
 
-## The name of an object as a T-SQL text: `N'[t]'`, for `OBJECT_ID` and `sp_rename`.
-object_text : Dialect.Renderer, Str -> Try(Str, Dialect.RenderError)
-object_text = |r, name| {
-	quoted = (r.spec.quote_ident)(name)?
+## A table's name in a statement built as text: `[s].[t]`, or `[t]` when
+## `schema` is "" (the session's, 03 R304).
+table_text : Dialect.Renderer, Str, Str -> Try(Str, Dialect.RenderError)
+table_text = |r, schema, name|
+	if schema.is_empty() {
+		(r.spec.quote_ident)(name)
+	} else {
+		Ok("${(r.spec.quote_ident)(schema)?}.${(r.spec.quote_ident)(name)?}")
+	}
+
+## The name of an object of a schema as a T-SQL text: `N'[s].[t]'` (`N'[t]'`
+## for the session's), for `OBJECT_ID` and `sp_rename` (03 R405).
+object_text : Dialect.Renderer, Str, Str -> Try(Str, Dialect.RenderError)
+object_text = |r, schema, name| {
+	quoted = table_text(r, schema, name)?
 	Ok("N'${quoted.replace_each("'", "''")}'")
 }
 
-## A column or an index of a table as a T-SQL text: `N'[t].[c]'`, for `sp_rename`.
-member_text : Dialect.Renderer, Str, Str -> Try(Str, Dialect.RenderError)
-member_text = |r, table, name| {
-	quoted = "${(r.spec.quote_ident)(table)?}.${(r.spec.quote_ident)(name)?}"
+## A column or an index of a table as a T-SQL text: `N'[s].[t].[c]'`, for `sp_rename`.
+member_text : Dialect.Renderer, Str, Str, Str -> Try(Str, Dialect.RenderError)
+member_text = |r, schema, table, name| {
+	quoted = "${table_text(r, schema, table)?}.${(r.spec.quote_ident)(name)?}"
 	Ok("N'${quoted.replace_each("'", "''")}'")
 }
 
@@ -1014,10 +1120,10 @@ nstring = |s| "N'${s.replace_each("'", "''")}'"
 ## The statements that drop the constraints of one column of these kinds
 ## (`D` default, `C` check), found by the catalog, so that a renamed table or
 ## column keeps working (a constraint keeps its first name).
-drop_column_constraints : Dialect.Renderer, Str, Str, List(Str) -> Try(Str, Dialect.RenderError)
-drop_column_constraints = |r, table, column, kinds| {
-	obj = object_text(r, table)?
-	target = (r.spec.quote_ident)(table)?
+drop_column_constraints : Dialect.Renderer, Str, Str, Str, List(Str) -> Try(Str, Dialect.RenderError)
+drop_column_constraints = |r, schema, table, column, kinds| {
+	obj = object_text(r, schema, table)?
+	target = table_text(r, schema, table)?
 	types = Str.join_with(kinds.map(|k| "'${k}'"), ", ")
 	Ok("DECLARE @reify_sql NVARCHAR(MAX) = N''; SELECT @reify_sql = @reify_sql + N'ALTER TABLE ${target.replace_each("'", "''")} DROP CONSTRAINT ' + QUOTENAME(o.name) + N'; ' FROM sys.objects AS o JOIN sys.columns AS c ON c.object_id = o.parent_object_id WHERE o.parent_object_id = OBJECT_ID(${obj}) AND o.type IN (${types}) AND c.name = ${nstring(column)} AND c.column_id = COALESCE((SELECT d.parent_column_id FROM sys.default_constraints AS d WHERE d.object_id = o.object_id), (SELECT k.parent_column_id FROM sys.check_constraints AS k WHERE k.object_id = o.object_id)); EXEC (@reify_sql)")
 }
@@ -1025,12 +1131,12 @@ drop_column_constraints = |r, table, column, kinds| {
 ## The CHECK constraints of a table that read a column, kept in `@reify_add`
 ## and dropped: a type change refuses a column that a CHECK reads (5074, 03
 ## R153). `EXEC (@reify_add)` makes them again after the change.
-kept_checks : Dialect.Renderer, Str, Str -> Try(Str, Dialect.RenderError)
-kept_checks = |r, table, column| {
-	target = (r.spec.quote_ident)(table)?.replace_each("'", "''")
+kept_checks : Dialect.Renderer, Str, Str, Str -> Try(Str, Dialect.RenderError)
+kept_checks = |r, schema, table, column| {
+	target = table_text(r, schema, table)?.replace_each("'", "''")
 	# `[column]` as the catalog writes it in a definition, as a LIKE pattern.
 	like = "%\\[${column.replace_each("]", "]]").replace_each("\\", "\\\\").replace_each("%", "\\%").replace_each("_", "\\_").replace_each("[", "\\[")}]%"
-	Ok("DECLARE @reify_drop NVARCHAR(MAX) = N'', @reify_add NVARCHAR(MAX) = N''; SELECT @reify_drop = @reify_drop + N'ALTER TABLE ${target} DROP CONSTRAINT ' + QUOTENAME(k.name) + N'; ', @reify_add = @reify_add + N'ALTER TABLE ${target} ADD CONSTRAINT ' + QUOTENAME(k.name) + N' CHECK ' + k.definition + N'; ' FROM sys.check_constraints AS k WHERE k.parent_object_id = OBJECT_ID(${object_text(r, table)?}) AND k.definition LIKE ${nstring(like)} ESCAPE N'\\'; EXEC (@reify_drop)")
+	Ok("DECLARE @reify_drop NVARCHAR(MAX) = N'', @reify_add NVARCHAR(MAX) = N''; SELECT @reify_drop = @reify_drop + N'ALTER TABLE ${target} DROP CONSTRAINT ' + QUOTENAME(k.name) + N'; ', @reify_add = @reify_add + N'ALTER TABLE ${target} ADD CONSTRAINT ' + QUOTENAME(k.name) + N' CHECK ' + k.definition + N'; ' FROM sys.check_constraints AS k WHERE k.parent_object_id = OBJECT_ID(${object_text(r, schema, table)?}) AND k.definition LIKE ${nstring(like)} ESCAPE N'\\'; EXEC (@reify_drop)")
 }
 
 ## A snapshot type without a constraint name after it (`BIGINT CONSTRAINT "t_c_default"`).
@@ -1060,10 +1166,10 @@ constraint_text = |table, k| match k.kind {
 }
 
 ## The default of a snapshot column, as a named constraint of `ALTER TABLE .. ADD`.
-add_default : Dialect.Renderer, Str, Ast.SnapColumn -> Try(Str, Dialect.RenderError)
-add_default = |r, table, c| {
+add_default : Dialect.Renderer, Str, Str, Ast.SnapColumn -> Try(Str, Dialect.RenderError)
+add_default = |r, schema, table, c| {
 	text = if (c.identity) "DEFAULT (NEXT VALUE FOR ${(r.spec.quote_ident)(Dialect.sequence_name(table, c.name))?})" else c.default
-	Ok("ALTER TABLE ${(r.spec.quote_ident)(table)?} ADD CONSTRAINT ${(r.spec.quote_ident)("${table}_${c.name}_default")?} ${text} FOR ${(r.spec.quote_ident)(c.name)?}")
+	Ok("ALTER TABLE ${table_text(r, schema, table)?} ADD CONSTRAINT ${(r.spec.quote_ident)("${table}_${c.name}_default")?} ${text} FOR ${(r.spec.quote_ident)(c.name)?}")
 }
 
 ddl : Dialect.Renderer, Ast.Ddl -> Try(Dialect.Pieces, Dialect.RenderError)
@@ -1073,7 +1179,7 @@ ddl = |r, d| match d {
 		cons = x.constraints.map_try(|k| table_constraint(r, x.name, k))?
 		create = cat([t("CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" ("), Dialect.Pieces.join(cols.concat(cons), ", "), t(")")])
 		if x.if_absent {
-			Ok(cat([t("IF OBJECT_ID(${object_text(r, x.name)?}, N'U') IS NULL "), create]))
+			Ok(cat([t("IF OBJECT_ID(${object_text(r, x.schema, x.name)?}, N'U') IS NULL "), create]))
 		} else {
 			Ok(create)
 		}
@@ -1081,8 +1187,8 @@ ddl = |r, d| match d {
 	DropTable(x) => Ok(cat([t(if (x.if_present) "DROP TABLE IF EXISTS " else "DROP TABLE "), r.qualified(x.schema, x.name)?]))
 	AddColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD "), column_def(r, x.table, x.column)?]))
 	# The column's default and checks first: T-SQL refuses to drop a column they read (5074).
-	DropColumn(x) => Ok(t("${drop_column_constraints(r, x.table, x.column, ["D", "C"])?}; ALTER TABLE ${(r.spec.quote_ident)(x.table)?} DROP COLUMN ${(r.spec.quote_ident)(x.column)?}"))
-	RenameColumn(x) => Ok(t("EXEC sp_rename ${member_text(r, x.table, x.from)?}, ${nstring(x.to)}, N'COLUMN'"))
+	DropColumn(x) => Ok(t("${drop_column_constraints(r, x.schema, x.table, x.column, ["D", "C"])?}; ALTER TABLE ${table_text(r, x.schema, x.table)?} DROP COLUMN ${(r.spec.quote_ident)(x.column)?}"))
+	RenameColumn(x) => Ok(t("EXEC sp_rename ${member_text(r, x.schema, x.table, x.from)?}, ${nstring(x.to)}, N'COLUMN'"))
 	CreateIndex(x) => {
 		keys = x.keys.map_try(|k| index_key(r, k))?
 		Ok(cat([t(if (x.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX "), r.ident(x.name)?, t(" ON "), r.qualified(x.schema, x.table)?, t(" ("), Dialect.Pieces.join(keys, ", "), t(")"), index_filter(r, x.filter)?]))
@@ -1098,20 +1204,20 @@ ddl = |r, d| match d {
 	# nullability, a nullability change has the new type. A default blocks a
 	# type change (5074): it is dropped first and made again after.
 	AlterColumn(x) => {
-		table = (r.spec.quote_ident)(x.table)?
+		table = table_text(r, x.schema, x.table)?
 		column = (r.spec.quote_ident)(x.to.name)?
 		alter = |ty, not_null| "ALTER TABLE ${table} ALTER COLUMN ${column} ${bare_type(ty)}${if (not_null) " NOT NULL" else " NULL"}"
 		match x.change {
 			Type(_) => {
-				drop = drop_column_constraints(r, x.table, x.to.name, ["D"])?
-				again = if (x.from.default == x.to.default and (x.to.default != "" or x.to.identity)) "; ${add_default(r, x.table, x.to)?}" else ""
-				checks = kept_checks(r, x.table, x.from.name)?
+				drop = drop_column_constraints(r, x.schema, x.table, x.to.name, ["D"])?
+				again = if (x.from.default == x.to.default and (x.to.default != "" or x.to.identity)) "; ${add_default(r, x.schema, x.table, x.to)?}" else ""
+				checks = kept_checks(r, x.schema, x.table, x.from.name)?
 				Ok(t("${checks}; ${drop}; ${alter(x.to.ty, x.from.not_null)}; EXEC (@reify_add)${again}"))
 			}
 			DropNotNull => Ok(t(alter(x.to.ty, Bool.False)))
 			SetNotNull => Ok(t(alter(x.to.ty, Bool.True)))
-			DropDefault => Ok(t(drop_column_constraints(r, x.table, x.to.name, ["D"])?))
-			SetDefault => Ok(t("${drop_column_constraints(r, x.table, x.to.name, ["D"])?}; ${add_default(r, x.table, x.to)?}"))
+			DropDefault => Ok(t(drop_column_constraints(r, x.schema, x.table, x.to.name, ["D"])?))
+			SetDefault => Ok(t("${drop_column_constraints(r, x.schema, x.table, x.to.name, ["D"])?}; ${add_default(r, x.schema, x.table, x.to)?}"))
 			DropIdentity | AddIdentity => Err(NoForm({ what: "a change of an identity column in place", dialect: r.dialect() }))
 			Whole(_) => Err(NoForm({ what: "a change of a whole column (one statement for several changes)", dialect: r.dialect() }))
 		}
@@ -1119,9 +1225,21 @@ ddl = |r, d| match d {
 	AddConstraint(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD ${constraint_text(x.table, x.constraint)}")]))
 	# Every constraint has a name (the primary key `<t>_pkey`): `kind` is not needed (03 R156).
 	DropConstraint(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" DROP CONSTRAINT "), r.ident(x.name)?]))
-	RenameTable(x) => Ok(t("EXEC sp_rename ${object_text(r, x.from)?}, ${nstring(x.to)}"))
-	RenameConstraint(x) => Ok(t("EXEC sp_rename ${object_text(r, x.from)?}, ${nstring(x.to)}, N'OBJECT'"))
-	RenameIndex(x) => Ok(t("EXEC sp_rename ${member_text(r, x.table, x.from)?}, ${nstring(x.to)}, N'INDEX'"))
+	# `sp_rename` paths name the schema when it is set (03 R405, supersedes R369).
+	RenameTable(x) => Ok(t("EXEC sp_rename ${object_text(r, x.schema, x.from)?}, ${nstring(x.to)}"))
+	RenameConstraint(x) => Ok(t("EXEC sp_rename ${object_text(r, x.schema, x.from)?}, ${nstring(x.to)}, N'OBJECT'"))
+	RenameIndex(x) => Ok(t("EXEC sp_rename ${member_text(r, x.schema, x.table, x.from)?}, ${nstring(x.to)}, N'INDEX'"))
+	# `CREATE SCHEMA` must be first in its batch (111): through `EXEC`, so that
+	# it runs inside a plan's transaction (03 R405).
+	CreateSchema(x) => Ok(t("IF SCHEMA_ID(${nstring(x.name)}) IS NULL EXEC(${nstring("CREATE SCHEMA ${(r.spec.quote_ident)(x.name)?}")})"))
+	# A move: `ALTER SCHEMA .. TRANSFER`; to the session's schema (""), the
+	# name `SCHEMA_NAME()` gives, through `EXEC`.
+	SetSchema(x) =>
+		if x.to.is_empty() {
+			Ok(t("DECLARE @reify_to NVARCHAR(MAX) = N'ALTER SCHEMA ' + QUOTENAME(SCHEMA_NAME()) + ${nstring(" TRANSFER ${table_text(r, x.schema, x.table)?}")}; EXEC (@reify_to)"))
+		} else {
+			Ok(t("ALTER SCHEMA ${(r.spec.quote_ident)(x.to)?} TRANSFER ${table_text(r, x.schema, x.table)?}"))
+		}
 	# T-SQL starts a sequence at the lowest value of its type unless told (19 G36).
 	CreateSequence(x) => Ok(cat([t("CREATE SEQUENCE "), r.ident(x.name)?, t(" AS BIGINT START WITH 1 INCREMENT BY 1")]))
 	_ => (Dialect.standard.ddl)(r, d)
@@ -1136,13 +1254,23 @@ rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.Tru
 type_text : Str
 type_text = "LOWER(CASE WHEN y.name IN (N'nvarchar', N'nchar') THEN y.name + N'(' + CASE WHEN c.max_length = -1 THEN N'max' ELSE CAST(c.max_length / 2 AS NVARCHAR(10)) END + N')' WHEN y.name IN (N'varbinary', N'binary', N'varchar', N'char') THEN y.name + N'(' + CASE WHEN c.max_length = -1 THEN N'max' ELSE CAST(c.max_length AS NVARCHAR(10)) END + N')' WHEN y.name IN (N'decimal', N'numeric') THEN y.name + N'(' + CAST(c.precision AS NVARCHAR(10)) + N',' + CAST(c.scale AS NVARCHAR(10)) + N')' WHEN y.name IN (N'datetime2', N'time', N'datetimeoffset') THEN y.name + N'(' + CAST(c.scale AS NVARCHAR(10)) + N')' ELSE y.name END)"
 
+## The schemas `verify!` reads: every one but SQL Server's own (`sys`,
+## `INFORMATION_SCHEMA`, `guest` and the `db_*` roles, 03 R402), with
+## `t` a `sys.tables` row.
+user_schemas : Str
+user_schemas = "t.is_ms_shipped = 0 AND SCHEMA_NAME(t.schema_id) NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest') AND SCHEMA_NAME(t.schema_id) NOT LIKE N'db[_]%'"
+
+## The schema of the table `t` and whether it is the session's (`SCHEMA_NAME()`).
+schema_cols : Str
+schema_cols = "SCHEMA_NAME(t.schema_id) AS [schema]"
+
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
-	rows_request("SELECT t.name AS [table] FROM sys.tables AS t WHERE t.is_ms_shipped = 0 ORDER BY t.name", ["table"]),
-	rows_request("SELECT t.name AS [table], c.name AS [column], ${type_text} AS [type], CAST(1 - c.is_nullable AS BIT) AS [not_null], CAST(0 AS BIT) AS [identity], COALESCE(d.definition, N'') AS [default] FROM sys.columns AS c JOIN sys.tables AS t ON t.object_id = c.object_id JOIN sys.types AS y ON y.user_type_id = c.user_type_id LEFT JOIN sys.default_constraints AS d ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id WHERE t.is_ms_shipped = 0 ORDER BY t.name, c.column_id", ["table", "column", "type", "not_null", "identity", "default"]),
-	rows_request("SELECT t.name AS [table], CASE WHEN k.type = 'PK' THEN N'PRIMARY KEY' ELSE N'UNIQUE' END AS [kind], k.name AS [name], STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY ic.key_ordinal) AS [columns], N'' AS [ref_table], N'' AS [ref_columns], N'' AS [on_delete] FROM sys.key_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id JOIN sys.index_columns AS ic ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id GROUP BY t.name, k.type, k.name UNION ALL SELECT t.name, N'FOREIGN KEY', f.name, STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(rt.name), STRING_AGG(rc.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(REPLACE(f.delete_referential_action_desc, N'_', N' ')) FROM sys.foreign_keys AS f JOIN sys.tables AS t ON t.object_id = f.parent_object_id JOIN sys.tables AS rt ON rt.object_id = f.referenced_object_id JOIN sys.foreign_key_columns AS fc ON fc.constraint_object_id = f.object_id JOIN sys.columns AS c ON c.object_id = fc.parent_object_id AND c.column_id = fc.parent_column_id JOIN sys.columns AS rc ON rc.object_id = fc.referenced_object_id AND rc.column_id = fc.referenced_column_id GROUP BY t.name, f.name ORDER BY 1, 3", ["table", "kind", "name", "columns", "ref_table", "ref_columns", "on_delete"]),
-	rows_request("SELECT t.name AS [table], i.name AS [name] FROM sys.indexes AS i JOIN sys.tables AS t ON t.object_id = i.object_id WHERE i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.type > 0 AND t.is_ms_shipped = 0 ORDER BY 1, 2", ["table", "name"]),
-	rows_request("SELECT t.name AS [table], k.name AS [name], k.definition AS [check] FROM sys.check_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id WHERE t.is_ms_shipped = 0 ORDER BY 1, 2", ["table", "name", "check"]),
+	rows_request("SELECT ${schema_cols}, t.name AS [table], CAST(CASE WHEN t.schema_id = SCHEMA_ID() THEN 1 ELSE 0 END AS BIT) AS [current] FROM sys.tables AS t WHERE ${user_schemas} ORDER BY 1, 2", ["schema", "table", "current"]),
+	rows_request("SELECT ${schema_cols}, t.name AS [table], c.name AS [column], ${type_text} AS [type], CAST(1 - c.is_nullable AS BIT) AS [not_null], CAST(0 AS BIT) AS [identity], COALESCE(d.definition, N'') AS [default] FROM sys.columns AS c JOIN sys.tables AS t ON t.object_id = c.object_id JOIN sys.types AS y ON y.user_type_id = c.user_type_id LEFT JOIN sys.default_constraints AS d ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id WHERE ${user_schemas} ORDER BY 1, 2, c.column_id", ["schema", "table", "column", "type", "not_null", "identity", "default"]),
+	rows_request("SELECT ${schema_cols}, t.name AS [table], CASE WHEN k.type = 'PK' THEN N'PRIMARY KEY' ELSE N'UNIQUE' END AS [kind], k.name AS [name], STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY ic.key_ordinal) AS [columns], N'' AS [ref_schema], N'' AS [ref_table], N'' AS [ref_columns], N'' AS [on_delete] FROM sys.key_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id JOIN sys.index_columns AS ic ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE ${user_schemas} GROUP BY t.schema_id, t.name, k.type, k.name UNION ALL SELECT ${schema_cols}, t.name, N'FOREIGN KEY', f.name, STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(SCHEMA_NAME(rt.schema_id)), MAX(rt.name), STRING_AGG(rc.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(REPLACE(f.delete_referential_action_desc, N'_', N' ')) FROM sys.foreign_keys AS f JOIN sys.tables AS t ON t.object_id = f.parent_object_id JOIN sys.tables AS rt ON rt.object_id = f.referenced_object_id JOIN sys.foreign_key_columns AS fc ON fc.constraint_object_id = f.object_id JOIN sys.columns AS c ON c.object_id = fc.parent_object_id AND c.column_id = fc.parent_column_id JOIN sys.columns AS rc ON rc.object_id = fc.referenced_object_id AND rc.column_id = fc.referenced_column_id WHERE ${user_schemas} GROUP BY t.schema_id, t.name, f.name ORDER BY 1, 2, 4", ["schema", "table", "kind", "name", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete"]),
+	rows_request("SELECT ${schema_cols}, t.name AS [table], i.name AS [name] FROM sys.indexes AS i JOIN sys.tables AS t ON t.object_id = i.object_id WHERE i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.type > 0 AND ${user_schemas} ORDER BY 1, 2, 3", ["schema", "table", "name"]),
+	rows_request("SELECT ${schema_cols}, t.name AS [table], k.name AS [name], k.definition AS [check] FROM sys.check_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id WHERE ${user_schemas} ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
 
 live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
@@ -1155,11 +1283,12 @@ live_tables = |replies| {
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
+			schema = Dialect.cell_text(tr, "schema")
 			name = Dialect.cell_text(tr, "table")
-			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name)
+			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name and Dialect.cell_text(x, "schema") == schema)
 			{
-				schema: "",
-				current: Bool.True,
+				schema,
+				current: Dialect.cell_bool(tr, "current"),
 				name,
 				strict: Bool.False,
 				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False, default: Dialect.cell_text(x, "default") }),
@@ -1171,7 +1300,7 @@ live_tables = |replies| {
 							"UNIQUE" => Unique
 							_ => ForeignKey
 						}
-						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: "", ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
+						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: Dialect.cell_text(x, "ref_schema"), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
 					},
 				),
 				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
@@ -1197,6 +1326,20 @@ Ms : Mssql.Db({})
 
 users : Sql.Table(Ms, { id : I64 }, { id : I64 })
 users = Sql.table("users")
+
+## A table of the schema `app` (03 R402).
+app_users : Sql.Table(Ms, { id : I64, name : Str }, { name : Str })
+app_users = Sql.table_in("app", "users")
+
+app_users_def : Sql.Defined(Ms)
+app_users_def = app_users.define().identity(|u| u.id).done()
+
+# `Sql.create` makes the schema first, in SQL Server's form (03 R405).
+expect
+	match Sql.create([app_users_def]).to_sql() {
+		Ok(steps) => steps.map(|s| s.sql).take_first(2) == ["IF SCHEMA_ID(N'app') IS NULL EXEC(N'CREATE SCHEMA [app]')", "CREATE SEQUENCE [users_id_seq] AS BIGINT START WITH 1 INCREMENT BY 1"]
+		Err(_) => Bool.False
+	}
 
 ## The finished text of one statement, or the error's message.
 sql : Ast.Stmt -> Str
@@ -1230,7 +1373,7 @@ planned = |d| match Dialect.renderer(Mssql.spec, []).ddl(d) {
 }
 
 expect Sql.config_of(users).spec().name == "mssql"
-expect Sql.config_of(users).capabilities() == ["mssql", "returning", "right_join", "on_conflict", "savepoints"]
+expect Sql.config_of(users).capabilities() == ["mssql", "returning", "right_join", "on_conflict", "savepoints", "schemas"]
 
 # Identifiers: brackets, `]` doubled; at most 128 characters (19 G23).
 expect Mssql.ident("a]b") == Ok("[a]]b]")
@@ -1360,16 +1503,25 @@ expect Mssql.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool
 expect Mssql.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only: Bool.False }) == Ok({ begin: "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", enter: ["BEGIN TRANSACTION"], leave: ["SET TRANSACTION ISOLATION LEVEL READ COMMITTED"] })
 expect Mssql.begin({ isolation: Default, sqlite_mode: Immediate, read_only: Bool.True }) == Err("a read-only transaction has no form on mssql")
 
-# Classification by error number (19 §2.8, 03 R120).
+# Classification by error number (19 §2.8, 03 R120), with the names of the
+# message in `info` (03 R397, R398; the texts of SQL Server 2022 CU28).
+info : Dialect.ServerFailure, { schema : Str, table : Str, column : Str, constraint : Str, detail : Str } -> Dialect.ServerInfo
+info = |f, x| { ..Dialect.info_of(f), schema: x.schema, table: x.table, column: x.column, constraint: x.constraint, detail: x.detail }
+
 expect {
 	f : Dialect.ServerFailure
 	f = { code: "2627", message: "Violation of UNIQUE KEY constraint 'users_email_key'. Cannot insert duplicate key in object 'dbo.users'. The duplicate key value is (a)." }
-	Mssql.classify(f) == Unique({ constraint: "users_email_key", info: Dialect.info_of(f) })
+	Mssql.classify(f) == Unique({ constraint: "users_email_key", info: info(f, { schema: "dbo", table: "users", column: "", constraint: "users_email_key", detail: "The duplicate key value is (a)." }) })
 }
 expect {
 	f : Dialect.ServerFailure
-	f = { code: "2601", message: "Cannot insert duplicate key row in object 'dbo.t' with unique index 't_a_index'. The duplicate key value is (1)." }
-	Mssql.classify(f) == Unique({ constraint: "t_a_index", info: Dialect.info_of(f) })
+	f = { code: "2627", message: "Violation of PRIMARY KEY constraint 'PK__a__3213E83F'. Cannot insert duplicate key in object 'app.a'. The duplicate key value is (1)." }
+	Mssql.classify(f) == Unique({ constraint: "PK__a__3213E83F", info: info(f, { schema: "app", table: "a", column: "", constraint: "PK__a__3213E83F", detail: "The duplicate key value is (1)." }) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "2601", message: "Cannot insert duplicate key row in object 'dbo.a' with unique index 'a_n_index'. The duplicate key value is (m)." }
+	Mssql.classify(f) == Unique({ constraint: "a_n_index", info: info(f, { schema: "dbo", table: "a", column: "", constraint: "a_n_index", detail: "The duplicate key value is (m)." }) })
 }
 expect {
 	f : Dialect.ServerFailure
@@ -1386,19 +1538,83 @@ expect {
 	f = { code: "1222", message: "Lock request time out period exceeded." }
 	Mssql.classify(f) == LockNotAvailable({ info: Dialect.info_of(f) })
 }
+# 547 of an INSERT names the referenced table; of a DELETE, the referencing one (03 R400).
 expect {
 	f : Dialect.ServerFailure
-	f = { code: "547", message: "The INSERT statement conflicted with the FOREIGN KEY constraint \"c_p_fkey\"." }
-	Mssql.classify(f) == ForeignKey({ constraint: "", info: Dialect.info_of(f) })
+	f = { code: "547", message: "The INSERT statement conflicted with the FOREIGN KEY constraint \"b_a_fkey\". The conflict occurred in database \"p15probe\", table \"dbo.a\", column 'id'." }
+	Mssql.classify(f) == ForeignKey({ constraint: "b_a_fkey", info: info(f, { schema: "dbo", table: "a", column: "id", constraint: "b_a_fkey", detail: "" }) })
 }
 expect {
 	f : Dialect.ServerFailure
-	f = { code: "547", message: "The INSERT statement conflicted with the CHECK constraint \"t_c_check\"." }
-	Mssql.classify(f) == Check({ constraint: "", info: Dialect.info_of(f) })
+	f = { code: "547", message: "The DELETE statement conflicted with the REFERENCE constraint \"b_a_fkey\". The conflict occurred in database \"p15probe\", table \"dbo.b\", column 'a_id'." }
+	Mssql.classify(f) == ForeignKey({ constraint: "b_a_fkey", info: info(f, { schema: "dbo", table: "b", column: "a_id", constraint: "b_a_fkey", detail: "" }) })
 }
 expect {
 	f : Dialect.ServerFailure
-	f = { code: "515", message: "Cannot insert the value NULL into column 'n'" }
+	f = { code: "547", message: "The INSERT statement conflicted with the CHECK constraint \"a_age_check\". The conflict occurred in database \"p15probe\", table \"dbo.a\", column 'age'." }
+	Mssql.classify(f) == Check({ constraint: "a_age_check", info: info(f, { schema: "dbo", table: "a", column: "age", constraint: "a_age_check", detail: "" }) })
+}
+# A table check names no column.
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "547", message: "The UPDATE statement conflicted with the CHECK constraint \"a_range\". The conflict occurred in database \"p15probe\", table \"app.a\"." }
+	Mssql.classify(f) == Check({ constraint: "a_range", info: info(f, { schema: "app", table: "a", column: "", constraint: "a_range", detail: "" }) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "515", message: "Cannot insert the value NULL into column 'n', table 'p15probe.dbo.a'; column does not allow nulls. INSERT fails." }
+	Mssql.classify(f) == NotNull({ column: "n", info: info(f, { schema: "dbo", table: "a", column: "n", constraint: "", detail: "" }) })
+}
+# A field the driver gave is kept; a message in another language leaves the names "".
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "2627", message: "Violation of UNIQUE KEY constraint 'k'. Cannot insert duplicate key in object 'dbo.a'. The duplicate key value is (1).", table: "given", context: "line 1" }
+	Mssql.classify(f) == Unique({ constraint: "k", info: info(f, { schema: "dbo", table: "given", column: "", constraint: "k", detail: "The duplicate key value is (1)." }) })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "515", message: "Impossible d'insérer la valeur NULL dans la colonne." }
 	Mssql.classify(f) == NotNull({ column: "", info: Dialect.info_of(f) })
 }
+
+# Schemas (03 R402, R405): a table's name, CREATE SCHEMA through EXEC, a
+# move, and sp_rename paths with the schema.
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "app", name: "t", alias: "t1" })) })) == "SELECT [t1].[a] AS [a] FROM [app].[t] AS [t1]"
+expect planned(CreateSchema({ name: "app" })) == "IF SCHEMA_ID(N'app') IS NULL EXEC(N'CREATE SCHEMA [app]')"
+expect planned(CreateSchema({ name: "it's" })) == "IF SCHEMA_ID(N'it''s') IS NULL EXEC(N'CREATE SCHEMA [it''s]')"
+expect planned(SetSchema({ schema: "app", table: "t", to: "audit" })) == "ALTER SCHEMA [audit] TRANSFER [app].[t]"
+expect planned(SetSchema({ schema: "", table: "t", to: "audit" })) == "ALTER SCHEMA [audit] TRANSFER [t]"
+expect planned(SetSchema({ schema: "app", table: "t", to: "" })) == "DECLARE @reify_to NVARCHAR(MAX) = N'ALTER SCHEMA ' + QUOTENAME(SCHEMA_NAME()) + N' TRANSFER [app].[t]'; EXEC (@reify_to)"
+expect {
+	planned(RenameTable({ schema: "app", from: "a", to: "b" })) == "EXEC sp_rename N'[app].[a]', N'b'"
+		and planned(RenameColumn({ schema: "app", table: "t", from: "c", to: "d" })) == "EXEC sp_rename N'[app].[t].[c]', N'd', N'COLUMN'"
+		and planned(RenameIndex({ schema: "app", table: "t", from: "i", to: "j" })) == "EXEC sp_rename N'[app].[t].[i]', N'j', N'INDEX'"
+		and planned(RenameConstraint({ schema: "app", table: "t", from: "t_pkey", to: "u_pkey" })) == "EXEC sp_rename N'[app].[t_pkey]', N'u_pkey', N'OBJECT'"
+		and planned(RenameColumn({ schema: "", table: "t", from: "c", to: "d" })) == "EXEC sp_rename N'[t].[c]', N'd', N'COLUMN'"
+}
+expect {
+	fk = Ddl(CreateTable({ schema: "app", name: "c", if_absent: Bool.True, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "audit", table: "p", ref_columns: ["id"], on_delete: NoAction, on_update: NoAction })] }))
+	sql(fk) == "IF OBJECT_ID(N'[app].[c]', N'U') IS NULL CREATE TABLE [app].[c] ([p] BIGINT NOT NULL, CONSTRAINT [c_p_fkey] FOREIGN KEY ([p]) REFERENCES [audit].[p] ([id]) ON DELETE NO ACTION ON UPDATE NO ACTION)"
+}
+expect planned(DropColumn({ schema: "app", table: "t", column: "c" })).ends_with("; ALTER TABLE [app].[t] DROP COLUMN [c]") and planned(DropColumn({ schema: "app", table: "t", column: "c" })).contains("OBJECT_ID(N'[app].[t]')")
+expect {
+	from = { name: "n", text: "\"n\" INT CONSTRAINT \"t_n_default\" DEFAULT (1)", ty: "INT CONSTRAINT \"t_n_default\"", not_null: Bool.False, default: "DEFAULT (1)", checks: "", identity: Bool.False }
+	to = { ..from, text: "\"n\" BIGINT CONSTRAINT \"t_n_default\" DEFAULT (1)", ty: "BIGINT CONSTRAINT \"t_n_default\"" }
+	planned(AlterColumn({ schema: "app", table: "t", from, to, change: Type({ convert: Bool.False }) })).ends_with("; ALTER TABLE [app].[t] ALTER COLUMN [n] BIGINT NULL; EXEC (@reify_add); ALTER TABLE [app].[t] ADD CONSTRAINT [t_n_default] DEFAULT (1) FOR [n]")
+}
+expect live_tables([{ rows: [[{ name: "schema", cell: Text("app") }, { name: "table", cell: Text("t") }, { name: "current", cell: Bool(Bool.False) }], [{ name: "schema", cell: Text("dbo") }, { name: "table", cell: Text("t") }, { name: "current", cell: Bool(Bool.True) }]], affected: 0, tag: "" }, { rows: [[{ name: "schema", cell: Text("app") }, { name: "table", cell: Text("t") }, { name: "column", cell: Text("a") }, { name: "type", cell: Text("bigint") }]], affected: 0, tag: "" }]).map(|x| (x.schema, x.current, x.columns.len())) == [("app", Bool.False, 1), ("dbo", Bool.True, 0)]
+
+# `Sql.Numeric` (03 R406, R407): `DECIMAL(p, s)` up to 38, `(39, 18)` is
+# `Dec`'s `DECIMAL(38, 18)`, any other precision above 38 is refused; a
+# captured value is a `DECIMAL(38, 18)`.
+expect {
+	table = |ty| sql(Ddl(CreateTable({ schema: "", name: "n", if_absent: Bool.False, columns: [column("x", ty)], constraints: [] })))
+	table(Numeric({ precision: 30, scale: 2 })) == "CREATE TABLE [n] ([x] DECIMAL(30, 2) NOT NULL)"
+		and table(Numeric({ precision: 38, scale: 38 })) == "CREATE TABLE [n] ([x] DECIMAL(38, 38) NOT NULL)"
+		and table(Numeric({ precision: 39, scale: 18 })) == "CREATE TABLE [n] ([x] DECIMAL(38, 18) NOT NULL)"
+		and table(Numeric({ precision: 40, scale: 2 })) == "ERROR: `DECIMAL(40, 2)` (SQL Server's most precision is 38: `Def.numeric(c, p, s)` with p at most 38) has no form on mssql"
+		and table(Numeric({ precision: 39, scale: 2 })).starts_with("ERROR: `DECIMAL(39, 2)`")
+}
+expect sql(read(Compare({ op: Lt, left: col("a"), right: Slot({ at: 0, ty: Numeric({ precision: 0, scale: 0 }) }) }))) == "SELECT [t1].[id] AS [id] FROM [t] AS [t1] WHERE ([t1].[a] < CAST(@p1 AS DECIMAL(38, 18)))"
+expect Mssql.refused_prims.len() == 4 and Mssql.refused_prims.any(|x| x.prim == Code.prim(Sql.Numeric.times)) and !Mssql.refused_prims.any(|x| x.prim == Code.prim(Sql.Numeric.negate))
 expect catalog_type("NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2") == "nvarchar(max)" and catalog_type("DECIMAL(38, 18) CONSTRAINT \"t_d_default\"") == "decimal(38,18)"

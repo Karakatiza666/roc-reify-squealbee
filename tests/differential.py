@@ -113,6 +113,14 @@ INSERT INTO amounts VALUES (1, 1.500, 2.25, 1.500), (2, -0.005, 3.00, NULL),
  (3, 123456789012345678901234567.891, 0.01, -7.000), (4, 0.000, 0.00, 0.000), (5, 2.500, -2.50, NULL),
  (6, -1.005, 1.01, -1.005), (7, 999999999999999999999999999.999, -0.15, 1.500);
 """,
+    # Phase 15, SQL Server (`Def.numeric`, 03 R406): the same rows as
+    # `ms_amount_rows` in tests/differential/SecondCases.roc.
+    'numeric_mssql': """
+CREATE TABLE amounts (id BIGINT PRIMARY KEY, a DECIMAL(20, 3) NOT NULL, b DECIMAL(10, 2) NOT NULL, c DECIMAL(10, 3));
+INSERT INTO amounts VALUES (1, 1.500, 2.25, 1.500), (2, -0.005, 3.00, NULL),
+ (3, 12345678901234567.890, 0.01, -7.000), (4, 2.500, -2.50, NULL), (5, -1.005, 1.01, -1.005),
+ (6, 99999999999999999.999, -0.15, 1.500);
+""",
 }
 
 SQLITE_ROW, SQLITE_DONE = 100, 101
@@ -598,11 +606,14 @@ def ms_fixture(text):
     return ';\n'.join(out)
 
 
+# Every table, view and sequence of every schema, then the schemas a case
+# made (03 R402): the user schemas are those above `sys` and below the roles.
 MS_CLEAR = ("DECLARE @s NVARCHAR(MAX) = N''; "
-            "SELECT @s = @s + N'ALTER TABLE ' + QUOTENAME(OBJECT_NAME(parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(name) + N'; ' FROM sys.foreign_keys; "
-            "SELECT @s = @s + N'DROP VIEW ' + QUOTENAME(name) + N'; ' FROM sys.views WHERE is_ms_shipped = 0; "
-            "SELECT @s = @s + N'DROP TABLE ' + QUOTENAME(name) + N'; ' FROM sys.tables WHERE is_ms_shipped = 0; "
-            "SELECT @s = @s + N'DROP SEQUENCE ' + QUOTENAME(name) + N'; ' FROM sys.sequences; "
+            "SELECT @s = @s + N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(name) + N'; ' FROM sys.foreign_keys; "
+            "SELECT @s = @s + N'DROP VIEW ' + QUOTENAME(SCHEMA_NAME(schema_id)) + N'.' + QUOTENAME(name) + N'; ' FROM sys.views WHERE is_ms_shipped = 0; "
+            "SELECT @s = @s + N'DROP TABLE ' + QUOTENAME(SCHEMA_NAME(schema_id)) + N'.' + QUOTENAME(name) + N'; ' FROM sys.tables WHERE is_ms_shipped = 0; "
+            "SELECT @s = @s + N'DROP SEQUENCE ' + QUOTENAME(SCHEMA_NAME(schema_id)) + N'.' + QUOTENAME(name) + N'; ' FROM sys.sequences; "
+            "SELECT @s = @s + N'DROP SCHEMA ' + QUOTENAME(name) + N'; ' FROM sys.schemas WHERE schema_id > 4 AND schema_id < 16384; "
             "EXEC (@s);")
 
 
