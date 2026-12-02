@@ -1,0 +1,54 @@
+name: API reference
+# The API reference of each package (scripts/api_docs.sh: `roc docs`, one
+# folder per package and an index page), on GitHub Pages. Before the first
+# run, set the repository's Pages source to "GitHub Actions". The user guide
+# is not on Pages: it is docs/guide/, read on GitHub.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "adapters/**"
+      - "postgres-wire/src/**"
+      - "scripts/api_docs.sh"
+      - "scripts/env.sh"
+      - "scripts/capped.sh"
+      - ".roc-version"
+      - ".github/actions/setup-roc/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+permissions: {}
+# One deploy at a time; a newer push waits, and the deploy in progress finishes.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+env:
+  # scripts/capped.sh: on a runner the runner is the memory cap; only time limits apply.
+  CI: "true"
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-roc
+      - name: Build the API reference
+        env:
+          VERSION: ${{ github.sha }}
+        run: scripts/api_docs.sh .tmp/api-docs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .tmp/api-docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

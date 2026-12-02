@@ -6,7 +6,7 @@
 | --- | --- |
 | Sessions | One session for each `Sql.connect!`; `conn.close!()` ends it |
 | Statements | The extended protocol, the unnamed statement, text format. Every parameter has type OID 0, so the server infers each type; where it cannot, the SQL has a cast (`$1::TIMESTAMPTZ`) |
-| Results | `int2`, `int4`, `int8`, `oid` as integers; `float4`, `float8` as floats; `bool`; `bytea` as bytes; the rest as text |
+| Results | `int2`, `int4`, `int8`, `oid` as integers; `float4`, `float8` as floats; `bool`; `bytea` as bytes; an array as the text of a JSON array ([types](types.md#lists-on-postgresql)); the rest as text |
 | Session settings | `client_encoding` UTF8, `DateStyle` ISO and `TimeZone` UTC are startup parameters; `application_name` and `settings` from the config ([below](#session-settings)) |
 | `sleep!` | Both drivers give it (`Sleep.millis!`) |
 
@@ -79,7 +79,7 @@ worker = { host: "127.0.0.1", port: 5432, user: "app", database: "app", password
 | A name with another character | `Connection("the setting \"search path\" is not allowed: a name is letters, digits, `_` and `.`")` |
 | `user`, `database`, `options`, `replication`, `client_encoding`, `DateStyle`, `TimeZone`, `statement_timeout`, `application_name` (any case) | `Connection("the setting \"TimeZone\" is not allowed: <why>")`: the driver sets these itself, or they have their own field. `options` is a second syntax for the same thing (give each `-c` item as a setting); `replication` starts a protocol the driver does not speak |
 
-A setting of `search_path` makes a table of `Sql.table("users")` resolve in the first schema of the path that has it. The server's own `SET` and `ALTER ROLE app SET search_path = ..` do the same; the setting in the config needs no extra statement.
+A setting of `search_path` makes a table of `Sql.table("users")` resolve in the first schema of the path that has it. The server's own `SET` and `ALTER ROLE app SET search_path = ..` do the same; the setting in the config needs no extra statement. For the tables of several schemas, see [Schemas and `search_path`](#schemas-and-search_path).
 
 ## Schemas and `search_path`
 
@@ -119,7 +119,7 @@ history = |email| Sql.from(users).join(entries, |u, e| e.user == u.id).filter(|(
 - The names the package gives keys and indexes (`users_pkey`, `users_email_unique`, `entries_user_fkey`) use the bare table name: they live in the table's schema, so `app.users` and `audit.users` may both have a `users_email_unique`.
 - `Sql.unique_columns` names a table of a schema `app.users`. When two tables of the list have the key name the server reports, the schema and table of the error (`info.schema`, `info.table`) decide.
 - A table's identity is its schema and its name. Warnings, drift and the plan tool's renames write it `app.users`.
-- A plan that makes the first table of a schema writes `CREATE SCHEMA IF NOT EXISTS "app"` before it. A plan never drops a schema.
+- A plan that makes the first table of a schema writes `CREATE SCHEMA IF NOT EXISTS "app"` before it. A plan never drops a schema ([Migrations](migrations.md#tables-of-schemas-postgresql)).
 - `verify!` reads every schema but PostgreSQL's own, and compares the tables of the session's schema (`current_schema()`, where the tables of `Sql.table` are) and of the schemas the definitions name. A table of another schema is not drift.
 - Plugin transforms (soft delete, tenancy) see a table by its bare name: a shape of `users` applies to `app.users` and `audit.users` alike.
 - A CTE has no schema: a `Sql.table_in` handle given to `with_cte` is refused.
@@ -160,10 +160,10 @@ PgBouncer in transaction pooling mode (`pool_mode = transaction`) gives each tra
 | `search_path` and other `settings` | Refused the same way, unless PgBouncer names them in `track_extra_parameters` (1.20+; for example `track_extra_parameters = search_path`), or set them on the role | Checked (`search_path` tracked, `lock_timeout` refused) |
 | Busy guard | Works: a transaction keeps its server connection, and the probe reports it | Checked |
 | `SET TimeZone = 'UTC'` of `Postgres`' `on_connect` | Not sent by `PgCli` and `PgServer`: their login sends `TimeZone` as a startup parameter, and the connection names the statement in `preset`, so `Sql.connect!` sends no statement | Checked (no write at connect; `TimeZone` is `UTC`) |
-| Named statements (`conn.prepare!`) | Work. `prepare!` sends Close, then Parse: PgBouncer 1.26.1 closes a client that parses a name it already prepared ("prepared statement name is already in use"). With `max_prepared_statements` above 0 (200 is PgBouncer's default since 1.22) PgBouncer prepares the statement on each server connection itself. With 0, a server connection that lacks the name answers 26000, and the driver prepares and runs the statement in one write, which PgBouncer keeps on one server connection | Checked with 200 and with 0: 1,000 runs give their rows; a second `prepare!` of a name; a run on the other server connection of the pool |
-| Flights (`run_all!`) | Work: a flight ends with one Sync, so PgBouncer keeps it on one server connection. An `atomic()` flight whose third insert fails keeps none; two reads are one flight (2 round trips with the busy guard) | Checked |
+| [Named statements](#named-statements) (`conn.prepare!`) | Work. `prepare!` sends Close, then Parse: PgBouncer 1.26.1 closes a client that parses a name it already prepared ("prepared statement name is already in use"). With `max_prepared_statements` above 0 (200 is PgBouncer's default since 1.22) PgBouncer prepares the statement on each server connection itself. With 0, a server connection that lacks the name answers 26000, and the driver prepares and runs the statement in one write, which PgBouncer keeps on one server connection | Checked with 200 and with 0: 1,000 runs give their rows; a second `prepare!` of a name; a run on the other server connection of the pool |
+| Flights (`run_all!`, [queries](queries.md#sequences-and-round-trips)) | Work: a flight ends with one Sync, so PgBouncer keeps it on one server connection. An `atomic()` flight whose third insert fails keeps none; two reads are one flight (2 round trips with the busy guard) | Checked |
 | `SET` in a plugin's `on_connect` | Reaches one server connection only: use `SET LOCAL` inside a transaction, or the role | Documentation |
-| Migrations | Connect directly to PostgreSQL, not through PgBouncer: the runner holds a session advisory lock between its transactions, and transaction mode keeps no session state | Documentation |
+| [Migrations](migrations.md) | Connect directly to PostgreSQL, not through PgBouncer: the runner holds a session advisory lock between its transactions, and transaction mode keeps no session state | Documentation |
 | TLS to a remote server | A PgBouncer on `127.0.0.1` with `server_tls_sslmode = verify-full` is a TLS tunnel for the driver | Documentation |
 
 ## Named statements
@@ -198,8 +198,8 @@ bodies_of! = |conn, ids| {
 | Name | `r` and the first 24 hex digits of the text's SHA-256: one text has one name on the session. A second `prepare!` of the same text on the returned `Conn` sends nothing; on another `Conn` of the same session it prepares the text again under its name (Close, then Parse, in one round trip) |
 | How long | Until the session ends. The `Conn` before `prepare!` does not use the names; a `Tx` of the returned `Conn` does |
 | Lost names | After `DEALLOCATE ALL` or `DISCARD ALL` the server answers 26000; the driver prepares the text again and runs it once more, in one round trip |
-| Flights | The steps of an `atomic()` payload and of a sequence of reads go in one flight (`run_all!`) with unnamed statements, as without `prepare!` |
-| Scripts | `Sql.Unchecked.script` is not prepared |
+| Flights | The steps of an `atomic()` payload and of a sequence of reads go in one flight (`run_all!`) with unnamed statements, as without `prepare!` ([queries](queries.md#sequences-and-round-trips)) |
+| Scripts | `Sql.Unchecked.script` ([queries](queries.md#scripts)) is not prepared |
 | A table changes | The server plans the statement again by itself. A migration that changes the type of a column that a prepared read gives makes the server answer 0A000 ("cached plan must not change result type", PostgreSQL's documentation): open a new session after such a migration |
 | Other drivers | A driver without `prepare!` and `execute_named!` (`Dialect.Connection`) gives the connection back unchanged, and the statements run as before |
 
@@ -262,7 +262,7 @@ There is one probe for each flight, not for each statement: an `atomic()` payloa
 
 A driver is a record of effects, `Dialect.Driver`: `acquire!` opens a connection, `shutdown!` ends the driver, and `sleep!` waits about `ms` milliseconds. The package works without `sleep!`, but a PostgreSQL driver must give it: the migration runner waits with it between tries of its advisory lock (every 50 ms, up to 10 minutes). Without it, the runner tries again at once, with no wait, and uses a CPU core while another runner holds the lock.
 
-A connection (`Dialect.Connection`) has three optional fields; without them the runner falls back: `run_all!` (several requests in one round trip; without it `BEGIN`, each request, `COMMIT`), `script!` (a text of several statements; without it a script is `Unsupported`) and `status!` (the session's transaction status; without it `ping!` runs `SELECT 1`). A transaction's `Dialect.Pinned` has `run_all!` and `script!` too. Give each connection and pinned record that you build its type, as a named value: `connection : Dialect.Connection`, and inside `begin!` `pinned : Dialect.Pinned`. Without the annotation the record's type has no optional fields, and putting it in a `Dialect.Driver` is a type error ("This record has no run_all! field"). A record written directly as the result of a function whose annotation names the type is not always enough: name the inner `Pinned` too.
+A connection (`Dialect.Connection`) has three optional fields; without them the runner falls back: `run_all!` (several requests in one round trip, [queries](queries.md#sequences-and-round-trips); without it `BEGIN`, each request, `COMMIT`), `script!` (a text of several statements, [queries](queries.md#scripts); without it a script is `Unsupported`) and `status!` (the session's transaction status; without it `ping!` runs `SELECT 1`). A transaction's `Dialect.Pinned` has `run_all!` and `script!` too. Give each connection and pinned record that you build its type, as a named value: `connection : Dialect.Connection`, and inside `begin!` `pinned : Dialect.Pinned`. Without the annotation the record's type has no optional fields, and putting it in a `Dialect.Driver` is a type error ("This record has no run_all! field"). A record written directly as the result of a function whose annotation names the type is not always enough: name the inner `Pinned` too.
 
 A reply (`Dialect.Reply`) has one optional field, `columns`: the reply's columns in order, each `{ name, type_name }` with the engine's name of its type (`int8`, `text`, `int4[]`; this package's PostgreSQL drivers give `oid:<n>` for a type they do not name). A driver that gives it lets `Sql.Unchecked.query` check a reply's shape also when it has no rows, and `Sql.Unchecked.rows` name the columns of an empty reply ([queries](queries.md#raw-sql-sqlunchecked)); without it only duplicate column names are checked. Give a reply that a helper builds its type (`Dialect.Reply`), as for the connection.
 

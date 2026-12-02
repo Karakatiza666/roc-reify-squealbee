@@ -243,7 +243,7 @@ in_mood = |m| Sql.from(people).filter(|p| p.mood == m).select(|p| p.id).ready()
 | The Roc type is opaque (`::`), with `is_eq` written by hand (`is_eq = \|Mood.(a), Mood.(b)\| a == b`); `native_type` takes `Code.prim(Mood.is_eq)` | A function of an opaque type reaches the translator by name, so `m == p.mood` in a lambda becomes SQL `=` through it. The translator reads the body of a nominal (`:=`) type's `is_eq`, a `match` with no SQL form, and a derived `is_eq : _` has no name for `Code.prim`. A structural `[Calm, Happy]` stays a `TEXT` column with a `CHECK` |
 | A value in a lambda is a captured value (`in_mood(Mood.from_tag(Happy))`), not `Mood.from_tag(Happy)` written inside the lambda | A call of the type's own function inside a lambda has no SQL form |
 | An enum's tag names are its labels exactly, and its `encoder_for` and `parser_for` write and read the label as text (`Sql.bind_text`, `parse_str`); a domain's read its base type (`parse_i32`) | A derived codec of an opaque type has no parameter form (`Bind({ message: "this value has no SQL parameter form", .. })`) |
-| An enum with a label that is not a tag name (`in_progress`) is an opaque `Str` with its own `parser_for` and `encoder_for` (`Sql.bind_text`) | A label mapping is not designed yet; `MigrateCli import` writes such a type |
+| An enum with a label that is not a tag name (`in_progress`) is an opaque `Str` with its own `parser_for` and `encoder_for` (`Sql.bind_text`) | A label mapping is not designed yet; `MigrateCli import` writes such a type ([Migrations](migrations.md#start-from-an-existing-database)) |
 | `name` is the SQL name as `format_type` writes it: `mood`, or `app.task_state` for a type outside the session's `search_path` | `verify!` compares the column's type in that form |
 | PostgreSQL only: on another dialect the config does not compile (`plugin conflict: the plugin native_types ..`) | Only PostgreSQL has these types in the package |
 
@@ -251,7 +251,7 @@ The setup statements are not in the snapshot or a plan. `Sql.setup({})` runs the
 
 ## Lists on PostgreSQL
 
-A list column is an array (`BIGINT[]`, `TEXT[]`, `BOOLEAN[]`, `DOUBLE PRECISION[]`, `DATE[]`, ..). An insert writes a `List` value into it (an update sets it from a captured list of integers or of `Str`), and a query reads it back as a `List` of its item type, an empty array as `[]`. The driver gives the array to the package as the text of a JSON array, so a raw query (`Sql.Unchecked.query`) reads arrays of `SMALLINT`, `INTEGER`, `BIGINT`, `REAL`, `DOUBLE PRECISION`, `BOOLEAN`, `TEXT`, `VARCHAR`, `CHAR`, `NUMERIC`, `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `UUID` and `JSONB` too.
+A list column is an array (`BIGINT[]`, `TEXT[]`, `BOOLEAN[]`, `DOUBLE PRECISION[]`, `DATE[]`, ..). An insert writes a `List` value into it (an update sets it from a captured list of integers or of `Str`), and a query reads it back as a `List` of its item type, an empty array as `[]`. The driver gives the array to the package as the text of a JSON array, so a raw query (`Sql.Unchecked.query`, [Queries](queries.md#raw-sql-sqlunchecked)) reads arrays of `SMALLINT`, `INTEGER`, `BIGINT`, `REAL`, `DOUBLE PRECISION`, `BOOLEAN`, `TEXT`, `VARCHAR`, `CHAR`, `NUMERIC`, `DATE`, `TIME`, `TIMESTAMP`, `TIMESTAMPTZ`, `UUID` and `JSONB` too.
 
 | Value in the database | Read as `List(a)` |
 | --- | --- |
@@ -260,6 +260,10 @@ A list column is an array (`BIGINT[]`, `TEXT[]`, `BOOLEAN[]`, `DOUBLE PRECISION[
 | A two-dimensional array, an array with bounds (`[2:3]={..}`), a float `NaN` or `Infinity` element | A `Decode` error that names the column: JSON has no form for them |
 
 A `Str` read from an array column gets the JSON text (`["a","b"]`), not PostgreSQL's (`{a,b}`).
+
+## The text of dates and times
+
+`to_str` of `Sql.Date`, `Sql.Time` and `Sql.Timestamp` writes the package's fixed-width form: `2024-02-29`, `10:30:00.250000` and `2024-02-29T10:00:00.000000Z` (six places, a `T`, a `Z`). For a time and a timestamp, this is not PostgreSQL's text form (`10:30:00.25`, `2024-02-29 10:00:00`). Do not compare it with a text that the database wrote; compare the values.
 
 ## Dates and times on SQLite
 

@@ -1,0 +1,60 @@
+# The guide
+
+The user guide of roc-reify-squealbee, page by page, with each section. The API reference (each function and type, from the doc comments) is a separate site: `scripts/api_docs.sh` builds it, and the workflow `.github/workflows/docs.yml` puts the reference of `main` on the project's GitHub Pages site ([README](../../README.md#the-guide)).
+
+## Start
+
+| Page | Sections |
+| --- | --- |
+| [Setup](setup.md) | [What you need](setup.md#what-you-need); [The packages](setup.md#the-packages); [Database types](setup.md#database-types); [Connect and run](setup.md#connect-and-run); [Notes on this compiler](setup.md#notes-on-this-compiler) |
+
+## Write the app
+
+| Page | Sections |
+| --- | --- |
+| [Queries](queries.md) | [One row, one value: `ready_one`, `ready_single`, `ready_value`](queries.md#one-row-one-value-ready_one-ready_single-ready_value); [One row for each key: `distinct_on`](queries.md#one-row-for-each-key-distinct_on); [The database clock](queries.md#the-database-clock); [Text search](queries.md#text-search); [Reusable pieces](queries.md#reusable-pieces); [Functions in lambdas](queries.md#functions-in-lambdas); [Related rows as a list](queries.md#related-rows-as-a-list); [Run-time values](queries.md#run-time-values); [Shared bases](queries.md#shared-bases); [Dynamic statements](queries.md#dynamic-statements); [Sequences and round trips](queries.md#sequences-and-round-trips); [Raw SQL: `Sql.Unchecked`](queries.md#raw-sql-sqlunchecked), with [Rows of any shape](queries.md#rows-of-any-shape) and [Scripts](queries.md#scripts) |
+| [Writes](writes.md) | Insert, upsert, update, delete, `returning`; [One row in, one value out: `returning_one`](writes.md#one-row-in-one-value-out-returning_one) |
+| [Types](types.md) | The column type of each Roc type; [What differs between dialects](types.md#what-differs-between-dialects); [`Postgres.Timestamptz`](types.md#postgrestimestamptz); [Exact decimals of any size](types.md#exact-decimals-of-any-size) (`Sql.Numeric`); [Native enum and domain columns](types.md#native-enum-and-domain-columns); [Lists on PostgreSQL](types.md#lists-on-postgresql); [The text of dates and times](types.md#the-text-of-dates-and-times); [Dates and times on SQLite](types.md#dates-and-times-on-sqlite) |
+| [Transactions](transactions.md) | `transaction!`; [Do not use the outer `Conn` in the body](transactions.md#do-not-use-the-outer-conn-in-the-body); [A body that goes on after a failed statement](transactions.md#a-body-that-goes-on-after-a-failed-statement); [Retries run the body again](transactions.md#retries-run-the-body-again) |
+| [Migrations](migrations.md) | [The migration tool](migrations.md#the-migration-tool); [Start from an existing database](migrations.md#start-from-an-existing-database) (`import`, `adopt`); [The CI snapshot check](migrations.md#the-ci-snapshot-check); [What `verify!` compares](migrations.md#what-verify-compares); [SQLite on basic-webserver](migrations.md#sqlite-on-basic-webserver); [Indexes without a long lock (PostgreSQL)](migrations.md#indexes-without-a-long-lock-postgresql); [Plugin setup statements](migrations.md#plugin-setup-statements); [What a plan writes](migrations.md#what-a-plan-writes), with [Tables of schemas (PostgreSQL)](migrations.md#tables-of-schemas-postgresql) |
+| [Plugins](plugins.md) | [The database type and its config](plugins.md#the-database-type-and-its-config); [Keep the schema list in one module](plugins.md#keep-the-schema-list-in-one-module); [List a shape of every table](plugins.md#list-a-shape-of-every-table); [Setup statements](plugins.md#setup-statements); [Check a config from a test](plugins.md#check-a-config-from-a-test); [Rules](plugins.md#rules) |
+| [Errors](errors.md) | [Type errors](errors.md#type-errors); [Refused translations](errors.md#refused-translations); [Schema and config checks](errors.md#schema-and-config-checks); [Run-time errors](errors.md#run-time-errors), with [What the server said](errors.md#what-the-server-said) and [Which key a unique error is about](errors.md#which-key-a-unique-error-is-about) |
+
+## Drivers and platforms
+
+| Page | Sections |
+| --- | --- |
+| [PostgreSQL driver](postgres.md) | [The config](postgres.md#the-config); [No TLS](postgres.md#no-tls); [Login methods](postgres.md#login-methods); [Session settings](postgres.md#session-settings); [Schemas and `search_path`](postgres.md#schemas-and-search_path); [From a URL](postgres.md#from-a-url); [Behind PgBouncer](postgres.md#behind-pgbouncer); [Named statements](postgres.md#named-statements); [SCRAM passwords](postgres.md#scram-passwords); [After a `Connection` error, let the `Conn` go](postgres.md#after-a-connection-error-let-the-conn-go); [Server errors](postgres.md#server-errors); [Statement timeouts and cancel requests](postgres.md#statement-timeouts-and-cancel-requests); [Text order follows the database's collation](postgres.md#text-order-follows-the-databases-collation); [The busy guard costs one round trip](postgres.md#the-busy-guard-costs-one-round-trip); [`ping!`](postgres.md#ping); [A driver of your own](postgres.md#a-driver-of-your-own) |
+| [basic-webserver](basic-webserver.md) | [One `Conn` for each request](basic-webserver.md#one-conn-for-each-request); [A health check](basic-webserver.md#a-health-check); [At most 64 streams](basic-webserver.md#at-most-64-streams); [`max_handlers`](basic-webserver.md#max_handlers); [A crash ends the whole server](basic-webserver.md#a-crash-ends-the-whole-server); [The SCRAM nonce](basic-webserver.md#the-scram-nonce); [SQLite](basic-webserver.md#sqlite) |
+| [Dialects and drivers](dialects.md) | [Drivers for DuckDB, MySQL and SQL Server](dialects.md#drivers-for-duckdb-mysql-and-sql-server); [A dialect of your own](dialects.md#a-dialect-of-your-own): [`Spec`](dialects.md#spec), [`Adapter`](dialects.md#adapter), [`Migrations`](dialects.md#migrations), [A compiler of your own](dialects.md#a-compiler-of-your-own), [Changes before 0.0.1](dialects.md#changes-before-001) |
+
+## The other dialects
+
+| Page | Sections |
+| --- | --- |
+| [SQLite](sqlite.md) | [What is different](sqlite.md#what-is-different); [Migrations](sqlite.md#migrations); [Case mappings nest only once before 3.46](sqlite.md#case-mappings-nest-only-once-before-346) |
+| [DuckDB](duckdb.md) | [What is different](duckdb.md#what-is-different); [Migrations](duckdb.md#migrations) |
+| [MySQL](mysql.md) | [What is different](mysql.md#what-is-different); [Migrations](mysql.md#migrations), with [After a failed section](mysql.md#after-a-failed-section) |
+| [SQL Server](mssql.md) | [What is different](mssql.md#what-is-different); [Migrations](mssql.md#migrations) |
+
+## New after 0.0.1
+
+The sections for the work after release 0.0.1 (PostgreSQL first; the other dialects follow):
+
+| Topic | Section |
+| --- | --- |
+| The server's error fields (`detail`, `hint`, `constraint`, ..), `e.info()`, `e.to_str()` | [What the server said](errors.md#what-the-server-said); [Server errors](postgres.md#server-errors) |
+| Several statements in one round trip (flights, `run_all!`) | [Sequences and round trips](queries.md#sequences-and-round-trips) |
+| A text of several statements (`Sql.Unchecked.script`) | [Scripts](queries.md#scripts) |
+| The health check `conn.ping!()` | [`ping!`](postgres.md#ping); [A health check](basic-webserver.md#a-health-check) |
+| PgBouncer in transaction mode | [Behind PgBouncer](postgres.md#behind-pgbouncer) |
+| A config from a connection URL (`from_url`) | [From a URL](postgres.md#from-a-url) |
+| `application_name`, `settings`, `require_password` | [Session settings](postgres.md#session-settings); [Login methods](postgres.md#login-methods) |
+| Tables of schemas (`Sql.table_in`) | [Schemas and `search_path`](postgres.md#schemas-and-search_path); [Tables of schemas (PostgreSQL)](migrations.md#tables-of-schemas-postgresql) |
+| `Sql.Numeric` | [Exact decimals of any size](types.md#exact-decimals-of-any-size) |
+| `ready_single()` | [One row, one value](queries.md#one-row-one-value-ready_one-ready_single-ready_value) |
+| Rows of a shape known at run time (`Sql.Unchecked.rows`) | [Rows of any shape](queries.md#rows-of-any-shape) |
+| Arrays read back as a `List` | [Lists on PostgreSQL](types.md#lists-on-postgresql) |
+| Named prepared statements (`conn.prepare!`) | [Named statements](postgres.md#named-statements) |
+| Native enum and domain columns (`Postgres.native_type`) | [Native enum and domain columns](types.md#native-enum-and-domain-columns) |
+| A schema from an existing database (`MigrateCli import`, `adopt`) | [Start from an existing database](migrations.md#start-from-an-existing-database) |

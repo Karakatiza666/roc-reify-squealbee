@@ -6,9 +6,9 @@ Phase 15 closes the gaps that a comparison with a fork of roc-pg found (gaps 1 t
 | --- | --- | --- | --- |
 | 1 | A error detail; B flights, scripts, `ping!`, NUL; C session config; D `Sql.Numeric` | 1; 2, 8, 13, 10; 3, 4a, 10, 12, 15; 6 | Built and merged (§1 to §5) |
 | 2 | E `ready_single`, raw rows, reply checks; G arrays read back; H schema-qualified tables; I named prepared statements | 5, 14, 16; 11; 4b; 9 | Built and merged (§8 to §13) |
-| 3 | J importer and native types; K API reference and the docs pass | 7; 17 | Running (after wave 2) |
+| 3 | J importer and native types; K API reference and the docs pass | 7; 17 | J built and merged (§14); K built (§15) |
 
-Decisions: 03 R282 to R310 (the plan), R311 to R349 (wave 1), R350 to R379 (wave 2: E R350 to R357, G R360 to R362, H R365 to R372, I R375 to R379). §0 is the plan's probes and facts; §1 to §4 are the wave 1 packages; §5 is the merge and the pre-release suite; §6 is the list of breaks for the 0.0.2 notes; §7 is the new work; §8 to §11 are the wave 2 packages; §12 is their merge and budget; §13 is the list of wave 2 breaks.
+Decisions: 03 R282 to R310 (the plan), R311 to R349 (wave 1), R350 to R379 (wave 2: E R350 to R357, G R360 to R362, H R365 to R372, I R375 to R379), R380 to R394 (wave 3: J R380 to R388, K R390 to R394). §0 is the plan's probes and facts; §1 to §4 are the wave 1 packages; §5 is the merge and the pre-release suite; §6 is the list of breaks for the 0.0.2 notes; §7 is the new work; §8 to §11 are the wave 2 packages; §12 is their merge and budget; §13 is the list of wave 2 breaks; §14 and §15 are the wave 3 packages.
 
 ## 0. Probes and facts (the plan)
 
@@ -283,14 +283,14 @@ Wave 2's rows are in §13; wave 3 adds its own.
 | # | Item | Where |
 | --- | --- | --- |
 | N-15.1 | Wave 2: packages E, G, H, I (R297, R300 to R304) | Built and merged (§8 to §13) |
-| N-15.2 | Wave 3: packages J, K (R305 to R307) | Running, after wave 2 |
+| N-15.2 | Wave 3: packages J, K (R305 to R307) | J built and merged (§14); K built (§15) |
 | N-15.3 | The second pass for SQLite, DuckDB, MySQL and SQL Server (§7.1) | 05 §15 Later |
 | N-15.4 | Parse once for a text repeated inside one flight (named statements in `run_all!`) | 05 §15 Later (R303 gives named statements outside flights) |
 | N-15.5 | A step index in `Sql.Error` for a failed flight | 05 §15 Later (a new tag is a break for one number; `to_str` shows the statement's own error) |
 | N-15.6 | A video walkthrough and version badges, as roc-pg has | 05 §15 Later (not a library change) |
 | N-15.7 | `/` on `Sql.Numeric` | 05 §15 Later (R299: PostgreSQL's scale rule for division) |
 | N-15.8 | A label mapping for native enums whose labels are not tag names | 05 §15 Later (R305: an opaque `Str` type covers them) |
-| N-15.9 | The shop example logs `to_str()` and sends a generic 500 message (R318, the coordinator's change) | Before the 0.0.2 tag; not built yet |
+| N-15.9 | The shop example logs `to_str()` and sends a generic 500 message (R318, the coordinator's change) | Done: merged at `681fdd9` |
 | N-15.10 | F-15a.1, the SIGSEGV in `post-check boxy_lowering`: open. If it comes back, copy the compile cache before a rebuild, then reduce it | Watch in CI and in the wave 2 and 3 builds |
 | N-15.11 | `scripts/e2e.sh`: a build switch for one app per job, since `E2E_BUILD_ONLY` builds several apps in one job and does not fit in 600 s (F-15c.6, F-15d.4, F-15b.5); the split of `tests/e2e/cli.roc` (N-14.15) | Scripts, when next touched |
 | N-15.12 | A job that the timeout kills skips the stop steps inside it (F-15c.6); a stop step that runs on exit | Scripts, when next touched |
@@ -299,7 +299,7 @@ Wave 2's rows are in §13; wave 3 adds its own.
 | N-15.15 | PgBouncer rows not run: `SET` in `on_connect`, migrations, a TLS tunnel; pipelining and named statements through PgBouncer (§3.2) | Partly done in wave 2: I checked named statements, flights and the preset `SET TimeZone` through PgBouncer (§11). Still not run: migrations and a TLS tunnel |
 | N-15.16 | Revert checks not run: the remaining error fields and classes, and the MySQL, SQL Server and DuckDB classifiers (A); `connect_timeout` against a real server (C) | When those parts are next touched |
 | N-15.17 | The compiler message for an interpolated `Script` does not mention interpolation (F-15b.2) | 05 §15 Later (fork) |
-| N-15.18 | Package docs that `roc docs` cannot build, if K finds any | 05 §15 Later (compiler blocker, with its message) |
+| N-15.18 | Package docs that `roc docs` cannot build, if K finds any | None: `roc docs` builds all five packages (F-15k.1) |
 | N-15.19 | `scripts/ci_local.sh` and `scripts/bundle_test.sh` on the merged tree after each wave; the 0.0.2 tags of the package and roc-postgres-wire with the notes of §6 | Before the release |
 | N-15.20 | The machine's inotify limit of 128 instances fails the docs part when many jobs run (F-15a.4, F-15b.6) | None (a machine setting; a rerun passes) |
 | N-15.21 | No test tells the one-write 26000 retry (R375) from a two-part retry: the pool check has only one free server connection (§11.2). A pool check with two or more server connections, where a two-part retry can land on a connection without the name | Before the 0.0.2 tag |
@@ -307,8 +307,11 @@ Wave 2's rows are in §13; wave 3 adds its own.
 | N-15.23 | `scripts/gen_budget.py` builds AST nodes by hand, so a new AST field breaks only the budget run (F-15h.3): a check in `all_tests.sh` that builds the generated programs, or a generator that uses the package's constructors | Scripts, when next touched |
 | N-15.24 | A job that loses its output: exit 120 after 4 KiB of stdout on the SQL Server differential (F-15e.1), and a PostgreSQL job that printed nothing (F-15i.4). A rerun passed each time | Watch; if it occurs again, keep the job's scope and logs before a rerun |
 | N-15.25 | Array gaps left by G: `bytea[]` is not mapped (R360); a NULL element names the column `value` (F-15g.5, 22 F-14h.8); a captured float list in an update (F-15g.3) | With N-15.14 |
-| N-15.26 | `Sql.Time` and `Sql.Timestamp` `to_str` write the package's form, not PostgreSQL's (F-15g.7) | The docs pass (wave 3, K): say so in the guide |
+| N-15.26 | `Sql.Time` and `Sql.Timestamp` `to_str` write the package's form, not PostgreSQL's (F-15g.7) | Done: `types.md` "The text of dates and times" (K, R394) |
 | N-15.27 | A shared e2e file (`tests/e2e/Raw.roc`) encoded an error form that R302 changed, and the package's own runs did not run it on PostgreSQL (F-15e.3). A package that changes an error runs every e2e mode that uses the shared files | Coordinator's checklist for wave 3 |
+| N-15.28 | A minimal reproduction of the compiler crash F-15j.7 (SIGSEGV in `boxy_lowering`; the repro today is J's commits before `812c783` with `tests/e2e/rows.roc`) | 05 §15 Later (fork) |
+| N-15.29 | A folder of the API reference for each released version, next to the one of `main` (R391) | 05 §15 Later |
+| N-15.30 | The API reference links the fork's `Code` module to the upstream site, and gives no link for a type of another package (F-15k.3, F-15k.4) | 05 §15 Later (fork: `roc docs`) |
 
 ### 7.1 What each other dialect needs in the second pass
 
@@ -515,3 +518,80 @@ Every row passes. H's `dynamic_speed`, the row at risk, is the lowest of the fou
 | `Dialect` optional fields | | `Reply.columns`, `Connection.prepare!`, `execute_named!`, `preset`, `Pinned.execute_named!` (annotate the records, R327) | R302, R303, R376 |
 | New API | | `ready_single`; `Sql.Unchecked.rows`, `cell`, `cell_text`, `read`; `Sql.table_in`; `Conn.prepare!` | R297, R301, R303, R304 |
 | postgres-wire additions | | `prepare!`, `execute_prepared!`, `prepare_execute!`, `parse_named`, `bound`, `prepared_message`, `prepared_run`; `receive!` accepts CloseComplete | R375 |
+
+## 14. Native enum and domain columns, the importer and `adopt` (gap 7)
+
+Agent J, commits `551a8ac`, `ea52526`, `181bd6f`, `d43ba27` (WIP subjects), `cfad2de`, `cf6ef1e`, `a737809`, `12ae9d2`, `d513785` and `812c783`, merged at `39adb5e`; decisions R305, R306, R380 to R388.
+
+### 14.1 What was built
+
+| Part | Where |
+| --- | --- |
+| `Postgres.native_type(proxy, name, Code.prim(T.is_eq))` gives a `NativeType` (the column type and its equal function, R380); the plugin `Postgres.native_types(types, setup)`: DDL writes the type's name with no `CHECK`, a captured value binds as `$n::name`, `==` lowers to `=` | `src/Postgres.roc` |
+| The conflict check refuses `native_types` on every dialect but PostgreSQL (R381); `Conn.adopt!` writes a history row and runs no statement | `src/Sql.roc` |
+| The importer: a pure module from the catalog rows to the text of a schema module (R382, R384 to R386) | `adapters/basic-cli/PgImport.roc` |
+| `MigrateCli import NAME ARGS..` (`--schema S`, repeatable) and `adopt NAME ARGS..` (`--accept-drift`, R383) | `adapters/basic-cli/MigrateCli.roc` |
+| The fixture database, its fix-up script, the golden module, the import test app (e2e part `import`); the expects of native types (R388); must-not-compile `native_type_sqlite` with its control | `tests/import/`, `tests/must-compile/native_types.roc`, `tests/must-not-compile/` |
+| "Native enum and domain columns" (snippet `native.roc`), "Start from an existing database", the `import` and `adopt` rows of the tool, an `errors.md` row | `docs/guide/types.md`, `migrations.md`, `errors.md` |
+
+### 14.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15j.1 | The entries of a method block `.{ }` are separated by new lines. A comma between them is a parse error |
+| F-15j.2 | A derived `is_eq : _` cannot be given to `Code.prim` ("not a definition"). The body of the `is_eq` of a `:=` type is inlined into a `Switch`, which has no SQL form. The function of an opaque `::` type arrives as a `Prim` (hence R380) |
+| F-15j.3 | The derived `encoder_for` and `parser_for` of an opaque type do not bind: "this value has no SQL parameter form" (hence R384) |
+| F-15j.4 | A `match` or an `if` on a value known at compile time, inside a helper, gives an "unconditional condition" warning. The fix is a helper that takes the value as a parameter |
+| F-15j.5 | `imports` is a reserved word. `app` is a Roc keyword, but a valid SQL schema name, so the importer checks SQL names with `name_ok` |
+| F-15j.6 | The waits for a slot were long, because the suite of the main checkout ran at the same time. One `fmt` check ran in a medium slot |
+| F-15j.7 | A compiler bug. Top-level, test-only opaque types (with derived codecs) in `src/Postgres.roc` made `roc build tests/e2e/rows.roc` stop with SIGSEGV in the post-check pass `boxy_lowering`, every time, after 4 s, on `nightly-reify` 088b758. A bisect on the base: the base with HEAD's `Sql.roc` builds; with HEAD's `Postgres.roc` it crashes; HEAD's `Postgres.roc` without its test section builds. The other apps that import `Postgres` (cli, import, numeric) built. Worked around by R388; a minimal reproduction for the compiler is not made yet (N-15.28) |
+
+### 14.3 Tests
+
+| Test | Result |
+| --- | --- |
+| `all_tests.sh` | core, apps, mnc (after `812c783`), drivers, docs (364 s), e2e, e2e-server: pass; e2e-uniques failed at first (F-15j.7), then passed after `812c783` |
+| PostgreSQL differential, DDL, writes | 288, 38 and 51 checks, 0 failed |
+| e2e PostgreSQL | cli, import, numeric, arrays, server, http, race: pass; rows failed at first (F-15j.7), then passed after `812c783`; import again after `812c783`: 17 checks pass |
+| SQLite (system 3.46.1) differential, DDL | 261 and 33 checks, 0 failed; the golden files did not change |
+| `tests/must-compile/native_types.roc` | 338 expects pass |
+| Budget (one run, after the last commit, load 12 to 15) | `static_speed` 14.85 s, `dynamic_speed` 70.9 s, `dynamic_dev` 12.71 s, `runtime_one` 15.51 s: within 05 §14.3 |
+| Revert checks | 5: the native column as `Text` (9 import checks fail: 42804 on insert, 42883 on the filters, drift); `adopt!` of a recorded file ("a second adopt refuses"); `adopt` with drift ("adopt refuses while the database differs"); another module header ("the module is the golden file"); the conflict check off (must-not-compile `native_type_sqlite` compiles; its control passes) |
+
+Not run again after `812c783`: the docs and drivers parts (that commit only moves the test section of `src/Postgres.roc`).
+
+## 15. The API reference and the docs pass (gap 17)
+
+Agent K; decisions R307, R390 to R394. No `src/` change, so no budget run.
+
+### 15.1 What was built
+
+| Part | Where |
+| --- | --- |
+| `roc docs` for the five packages, under the bundle names (R390), and an index page that lists them; fails on a failed `roc docs`, a missing `index.html`, or a page with the checkout's path | `scripts/api_docs.sh` |
+| A GitHub Pages workflow: on a push to `main` that changes a package (and on request) it builds the reference with the pinned compiler and deploys it (R391). Not run: the Pages setting and the first deploy are the user's | `.github/workflows/docs.yml` |
+| A link check of the relative links and anchors of the docs (R393), in the `docs` part of `scripts/all_tests.sh` | `scripts/doc_links.py` |
+| The guide index: every page and section, and a table of the sections of the work after 0.0.1 | `docs/guide/README.md` |
+| README: links to the guide index and the API reference; `scripts/api_docs.sh` in the development table | `README.md` |
+| Links between the sections of waves 1 to 3 (no other change to their text): `postgres.md` (schemas, PgBouncer, named statements, flights, scripts, arrays), `queries.md`, `errors.md`, `types.md`, `migrations.md`, `basic-webserver.md`; the section "The text of dates and times" (N-15.26, R394) | `docs/guide/` |
+
+### 15.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15k.1 | `roc docs` (`nightly-reify` 088b758) builds all five packages with no error and no warning: `src`, `adapters/postgres`, `adapters/basic-cli`, `adapters/basic-webserver`, `postgres-wire/src`. Each probe was its own job: 0.01 s to 0.17 s with a warm cache, `memory.peak` 9 MiB to 35 MiB. The whole script runs in 17 s. The pages have the doc comments (`ready_single`'s `LIMIT 2`, for example). So no package goes to Later (N-15.18) |
+| F-15k.2 | `roc docs` names a package after the folder of its `main.roc`: `src` for the package and for roc-postgres-wire, `postgres` for pg-session. It has no option for the name. A symbolic link with the right name works for a package with no dependencies, but not for one with relative dependencies: the compiler resolves `../../src/main.roc` from the path of the link, not of its target (`invalid package dependency`, "Could not load the package at .tmp/src/main.roc: FileNotFound"). Hence the copies of R390 |
+| F-15k.3 | A builtin type links to `https://roc-lang.org/docs/main/<Module>`, the upstream site. The fork's own module `Code` (`Code`, `Code.Binds`, `Code.PrimId`, `Code.Value`, `Code.Proxy`, `Code.Ty`, `Code.TypeId`: 122 links) is not an upstream builtin, and the upstream pages of `Str`, `List` and the others describe upstream's builtins, not the fork's (N-15.30) |
+| F-15k.4 | A type of another package has no link: in pg-session's pages, `Transport`, `Connection`, `DriverError` and `Request` are plain text; only the builtins are links (N-15.30) |
+| F-15k.5 | The repository had no link check. The new one found no broken link or anchor in the 19 docs, before and after the pass. GitHub's anchor rule keeps `_` and drops `.` and `!`: `#raw-sql-sqlunchecked`, `#ping`, `#case-mappings-nest-only-once-before-346` |
+| F-15k.6 | The guide said nothing that contradicts N-15.26: no page gave the text of a `Sql.Time` or a `Sql.Timestamp`. `Sql.Date`'s `to_str` (`2024-02-29`) is PostgreSQL's form; only the time and the timestamp differ |
+
+### 15.3 Tests
+
+| Test | Result |
+| --- | --- |
+| `scripts/api_docs.sh` (one heavy job) | Pass: 5 packages, 5.6 MB, the index page; no page holds the checkout's path |
+| `scripts/doc_links.py` on `README.md`, `docs/guide/*.md`, `postgres-wire/README.md`, `examples/README.md` | 19 docs, no broken link |
+| Revert check of the link check | The heading `` `ping!` `` renamed in a copy of the guide: 3 broken anchors reported (`basic-webserver.md`, twice in the guide index) |
+| `scripts/doc_snippets.py` | Pass (the new index page has no Roc block) |
+| `scripts/all_tests.sh` `PARTS=docs` (with the link check, at `3248ddf`) | Pass, 418 s in one heavy job |
