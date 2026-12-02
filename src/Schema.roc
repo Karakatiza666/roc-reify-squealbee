@@ -16,6 +16,8 @@ Schema :: {}.{
 	## translated to column names and expressions, and the first problem of a
 	## clause that could not be read.
 	Draft : {
+		## The table's schema (`Sql.table_in`), or "" (03 R304).
+		schema : Str,
 		table : Str,
 		row : Code.Ty,
 		new : Code.Ty,
@@ -36,12 +38,15 @@ Schema :: {}.{
 		problems : List(Str),
 	}
 
-	## A foreign key: these columns (of these Roc types) reference those of `table`.
-	Ref : { columns : List(Str), types : List(Code.Ty), table : Str, ref_columns : List(Str), ref_types : List(Code.Ty), on_delete : Ast.RefAction }
+	## A foreign key: these columns (of these Roc types) reference those of `table`
+	## in `schema` ("" for none).
+	Ref : { columns : List(Str), types : List(Code.Ty), schema : Str, table : Str, ref_columns : List(Str), ref_types : List(Code.Ty), on_delete : Ast.RefAction }
 
 	## A checked definition: its statements as AST and as finished text for the
 	## dialect, and what the checks of a schema list read.
 	Table : {
+		## The schema (`Sql.table_in`), or "": a table's identity is its schema and name.
+		schema : Str,
 		name : Str,
 		create : Ast.Ddl,
 		indexes : List(Ast.Ddl),
@@ -72,8 +77,8 @@ Schema :: {}.{
 	}
 
 	## The start of a definition.
-	draft : Str, Code.Ty, Code.Ty -> Schema.Draft
-	draft = |name, row, new| { table: name, row, new, identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], problems: [] }
+	draft : Str, Str, Code.Ty, Code.Ty -> Schema.Draft
+	draft = |schema, name, row, new| { schema, table: name, row, new, identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], problems: [] }
 
 	## The columns a key names: one column, or a record or tuple of columns.
 	columns_of : Translate.Ev, Str -> Try(List(Str), Str)
@@ -360,9 +365,9 @@ Schema :: {}.{
 		pk = if (primary.is_empty()) [] else [PrimaryKey(primary)]
 		constraints = pk
 			.concat(d.uniques.map_with_index(|cols, i| Unique({ name: unique_names.get(i) ?? "", columns: cols })))
-			.concat(d.refs.map(|r| ForeignKey({ name: "${d.table}_${joined(r.columns)}_fkey", columns: r.columns, table: r.table, ref_columns: r.ref_columns, on_delete: r.on_delete, on_update: NoAction })))
+			.concat(d.refs.map(|r| ForeignKey({ name: "${d.table}_${joined(r.columns)}_fkey", columns: r.columns, schema: r.schema, table: r.table, ref_columns: r.ref_columns, on_delete: r.on_delete, on_update: NoAction })))
 			.concat(d.checks.map(|c| Check({ name: c.name, test: c.test })))
-		create = CreateTable({ name: d.table, if_absent: Bool.False, columns: columns_done, constraints })
+		create = CreateTable({ schema: d.schema, name: d.table, if_absent: Bool.False, columns: columns_done, constraints })
 		# A `unique_index` (03 R192): a unique index over its columns. Where a
 		# unique key holds one NULL (SQL Server), it is filtered to the rows
 		# whose key columns are all present, so many rows may leave it absent.
@@ -379,10 +384,10 @@ Schema :: {}.{
 					_ if one_null => Ok(And(present))
 					_ => Err(None)
 				}
-				CreateIndex({ name: unique_index_names.get(i) ?? "", table: d.table, unique: Bool.True, keys: cols.map(|c| Column({ source: "", name: c })), filter })
+				CreateIndex({ schema: d.schema, name: unique_index_names.get(i) ?? "", table: d.table, unique: Bool.True, keys: cols.map(|c| Column({ source: "", name: c })), filter })
 			},
 		)
-		indexes = unique_indexes.concat(d.indexes.map_with_index(|keys, i| CreateIndex({ name: index_names.get(i) ?? "", table: d.table, unique: Bool.False, keys, filter: Err(None) })))
+		indexes = unique_indexes.concat(d.indexes.map_with_index(|keys, i| CreateIndex({ schema: d.schema, name: index_names.get(i) ?? "", table: d.table, unique: Bool.False, keys, filter: Err(None) })))
 
 		# Rule 5: each column type has a form on this dialect, and the
 		# statements render.
@@ -401,14 +406,14 @@ Schema :: {}.{
 					seq = Dialect.sequence_name(d.table, id)
 					next = Call({ name: "nextval", args: [Literal(Text(seq))], distinct: Bool.False })
 					cols = columns_done.map(|c| if (c.name == id) { ..c, generated: No, default: Ok(next) } else c)
-					(CreateTable({ name: d.table, if_absent: Bool.False, columns: cols, constraints }), [rendered(spec, plugins, CreateSequence({ name: seq }))?])
+					(CreateTable({ schema: d.schema, name: d.table, if_absent: Bool.False, columns: cols, constraints }), [rendered(spec, plugins, CreateSequence({ name: seq }))?])
 				}
 				_ => (create, [])
 			}
 		create_text = rendered(spec, plugins, executed)?
 		index_texts = indexes.map_try(|x| rendered(spec, plugins, x))?
 		snap_index_texts = indexes.map_try(|x| rendered({ ..spec, quote_ident: Dialect.sql_ident }, plugins, x))?
-		Ok({ name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names })
+		Ok({ schema: d.schema, name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names })
 	}
 
 	## The checks of a whole schema list, and its snapshot text (05 §9.1): the
@@ -420,28 +425,29 @@ Schema :: {}.{
 	text = |tables| {
 		var $seen = []
 		for t in tables {
-			if $seen.any(|s| s.name == t.name) {
-				return Err("two definitions are for the table `${t.name}`")
+			if $seen.any(|s| same(s, t)) {
+				return Err("two definitions are for the table `${shown(t)}`")
 			}
 			folded = t.name.with_ascii_lowercased()
-			match $seen.find_first(|s| s.name.with_ascii_lowercased() == folded) {
-				Ok(s) => return Err("the tables `${s.name}` and `${t.name}` differ only in the case of their letters; MySQL, SQL Server and DuckDB read them as one name, so rename one (03 R126)")
+			match $seen.find_first(|s| s.schema == t.schema and s.name.with_ascii_lowercased() == folded) {
+				Ok(s) => return Err("the tables `${shown(s)}` and `${shown(t)}` differ only in the case of their letters; MySQL, SQL Server and DuckDB read them as one name, so rename one (03 R126)")
 				Err(_) => {}
 			}
 			for r in t.refs {
-				target = match tables.find_first(|s| s.name == r.table) {
+				target = match tables.find_first(|s| s.schema == r.schema and s.name == r.table) {
 					Ok(s) => s
-					Err(_) => return Err("the table `${t.name}` references `${r.table}`, which the list does not define")
+					Err(_) => return Err("the table `${shown(t)}` references `${Schema.shown_name(r.schema, r.table)}`, which the list does not define")
 				}
 				if target.index_keys.any(|k| same_set(k, r.ref_columns)) and !target.keys.any(|k| same_set(k, r.ref_columns)) {
-					return Err("the table `${t.name}` references ${names(r.ref_columns)} of `${r.table}`, which is a `unique_index`: a foreign key cannot reference it, because SQL Server does not let a foreign key reference a filtered index (03 R192); make it `unique` on `${r.table}`")
+					return Err("the table `${shown(t)}` references ${names(r.ref_columns)} of `${shown(target)}`, which is a `unique_index`: a foreign key cannot reference it, because SQL Server does not let a foreign key reference a filtered index (03 R192); make it `unique` on `${shown(target)}`")
 				}
 				if !target.keys.any(|k| same_set(k, r.ref_columns)) {
-					return Err("the table `${t.name}` references ${names(r.ref_columns)} of `${r.table}`, which is not its primary key or a unique key; add `unique` to `${r.table}`'s definition")
+					return Err("the table `${shown(t)}` references ${names(r.ref_columns)} of `${shown(target)}`, which is not its primary key or a unique key; add `unique` to `${shown(target)}`'s definition")
 				}
 			}
+			# Index names are one namespace per schema (PostgreSQL).
 			for n in t.index_names {
-				if $seen.any(|s| s.index_names.contains(n)) {
+				if $seen.any(|s| s.schema == t.schema and s.index_names.contains(n)) {
 					return Err("two tables have an index or unique key named `${n}`")
 				}
 			}
@@ -452,13 +458,22 @@ Schema :: {}.{
 		Ok(lines.map(|l| "${l};\n").fold("", Str.concat))
 	}
 
-	## The statements of `text`, in its order, each without `;`. The checks of
+	## A table's name as a message or a drift writes it: `app.users` for a
+	## table of the schema `app`, `users` for one with no schema.
+	shown_name : Str, Str -> Str
+	shown_name = |schema, name| if (schema.is_empty()) name else "${schema}.${name}"
+
+	## The statements of `text`, in its order, each without `;`, after a
+	## `CREATE SCHEMA IF NOT EXISTS` for each schema the tables name. The checks of
 	## `text` run first, so `Sql.create` refuses what `schema_text` refuses.
 	statements : List(Schema.Table) -> Try(List(Str), Str)
 	statements = |tables| {
 		_ = Schema.text(tables)?
 		ordered = by_references(tables)?
-		Ok(ordered.join_map(|t| t.pre_texts.append(t.create_text)).concat(ordered.join_map(|t| t.index_texts)))
+		# The schemas of `Sql.table_in` first (03 R304); only PostgreSQL has them.
+		schemas = tables.map(|t| t.schema).keep_if(|s| !s.is_empty()).fold([], |acc, s| if (acc.contains(s)) acc else acc.append(s))
+		made = schemas.map_try(|s| Dialect.sql_ident(s).map_ok(|q| "CREATE SCHEMA IF NOT EXISTS ${q}")).map_err(|e| e.message())?
+		Ok(made.concat(ordered.join_map(|t| t.pre_texts.append(t.create_text))).concat(ordered.join_map(|t| t.index_texts)))
 	}
 
 	## The key of the tables that a unique violation names (03 R270), as
@@ -499,8 +514,8 @@ keys_of = |t| {
 	}
 	from_table = constraints.keep_oks(
 		|k| match k {
-			PrimaryKey(cols) => Ok({ table: t.name, columns: cols, names: ["${t.name}_pkey", "${t.name}.PRIMARY"] })
-			Unique(u) => Ok({ table: t.name, columns: u.columns, names: [u.name] })
+			PrimaryKey(cols) => Ok({ table: shown(t), columns: cols, names: ["${t.name}_pkey", "${t.name}.PRIMARY"] })
+			Unique(u) => Ok({ table: shown(t), columns: u.columns, names: [u.name] })
 			_ => Err(NotAKey)
 		},
 	)
@@ -513,7 +528,7 @@ keys_of = |t| {
 						_ => Err(NotAColumn)
 					},
 				)
-				Ok({ table: t.name, columns: cols, names: [i.name] })
+				Ok({ table: shown(t), columns: cols, names: [i.name] })
 			}
 			_ => Err(NotAKey)
 		},
@@ -560,12 +575,12 @@ by_references = |tables| {
 	var $placed = []
 	var $rest = tables
 	while !$rest.is_empty() {
-		names_placed = $placed.map(|p| p.name)
-		ready = $rest.find_first(|t| t.refs.all(|r| r.table == t.name or names_placed.contains(r.table)))
+		placed = $placed
+		ready = $rest.find_first(|t| t.refs.all(|r| refers(r, t) or placed.any(|p| refers(r, p))))
 		match ready {
 			Ok(t) => {
 				$placed = $placed.append(t)
-				$rest = $rest.drop_if(|x| x.name == t.name)
+				$rest = $rest.drop_if(|x| same(x, t))
 			}
 			Err(_) => return Err(cycle_of($rest))
 		}
@@ -577,13 +592,13 @@ by_references = |tables| {
 ## following the first unplaced reference of each table from the first table.
 cycle_of : List(Schema.Table) -> Str
 cycle_of = |rest| {
-	others = |t| t.refs.keep_if(|r| r.table != t.name and rest.any(|x| x.name == r.table)).map(|r| r.table)
+	others = |t| t.refs.keep_if(|r| !refers(r, t) and rest.any(|x| refers(r, x))).map(|r| Schema.shown_name(r.schema, r.table))
 	var $path = []
-	var $at = rest.first().map_ok(|t| t.name) ?? ""
+	var $at = rest.first().map_ok(shown) ?? ""
 	var $steps = 0
 	while !$path.contains($at) and $steps <= rest.len() {
 		$path = $path.append($at)
-		next = rest.find_first(|x| x.name == $at).map_ok(|t| others(t).first() ?? "") ?? ""
+		next = rest.find_first(|x| shown(x) == $at).map_ok(|t| others(t).first() ?? "") ?? ""
 		$at = next
 		$steps = $steps + 1
 	}
@@ -592,6 +607,18 @@ cycle_of = |rest| {
 	ring = $path.drop_first(start).append($at)
 	"the tables ${names($path.drop_first(start))} reference each other in a cycle (${Str.join_with(ring.map(|n| "`${n}`"), " → ")}): no order creates each after the tables it references; make one of the foreign keys a plain column"
 }
+
+## Whether two definitions are of one table: the same schema and name.
+same : Schema.Table, Schema.Table -> Bool
+same = |a, b| a.schema == b.schema and a.name == b.name
+
+## Whether a foreign key references the table `t`.
+refers : Schema.Ref, Schema.Table -> Bool
+refers = |r, t| r.schema == t.schema and r.table == t.name
+
+## A table's name as messages write it (`Schema.shown_name`).
+shown : Schema.Table -> Str
+shown = |t| Schema.shown_name(t.schema, t.name)
 
 ## A field's column type with nullability (`?:` or `Try(a, [Null])`).
 column_type : { name : Str, ty : Code.Ty, presence : [Required, Optional, Default(Code.Value), DefaultComputed] } -> Try({ ty : Code.Ty, nullable : Bool }, Str)
