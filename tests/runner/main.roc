@@ -712,7 +712,7 @@ main! = |_args| {
 	pfl : Sql.Conn(Lite)
 	pfl = pf
 	f6 = pfl.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic())
-	$all = check!("atomic flight failure", f6 == Err(Server(ForeignKey)), Str.inspect(f6)) and $all
+	$all = check!("atomic flight failure", f6 == Err(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") }))), Str.inspect(f6)) and $all
 	echo!("# run_all!: a split insert is one flight\n")
 	pc = Sql.connect!(piped(counted, Idle)) ? |_| Exit(2)
 	pcl : Sql.Conn(Lite)
@@ -731,7 +731,7 @@ main! = |_args| {
 			Ok((failed_write, rows.len()))
 		},
 	)
-	$all = check!("savepoint flight failure", f9 == Ok((Err(Db(Server(ForeignKey))), 2)), Str.inspect(f9)) and $all
+	$all = check!("savepoint flight failure", f9 == Ok((Err(Db(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") })))), 2)), Str.inspect(f9)) and $all
 	echo!("# Pinned.run_all!: two reads inside a transaction are one flight\n")
 	f10 = pq.transaction!({}, |tx| tx.run!(Sql.all([older_than(1), older_than(2)])).map_ok(|lists| lists.map(|l| l.len())))
 	$all = check!("reads in a transaction, one flight", f10 == Ok([2, 2]), Str.inspect(f10)) and $all
