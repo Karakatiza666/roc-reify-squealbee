@@ -1,0 +1,3 @@
+numeric_plus_mssql.roc:18:45
+translation refused
+`Sql.Numeric.plus` has no exact form on mssql: SQL Server cuts the scale of a result above 38 digits of precision (do the arithmetic in Roc after the read, or use Dec)
