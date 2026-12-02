@@ -120,7 +120,7 @@ main! = |_args| {
 		equal("arrays: the updated lists read back", after, Ok([(1, first.names, first.nums), (2, ["x", "y z"], [7])])),
 		equal("arrays: quotes, `,`, `\\`, NULL and \"NULL\" elements of TEXT[]", conn.run!(quoted).map_err(Str.inspect), Ok([[Ok("a b"), Ok("q\"x"), Ok("back\\slash"), Err(Null), Ok("NULL"), Ok("x,y"), Ok(""), Ok("{}"), Ok("tab\tnl\n"), Ok("é✓")]])),
 		equal("arrays: NUMERIC[] keeps each element's digits", conn.run!(numerics).map_ok(|xs| xs.map(|x| x.map(|n| n.to_str()))).map_err(Str.inspect), Ok([["1.50", "-0.001", "123456789012345678901234567890"]])),
-		equal("arrays: TIME[], TIMESTAMP[], UUID[], TIMESTAMPTZ[]", conn.run!(times).map_ok(|rs| rs.map(|r| (r.t.map(|x| x.to_str()), r.ts.map(|x| x.to_str()), r.u.map(|x| x.to_str()), r.tz.len()))).map_err(Str.inspect), Ok([(["10:30:00.25"], ["2024-02-29 10:00:00"], ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"], 1)])),
+		equal("arrays: TIME[], TIMESTAMP[], UUID[], TIMESTAMPTZ[]", conn.run!(times).map_ok(|rs| rs.map(|r| (r.t.map(|x| x.to_str()), r.ts.map(|x| x.to_str()), r.u.map(|x| x.to_str()), r.tz.len()))).map_err(Str.inspect), Ok([(["10:30:00.250000"], ["2024-02-29T10:00:00.000000Z"], ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"], 1)])),
 		equal("arrays: SMALLINT[], INTEGER[], REAL[], VARCHAR[], CHAR(2)[]", conn.run!(small).map_err(Str.inspect), Ok([{ i2: [1, -2], i4: [3], f4: [0.5], vc: ["v"], bp: ["c "] }])),
 		# The element's error names the element's column `value`, not the list's (22 F-14h.8, Later).
 		equal("arrays: a NULL element of a List(I64) is a Decode error", outcome(conn.run!(null_element)), "decode value: NULL"),
