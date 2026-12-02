@@ -1,0 +1,3 @@
+native_type_mssql.roc:35:1
+compile time crash
+plugin conflict: the plugin native_types is for PostgreSQL, DuckDB and MySQL; SQL Server has no enum types and cannot CAST to an alias type: use a tag union without payloads
