@@ -1,0 +1,3 @@
+numeric_times_mysql.roc:18:45
+translation refused
+`Sql.Numeric.times` has no exact form on mysql: MySQL caps the scale of a product at 30 places and can give a wrong product with no error; multiply in Roc after the read, or use `Dec`

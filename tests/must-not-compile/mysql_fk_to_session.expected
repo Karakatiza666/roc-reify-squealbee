@@ -1,0 +1,3 @@
+mysql_fk_to_session.roc:23:1
+compile time crash
+schema refused: the table `posts`: a foreign key from a table of the database `blog` to a table of `Sql.table` (MySQL looks for that table in `blog`; give it `Sql.table_in`) has no form on mysql

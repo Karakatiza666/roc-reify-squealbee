@@ -1,0 +1,3 @@
+mysql_enum_empty.roc:22:1
+compile time crash
+Mysql.enum_type: the list of labels is empty
