@@ -352,23 +352,35 @@ byte = |v| match v {
 	_ => Err("a byte list holds a value that is not a byte")
 }
 
-## An item of a list bound as a JSON array: an integer, or a string.
+## An item of a list bound as a JSON array: an integer, a float, a boolean,
+## or a string (a `Dec` as its text, 03 R361).
 json_item : Code.Value -> Try(Str, Str)
 json_item = |v| match v {
 	Int(n) => Ok(n.to_str())
 	Str(s) => Ok(json_string(s))
+	Frac(f) => float_item(f)
+	Bool(b) => Ok(if (b) "true" else "false")
+	Dec(d) => Ok(json_string(d.to_str()))
 	Wrap(inner) => json_item(inner)
-	_ => Err("a list parameter holds integers or strings")
+	_ => Err("a list parameter holds integers, floats, booleans or strings")
 }
 
-## An item of a PostgreSQL array literal: an integer, or a double-quoted string.
+## An item of a PostgreSQL array literal: an integer, a float, `t` or `f`, or
+## a double-quoted string (a `Dec` as its text, 03 R361).
 array_item : Code.Value -> Try(Str, Str)
 array_item = |v| match v {
 	Int(n) => Ok(n.to_str())
 	Str(s) => Ok("\"${s.replace_each("\\", "\\\\").replace_each("\"", "\\\"")}\"")
+	Frac(f) => float_item(f)
+	Bool(b) => Ok(if (b) "t" else "f")
+	Dec(d) => Ok(d.to_str())
 	Wrap(inner) => array_item(inner)
-	_ => Err("a list parameter holds integers or strings")
+	_ => Err("a list parameter holds integers, floats, booleans or strings")
 }
+
+## A float item of a list parameter; NaN and the infinities have no SQL value.
+float_item : F64 -> Try(Str, Str)
+float_item = |f| if (f.is_nan() or f.is_infinite()) Err("the float ${f.to_str()} has no SQL value") else Ok(f.to_str())
 
 ## A JSON string: quotes, backslashes and control characters escaped.
 json_string : Str -> Str
@@ -412,6 +424,13 @@ expect Bind.param(Tag("Admin", []), Text, JsonArray) == Ok(Text("Admin"))
 expect Bind.param(List([Int(1), Int(2)]), ArrayOf(BigInt), JsonArray) == Ok(Text("[1,2]"))
 expect Bind.param(List([Str("a\"b"), Str("c")]), ArrayOf(Text), JsonArray) == Ok(Text("[\"a\\\"b\",\"c\"]"))
 expect Bind.param(List([Str("a\"b"), Str("c")]), ArrayOf(Text), ArrayLiteral) == Ok(Text("{\"a\\\"b\",\"c\"}"))
+# A list column's value (03 R361): booleans, floats and decimals too; NaN refused.
+expect Bind.param(List([Bool(Bool.True), Bool(Bool.False)]), ArrayOf(Boolean), ArrayLiteral) == Ok(Text("{t,f}"))
+expect Bind.param(List([Bool(Bool.True)]), ArrayOf(Boolean), JsonArray) == Ok(Text("[true]"))
+expect Bind.param(List([Frac(1.5), Frac(-0.25)]), ArrayOf(Double), ArrayLiteral) == Ok(Text("{1.5,-0.25}"))
+expect Bind.param(List([Frac(F64.nan)]), ArrayOf(Double), ArrayLiteral).is_err()
+expect Bind.param(List([Dec(1.5)]), ArrayOf(Numeric({ precision: 39, scale: 18 })), JsonArray) == Ok(Text("[\"1.5\"]"))
+expect Bind.param(List([Wrap(Str("2024-02-29"))]), ArrayOf(Date), ArrayLiteral) == Ok(Text("{\"2024-02-29\"}"))
 
 # A plan: inputs, earlier inputs, an extra; a missing extra names its slot.
 expect {

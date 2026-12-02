@@ -685,7 +685,10 @@ Dialect :: {}.{
 	## Every value a statement can bind.
 	Param : [Null, Bool(Bool), Int(I64), Real(F64), Text(Str), Bytes(List(U8)), Typed({ type_name : Str, text : Str })]
 
-	## Every value a driver can return.
+	## Every value a driver can return. A list column (an array) is `Text`
+	## of a JSON array: numbers and booleans as themselves, other elements as
+	## JSON strings of the text the column type's parser reads, `NULL` as
+	## `null` (03 R300). `Decode` reads it as a nested list.
 	Cell : [Null, Bool(Bool), Int(I64), Real(F64), Text(Str), Bytes(List(U8)), Typed({ type_name : Str, text : Str })]
 
 	Row : List({ name : Str, cell : Dialect.Cell })

@@ -59,8 +59,8 @@ e2e_part() {
 }
 # E2E_NO_BUILD=1 reuses the cli and search binaries already in .tmp/e2e/, so
 # that one job builds them (`E2E_BUILD_ONLY=1 scripts/e2e.sh x`) and each
-# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric server http
-# race" (default all) splits the LIBRARY `postgres` the same way.
+# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric arrays server
+# http race" (default all) splits the LIBRARY `postgres` the same way.
 pg_part() {
 	[ -z "${E2E_PG_PARTS:-}" ] && return 0
 	case " $E2E_PG_PARTS " in *" $1 "*) return 0 ;; esac
@@ -128,6 +128,17 @@ else
 			}
 			echo "# exact decimals, PostgreSQL"
 			"$CAPPED" 2G 60 "$out/numeric"
+			fi
+			# List columns read back (03 R300; tests/e2e/arrays.roc, an app of its own).
+			if pg_part arrays; then
+			if ! { [ -n "${E2E_NO_BUILD:-}" ] && [ -x "$out/arrays" ]; }; then
+			roc_capped build tests/e2e/arrays.roc --output="$out/arrays" >"$out/arrays.build.log" 2>&1 || {
+				cat "$out/arrays.build.log"
+				exit 1
+			}
+			fi
+			echo "# arrays, PostgreSQL"
+			"$CAPPED" 2G 60 "$out/arrays"
 			fi
 			# The same checks through the basic-webserver driver (PgServer,
 			# Phase 10b), and its limit of 64 streams.

@@ -347,6 +347,9 @@ nullable_at = |ty, prefix| match ty {
 		match inner {
 			Record(_) | Tuple(_) => nullable_at(inner, prefix)
 			Named(_, _, Record(_)) => nullable_at(inner, prefix)
+			# A nullable list column (03 R300): NULL, or the list's JSON.
+			ListOf(U8) => [if (prefix == "") "value" else prefix.drop_suffix(".")]
+			ListOf(_) => [if (prefix == "") "value" else prefix.drop_suffix(".")].concat(nullable_at(inner, prefix))
 			_ => [if (prefix == "") "value" else prefix.drop_suffix(".")]
 		}
 	Named(_, _, backing) => nullable_at(backing, prefix)
@@ -793,4 +796,33 @@ expect {
 	r : Try({ xs : List({ a : { b : I64 }, c : Str }), raw : List(U8) }, Decode.Problem)
 	r = Decode.row([col("raw", Bytes([7])), col("xs", Text("[{\"a\":{\"b\":2},\"c\":\"y\"},{\"a.b\":3,\"c\":\"z\"}]"))], ["xs[json]"])
 	r == Ok({ xs: [{ a: { b: 2 }, c: "y" }, { a: { b: 3 }, c: "z" }], raw: [7] })
+}
+
+# A list column (an array), as a driver gives it (03 R300): the text of a JSON
+# array, read by the nested-list path. A NULL element of a list that has no
+# nullable elements, and an array that stayed the server's text, are errors.
+expect {
+	r : Try({ xs : List(I64), ss : List(Str), bs : List(Bool), fs : List(F64), none : List(I64) }, Decode.Problem)
+	r = Decode.row([col("xs", Text("[1,-3]")), col("ss", Text("[\"a\",\"b c\"]")), col("bs", Text("[true,false]")), col("fs", Text("[1.5,2,1e+20]")), col("none", Text("[]"))], ["xs[json]", "ss[json]", "bs[json]", "fs[json]", "none[json]"])
+	r == Ok({ xs: [1, -3], ss: ["a", "b c"], bs: [Bool.True, Bool.False], fs: [1.5, 2.0, 1.0e20], none: [] })
+}
+
+expect {
+	r : Try({ xs : List(I64) }, Decode.Problem)
+	r = Decode.row([col("xs", Text("[1,null]"))], ["xs[json]"])
+	# The element's own column, not the list's (22 F-14h.8, Later).
+	r == Err(Decode({ column: "value", expected: "an integer (I64)", found: "NULL" }))
+}
+
+# A nullable list column: NULL, or the list.
+expect {
+	r : Try(List({ m : Try(List(Str), [Null]) }), Decode.Problem)
+	r = [[col("m", Text("[\"a\"]"))], [col("m", Null)]].map_try(|row| Decode.row(row, nullable_at(Record([{ name: "m", ty: Named("Builtin.Try", [ListOf(Str), TagUnion([{ name: "Null", payloads: [] }])], ListOf(Str)), presence: Required }]), "")))
+	r == Ok([{ m: Ok(["a"]) }, { m: Err(Null) }])
+}
+
+expect {
+	r : Try({ xs : List(I64) }, Decode.Problem)
+	r = Decode.row([col("xs", Text("{{1,2},{3,4}}"))], ["xs[json]"])
+	r == Err(Decode({ column: "xs", expected: "a JSON array (a nested list)", found: "text that is not a JSON array" }))
 }

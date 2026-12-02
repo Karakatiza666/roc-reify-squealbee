@@ -267,6 +267,9 @@ Translate :: {}.{
 				Ok(m) => Ok(m.sql_type)
 				Err(_) => Translate.sql_type_in(backing, types)
 			}
+		ListOf(U8) => Ok(Bytes)
+		# A list column (03 R300, R361): an array of its item's type.
+		ListOf(item) => Translate.sql_type_in(item, types).map_ok(|x| ArrayOf(x))
 		_ => Translate.sql_type(ty)
 	}
 
@@ -324,9 +327,14 @@ Translate :: {}.{
 					for f in fields {
 						value = match vals.find_first(|v| v.name == f.name) {
 							Ok(v) =>
-								match Translate.expr(v.v) {
-									Ok(e) => e
-									Err(_) => return Err("the patch's value of `${f.name}` is not one SQL value")
+								match v.v {
+									# A captured list into a list column: one array parameter (03 R361).
+									ListSlot(s) => Slot({ at: s.at, ty: ArrayOf(s.item) })
+									other =>
+										match Translate.expr(other) {
+											Ok(e) => e
+											Err(_) => return Err("the patch's value of `${f.name}` is not one SQL value")
+										}
 								}
 							Err(_) =>
 								match f.presence {
