@@ -1,0 +1,3 @@
+numeric_precision_mysql.roc:18:1
+compile time crash
+schema refused: the table `orders`: the column `price`: `DECIMAL(66, 2)` (MySQL allows a precision of 65 and a scale of 30 at most; `Def.numeric`) has no form on mysql
