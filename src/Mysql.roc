@@ -940,6 +940,19 @@ action_text = |r, a| match a {
 	SetDefault => Err(NoForm({ what: "ON DELETE SET DEFAULT", dialect: r.dialect() }))
 }
 
+## A foreign key of a table of the database `schema` to a table of
+## `Sql.table` (`ref_schema` ""): MySQL reads the unqualified name in the
+## referencing table's own database, not the session's (error 1824), and the
+## package does not know the session's name at build time, so it is refused
+## (03 R459). The snapshot text (`canonical`) keeps it; its plan refuses it.
+session_reference : Dialect.Renderer, Str, Str -> Try({}, Dialect.RenderError)
+session_reference = |r, schema, ref_schema|
+	if !canonical(r) and !schema.is_empty() and ref_schema.is_empty() {
+		Err(NoForm({ what: "a foreign key from a table of the database `${schema}` to a table of `Sql.table` (MySQL looks for that table in `${schema}`; give it `Sql.table_in`)", dialect: r.dialect() }))
+	} else {
+		Ok({})
+	}
+
 table_constraint : Dialect.Renderer, Ast.TableConstraint -> Try(Dialect.Pieces, Dialect.RenderError)
 table_constraint = |r, k| match k {
 	PrimaryKey(cols) => Ok(cat([t("PRIMARY KEY ("), idents(r, cols)?, t(")")]))
@@ -1015,6 +1028,12 @@ ddl = |r, d| match d {
 			Err(_) => {}
 		}
 		cols = x.columns.map_try(|c| column_def(r, x.name, c))?
+		for k in x.constraints {
+			match k {
+				ForeignKey(f) => session_reference(r, x.schema, f.schema)?
+				_ => {}
+			}
+		}
 		cons = x.constraints.map_try(|k| table_constraint(r, k))?
 		options = if (canonical(r)) "" else " ${Mysql.table_options}"
 		Ok(cat([t(if (x.if_absent) "CREATE TABLE IF NOT EXISTS " else "CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" ("), Dialect.Pieces.join(cols.concat(cons), ", "), t(")${options}")]))
@@ -1030,7 +1049,10 @@ ddl = |r, d| match d {
 	CreateSnapTable(x) => {
 		keys = x.constraints.map_try(
 			|k| match k.kind {
-				ForeignKey => Ok("${fk_index(r, k.key, k.columns)?}, ${spelled(r, k.text)?}")
+				ForeignKey => {
+					session_reference(r, x.schema, k.ref_schema)?
+					Ok("${fk_index(r, k.key, k.columns)?}, ${spelled(r, k.text)?}")
+				}
 				_ => spelled(r, k.text)
 			},
 		)?
@@ -1063,7 +1085,10 @@ ddl = |r, d| match d {
 	# A foreign key with its index, in one statement (03 R117, R156).
 	AddConstraint(x) => {
 		index = match x.constraint.kind {
-			ForeignKey => "ADD ${fk_index(r, x.constraint.key, x.constraint.columns)?}, "
+			ForeignKey => {
+				session_reference(r, x.schema, x.constraint.ref_schema)?
+				"ADD ${fk_index(r, x.constraint.key, x.constraint.columns)?}, "
+			}
 			_ => ""
 		}
 		Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ${index}ADD ${spelled(r, x.constraint.text)?}")]))
@@ -1448,6 +1473,19 @@ expect {
 	planned(CreateTable({ schema: "audit", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [fk] })) == "CREATE TABLE `audit`.`c` (`p` BIGINT NOT NULL, INDEX `c_p_fkey` (`p`), CONSTRAINT `c_p_fkey` FOREIGN KEY (`p`) REFERENCES `app`.`p` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
 		and planned(CreateIndex({ schema: "app", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Err(None) })) == "CREATE INDEX `i` ON `app`.`t` (`a`)"
 		and planned(DropIndex({ schema: "app", name: "i", table: "t" })) == "DROP INDEX `i` ON `app`.`t`"
+}
+
+# A foreign key of a table of a database to a table of `Sql.table` has no
+# form (03 R459): MySQL reads the name in the table's own database (1824).
+expect {
+	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction })
+	snap_fk = { key: "c_p_fkey", kind: ForeignKey, text: "CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE CASCADE ON UPDATE NO ACTION", columns: ["p"], ref_schema: "", ref_table: "p", ref_columns: ["id"], refs: "REFERENCES \"p\" (\"id\")", on_delete: "CASCADE" }
+	p = { name: "p", text: "\"p\" BIGINT NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.False }
+	why = "ERROR: a foreign key from a table of the database `audit` to a table of `Sql.table` (MySQL looks for that table in `audit`; give it `Sql.table_in`) has no form on mysql"
+	planned(CreateTable({ schema: "audit", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [fk] })) == why
+		and planned(CreateSnapTable({ schema: "audit", name: "c", columns: [p], constraints: [snap_fk], strict: Bool.False })) == why
+		and planned(AddConstraint({ schema: "audit", table: "c", constraint: snap_fk })) == why
+		and planned(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [fk] })).starts_with("CREATE TABLE `c`")
 }
 
 # The catalog of every user database: `current` from `DATABASE()`, a foreign
