@@ -505,24 +505,20 @@ tag_enum_text = |e, tname, q| {
 			"\tto_str = |${tname}.(t)| match t {\n",
 		]
 			.concat(e.labels.map(|l| "\t\t${l} => ${roc_string(l)}\n"))
-			.concat(
-				[
-					"\t}\n",
-					"\n",
-					"\tfrom_str : Str -> Try(${q}, [NotALabel(Str)])\n",
-					"\tfrom_str = |text| match text {\n",
-				],
-			)
+			.concat([
+				"\t}\n",
+				"\n",
+				"\tfrom_str : Str -> Try(${q}, [NotALabel(Str)])\n",
+				"\tfrom_str = |text| match text {\n",
+			])
 			.concat(e.labels.map(|l| "\t\t${roc_string(l)} => Ok(${tname}.(${l}))\n"))
-			.concat(
-				[
-					"\t\t_ => Err(NotALabel(text))\n",
-					"\t}\n",
-					"\n",
-					"\tis_eq : ${q}, ${q} -> Bool\n",
-					"\tis_eq = |${tname}.(a), ${tname}.(b)| a == b\n",
-				],
-			)
+			.concat([
+				"\t\t_ => Err(NotALabel(text))\n",
+				"\t}\n",
+				"\n",
+				"\tis_eq : ${q}, ${q} -> Bool\n",
+				"\tis_eq = |${tname}.(a), ${tname}.(b)| a == b\n",
+			])
 			.concat(codecs_text(q, "${q}.from_str(got.value)"))
 			.append("}\n"),
 		"",
