@@ -914,16 +914,31 @@ Dialect :: {}.{
 	## constraint failed: users.email` gives `email`). A foreign key failure
 	## names nothing (`""`). Public, so a driver of another SQLite-like
 	## engine can use it.
+	##
+	## The message also fills the `info` fields that the driver left empty
+	## (03 R397; a field the driver gave stays): a unique key's `table` and
+	## `column` (`a, b` for a key of two columns), a NOT NULL column's
+	## `table` and `column`, a check's `constraint`. A unique expression
+	## index (`UNIQUE constraint failed: index 'k'`) fills none.
 	sqlite_classify : Dialect.ServerFailure -> Dialect.ServerError
 	sqlite_classify = |f| {
 		info = Dialect.info_of(f)
 		match f.code {
-			"2067" | "1555" => Unique({ constraint: f.message.drop_prefix("UNIQUE constraint failed: "), info })
+			"2067" | "1555" => {
+				named = f.message.drop_prefix("UNIQUE constraint failed: ")
+				Unique({ constraint: named, info: lite_filled(info, lite_place(named), "") })
+			}
 			"787" => ForeignKey({ constraint: "", info })
 			# SQLITE_CONSTRAINT_TRIGGER: a RESTRICT foreign key action refuses with it (15 F-8.7).
 			"1811" if f.message.starts_with("FOREIGN KEY") => ForeignKey({ constraint: "", info })
-			"275" => Check({ constraint: after_prefix(f.message, "CHECK constraint failed: "), info })
-			"1299" => NotNull({ column: after_dot(after_prefix(f.message, "NOT NULL constraint failed: ")), info })
+			"275" => {
+				name = after_prefix(f.message, "CHECK constraint failed: ")
+				Check({ constraint: name, info: lite_filled(info, { table: "", column: "" }, name) })
+			}
+			"1299" => {
+				place = after_prefix(f.message, "NOT NULL constraint failed: ")
+				NotNull({ column: after_dot(place), info: lite_filled(info, lite_place(place), "") })
+			}
 			"5" => Busy({ info: info })
 			"517" => BusySnapshot({ info: info })
 			_ => Other(info)
@@ -961,6 +976,39 @@ after_prefix = |text, prefix| if (text.starts_with(prefix)) text.drop_prefix(pre
 after_dot : Str -> Str
 after_dot = |text| text.split_on(".").last() ?? text
 
+## `info` with its empty `table`, `column` and `constraint` taken from what
+## SQLite's message named (03 R397): a field the driver gave stays.
+lite_filled : Dialect.ServerInfo, { table : Str, column : Str }, Str -> Dialect.ServerInfo
+lite_filled = |info, place, constraint| {
+	..info,
+	table: if (info.table.is_empty()) place.table else info.table,
+	column: if (info.column.is_empty()) place.column else info.column,
+	constraint: if (info.constraint.is_empty()) constraint else info.constraint,
+}
+
+## SQLite's `T.C, T.C2` (a unique key's or a NOT NULL column's place): the
+## table `T` and the columns `C, C2`. Each part splits at its last `.`, as
+## the class's `column` does. Anything else (`index 'k'`, of a unique
+## expression index; an empty text) names nothing.
+lite_place : Str -> { table : Str, column : Str }
+lite_place = |text| {
+	parts = text.split_on(", ").map(
+		|part| {
+			pieces = part.split_on(".")
+			n = pieces.len()
+			if n < 2 or part.contains(" ") {
+				Err(NotAPlace)
+			} else {
+				Ok({ table: Str.join_with(pieces.take_first(n - 1), "."), column: pieces.last() ?? "" })
+			}
+		},
+	)
+	match parts {
+		[Ok(first), ..] if parts.all(|p| p.is_ok()) => { table: first.table, column: Str.join_with(parts.keep_oks(|p| p).map(|p| p.column), ", ") }
+		_ => { table: "", column: "" }
+	}
+}
+
 ## The last text between two double quotes, or "".
 last_quoted : Str -> Str
 last_quoted = |text| {
@@ -995,10 +1043,18 @@ expect Dialect.postgres_classify({ code: "23502", message: "m", column: "email" 
 expect Dialect.postgres_classify({ code: "40P01", message: "deadlock detected", detail: "Process 1 waits" }) == Deadlock({ info: Dialect.info_of({ code: "40P01", message: "deadlock detected", detail: "Process 1 waits" }) })
 expect Dialect.postgres_classify({ code: "42601", message: "syntax error", position: 8 }) == Other({ ..Dialect.info_of({ code: "42601", message: "syntax error" }), position: 8 })
 expect Dialect.info_of({ code: "1", message: "m" }) == { code: "1", message: "m", detail: "", hint: "", position: 0, context: "", schema: "", table: "", column: "", data_type: "", constraint: "" }
-expect Dialect.sqlite_classify({ code: "275", message: "CHECK constraint failed: age_positive" }) == Check({ constraint: "age_positive", info: Dialect.info_of({ code: "275", message: "CHECK constraint failed: age_positive" }) })
-expect Dialect.sqlite_classify({ code: "1299", message: "NOT NULL constraint failed: users.email" }) == NotNull({ column: "email", info: Dialect.info_of({ code: "1299", message: "NOT NULL constraint failed: users.email" }) })
+# SQLite's messages fill `info` (03 R397, R398; the texts of SQLite 3.46.1).
+expect Dialect.sqlite_classify({ code: "275", message: "CHECK constraint failed: a_age_check" }) == Check({ constraint: "a_age_check", info: { ..Dialect.info_of({ code: "275", message: "CHECK constraint failed: a_age_check" }), constraint: "a_age_check" } })
+expect Dialect.sqlite_classify({ code: "1299", message: "NOT NULL constraint failed: a.n" }) == NotNull({ column: "n", info: { ..Dialect.info_of({ code: "1299", message: "NOT NULL constraint failed: a.n" }), table: "a", column: "n" } })
 expect Dialect.sqlite_classify({ code: "787", message: "FOREIGN KEY constraint failed" }) == ForeignKey({ constraint: "", info: Dialect.info_of({ code: "787", message: "FOREIGN KEY constraint failed" }) })
-expect Dialect.sqlite_classify({ code: "2067", message: "UNIQUE constraint failed: users.email" }) == Unique({ constraint: "users.email", info: Dialect.info_of({ code: "2067", message: "UNIQUE constraint failed: users.email" }) })
+expect Dialect.sqlite_classify({ code: "2067", message: "UNIQUE constraint failed: a.email" }) == Unique({ constraint: "a.email", info: { ..Dialect.info_of({ code: "2067", message: "UNIQUE constraint failed: a.email" }), table: "a", column: "email" } })
+expect Dialect.sqlite_classify({ code: "1555", message: "UNIQUE constraint failed: a.id" }) == Unique({ constraint: "a.id", info: { ..Dialect.info_of({ code: "1555", message: "UNIQUE constraint failed: a.id" }), table: "a", column: "id" } })
+expect Dialect.sqlite_classify({ code: "2067", message: "UNIQUE constraint failed: pairs.a, pairs.b" }) == Unique({ constraint: "pairs.a, pairs.b", info: { ..Dialect.info_of({ code: "2067", message: "UNIQUE constraint failed: pairs.a, pairs.b" }), table: "pairs", column: "a, b" } })
+# A unique expression index names no table or column.
+expect Dialect.sqlite_classify({ code: "2067", message: "UNIQUE constraint failed: index 'k'" }) == Unique({ constraint: "index 'k'", info: Dialect.info_of({ code: "2067", message: "UNIQUE constraint failed: index 'k'" }) })
+# A field the driver gave stays.
+expect Dialect.sqlite_classify({ code: "1299", message: "NOT NULL constraint failed: a.n", table: "main.a" }) == NotNull({ column: "n", info: { ..Dialect.info_of({ code: "1299", message: "NOT NULL constraint failed: a.n", table: "main.a" }), column: "n" } })
+expect Dialect.sqlite_classify({ code: "275", message: "CHECK constraint failed: k", constraint: "given" }) == Check({ constraint: "k", info: Dialect.info_of({ code: "275", message: "CHECK constraint failed: k", constraint: "given" }) })
 expect Dialect.sqlite_classify({ code: "5", message: "database is locked" }) == Busy({ info: Dialect.info_of({ code: "5", message: "database is locked" }) })
 
 # ---------------------------------------------------------------------------

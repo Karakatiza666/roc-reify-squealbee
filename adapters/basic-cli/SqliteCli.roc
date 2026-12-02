@@ -21,6 +21,11 @@ import sql.Dialect
 ## runs with `execute!`, and `affected` is SQLite's `changes()` after it.
 ## A failure reported by SQLite carries its extended result code, which
 ## `Dialect.sqlite_classify` reads (`2067`, a unique key).
+##
+## It has `script!` (on the connection and in a transaction): a script
+## (`Sql.Unchecked.script`) runs with the platform's `execute_script!`, each
+## statement in turn until one fails; the ones before it stay unless the
+## text has its own `BEGIN` or the script runs in a transaction.
 SqliteCli :: [].{
 
 	## The driver of one open database.
@@ -31,9 +36,12 @@ SqliteCli :: [].{
 			execute!: |request| execute!(db, request),
 			begin!: |text| {
 				_ = execute!(db, { sql: text, params: [], columns: [], returns_rows: Bool.False })?
-				Ok({ execute!: |request| execute!(db, request) })
+				pinned : Dialect.Pinned
+				pinned = { execute!: |request| execute!(db, request), script!: |script| script!(db, script) }
+				Ok(pinned)
 			},
 			release!: |{}| {},
+			script!: |script| script!(db, script),
 		}
 		{ acquire!: |{}| Ok(connection), shutdown!: |{}| {} }
 	}
@@ -77,6 +85,18 @@ execute! = |db, request| {
 			Err(Closed) => Err(Connection("the connection is closed"))
 		}
 	}
+}
+
+## A script (`Sql.Unchecked.script`, 03 R418): the platform's
+## `execute_script!` runs each statement of the text in order and stops at
+## the first that fails; the statements before it stay, unless the text has
+## its own `BEGIN` or the script runs inside a transaction.
+script! : Sqlite.Db, Str => Try({}, Dialect.DriverError)
+script! = |db, text| match db.execute_script!(text) {
+	Ok({}) => Ok({})
+	Err(SqliteErr(e)) => Err(failure(e, text))
+	Err(Interrupted) => Err(Connection("interrupted by a signal"))
+	Err(Closed) => Err(Connection("the connection is closed"))
 }
 
 value : Dialect.Param -> Sqlite.Value
