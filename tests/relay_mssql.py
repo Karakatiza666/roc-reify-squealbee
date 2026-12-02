@@ -103,21 +103,36 @@ def direct_ok(sql):
 
 
 def parse_errors(text):
-    """The first error (Level 11 and up) of sqlcmd's stderr: (number, message)."""
+    """The first error (Level 11 and up) of sqlcmd's stderr: (number, message,
+    context). The context is where the header says it was: `procedure P,
+    line N` or `line N` (03 R399)."""
     lines = [l for l in text.split('\n') if not l.startswith(rc.MARK)]
     for i, l in enumerate(lines):
-        m = re.match(r'Msg (\d+), Level (\d+), State \d+', l)
+        m = re.match(r'Msg (\d+), Level (\d+), State \d+(?:, Server [^,]*)?(?:, Procedure (.*?))?(?:, Line (\d+))?\s*$', l.rstrip('\r'))
         if m and int(m.group(2)) >= 11:
             msg = []
             for x in lines[i + 1:]:
                 if re.match(r'Msg \d+, Level', x) or x.startswith('SqlState'):
                     break
                 msg.append(x.rstrip('\r'))
-            return m.group(1), "\n".join(x for x in msg if x and x != "The statement has been terminated.").strip()
+            where = ('procedure %s, line %s' % (m.group(3), m.group(4))) if m.group(3) and m.group(4) else ('line %s' % m.group(4) if m.group(4) else '')
+            return m.group(1), "\n".join(x for x in msg if x and x != "The statement has been terminated.").strip(), where
     for l in lines:
         if l.startswith('SqlState') or l.startswith('Sqlcmd: Error'):
-            return 'relay-sqlcmd', l.strip()
+            return 'relay-sqlcmd', l.strip(), ''
     return None
+
+
+def failure(bad):
+    """The `Server` answer of an error of `parse_errors`."""
+    return rc.server(bad[0], bad[1], context=bad[2])
+
+
+def names_unique(described):
+    """Whether FOR JSON PATH can read these columns: each has a name, and no
+    two the same (else 13605 or 13601, which also ends a transaction, F-15l2.3)."""
+    names = [c.get('name') for c in described]
+    return all(names) and len(set(names)) == len(names)
 
 
 def cell(v, typ):
@@ -200,6 +215,24 @@ class Conn:
             contend.done(answer)
         return answer
 
+    def describe(self, sql, decl):
+        """The columns of the first result of `sql` (sys.dm_exec_describe_first_result_set):
+        `[{name, system_type_name}]`, or None when the engine cannot tell (a
+        batch of several statements, or an error, which the run then reports)."""
+        lines = []
+        state = {'b': False}
+        ntext_var('@reify_t', sql.rstrip().rstrip(';'), lines, state)
+        ntext_var('@reify_d', decl, lines, state)
+        lines.append('SELECT name, system_type_name, error_number FROM sys.dm_exec_describe_first_result_set(@reify_t, @reify_d, 0) '
+                     'ORDER BY column_ordinal FOR JSON PATH, INCLUDE_NULL_VALUES;')
+        out, err = self.batch('\n'.join(lines))
+        if parse_errors(err):
+            return None
+        described = json.loads(''.join(out) or '[]')
+        if not described or any(c.get('error_number') is not None or not c.get('system_type_name') for c in described):
+            return None
+        return described
+
     def run(self, request):
         sql, params, returns_rows = request['sql'], request['params'], request['returns_rows']
         used = placeholders(sql)
@@ -208,19 +241,29 @@ class Conn:
         lines = []
         state = {'b': False}
         is_select = rc.first_word(sql) in ('SELECT', 'WITH')
+        decl = ', '.join('@p%d %s' % (i, DECLARE[kind_of(p)]) for i, p in enumerate(params, 1))
+        # A read is described first, in a batch of its own: FOR JSON PATH
+        # refuses a column with no name (13605) or two of one name (13601),
+        # and such an error also ends a transaction (F-15l2.1 to F-15l2.3).
+        # Those reads go through a temporary table with numbered columns.
+        described = self.describe(sql, decl) if returns_rows and is_select else None
+        wrapped = described is not None and not names_unique(described)
         if not params and not returns_rows and direct_ok(sql):
             lines.append(sql)
         else:
             # A MERGE needs its `;` (error 10713); FOR JSON goes before a last `;`.
             run_sql = sql.rstrip().rstrip(';') if is_select else sql.rstrip()
-            if returns_rows and is_select:
+            if returns_rows and is_select and not wrapped:
                 m = OPTION_TAIL.search(run_sql)
                 if m:
                     run_sql = run_sql[:m.start()] + ' FOR JSON PATH, INCLUDE_NULL_VALUES ' + m.group(1)
                 else:
                     run_sql += ' FOR JSON PATH, INCLUDE_NULL_VALUES'
+            if wrapped:
+                cols = ', '.join('[c%d] %s NULL' % (i, c['system_type_name']) for i, c in enumerate(described, 1))
+                lines.append("IF OBJECT_ID(N'tempdb..#reify_r') IS NOT NULL DROP TABLE #reify_r;")
+                lines.append('CREATE TABLE #reify_r ([reify_ord] INT IDENTITY, %s);' % cols)
             ntext_var('@reify_q', run_sql, lines, state)
-            decl = ', '.join('@p%d %s' % (i, DECLARE[kind_of(p)]) for i, p in enumerate(params, 1))
             ntext_var('@reify_d', decl, lines, state)
             args = []
             for i, p in enumerate(params, 1):
@@ -245,38 +288,55 @@ class Conn:
                 else:
                     ntext_var(name, v if k == 'Text' else v['text'], lines, state)
                 args.append('@p%d = %s' % (i, name))
-            if returns_rows:
+            if returns_rows and not is_select:
                 ntext_var('@reify_t', sql.rstrip().rstrip(';'), lines, state)
                 lines.append('SELECT name, system_type_name FROM sys.dm_exec_describe_first_result_set(@reify_t, @reify_d, 0) '
                              'ORDER BY column_ordinal FOR JSON PATH, INCLUDE_NULL_VALUES;')
+            if returns_rows:
                 lines.append("SELECT NCHAR(31) + N'TYPES';")
+            into = 'INSERT INTO #reify_r ' if wrapped else ''
             if params:
-                lines.append('EXEC sp_executesql @reify_q, @reify_d')
+                lines.append(into + 'EXEC sp_executesql @reify_q, @reify_d')
                 for a in args:
                     lines.append(', ' + a)
                 lines.append(';')
             else:
-                lines.append('EXEC sp_executesql @reify_q;')
+                lines.append(into + 'EXEC sp_executesql @reify_q;')
         out, err = self.batch('\n'.join(lines))
         bad = parse_errors(err)
         if bad:
-            return rc.server(bad[0], bad[1])
+            return failure(bad)
         rows = []
+        columns = None
         if returns_rows:
             try:
                 t = out.index(rc.MARK + 'TYPES')
             except ValueError:
                 return rc.server('relay-protocol', 'no types: %s' % '\n'.join(out)[:500])
-            types = json.loads(''.join(out[:t]) or '[]')
+            types = (described or []) if is_select else json.loads(''.join(out[:t]) or '[]')
             body = out[t + 1:]
+            if wrapped:
+                # The rows of the temporary table, in the order they came (its identity).
+                listed = ', '.join('[c%d]' % i for i in range(1, len(described) + 1))
+                out2, err2 = self.batch('SELECT %s FROM #reify_r ORDER BY [reify_ord] FOR JSON PATH, INCLUDE_NULL_VALUES;\nDROP TABLE #reify_r;' % listed)
+                bad = parse_errors(err2)
+                if bad:
+                    return failure(bad)
+                body = out2
             # A batch of several statements has no described result (the lock request): the request names the columns.
             names = [c['name'] for c in types if c.get('name')] or list(request.get('columns') or [])
             kinds = [c['system_type_name'] for c in types]
+            # The reply's columns (03 R421), when the engine described them all.
+            if types and all(c.get('system_type_name') for c in types):
+                columns = [{'name': c.get('name') or '', 'type_name': c['system_type_name']} for c in types]
             if is_select:
                 data = json.loads(''.join(body) or '[]', parse_float=str, parse_int=str)
                 if len(data) > rc.MAX_ROWS:
                     return rc.server('relay-rows', 'more than %d rows' % rc.MAX_ROWS)
                 for obj in data:
+                    if wrapped:
+                        rows.append([{'name': c.get('name') or '', 'cell': cell(obj.get('c%d' % i), c['system_type_name'])} for i, c in enumerate(described, 1)])
+                        continue
                     keys = names if names else list(obj)
                     rows.append([{'name': k, 'cell': cell(obj.get(k), kinds[i] if i < len(kinds) else None)} for i, k in enumerate(keys)])
             else:
@@ -287,7 +347,23 @@ class Conn:
                     rows.append([{'name': names[i] if i < len(names) else str(i), 'cell': grid_cell(v, kinds[i] if i < len(kinds) else None)}
                                  for i, v in enumerate(vals)])
         affected = 0 if returns_rows else max(self.rc, 0)
-        return {'Reply': {'rows': rows, 'affected': affected, 'tag': rc.tag_of(sql)}}
+        reply = {'rows': rows, 'affected': affected, 'tag': rc.tag_of(sql)}
+        if columns is not None:
+            reply['columns'] = columns
+        return {'Reply': reply}
+
+    def script(self, text):
+        """A script (03 R419): the text as one batch, through `EXEC (@s)` (the
+        relay's hex path into NVARCHAR(MAX)); the first error is the answer.
+        A driver of SQL Server's own protocol sends the text as one SQLBatch."""
+        lines = []
+        ntext_var('@reify_s', text, lines, {'b': False})
+        lines.append('EXEC (@reify_s);')
+        out, err = self.batch('\n'.join(lines))
+        bad = parse_errors(err)
+        if bad:
+            return failure(bad)
+        return rc.script_reply()
 
     def in_transaction(self):
         return self.trancount > 0
