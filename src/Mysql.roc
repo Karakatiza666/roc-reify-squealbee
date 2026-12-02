@@ -14,13 +14,15 @@ import Sql
 import Dialect
 import Ast
 import Canon
+import Postgres
 
 Mysql :: {}.{
 
 	## The capabilities of MySQL 8.4. `extra` adds a plugin's. No `returning`,
 	## no `on_conflict`, no `right_join` (no `FULL JOIN`), no `distinct_on`
-	## (19 §3.5, 03 R113).
-	Caps(extra) : { mysql : {}, row_locks : {}, on_duplicate_key : {}, savepoints : {}, ..extra }
+	## (19 §3.5, 03 R113). `schemas`: a schema of `Sql.table_in` is a MySQL
+	## database (03 R402, R404).
+	Caps(extra) : { mysql : {}, row_locks : {}, on_duplicate_key : {}, savepoints : {}, schemas : {}, ..extra }
 
 	## The database type of an application with no plugins: `My : Mysql.Db({})`.
 	Db(extra) : Sql.Db(Mysql.Plain, Mysql.Caps(extra))
@@ -58,13 +60,18 @@ Mysql :: {}.{
 			alter_column: WholeColumn,
 			history_table: "CREATE TABLE IF NOT EXISTS `_reify_sql_migration` (`name` VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL, `checksum` VARCHAR(64) COLLATE utf8mb4_0900_bin NOT NULL, `sections` INT NOT NULL, `done` INT NOT NULL, `kind` VARCHAR(16) COLLATE utf8mb4_0900_bin NOT NULL, `applied_at` DATETIME(6), PRIMARY KEY (`name`)) ${Mysql.table_options}",
 		},
-		capabilities: ["mysql", "row_locks", "on_duplicate_key", "savepoints"],
+		capabilities: ["mysql", "row_locks", "on_duplicate_key", "savepoints", "schemas"],
 		# No `Postgres.Timestamptz`: MySQL has no type that keeps an instant (03 R123).
 		types: [],
 		# `DATETIME` does not convert; the package writes the `UTC_` functions.
 		# Text of the session is binary, as the columns (03 R115).
 		on_connect: ["SET time_zone = '+00:00'", "SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin"],
 		classify: Mysql.classify,
+		# MySQL caps a product's scale at 30 and gave a wrong product with no
+		# error (03 R408); `+`, `-`, `round_to` and the comparisons are exact.
+		refused_prims: [{ prim: Code.prim(Sql.Numeric.times), why: "MySQL caps the scale of a product at 30 places and can give a wrong product with no error; multiply in Roc after the read, or use `Dec`" }],
+		# A captured `Sql.Numeric` is a `DECIMAL(65, 30)`, MySQL's widest (03 R407).
+		numeric_any: { precision: 65, scale: 30 },
 	}
 
 	## The options of every table: InnoDB, binary `NO PAD` text (19 G40).
@@ -134,17 +141,59 @@ Mysql :: {}.{
 	}
 
 	## MySQL's classification (19 §2.8): the driver puts the error number in
-	## `code`. A unique key's name is read from `for key 't.name'`.
+	## `code`. The names are read from the English message (03 R397, R398)
+	## and fill the `info` fields that the driver left empty; a value goes
+	## only to `detail`. A server in another language still classifies by the
+	## number, with the names `""`.
+	##
+	## | Code | Class | `info` filled |
+	## | --- | --- | --- |
+	## | 1062 | `Unique`: the key, or `<table>.PRIMARY` (03 R271) | `table`, `constraint`, `detail` (`Duplicate entry '..'`) |
+	## | 1451, 1452 | `ForeignKey`: the constraint | `schema`, `table` (the referencing table), `column`, `constraint` |
+	## | 3819 | `Check`: the constraint | `constraint` |
+	## | 1048, 1364 | `NotNull`: the column | `column` |
+	## | 1265, 1406, 1264, 1366 | `Other` | `column` |
 	classify : Dialect.ServerFailure -> Dialect.ServerError
 	classify = |f| {
 		info = Dialect.info_of(f)
+		m = f.message
 		match f.code {
-			"1062" => Unique({ constraint: key_name(f.message), info })
-			"1451" | "1452" => ForeignKey({ constraint: "", info })
-			"3819" => Check({ constraint: "", info })
-			"1048" | "1364" => NotNull({ column: "", info })
+			"1062" => {
+				(key, detail) = match m.split_last(" for key '") {
+					Ok(x) => (x.after.drop_suffix("'"), if (x.before.starts_with("Duplicate entry '")) x.before else "")
+					Err(_) => ("", "")
+				}
+				(table, name) = match key.split_first(".") {
+					Ok(x) => (x.before, x.after)
+					Err(_) => ("", key)
+				}
+				Unique({ constraint: key_name(m), info: filled(info, { schema: "", table, column: "", constraint: name, detail }) })
+			}
+			"1451" | "1452" => {
+				fk = foreign_key_of(m)
+				ForeignKey({ constraint: fk.constraint, info: filled(info, { schema: fk.schema, table: fk.table, column: fk.column, constraint: fk.constraint, detail: "" }) })
+			}
+			"3819" => {
+				name = between(m, "Check constraint '", "' is violated.")
+				Check({ constraint: name, info: filled(info, { schema: "", table: "", column: "", constraint: name, detail: "" }) })
+			}
+			"1048" | "1364" => {
+				column = if (f.code == "1048") between(m, "Column '", "' cannot be null") else between(m, "Field '", "' doesn't have a default value")
+				NotNull({ column, info: filled(info, { schema: "", table: "", column, constraint: "", detail: "" }) })
+			}
 			"1213" => Deadlock({ info: info })
 			"1205" | "3572" => LockNotAvailable({ info: info })
+			"1265" | "1406" | "1264" | "1366" => {
+				column = match m.split_last("' at row ") {
+					Ok(x) =>
+						match x.before.split_last("for column '") {
+							Ok(y) => y.after
+							Err(_) => ""
+						}
+					Err(_) => ""
+				}
+				Other(filled(info, { schema: "", table: "", column, constraint: "", detail: "" }))
+			}
 			_ => Other(info)
 		}
 	}
@@ -230,8 +279,7 @@ Mysql :: {}.{
 			Integer => Ok(t("INT"))
 			Real => Ok(t("FLOAT"))
 			Double => Ok(t("DOUBLE"))
-			Numeric(n) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
-			Numeric(n) => Ok(t("DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()})"))
+			Numeric(n) => decimal(r, n)
 			Text => Ok(t("LONGTEXT COLLATE utf8mb4_0900_bin"))
 			Varchar(n) => Ok(t("VARCHAR(${n.to_str()}) COLLATE utf8mb4_0900_bin"))
 			Bytes => Ok(t("LONGBLOB"))
@@ -254,6 +302,29 @@ Mysql :: {}.{
 	## As `config`, with the table shapes that plugin transforms see (`Sql.shape`).
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Mysql.spec, plugins, tables)
+
+	## A column of MySQL's inline enum type, `ENUM('happy','in_progress')`
+	## (03 R417): a column of the Roc type `t` is written with that type, with
+	## no `CHECK` of the package; a captured value binds as text (MySQL
+	## compares an enum with its label) and has no cast. `t` is as for
+	## `Postgres.native_type`: an opaque type over a tag union of the labels or
+	## over `Str`, with its own codecs and a hand-written `is_eq`, given as
+	## `Code.prim(T.is_eq)`. For the plugin `Postgres.native_types(types, [])`
+	## (no setup statement: the type is the column's own).
+	##
+	## The labels are a list that is not empty, each label not empty, with no
+	## NUL, no `\`, no trailing space (MySQL drops it) and no repeat; else the
+	## build stops.
+	##
+	## ```roc
+	## Postgres.native_types([Mysql.enum_type(mood, ["happy", "in_progress"], Code.prim(Mood.is_eq))], [])
+	## ```
+	enum_type : Code.Proxy(t), List(Str), Code.PrimId -> Postgres.NativeType
+	enum_type = |proxy, labels, equal| {
+		# The name only passes `native_type`'s check; the column type is the enum's text.
+		x = Postgres.native_type(proxy, "enum", equal)
+		{ ..x, column: { ..x.column, sql_type: Named(enum_text(labels)) } }
+	}
 
 	## MySQL with no plugins.
 	Plain :: {}.{
@@ -348,6 +419,85 @@ cat = |ps| Dialect.Pieces.concat(ps)
 idents : Dialect.Renderer, List(Str) -> Try(Dialect.Pieces, Dialect.RenderError)
 idents = |r, names| Ok(Dialect.Pieces.join(names.map_try(|n| r.ident(n))?, ", "))
 
+## The info with the fields the message gave, where the driver gave none (03 R397).
+filled : Dialect.ServerInfo, { schema : Str, table : Str, column : Str, constraint : Str, detail : Str } -> Dialect.ServerInfo
+filled = |i, x| {
+	..i,
+	schema: if (i.schema == "") x.schema else i.schema,
+	table: if (i.table == "") x.table else i.table,
+	column: if (i.column == "") x.column else i.column,
+	constraint: if (i.constraint == "") x.constraint else i.constraint,
+	detail: if (i.detail == "") x.detail else i.detail,
+}
+
+## The text between `open` and the last `close` of a message, or "": the
+## name in `Column 'n' cannot be null`.
+between : Str, Str, Str -> Str
+between = |message, open, close| match message.split_first(open) {
+	Ok(x) =>
+		match x.after.split_last(close) {
+			Ok(y) => y.before
+			Err(_) => ""
+		}
+	Err(_) => ""
+}
+
+## The names of error 1451 or 1452, `.. fails (`d`.`t`, CONSTRAINT `k`
+## FOREIGN KEY (`a`, `b`) REFERENCES ..`: the referencing table's database
+## and name, the constraint, and its columns (`a, b`).
+foreign_key_of : Str -> { schema : Str, table : Str, column : Str, constraint : Str }
+foreign_key_of = |message| {
+	none = { schema: "", table: "", column: "", constraint: "" }
+	match message.split_first("foreign key constraint fails (") {
+		Ok(x) => {
+			head = match x.after.split_first(") REFERENCES ") {
+				Ok(y) => y.before
+				Err(_) => x.after
+			}
+			match backticked(head) {
+				[schema, table, constraint, .. as columns] if !columns.is_empty() => { schema, table, constraint, column: Str.join_with(columns, ", ") }
+				_ => none
+			}
+		}
+		Err(_) => none
+	}
+}
+
+## The backtick identifiers of a text, in order, a doubled backtick inside
+## one read as one.
+backticked : Str -> List(Str)
+backticked = |text| {
+	bytes = text.to_utf8()
+	n = bytes.len()
+	var $out = []
+	var $i = 0
+	while $i < n {
+		if bytes.get($i) == Ok('`') {
+			var $name = []
+			var $j = $i + 1
+			var $open = Bool.True
+			while $j < n and $open {
+				c = bytes.get($j) ?? 0
+				if c == '`' and bytes.get($j + 1) == Ok('`') {
+					$name = $name.append(c)
+					$j = $j + 2
+				} else if c == '`' {
+					$open = Bool.False
+					$j = $j + 1
+				} else {
+					$name = $name.append(c)
+					$j = $j + 1
+				}
+			}
+			$out = $out.append(Str.from_utf8($name) ?? "")
+			$i = $j
+		} else {
+			$i = $i + 1
+		}
+	}
+	$out
+}
+
 ## The key's name of error 1062: `for key 'users.users_email_key'` gives
 ## `users_email_key`; the primary key, `for key 'users.PRIMARY'`, keeps its
 ## table: `users.PRIMARY`.
@@ -391,8 +541,7 @@ cast_type = |r, ty| match ty {
 	Boolean | SmallInt | Integer | BigInt => Ok(t("SIGNED"))
 	Real => Ok(t("FLOAT"))
 	Double => Ok(t("DOUBLE"))
-	Numeric(n) if n.precision == 0 => Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
-	Numeric(n) => Ok(t("DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()})"))
+	Numeric(n) => decimal(r, n)
 	Text | Uuid => Ok(t("CHAR"))
 	Varchar(n) => Ok(t("CHAR(${n.to_str()})"))
 	Bytes => Ok(t("BINARY"))
@@ -402,7 +551,52 @@ cast_type = |r, ty| match ty {
 	Json | Jsonb => Ok(t("JSON"))
 	TimestampTz => Err(NoForm({ what: "TIMESTAMPTZ (MySQL has no type that keeps an instant)", dialect: r.dialect() }))
 	ArrayOf(_) => Err(NoForm({ what: "a cast to an array", dialect: r.dialect() }))
+	# A native enum (`Mysql.enum_type`) is no `CAST` target: its label is text.
+	Named(name) if is_enum(name) => Ok(t("CHAR"))
 	Named(name) => Ok(t(name))
+}
+
+## Whether a `Named` column type is an enum of `Mysql.enum_type`.
+is_enum : Str -> Bool
+is_enum = |name| name.starts_with("ENUM(")
+
+## The column type of `Mysql.enum_type`: `ENUM('a','it''s')`.
+enum_text : List(Str) -> Str
+enum_text = |labels| {
+	if labels.is_empty() {
+		crash "Mysql.enum_type: the list of labels is empty"
+	}
+	for label in labels {
+		if label.is_empty() {
+			crash "Mysql.enum_type: a label is empty"
+		}
+		if label.to_utf8().contains(0) or label.contains("\\") {
+			crash "Mysql.enum_type: the label `${label}` has a NUL or a `\\`"
+		}
+		if label.ends_with(" ") {
+			crash "Mysql.enum_type: the label `${label}` ends with a space, which MySQL drops"
+		}
+		if labels.keep_if(|l| l == label).len() > 1 {
+			crash "Mysql.enum_type: the label `${label}` is there twice"
+		}
+	}
+	quoted_labels = labels.map(|l| "'${l.replace_each("'", "''")}'")
+	"ENUM(${Str.join_with(quoted_labels, ",")})"
+}
+
+## `DECIMAL(p, s)` of `Def.numeric`: MySQL allows a precision of 65 and a
+## scale of 30 at most; above them the column is refused, never clamped (03
+## R406). A precision of 0 (no `Def.numeric`) has no form.
+decimal : Dialect.Renderer, { precision : U16, scale : U16 } -> Try(Dialect.Pieces, Dialect.RenderError)
+decimal = |r, n| {
+	form = "DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()})"
+	if n.precision == 0 {
+		Err(NoForm({ what: Dialect.numeric_refused, dialect: r.dialect() }))
+	} else if n.precision > 65 or n.scale > 30 {
+		Err(NoForm({ what: "`${form}` (MySQL allows a precision of 65 and a scale of 30 at most; `Def.numeric`)", dialect: r.dialect() }))
+	} else {
+		Ok(t(form))
+	}
 }
 
 ## The column type of a `JSON_TABLE` column for a list item.
@@ -887,6 +1081,10 @@ ddl = |r, d| match d {
 	RenameConstraint(_) => Err(NoForm({ what: "a rename of a constraint (drop it and add it with its new name)", dialect: r.dialect() }))
 	RenameIndex(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" RENAME INDEX "), r.ident(x.from)?, t(" TO "), r.ident(x.to)?]))
 	CreateSequence(_) | DropSequence(_) => Err(NoForm({ what: "a sequence", dialect: r.dialect() }))
+	# A schema is a database, with the package's text (03 R404).
+	CreateSchema(x) => Ok(cat([t("CREATE DATABASE IF NOT EXISTS "), r.ident(x.name)?, t(" CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin")]))
+	# A move to another database keeps the name; a rename follows (03 R404).
+	SetSchema(x) => Ok(cat([t("RENAME TABLE "), r.qualified(x.schema, x.table)?, t(" TO "), r.qualified(x.to, x.table)?]))
 	_ => (Dialect.standard.ddl)(r, d)
 }
 
@@ -895,15 +1093,23 @@ ddl = |r, d| match d {
 rows_request : Str, List(Str) -> Dialect.Request
 rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
 
+## The databases `verify!` reads: every one but MySQL's own (03 R402). A
+## table of `DATABASE()` is the session's (`current`).
+user_databases : Str -> Str
+user_databases = |column| "${column} NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')"
+
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
-	rows_request("SELECT TABLE_NAME AS `table` FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1", ["table"]),
-	rows_request("SELECT TABLE_NAME AS `table`, COLUMN_NAME AS `column`, COLUMN_TYPE AS `type`, IS_NULLABLE = 'NO' AS `not_null`, EXTRA LIKE '%auto_increment%' AS `identity`, COALESCE(COLUMN_DEFAULT, '') AS `default`, EXTRA LIKE '%DEFAULT_GENERATED%' AS `expression` FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION", ["table", "column", "type", "not_null", "identity", "default", "expression"]),
-	rows_request("SELECT c.TABLE_NAME AS `table`, c.CONSTRAINT_TYPE AS `kind`, c.CONSTRAINT_NAME AS `name`, GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ',') AS `columns`, COALESCE(MAX(k.REFERENCED_TABLE_NAME), '') AS `ref_table`, COALESCE(GROUP_CONCAT(k.REFERENCED_COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ','), '') AS `ref_columns`, COALESCE(MAX(f.DELETE_RULE), '') AS `on_delete` FROM information_schema.TABLE_CONSTRAINTS AS c JOIN information_schema.KEY_COLUMN_USAGE AS k ON k.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.CONSTRAINT_NAME = c.CONSTRAINT_NAME LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS AS f ON f.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND f.TABLE_NAME = c.TABLE_NAME AND f.CONSTRAINT_NAME = c.CONSTRAINT_NAME WHERE c.TABLE_SCHEMA = DATABASE() AND c.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') GROUP BY c.TABLE_NAME, c.CONSTRAINT_TYPE, c.CONSTRAINT_NAME ORDER BY 1, 3", ["table", "kind", "name", "columns", "ref_table", "ref_columns", "on_delete"]),
-	rows_request("SELECT DISTINCT s.TABLE_NAME AS `table`, s.INDEX_NAME AS `name` FROM information_schema.STATISTICS AS s WHERE s.TABLE_SCHEMA = DATABASE() AND s.INDEX_NAME <> 'PRIMARY' AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS AS c WHERE c.TABLE_SCHEMA = s.TABLE_SCHEMA AND c.TABLE_NAME = s.TABLE_NAME AND c.CONSTRAINT_NAME = s.INDEX_NAME) ORDER BY 1, 2", ["table", "name"]),
-	rows_request("SELECT t.TABLE_NAME AS `table`, c.CONSTRAINT_NAME AS `name`, c.CHECK_CLAUSE AS `check` FROM information_schema.CHECK_CONSTRAINTS AS c JOIN information_schema.TABLE_CONSTRAINTS AS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND t.CONSTRAINT_TYPE = 'CHECK' WHERE c.CONSTRAINT_SCHEMA = DATABASE() ORDER BY 1, 2", ["table", "name", "check"]),
+	rows_request("SELECT TABLE_SCHEMA AS `schema`, TABLE_NAME AS `table`, TABLE_SCHEMA = DATABASE() AS `current` FROM information_schema.TABLES WHERE ${user_databases("TABLE_SCHEMA")} AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1, 2", ["schema", "table", "current"]),
+	rows_request("SELECT TABLE_SCHEMA AS `schema`, TABLE_NAME AS `table`, COLUMN_NAME AS `column`, COLUMN_TYPE AS `type`, IS_NULLABLE = 'NO' AS `not_null`, EXTRA LIKE '%auto_increment%' AS `identity`, COALESCE(COLUMN_DEFAULT, '') AS `default`, EXTRA LIKE '%DEFAULT_GENERATED%' AS `expression` FROM information_schema.COLUMNS WHERE ${user_databases("TABLE_SCHEMA")} ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION", ["schema", "table", "column", "type", "not_null", "identity", "default", "expression"]),
+	rows_request("SELECT c.TABLE_SCHEMA AS `schema`, c.TABLE_NAME AS `table`, c.CONSTRAINT_TYPE AS `kind`, c.CONSTRAINT_NAME AS `name`, GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ',') AS `columns`, COALESCE(MAX(k.REFERENCED_TABLE_SCHEMA), '') AS `ref_schema`, COALESCE(MAX(k.REFERENCED_TABLE_NAME), '') AS `ref_table`, COALESCE(GROUP_CONCAT(k.REFERENCED_COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ','), '') AS `ref_columns`, COALESCE(MAX(f.DELETE_RULE), '') AS `on_delete` FROM information_schema.TABLE_CONSTRAINTS AS c JOIN information_schema.KEY_COLUMN_USAGE AS k ON k.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.CONSTRAINT_NAME = c.CONSTRAINT_NAME LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS AS f ON f.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND f.TABLE_NAME = c.TABLE_NAME AND f.CONSTRAINT_NAME = c.CONSTRAINT_NAME WHERE ${user_databases("c.TABLE_SCHEMA")} AND c.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') GROUP BY c.TABLE_SCHEMA, c.TABLE_NAME, c.CONSTRAINT_TYPE, c.CONSTRAINT_NAME ORDER BY 1, 2, 4", ["schema", "table", "kind", "name", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete"]),
+	rows_request("SELECT DISTINCT s.TABLE_SCHEMA AS `schema`, s.TABLE_NAME AS `table`, s.INDEX_NAME AS `name` FROM information_schema.STATISTICS AS s WHERE ${user_databases("s.TABLE_SCHEMA")} AND s.INDEX_NAME <> 'PRIMARY' AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS AS c WHERE c.TABLE_SCHEMA = s.TABLE_SCHEMA AND c.TABLE_NAME = s.TABLE_NAME AND c.CONSTRAINT_NAME = s.INDEX_NAME) ORDER BY 1, 2, 3", ["schema", "table", "name"]),
+	rows_request("SELECT t.TABLE_SCHEMA AS `schema`, t.TABLE_NAME AS `table`, c.CONSTRAINT_NAME AS `name`, c.CHECK_CLAUSE AS `check` FROM information_schema.CHECK_CONSTRAINTS AS c JOIN information_schema.TABLE_CONSTRAINTS AS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND t.CONSTRAINT_TYPE = 'CHECK' WHERE ${user_databases("c.CONSTRAINT_SCHEMA")} ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
 
+## The live tables of every user database (03 R402): `schema` is the
+## database, `current` that it is `DATABASE()`; `ref_schema` is the
+## referenced table's database.
 live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
 live_tables = |replies| {
 	rows = |k| replies.get(k).map_ok(|x| x.rows) ?? []
@@ -914,11 +1120,12 @@ live_tables = |replies| {
 	split = |s| if (s == "") [] else s.split_on(",")
 	rows(0).map(
 		|tr| {
+			schema = Dialect.cell_text(tr, "schema")
 			name = Dialect.cell_text(tr, "table")
-			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name)
+			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "schema") == schema and Dialect.cell_text(x, "table") == name)
 			{
-				schema: "",
-				current: Bool.True,
+				schema,
+				current: Dialect.cell_bool(tr, "current"),
 				name,
 				strict: Bool.False,
 				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Dialect.cell_bool(x, "identity"), default: default_text(Dialect.cell_text(x, "default"), Dialect.cell_bool(x, "expression")) }),
@@ -930,7 +1137,7 @@ live_tables = |replies| {
 							"UNIQUE" => Unique
 							_ => ForeignKey
 						}
-						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: "", ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
+						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: Dialect.cell_text(x, "ref_schema"), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
 					},
 				),
 				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
@@ -953,15 +1160,19 @@ default_text = |value, expression|
 		"'${value.replace_each("'", "''")}'"
 	}
 
-## A snapshot type as `COLUMN_TYPE` writes it: lower case, no collation.
+## A snapshot type as `COLUMN_TYPE` writes it: lower case, no collation. An
+## enum keeps its labels as they are: `enum('Calm','it''s')` (03 R417).
 catalog_type : Str -> Str
-catalog_type = |ty| {
-	bare = match ty.split_first(" COLLATE ") {
-		Ok(parts) => parts.before
-		Err(_) => ty
+catalog_type = |ty|
+	if is_enum(ty) {
+		"enum${ty.drop_prefix("ENUM")}"
+	} else {
+		bare = match ty.split_first(" COLLATE ") {
+			Ok(parts) => parts.before
+			Err(_) => ty
+		}
+		bare.replace_each(", ", ",").with_ascii_lowercased()
 	}
-	bare.replace_each(", ", ",").with_ascii_lowercased()
-}
 
 # ------------------------------------------------------------------ tests
 
@@ -999,7 +1210,7 @@ planned = |d| match Dialect.renderer(Mysql.spec, []).ddl(d) {
 }
 
 expect Sql.config_of(users).spec().name == "mysql"
-expect Sql.config_of(users).capabilities() == ["mysql", "row_locks", "on_duplicate_key", "savepoints"]
+expect Sql.config_of(users).capabilities() == ["mysql", "row_locks", "on_duplicate_key", "savepoints", "schemas"]
 
 # Identifiers: backticks, doubled; at most 64 characters (19 G23).
 expect Mysql.ident("a`b") == Ok("`a``b`")
@@ -1150,16 +1361,6 @@ expect Mysql.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only:
 # Classification by error number (19 §2.8).
 expect {
 	f : Dialect.ServerFailure
-	f = { code: "1062", message: "Duplicate entry 'a' for key 'users.users_email_key'" }
-	Mysql.classify(f) == Unique({ constraint: "users_email_key", info: Dialect.info_of(f) })
-}
-expect {
-	f : Dialect.ServerFailure
-	f = { code: "1062", message: "Duplicate entry '1' for key 'users.PRIMARY'" }
-	Mysql.classify(f) == Unique({ constraint: "users.PRIMARY", info: Dialect.info_of(f) })
-}
-expect {
-	f : Dialect.ServerFailure
 	f = { code: "1213", message: "Deadlock found when trying to get lock; try restarting transaction" }
 	Mysql.classify(f) == Deadlock({ info: Dialect.info_of(f) })
 }
@@ -1173,21 +1374,112 @@ expect {
 	f = { code: "3572", message: "Statement aborted because lock(s) could not be acquired immediately and NOWAIT is set." }
 	Mysql.classify(f) == LockNotAvailable({ info: Dialect.info_of(f) })
 }
+# The names of the message fill the info (03 R397, R398), with the texts of
+# MySQL 8.4.13 (the plan's probe P2).
 expect {
 	f : Dialect.ServerFailure
-	f = { code: "1452", message: "Cannot add or update a child row" }
-	Mysql.classify(f) == ForeignKey({ constraint: "", info: Dialect.info_of(f) })
+	f = { code: "1062", message: "Duplicate entry 'x@y' for key 'a.a_email_key'" }
+	Mysql.classify(f) == Unique({ constraint: "a_email_key", info: { ..Dialect.info_of(f), table: "a", constraint: "a_email_key", detail: "Duplicate entry 'x@y'" } })
 }
 expect {
 	f : Dialect.ServerFailure
-	f = { code: "3819", message: "Check constraint 't_c_check' is violated." }
-	Mysql.classify(f) == Check({ constraint: "", info: Dialect.info_of(f) })
+	f = { code: "1062", message: "Duplicate entry '1' for key 'a.PRIMARY'" }
+	Mysql.classify(f) == Unique({ constraint: "a.PRIMARY", info: { ..Dialect.info_of(f), table: "a", constraint: "PRIMARY", detail: "Duplicate entry '1'" } })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1452", message: "Cannot add or update a child row: a foreign key constraint fails (`p15probe`.`b`, CONSTRAINT `b_a_fkey` FOREIGN KEY (`a_id`) REFERENCES `a` (`id`))" }
+	Mysql.classify(f) == ForeignKey({ constraint: "b_a_fkey", info: { ..Dialect.info_of(f), schema: "p15probe", table: "b", column: "a_id", constraint: "b_a_fkey" } })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1451", message: "Cannot delete or update a parent row: a foreign key constraint fails (`p15probe`.`b`, CONSTRAINT `b_a_fkey` FOREIGN KEY (`a_id`, `we``ird`) REFERENCES `p15probe2`.`a` (`id`, `n`))" }
+	Mysql.classify(f) == ForeignKey({ constraint: "b_a_fkey", info: { ..Dialect.info_of(f), schema: "p15probe", table: "b", column: "a_id, we`ird", constraint: "b_a_fkey" } })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "3819", message: "Check constraint 'a_age_check' is violated." }
+	Mysql.classify(f) == Check({ constraint: "a_age_check", info: { ..Dialect.info_of(f), constraint: "a_age_check" } })
 }
 expect {
 	f : Dialect.ServerFailure
 	f = { code: "1048", message: "Column 'n' cannot be null" }
-	Mysql.classify(f) == NotNull({ column: "", info: Dialect.info_of(f) })
+	Mysql.classify(f) == NotNull({ column: "n", info: { ..Dialect.info_of(f), column: "n" } })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1364", message: "Field 'n' doesn't have a default value" }
+	Mysql.classify(f) == NotNull({ column: "n", info: { ..Dialect.info_of(f), column: "n" } })
+}
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1265", message: "Data truncated for column 'm' at row 1" }
+	g : Dialect.ServerFailure
+	g = { code: "1406", message: "Data too long for column 'n' at row 1" }
+	Mysql.classify(f) == Other({ ..Dialect.info_of(f), column: "m" }) and Mysql.classify(g) == Other({ ..Dialect.info_of(g), column: "n" })
+}
+# A field the driver gave is kept; a message in another language gives no names.
+expect {
+	f : Dialect.ServerFailure
+	f = { code: "1048", message: "Column 'n' cannot be null", column: "given" }
+	g : Dialect.ServerFailure
+	g = { code: "3819", message: "Die Check-Einschränkung 'k' ist verletzt." }
+	Mysql.classify(f) == NotNull({ column: "n", info: Dialect.info_of(f) }) and Mysql.classify(g) == Check({ constraint: "", info: Dialect.info_of(g) })
 }
 expect catalog_type("LONGTEXT COLLATE utf8mb4_0900_bin") == "longtext" and catalog_type("DECIMAL(39, 18)") == "decimal(39,18)"
+# An enum keeps the case of its labels (03 R417).
+expect catalog_type(enum_text(["Calm", "it's", "a, b"])) == "enum('Calm','it''s','a, b')"
+
+# Schemas are databases (03 R402, R404): two-part names, `CREATE DATABASE`,
+# a move with `RENAME TABLE`, a foreign key to another database.
+expect {
+	a = Table({ schema: "app", name: "users", alias: "t1" })
+	b = Table({ schema: "audit", name: "users", alias: "t2" })
+	sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Join({ kind: Inner, left: a, right: b, on: NoCondition })) })) == "SELECT `t1`.`a` AS `a` FROM `app`.`users` AS `t1` JOIN `audit`.`users` AS `t2`"
+		and sql(Insert({ ctes: [], schema: "app", table: "w", alias: "t1", columns: ["id"], rows: Values([[Value(Literal(Int(1)))]]), conflict: Err(None), returning: [] })) == "INSERT INTO `app`.`w` (`id`) VALUES (1)"
+		and sql(Update({ ctes: [], schema: "app", table: "w", alias: "t1", set: [{ column: "a", value: Literal(Int(2)) }], from: Err(None), filter: Err(None), returning: [] })) == "UPDATE `app`.`w` AS `t1` SET `a` = 2"
+		and sql(Delete({ ctes: [], schema: "app", table: "w", alias: "t1", using: Err(None), filter: Err(None), returning: [] })) == "DELETE FROM `app`.`w` AS `t1`"
+}
+expect planned(CreateSchema({ name: "audit" })) == "CREATE DATABASE IF NOT EXISTS `audit` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"
+expect planned(SetSchema({ schema: "app", table: "t", to: "audit" })) == "RENAME TABLE `app`.`t` TO `audit`.`t`" and planned(SetSchema({ schema: "", table: "t", to: "audit" })) == "RENAME TABLE `t` TO `audit`.`t`"
+expect planned(RenameTable({ schema: "audit", from: "t", to: "u" })) == "RENAME TABLE `audit`.`t` TO `audit`.`u`"
+expect {
+	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "app", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction })
+	planned(CreateTable({ schema: "audit", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [fk] })) == "CREATE TABLE `audit`.`c` (`p` BIGINT NOT NULL, INDEX `c_p_fkey` (`p`), CONSTRAINT `c_p_fkey` FOREIGN KEY (`p`) REFERENCES `app`.`p` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
+		and planned(CreateIndex({ schema: "app", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Err(None) })) == "CREATE INDEX `i` ON `app`.`t` (`a`)"
+		and planned(DropIndex({ schema: "app", name: "i", table: "t" })) == "DROP INDEX `i` ON `app`.`t`"
+}
+
+# The catalog of every user database: `current` from `DATABASE()`, a foreign
+# key's referenced database (03 R402).
+expect {
+	cell = |name, v| { name, cell: v }
+	reply : List(Dialect.Row) -> Dialect.Reply
+	reply = |rows| { rows, affected: 0, tag: "SELECT" }
+	tables = live_tables([
+		reply([[cell("schema", Text("app")), cell("table", Text("t")), cell("current", Int(1))], [cell("schema", Text("audit")), cell("table", Text("t")), cell("current", Int(0))]]),
+		reply([[cell("schema", Text("audit")), cell("table", Text("t")), cell("column", Text("p")), cell("type", Text("bigint")), cell("not_null", Int(1)), cell("identity", Int(0)), cell("default", Text("")), cell("expression", Int(0))]]),
+		reply([[cell("schema", Text("audit")), cell("table", Text("t")), cell("kind", Text("FOREIGN KEY")), cell("name", Text("t_p_fkey")), cell("columns", Text("p")), cell("ref_schema", Text("app")), cell("ref_table", Text("t")), cell("ref_columns", Text("id")), cell("on_delete", Text("CASCADE"))]]),
+		reply([]),
+		reply([]),
+	])
+	tables.map(|x| (x.schema, x.name, x.current, x.columns.len(), x.keys.map(|k| (k.ref_schema, k.ref_table)))) == [("app", "t", Bool.True, 0, []), ("audit", "t", Bool.False, 1, [("app", "t")])]
+}
+
+# Def.numeric limits: precision 65, scale 30; never a clamp (03 R406). A
+# captured Sql.Numeric is DECIMAL(65, 30) (03 R407).
+expect {
+	n = |p, s| planned(CreateTable({ schema: "", name: "d", if_absent: Bool.False, columns: [column("v", Numeric({ precision: p, scale: s }))], constraints: [] }))
+	n(65, 30).contains("`v` DECIMAL(65, 30) NOT NULL")
+		and n(66, 2) == "ERROR: `DECIMAL(66, 2)` (MySQL allows a precision of 65 and a scale of 30 at most; `Def.numeric`) has no form on mysql"
+		and n(40, 31) == "ERROR: `DECIMAL(40, 31)` (MySQL allows a precision of 65 and a scale of 30 at most; `Def.numeric`) has no form on mysql"
+}
+expect sql(read(Compare({ op: Gt, left: col("d"), right: Slot({ at: 0, ty: Numeric({ precision: 0, scale: 0 }) }) }))) == "SELECT `t1`.`id` AS `id` FROM `t` AS `t1` WHERE (`t1`.`d` > CAST(? AS DECIMAL(65, 30)))"
+expect Mysql.spec.?numeric_any == Ok({ precision: 65, scale: 30 }) and (Mysql.spec.?refused_prims ?? []).map(|x| x.prim) == [Code.prim(Sql.Numeric.times)]
+
+# An enum column (03 R417): its text, and no CAST to it.
+expect enum_text(["happy", "in_progress", "it's"]) == "ENUM('happy','in_progress','it''s')"
+expect planned(CreateTable({ schema: "", name: "e", if_absent: Bool.False, columns: [column("m", Named("ENUM('a','b')"))], constraints: [] })) == "CREATE TABLE `e` (`m` ENUM('a','b') NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
+expect sql(read(Compare({ op: Eq, left: Cast({ value: col("m"), to: Named("ENUM('a','b')") }), right: Slot({ at: 0, ty: Named("ENUM('a','b')") }) }))) == "SELECT `t1`.`id` AS `id` FROM `t` AS `t1` WHERE (CAST(`t1`.`m` AS CHAR) = ?)"
 # No DISTINCT ON (19 G12): no builder writes it, so the refusal is here (as R152 for G39).
 expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })) == "ERROR: DISTINCT ON needs the capability `distinct_on`, which this mysql database type does not declare"
