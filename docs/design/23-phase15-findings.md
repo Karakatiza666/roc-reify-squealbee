@@ -5,10 +5,10 @@ Phase 15 closes the gaps that a comparison with a fork of roc-pg found (gaps 1 t
 | Wave | Packages | Gaps | Status |
 | --- | --- | --- | --- |
 | 1 | A error detail; B flights, scripts, `ping!`, NUL; C session config; D `Sql.Numeric` | 1; 2, 8, 13, 10; 3, 4a, 10, 12, 15; 6 | Built and merged (§1 to §5) |
-| 2 | E `ready_single`, raw rows, reply checks; G arrays read back; H schema-qualified tables; I named prepared statements | 5, 14, 16; 11; 4b; 9 | Running |
+| 2 | E `ready_single`, raw rows, reply checks; G arrays read back; H schema-qualified tables; I named prepared statements | 5, 14, 16; 11; 4b; 9 | Built and merged (§8 to §13) |
 | 3 | J importer and native types; K API reference and the docs pass | 7; 17 | Running (after wave 2) |
 
-Decisions: 03 R282 to R310 (the plan), R311 to R349 (wave 1). §0 is the plan's probes and facts; §1 to §4 are the wave 1 packages; §5 is the merge and the pre-release suite; §6 is the list of breaks for the 0.0.2 notes; §7 is the new work.
+Decisions: 03 R282 to R310 (the plan), R311 to R349 (wave 1), R350 to R379 (wave 2: E R350 to R357, G R360 to R362, H R365 to R372, I R375 to R379). §0 is the plan's probes and facts; §1 to §4 are the wave 1 packages; §5 is the merge and the pre-release suite; §6 is the list of breaks for the 0.0.2 notes; §7 is the new work; §8 to §11 are the wave 2 packages; §12 is their merge and budget; §13 is the list of wave 2 breaks.
 
 ## 0. Probes and facts (the plan)
 
@@ -276,13 +276,13 @@ Every row passes on the merged tree. The merged tree has A's change and is near 
 | PgSession sends `TimeZone=UTC` at startup | Only the `SET` after login | Both (the `SET` stays for other drivers) | R293 |
 | postgres-wire additions | | `Login.settings`, `Login.require_password`, `pipeline!`, `flight`, `receive_flight!`, `nul_free`, `startup_of`, `trusted` | R285, R292, R294, R337 |
 
-Waves 2 and 3 add their own rows (wave 2: arrays read as JSON text, R300; named statements, R303).
+Wave 2's rows are in §13; wave 3 adds its own.
 
 ## 7. New work
 
 | # | Item | Where |
 | --- | --- | --- |
-| N-15.1 | Wave 2: packages E, G, H, I (R297, R300 to R304) | Running |
+| N-15.1 | Wave 2: packages E, G, H, I (R297, R300 to R304) | Built and merged (§8 to §13) |
 | N-15.2 | Wave 3: packages J, K (R305 to R307) | Running, after wave 2 |
 | N-15.3 | The second pass for SQLite, DuckDB, MySQL and SQL Server (§7.1) | 05 §15 Later |
 | N-15.4 | Parse once for a text repeated inside one flight (named statements in `run_all!`) | 05 §15 Later (R303 gives named statements outside flights) |
@@ -296,12 +296,19 @@ Waves 2 and 3 add their own rows (wave 2: arrays read as JSON text, R300; named 
 | N-15.12 | A job that the timeout kills skips the stop steps inside it (F-15c.6); a stop step that runs on exit | Scripts, when next touched |
 | N-15.13 | SQLite's refusal text for `NUMERIC(p, s)` still speaks of `Dec` (R348) | The second pass |
 | N-15.14 | A `Dec` (and a `Sql.Numeric`) with places inside a nested list on PostgreSQL: `json_agg` gives a JSON number, read as `Real` (F-15d.2, R344). Run it, then read the number's text exactly | 05 §15 Later |
-| N-15.15 | PgBouncer rows not run: `SET` in `on_connect`, migrations, a TLS tunnel; pipelining and named statements through PgBouncer (§3.2) | Wave 2 (I extends the PgBouncer section) |
+| N-15.15 | PgBouncer rows not run: `SET` in `on_connect`, migrations, a TLS tunnel; pipelining and named statements through PgBouncer (§3.2) | Partly done in wave 2: I checked named statements, flights and the preset `SET TimeZone` through PgBouncer (§11). Still not run: migrations and a TLS tunnel |
 | N-15.16 | Revert checks not run: the remaining error fields and classes, and the MySQL, SQL Server and DuckDB classifiers (A); `connect_timeout` against a real server (C) | When those parts are next touched |
 | N-15.17 | The compiler message for an interpolated `Script` does not mention interpolation (F-15b.2) | 05 §15 Later (fork) |
 | N-15.18 | Package docs that `roc docs` cannot build, if K finds any | 05 §15 Later (compiler blocker, with its message) |
 | N-15.19 | `scripts/ci_local.sh` and `scripts/bundle_test.sh` on the merged tree after each wave; the 0.0.2 tags of the package and roc-postgres-wire with the notes of §6 | Before the release |
 | N-15.20 | The machine's inotify limit of 128 instances fails the docs part when many jobs run (F-15a.4, F-15b.6) | None (a machine setting; a rerun passes) |
+| N-15.21 | No test tells the one-write 26000 retry (R375) from a two-part retry: the pool check has only one free server connection (§11.2). A pool check with two or more server connections, where a two-part retry can land on a connection without the name | Before the 0.0.2 tag |
+| N-15.22 | `scripts/e2e.sh` builds the cli and search apps for every part unless `E2E_NO_BUILD=1` (F-15g.8): build cli only for the cli part | Scripts, when next touched (with N-15.11) |
+| N-15.23 | `scripts/gen_budget.py` builds AST nodes by hand, so a new AST field breaks only the budget run (F-15h.3): a check in `all_tests.sh` that builds the generated programs, or a generator that uses the package's constructors | Scripts, when next touched |
+| N-15.24 | A job that loses its output: exit 120 after 4 KiB of stdout on the SQL Server differential (F-15e.1), and a PostgreSQL job that printed nothing (F-15i.4). A rerun passed each time | Watch; if it occurs again, keep the job's scope and logs before a rerun |
+| N-15.25 | Array gaps left by G: `bytea[]` is not mapped (R360); a NULL element names the column `value` (F-15g.5, 22 F-14h.8); a captured float list in an update (F-15g.3) | With N-15.14 |
+| N-15.26 | `Sql.Time` and `Sql.Timestamp` `to_str` write the package's form, not PostgreSQL's (F-15g.7) | The docs pass (wave 3, K): say so in the guide |
+| N-15.27 | A shared e2e file (`tests/e2e/Raw.roc`) encoded an error form that R302 changed, and the package's own runs did not run it on PostgreSQL (F-15e.3). A package that changes an error runs every e2e mode that uses the shared files | Coordinator's checklist for wave 3 |
 
 ### 7.1 What each other dialect needs in the second pass
 
@@ -319,3 +326,192 @@ Waves 2 and 3 add their own rows (wave 2: arrays read as JSON text, R300; named 
 | Native types (R305) | None | `CREATE TYPE .. AS ENUM` | Inline `ENUM(..)` column type | None (CHECK) |
 | Importer (R306) | `sqlite_schema` and pragmas (the `verify!` reader) | `information_schema` | `information_schema` | `sys` catalog |
 | URL (R296) | A file path; none | A path | `mysql://` for a user's driver | `sqlserver://` for a user's driver |
+
+## 8. `ready_single`, raw rows and the reply check (gaps 5, 14, 16)
+
+Agent E, commits `8c21739`, `86f2109`, `e577563`, `3532259`, and the fix `2342986` after the owed runs; decisions R297, R301, R302, R350 to R357. E's working notes were lost when its context was summarised; E rebuilt its report from the commits, the logs and the transcript, and read R350 to R357 back from the code.
+
+### 8.1 What was built
+
+| Part | Where |
+| --- | --- |
+| `ready_single` on `Query`, `Selected`, `Compound`, `Locked` and `Dynamic`: `Sql.Prepared(db, Try(row, [NotFound, MoreThanOne]))`; `LIMIT 2` unless the chain has a limit (`two_only`, `two_of_compound`; a placeholder in `dyn_ready_single`); `read_single` is a top-level decoder with no captures (R201) | `src/Sql.roc` |
+| `Sql.Unchecked.Rows { columns, rows }`, `rows`, `cell` (`Try(Dialect.Cell, [NoColumn(Str)])`), `cell_text` (NULL is `""`, bytes are `\x` and lowercase hex), `read` | `src/Sql.roc` |
+| `Reply.columns ?: List(ColumnInfo)`, `ColumnInfo { name, type_name }` | `src/Dialect.roc` |
+| The reply check: `Sql.Unchecked.query` reads through `read_unchecked`, which calls `Decode.shape` before it decodes a row (R352, R353) | `src/Sql.roc`, `src/Decode.roc` |
+| `reply` fills `columns`; `type_name` maps an OID to a name for `run!` and `run_all!` (R356). The SQLite drivers leave `columns` out and still compile | `adapters/postgres/PgSession.roc` |
+| The guide: "One row, one value" (`ready_one`, `ready_single`, `ready_value`), "Rows of any shape", the reply-check row, two `Decode` rows, a paragraph on `Reply.columns`; snippets `titled`, `raw_rows` | `docs/guide/queries.md`, `errors.md`, `postgres.md`, `snippets/queries.roc` |
+| Four runner checks; six differential cases on five targets (30 golden lines, additions only); driver checks `shapes!`; the app `tests/e2e/rows.roc` (SQLite in the `uniques` part, PostgreSQL in a new part `rows`), so that `tests/e2e/cli.roc` does not change (N-14.15) | `tests/`, `scripts/e2e.sh` |
+
+No change to PgWire. No must-not-compile case: `ready_single` exists only on the read states, so there is no misuse that a type error stops.
+
+### 8.2 Facts
+
+F-15e.1. The SQL Server differential ended twice with exit code 120 (the full run, and the first try at half 1, after about 4 s). Each log stopped at exactly 4096 bytes, in the middle of the case lines, with no summary, no traceback and no `[job]` line. Python exits with 120 when it cannot flush stdout at exit, so the process lost its stdout after the first 4 KiB buffer. The same half, run again with `python3 -I -u` and no other change, passed (91 checks). The MySQL run, done the same way, did not show it. Cause unknown: the job wrapper, the capped scope or the relay. It did not occur again in the owed runs (N-15.24).
+
+F-15e.2. The build of `tests/e2e/cli.roc` took 435 s of the 600 s cap under load (N-14.15, N-15.11).
+
+F-15e.3 (fixed, `2342986`). `tests/e2e/Raw.roc` is shared by every cli mode, and one of its checks encoded the error from before R302. On PostgreSQL the reply check now refuses a field with no column before it reads a row, so the error is the reply check's `Decode` error. The check accepts that error on PostgreSQL and still requires the old one on the other drivers. E's first runs did not run that check on PostgreSQL; the owed runs found it.
+
+### 8.3 Tests
+
+| Test | Result |
+| --- | --- |
+| `all_tests.sh` by part | core, apps, mnc (243 cases, 0 failed), drivers, e2e (cli build 435 s, search 234 s), e2e-server, docs: pass; e2e-uniques: pass in the owed runs |
+| Differential | SQLite 3.46.1 261; SQLite 3.37.2 261; DuckDB 2.0.1 267; MySQL 8.4.13 256; SQL Server 253 (two halves, F-15e.1); PostgreSQL 15.18 through the driver 288, through psql 288 (owed runs); all 0 failed |
+| PostgreSQL | `tests/e2e/rows.roc` 9 of 9; `pg_driver.sh` with `shapes!`: pass; the other e2e parts: pass in the owed runs |
+| Revert checks | 7: `LIMIT 1` (runner golden); `read_single` ignores a second row (2 runner checks); no `Decode.shape` (2 expects); a `shape` that checks nothing (7 expects); PgSession without `columns` (1 expect); `cell_text` without hex (1 expect); on PostgreSQL the first and third together (3 driver checks) |
+
+## 9. Arrays read back (gap 11)
+
+Agent G, commits `54ebeb6`, `884c4f5`, `840620c`, `2bb637c`; decisions R300, R360 to R362. `54ebeb6` still has a trailer line: G made it before the rule against trailers.
+
+### 9.1 What was built
+
+| Part | Where |
+| --- | --- |
+| `cell` turns one-dimensional arrays into the text of a JSON array (`NULL` elements as `null`): numbers (OIDs 1005, 1007, 1016, 1021, 1022), booleans (1000), JSON strings (1009, 1015, 1014, 1231, 1182, 1183, 1115, 1185, 2951, 3807); a parser of PostgreSQL's array text (quotes, `\` escapes, unquoted `NULL` against quoted `"NULL"`); anything with no JSON form keeps the server's text (R360); 19 expects | `adapters/postgres/PgSession.roc` |
+| `sql_type_in` gives `ListOf(item)` the type `ArrayOf(item type)`; `changes` turns a captured list into one array parameter (R361) | `src/Translate.roc` |
+| `array_item` and `json_item` take Bool, Frac and Dec; `float_item` refuses NaN and Infinity; 6 expects | `src/Bind.roc` |
+| `nullable_at` marks `Try(List(a), [Null])` as `<name>[json]` (R362); 4 expects | `src/Decode.roc` |
+| The contract doc of `Cell` | `src/Dialect.roc` |
+| The app `tests/e2e/arrays.roc` (`E2E_PG_PARTS` part `arrays`, and the all_tests apps check); "Lists on PostgreSQL" | `tests/e2e/`, `scripts/e2e.sh`, `docs/guide/types.md` |
+
+### 9.2 Facts
+
+F-15g.1. Before G, the builder could not write a list column: an insert stopped the build with "the field `days` cannot be written: the type List(Sql.Date) has no column form" (`Translate.sql_type` had no `ListOf` branch; also for `List(I64)`). 22 F-14c.3 only noted that lists were never read back.
+
+F-15g.2. An update that set a list column from a captured list was refused: "the patch's value of `names` is not one SQL value".
+
+F-15g.3. A captured list of items other than integers and `Str` is still refused in an update: the same rule as the float-list refusal of `contains`, kept (R361).
+
+F-15g.4. A nullable list column decoded with "expected bytes": `nullable_at` did not mark it `[json]` (R362).
+
+F-15g.5. A NULL element of a `List(I64)` gives a `Decode` error on the column `value`, not on the list's column: 22 F-14h.8 (Later). The plan's "naming the column" holds for two-dimensional arrays and NaN, not for a NULL element.
+
+F-15g.6 (checks F-15d.2). A `Sql.Numeric` or a `Dec` in a nested list cannot be built: "the column type Sql.Numeric in a nested list has no form yet" (`Translate.roc` `element_ok`). So the run-time `Real` problem of F-15d.2 cannot occur through the builder. `NUMERIC[]` arrays travel as JSON strings and read back exactly. D's guide sentence was wrong and is fixed (N-15.14).
+
+F-15g.7. `Sql.Time` and `Sql.Timestamp` `to_str` write the package's form (`10:30:00.250000`, `2024-02-29T10:00:00.000000Z`), not PostgreSQL's.
+
+F-15g.8. `scripts/e2e.sh` builds `tests/e2e/cli.roc` and `tests/search/cli.roc` again for any library argument unless `E2E_NO_BUILD=1`, also for parts that do not use them; under load that fills a 600 s job. The fix: build cli only for the cli part (N-15.22).
+
+### 9.3 Tests
+
+| Test | Result |
+| --- | --- |
+| PgSession expects; `src/internal.roc` | 134; 470 pass |
+| `tests/e2e/arrays.roc` on PostgreSQL 15 | 13 of 13 |
+| `pg_driver.sh`; differential through the driver | All driver checks pass; 282, 0 failed |
+| `all_tests.sh` by part | core, apps, mnc (243 cases), drivers, docs, e2e (cli 443 s, search 251 s, one job each): pass; e2e-uniques and e2e-server: pass in the owed runs |
+| e2e PostgreSQL (owed runs, `E2E_NO_BUILD=1`) | cli, numeric, arrays (13 of 13), server, http, race: pass |
+| Revert checks | 5: PgSession without the map (10 expects; 8 of 13 e2e checks); `Bind` without Bool and Frac items (3 expects); `Translate` without the `ListOf` arm and without the patch change (the build is refused, F-15g.1, F-15g.2); `Decode` without the nullable mark (the e2e fails) |
+
+## 10. Schema-qualified tables (gap 4b)
+
+Agent H, commits `950794b` (AST and render; it does not compile alone), `2899784` (schema and migrate), `488b40d` (guide, catalogue, must-not-compile cases, driver checks), `1e69dfe`, and the fix `1ae3881` after the owed runs; decisions R304, R365 to R372.
+
+### 10.1 What was built
+
+| Layer | Part | Where |
+| --- | --- | --- |
+| AST and render | `Sql.table_in(schema, name)` behind the capability `schemas` (PostgreSQL only) and `Table.schema`; a `schema` field on every AST node that names a table; new nodes `CreateSchema` and `SetSchema`; all five dialects write table names through `Renderer.qualified` (R368); reified subqueries keep the schema; the refusals of R370 | `src/Ast.roc`, `src/Sql.roc`, `src/Render.roc`, the five dialect modules |
+| Schema and migrate | A table is its schema and its name; the snapshot writes and reads `"app"."users"` (also in `REFERENCES` and index lines); `CREATE SCHEMA IF NOT EXISTS` before the first table of a schema, no drop (R371); `--rename-table` and `--rename` with schemas (R367) | `src/Schema.roc`, `src/Migrate.roc`, `adapters/basic-cli/MigrateCli.roc` |
+| Catalog and verify | `LiveTable` gains `schema` and `current`, `LiveKey` gains `ref_schema` (R366); the PostgreSQL catalog reads every schema but the system ones; `verify!`'s filter; `unique_columns` prefers the server's schema (R372); stubs in the other four readers | `src/Dialect.roc`, `src/Postgres.roc`, `src/Sql.roc` |
+| Guide and tests | "Schemas and `search_path`", `migrations.md`; catalogue rows; must-not-compile cases `table_in_sqlite`, `table_in_empty_schema`, `table_in_cte` with controls; 9 driver checks; `database_types.txt`: the two capability lines name `schemas` | `docs/guide/`, `tests/` |
+
+Departure from the plan: `LiveTable` has the real schema name plus `current : Bool`, not the plan's `""` for `current_schema()` (R366). With `search_path = app`, a definition `table_in("app", ..)` would otherwise show as missing and as extra.
+
+### 10.2 Facts
+
+F-15h.1. The disk of the home directory filled up (about 200 MB free) and one build failed with `mkdir: No space left on device`. The space came back by itself after a few minutes.
+
+F-15h.2. `{ email }` as a call argument parses as a block (F-15a.2), and `app` is a keyword (F-15c.2).
+
+F-15h.3 (fixed, `1ae3881`). `scripts/gen_budget.py` builds AST nodes by hand, so a new AST field breaks only the budget run: `all_tests.sh` never builds those programs. The `Table` node of the `runtime_one` program needed `schema: ""` (N-15.23).
+
+### 10.3 Tests
+
+| Test | Result |
+| --- | --- |
+| `all_tests.sh` by part | core, apps, drivers, mnc (249 cases, 0 failed), docs: pass; e2e and e2e-server: pass in the owed runs |
+| Golden files | Unchanged, but for the two capability lines |
+| PostgreSQL | 82 of 82 driver checks (9 for schemas); differential through the driver 282; through psql: differential 282, schema 38, writes 51; all 0 failed |
+| The other four engines (owed runs) | Differential, schema and writes: 0 failed; the e2e on every engine: pass |
+| e2e PostgreSQL (owed runs) | 5 parts: pass |
+| Revert checks | 4: render without the schema (12 expects, 19 migrate tests, 14 failures in the snippet's run); drift without the schema filter (2); a plan without `CREATE SCHEMA` (3); `unique_columns` without the server's schema (1) |
+
+## 11. Named prepared statements (gap 9)
+
+Agent I, commits `c915c3e` (a WIP subject), `32258f5`, `9dba8a1`, `cd56b3c` (WIP), and after the owed runs `980350d` (it completes the WIP) and `4b2a24c`; decisions R303, R375 to R379.
+
+### 11.1 What was built
+
+| Part | Where |
+| --- | --- |
+| `Connection` gains `prepare! ?:` (name, text), `execute_named! ?:` and `preset ?: List(Str)` (R376); `Pinned` gains `execute_named! ?:` | `src/Dialect.roc` |
+| `Conn.prepare!(p)`; `prepared : List(Named)` on `ConnState`, `TxState` and `Tx`; `prepare_payload!`, `prepared_texts`, `conn_prepare!`, `statement_name`, `named_execute`; names on the step-by-step paths only (R378); `connect!` skips the `on_connect` texts in `preset` | `src/Sql.roc` |
+| `PgWire.prepare!` (Close, Parse, Sync), `execute_prepared!` (Bind, Describe, Execute, Sync), `prepare_execute!` (all in one write, R375); builders `parse_named`, `bound`, `prepared_message`, `prepared_run`; `receive!` accepts CloseComplete; 5 expects | `postgres-wire/src/PgWire.roc`, its README |
+| `prepare!` and `execute_named!` behind the busy guard; `preset: ["SET TimeZone = 'UTC'"]`; `run_named!` calls `prepare_execute!` once on 26000 | `adapters/postgres/PgSession.roc` |
+| A scripted driver `named_driver` and 5 runner checks (golden: 19 lines added); `named!` driver checks, direct and through PgBouncer; `PG_BOUNCER_PREPARED` (default 200); must-not-compile case `prepare_on_tx` with its control | `tests/`, `adapters/postgres/tests/driver.roc`, `scripts/pg_bouncer.sh` |
+| "Named statements" (snippet `connect_cli.roc#postgres_prepare`, a table of rules); three checked rows in "Behind PgBouncer" (the preset `SET TimeZone`, named statements, flights); an `errors.md` row | `docs/guide/postgres.md`, `errors.md` |
+
+### 11.2 Facts
+
+F-15i.1. PgBouncer 1.26.1 (transaction mode, `max_prepared_statements` 200) closes the client when it gets a Parse for a name that client already prepared: "prepared statement 'r..' was already prepared", "closing because: prepared statement name is already in use". The driver sees `Connection("UnexpectedEndOfInput")`, then `TcpErr(BrokenPipe)`. PostgreSQL answers 42P05 and continues. Hence Close before Parse (R375).
+
+F-15i.2. With `max_prepared_statements = 0` and one client, the checks pass by chance: PgBouncer keeps giving the client the same server connection. The pool check forces a server connection without the name: without the retry it gets `26000 prepared statement "r.." does not exist`; with the retry it passes.
+
+F-15i.3. `Tx.run!` already gives `Db(..)` errors, so `.map_err(|e| Db(e))` in a transaction body is a type error ("Db([Db(Sql.Error), ..f])").
+
+F-15i.4. One `pgrun` job ran 21 s and printed nothing. The same command passed when run again. Cause unknown (also F-15e.1; N-15.24).
+
+F-15i.5. `roc fmt` puts a blank line before a top-level `# snippet end:` marker, so the guide's block must end with that blank line (`4b2a24c`; also F-15d.5).
+
+Open: no test tells the one-write retry from a two-part retry. In the pool check only one server connection is free, so both forms pass (N-15.21).
+
+### 11.3 Tests
+
+| Test | Result |
+| --- | --- |
+| `src` check, `src/internal.roc` | 462 expects pass |
+| postgres-wire `test.sh`; `roc test` of `adapters/postgres` | Pass; 118 |
+| `pg_driver.sh` (`PG_AUTH=1`, PgBouncer at 200 and at 0) | 102 of 102 driver checks each; differential 282 of 282 |
+| `all_tests.sh` (owed runs, at `4b2a24c`) | core, apps, mnc (with `prepare_on_tx`), drivers, docs (with the new snippet), e2e, e2e-uniques, e2e-server: pass |
+| e2e PostgreSQL (owed runs) | cli, numeric, server, http, race: pass |
+| Revert checks | 4: `preset` ignored (the runner shows the `SET`; "connect! sends no statement" got 2, direct and through PgBouncer); the named path off ("1,000 runs went through the named statement" got 0); no 26000 retry ("after DEALLOCATE ALL" and the PgBouncer-0 pool check get 26000); Parse without Close (5 failures through PgBouncer, F-15i.1) |
+
+## 12. Merge and budget (wave 2)
+
+Each package did its owed runs on its own branch before the merge; all passed. The coordinator merged in this order:
+
+| Commit | What |
+| --- | --- |
+| `b75903d` | G, at `2bb637c` |
+| `0a64cf5` | I, at `4b2a24c` |
+| `b5621c9` | E, with `2342986` (F-15e.3) |
+| `e38b440` | H, at `1ae3881` (F-15h.3), last as planned |
+
+Budget (seconds; limits of 05 §14.3), each package on its branch, under load:
+
+| Row | Limit | E | G | H | I |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `static_speed` | 30 | 16.06 | 14.67 | 15.2 | 13.46 |
+| `dynamic_speed` | 150 | 78.08 | 69.03 | 62.2 | 67.18 |
+| `dynamic_dev` | 20 | 8.5 | 9.68 | 9.1 | 8.89 |
+| `runtime_one` | 30 | 12.16 | 14.03 | 14.6 | 13.74 |
+
+Every row passes. H's `dynamic_speed`, the row at risk, is the lowest of the four. This file does not yet record a suite or a budget on the merged tree after wave 2 (N-15.19).
+
+## 13. Breaks and additions for the 0.0.2 notes (wave 2)
+
+| Change | Old form | New form | Decision |
+| --- | --- | --- | --- |
+| AST table nodes have `schema` | A hand-built node without it | `schema: ""` (P3; also F-15h.3) | R304 |
+| `LiveTable` has `schema` and `current`; `LiveKey` has `ref_schema` | A catalog reader's record without them | `schema: ""`, `current: Bool.True` and `ref_schema: ""` for a dialect without schemas | R366 |
+| Drift, warnings and `dropped` name a table of a schema as text | `users` | `app.users` (a table of `Sql.table` keeps its bare name) | R365 |
+| `Sql.Unchecked.query` checks the reply | A missing column of an empty reply gave `Ok([])` | A `Decode` error before any row is read; also for a duplicate column name | R302, R352 |
+| PgSession does not send `SET TimeZone = 'UTC'` at connect | A `SET` after the login | The startup parameter only (R293); other drivers keep the `SET` unless they list it in `preset` | R376 |
+| PostgreSQL arrays read back | The server's text; no list column written | The text of a JSON array; list columns written by insert and update | R300, R360 to R362 |
+| `Dialect` optional fields | | `Reply.columns`, `Connection.prepare!`, `execute_named!`, `preset`, `Pinned.execute_named!` (annotate the records, R327) | R302, R303, R376 |
+| New API | | `ready_single`; `Sql.Unchecked.rows`, `cell`, `cell_text`, `read`; `Sql.table_in`; `Conn.prepare!` | R297, R301, R303, R304 |
+| postgres-wire additions | | `prepare!`, `execute_prepared!`, `prepare_execute!`, `parse_named`, `bound`, `prepared_message`, `prepared_run`; `receive!` accepts CloseComplete | R375 |
