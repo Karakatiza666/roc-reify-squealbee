@@ -85,7 +85,7 @@ def one(package):
         'import sql.Ast', 'import sql.Sql', 'import sql.Postgres', '',
         'Pg : Postgres.Db({})', '',
         'stmt : I64 -> Ast.Stmt',
-        'stmt = |n| Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }], source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(Compare({ op: MaybeEq, left: Column({ source: "t1", name: "a" }), right: Literal(Int(n.to_i128())) })) })', '',
+        'stmt = |n| Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), filter: Ok(Compare({ op: MaybeEq, left: Column({ source: "t1", name: "a" }), right: Literal(Int(n.to_i128())) })) })', '',
         'render : Ast.Stmt -> Sql.Prepared(Pg, {})',
         'render = |s| Sql.from_ast(s, |_| Err(NotFound))', '',
         'main! = |args| {',
