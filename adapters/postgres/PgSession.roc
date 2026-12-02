@@ -278,15 +278,14 @@ PgSession :: [].{
 	## Runs a request through the statement prepared under `name` (no busy
 	## guard). When the session does not have the name (26000: after
 	## `DEALLOCATE` or `DISCARD ALL`, or behind a pool without prepared
-	## statements), it prepares the request's text again and runs it once more.
+	## statements), it prepares the request's text again and runs it once more,
+	## in one write (`PgWire.prepare_execute!`): behind PgBouncer that is one
+	## unit, so it runs on the server connection that parsed it (03 R375).
 	run_named! : PgWire.Transport, Str, Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)
 	run_named! = |stream, name, request| {
 		params = request.params.map(param)
 		match PgWire.execute_prepared!(stream, name, params) {
-			Err(Server(e)) if e.code == "26000" => {
-				PgWire.prepare!(stream, name, request.sql).map_err(PgSession.failure)?
-				PgWire.execute_prepared!(stream, name, params).map_err(PgSession.failure).map_ok(reply)
-			}
+			Err(Server(e)) if e.code == "26000" => PgWire.prepare_execute!(stream, name, request.sql, params).map_err(PgSession.failure).map_ok(reply)
 			other => other.map_err(PgSession.failure).map_ok(reply)
 		}
 	}

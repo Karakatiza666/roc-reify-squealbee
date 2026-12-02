@@ -18,6 +18,12 @@ by_id : I64 -> Sql.Prepared(Pg, List(Item))
 by_id = |id| Sql.from(items).filter(|i| i.id == id).ready()
 
 inside! : Sql.Conn(Pg) => Try({}, [Db(Sql.Error), App({}), TooManyRetries(Sql.Error)])
-inside! = |conn| conn.transaction!({}, |tx| tx.prepare!(by_id(0)).map_ok(|_| {}).map_err(|e| Db(e)))
+inside! = |conn| conn.transaction!(
+	{},
+	|tx| {
+		_ = tx.prepare!(by_id(0))
+		Ok({})
+	},
+)
 
 main! = |_args| Ok({})

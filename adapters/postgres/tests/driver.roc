@@ -526,6 +526,10 @@ flights! = |base| {
 series : I64 -> Sql.Prepared(Pg, List({ n : I64 }))
 series = |k| Sql.Unchecked.query("SELECT g::int8 AS n FROM generate_series(1, ${Int(k)}) AS g")
 
+## A text that only the PgBouncer check prepares.
+pool_series : I64 -> Sql.Prepared(Pg, List({ n : I64 }))
+pool_series = |k| Sql.Unchecked.query("SELECT g::int8 AS n FROM generate_series(1, ${Int(k)}) AS g WHERE g > 0")
+
 ## The statements of the protocol that the session has (not those of SQL `PREPARE`).
 protocol_prepared : Sql.Prepared(Pg, List({ n : I64 }))
 protocol_prepared = Sql.Unchecked.query("SELECT count(*)::int8 AS n FROM pg_prepared_statements WHERE NOT from_sql")
@@ -613,6 +617,51 @@ named! = |base, prefix, direct| {
 		}
 		Err(e) => {
 			$out = $out.append(("${prefix}prepare!", Err(Str.inspect(e))))
+		}
+	}
+
+	# Through PgBouncer (a pool of two server connections, scripts/pg_bouncer.sh):
+	# h1 holds one in a transaction while the text is prepared on the other;
+	# h2 then holds that one, and h1 lets its own go, so the run goes to the
+	# server connection without the name. With max_prepared_statements = 0
+	# (PG_BOUNCER_PREPARED=0) the server says 26000, and the driver prepares
+	# and runs it in one write (03 R375).
+	if !direct {
+		match ((PgCli.driver(base).acquire!)({}), (PgCli.driver(base).acquire!)({})) {
+			(Ok(h1), Ok(h2)) => {
+				moved = match ((h1.begin!)("BEGIN")) {
+					Ok(p1) => {
+						_ = pinned_one!(p1, "SELECT 1")
+						prepared_here = conn.prepare!(pool_series(1))
+						held = match (h2.begin!)("BEGIN") {
+							Ok(p2) => {
+								_ = pinned_one!(p2, "SELECT 1")
+								Ok(p2)
+							}
+							Err(e) => Err(e)
+						}
+						_ = pinned_one!(p1, "COMMIT")
+						got = match prepared_here {
+							Ok(c) => c.run!(pool_series(3)).map_ok(|rows| rows.len()).map_err(|e| Str.inspect(e))
+							Err(e) => Err(Str.inspect(e))
+						}
+						match held {
+							Ok(p2) => {
+								_ = pinned_one!(p2, "COMMIT")
+								got
+							}
+							Err(e) => Err(Str.inspect(e))
+						}
+					}
+					Err(e) => Err(Str.inspect(e))
+				}
+				$out = $out.append(equal("${prefix}a name missing on the pool's server connection", moved, Ok(3)))
+				(h1.release!)({})
+				(h2.release!)({})
+			}
+			_ => {
+				$out = $out.append(("${prefix}a name missing on the pool's server connection: connect", Err("no connection")))
+			}
 		}
 	}
 

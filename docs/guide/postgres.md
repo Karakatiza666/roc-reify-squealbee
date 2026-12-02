@@ -150,7 +150,7 @@ bodies_of! = |conn, ids| {
 | --- | --- |
 | Name | `r` and the first 24 hex digits of the text's SHA-256: one text has one name on the session. A second `prepare!` of the same text on the returned `Conn` sends nothing; on another `Conn` of the same session it prepares the text again under its name (Close, then Parse, in one round trip) |
 | How long | Until the session ends. The `Conn` before `prepare!` does not use the names; a `Tx` of the returned `Conn` does |
-| Lost names | After `DEALLOCATE ALL` or `DISCARD ALL` the server answers 26000; the driver prepares the text again and runs it once more |
+| Lost names | After `DEALLOCATE ALL` or `DISCARD ALL` the server answers 26000; the driver prepares the text again and runs it once more, in one round trip |
 | Flights | The steps of an `atomic()` payload and of a sequence of reads go in one flight (`run_all!`) with unnamed statements, as without `prepare!` |
 | Scripts | `Sql.Unchecked.script` is not prepared |
 | A table changes | The server plans the statement again by itself. A migration that changes the type of a column that a prepared read gives makes the server answer 0A000 ("cached plan must not change result type", PostgreSQL's documentation): open a new session after such a migration |
