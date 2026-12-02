@@ -594,3 +594,4 @@ Agent K; decisions R307, R390 to R394. No `src/` change, so no budget run.
 | `scripts/doc_links.py` on `README.md`, `docs/guide/*.md`, `postgres-wire/README.md`, `examples/README.md` | 19 docs, no broken link |
 | Revert check of the link check | The heading `` `ping!` `` renamed in a copy of the guide: 3 broken anchors reported (`basic-webserver.md`, twice in the guide index) |
 | `scripts/doc_snippets.py` | Pass (the new index page has no Roc block) |
+| `scripts/all_tests.sh` `PARTS=docs` (with the link check, at `3248ddf`) | Pass, 418 s in one heavy job |
