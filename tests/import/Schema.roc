@@ -87,11 +87,37 @@ Schema :: [].{
 		tag : Schema.Mood -> [Calm, Happy, Sad]
 		tag = |Mood.(t)| t
 
+		## The label.
+		to_str : Schema.Mood -> Str
+		to_str = |Mood.(t)| match t {
+			Calm => "Calm"
+			Happy => "Happy"
+			Sad => "Sad"
+		}
+
+		from_str : Str -> Try(Schema.Mood, [NotALabel(Str)])
+		from_str = |text| match text {
+			"Calm" => Ok(Mood.(Calm))
+			"Happy" => Ok(Mood.(Happy))
+			"Sad" => Ok(Mood.(Sad))
+			_ => Err(NotALabel(text))
+		}
+
 		is_eq : Schema.Mood, Schema.Mood -> Bool
 		is_eq = |Mood.(a), Mood.(b)| a == b
 
-		parser_for : _
-		encoder_for : _
+		encoder_for : Sql.BindFormat -> (Schema.Mood, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)
+
+		parser_for : encoding -> (state -> Try({ value : Schema.Mood, rest : state }, err))
+			where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+		parser_for = |encoding| |state| {
+			got = encoding.parse_str(state)?
+			match Schema.Mood.from_str(got.value) {
+				Ok(v) => Ok({ value: v, rest: got.rest })
+				Err(_) => Err(encoding.invalid_value(state))
+			}
+		}
 	}
 
 	## The domain positive_int over integer. `from_value` and `value` convert;
@@ -103,11 +129,22 @@ Schema :: [].{
 		value : Schema.PositiveInt -> I32
 		value = |PositiveInt.(v)| v
 
+		## The value as PostgreSQL reads it.
+		to_str : Schema.PositiveInt -> Str
+		to_str = |PositiveInt.(v)| v.to_str()
+
 		is_eq : Schema.PositiveInt, Schema.PositiveInt -> Bool
 		is_eq = |PositiveInt.(a), PositiveInt.(b)| a == b
 
-		parser_for : _
-		encoder_for : _
+		encoder_for : Sql.BindFormat -> (Schema.PositiveInt, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)
+
+		parser_for : encoding -> (state -> Try({ value : Schema.PositiveInt, rest : state }, err))
+			where [encoding.parse_i32 : encoding, state -> Try({ value : I32, rest : state }, err)]
+		parser_for = |encoding| |state| {
+			got = encoding.parse_i32(state)?
+			Ok({ value: PositiveInt.(got.value), rest: got.rest })
+		}
 	}
 }
 

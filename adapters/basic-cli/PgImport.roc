@@ -129,7 +129,7 @@ PgImport :: [].{
 			base = scalar(d.base)
 			if !name_ok(d.name) or !name_ok(d.schema) {
 				$notes = $notes.append("the domain ${d.shown}: its name is not lowercase letters, digits and `_`; its columns are written `Str`")
-			} else if d.base_kind != "b" or base.note != "" or d.base.ends_with("[]") {
+			} else if d.base_kind != "b" or base.note != "" or d.base.ends_with("[]") or !domain_base_ok(base.roc) {
 				$notes = $notes.append("the domain ${d.shown} over ${d.base}: no Roc type of the package holds it; its columns are written `Str`")
 			} else {
 				if !d.current and !$made_schemas.contains(d.schema) {
@@ -484,7 +484,8 @@ quoted_literal = |text| {
 roc_string : Str -> Str
 roc_string = |s| "\"${s.replace_each("\\", "\\\\").replace_each("\"", "\\\"").replace_each("$", "\\$").replace_each("\n", "\\n").replace_each("\t", "\\t")}\""
 
-## An enum whose labels are tag names: a nominal tag union.
+## An enum whose labels are tag names: an opaque tag union, with its codecs
+## as its label's text.
 tag_enum_text : PgImport.Enum, Str, Str -> Str
 tag_enum_text = |e, tname, q| {
 	tags = "[${Str.join_with(e.labels, ", ")}]"
@@ -499,16 +500,53 @@ tag_enum_text = |e, tname, q| {
 			"\ttag : ${q} -> ${tags}\n",
 			"\ttag = |${tname}.(t)| t\n",
 			"\n",
-			"\tis_eq : ${q}, ${q} -> Bool\n",
-			"\tis_eq = |${tname}.(a), ${tname}.(b)| a == b\n",
-			"\n",
-			"\tparser_for : _\n",
-			"\tencoder_for : _\n",
-			"}\n",
-		],
+			"\t## The label.\n",
+			"\tto_str : ${q} -> Str\n",
+			"\tto_str = |${tname}.(t)| match t {\n",
+		]
+			.concat(e.labels.map(|l| "\t\t${l} => ${roc_string(l)}\n"))
+			.concat(
+				[
+					"\t}\n",
+					"\n",
+					"\tfrom_str : Str -> Try(${q}, [NotALabel(Str)])\n",
+					"\tfrom_str = |text| match text {\n",
+				],
+			)
+			.concat(e.labels.map(|l| "\t\t${roc_string(l)} => Ok(${tname}.(${l}))\n"))
+			.concat(
+				[
+					"\t\t_ => Err(NotALabel(text))\n",
+					"\t}\n",
+					"\n",
+					"\tis_eq : ${q}, ${q} -> Bool\n",
+					"\tis_eq = |${tname}.(a), ${tname}.(b)| a == b\n",
+				],
+			)
+			.concat(codecs_text(q, "${q}.from_str(got.value)"))
+			.append("}\n"),
 		"",
 	)
 }
+
+## The codecs of a native type: bound as text (`$1::name`), read from the
+## text of a column through `parse`, a call that gives a `Try` of the type.
+codecs_text : Str, Str -> List(Str)
+codecs_text = |q, parse| [
+	"\n",
+	"\tencoder_for : Sql.BindFormat -> (${q}, List(U8) -> Try(List(U8), []))\n",
+	"\tencoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)\n",
+	"\n",
+	"\tparser_for : encoding -> (state -> Try({ value : ${q}, rest : state }, err))\n",
+	"\t\twhere [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]\n",
+	"\tparser_for = |encoding| |state| {\n",
+	"\t\tgot = encoding.parse_str(state)?\n",
+	"\t\tmatch ${parse} {\n",
+	"\t\t\tOk(v) => Ok({ value: v, rest: got.rest })\n",
+	"\t\t\tErr(_) => Err(encoding.invalid_value(state))\n",
+	"\t\t}\n",
+	"\t}\n",
+]
 
 ## An enum with a label that is not a tag name: an opaque `Str`.
 str_enum_text : PgImport.Enum, Str, Str -> Str
@@ -549,28 +587,52 @@ str_enum_text = |e, bare, t|
 		"",
 	)
 
-## A domain: a nominal type over the Roc type of its base.
+## A domain: an opaque type over the Roc type of its base, bound as the
+## base's text and read as the base is read.
 domain_text : PgImport.Domain, Str, Str, Str -> Str
-domain_text = |d, tname, q, base| Str.join_with(
-	[
-		"## The domain ${d.shown} over ${d.base}. `from_value` and `value` convert;\n",
-		"## `==` is SQL's `=` in a lambda.\n",
-		"${tname} :: ${base}.{\n",
-		"\tfrom_value : ${base} -> ${q}\n",
-		"\tfrom_value = |v| ${tname}.(v)\n",
-		"\n",
-		"\tvalue : ${q} -> ${base}\n",
-		"\tvalue = |${tname}.(v)| v\n",
-		"\n",
-		"\tis_eq : ${q}, ${q} -> Bool\n",
-		"\tis_eq = |${tname}.(a), ${tname}.(b)| a == b\n",
-		"\n",
-		"\tparser_for : _\n",
-		"\tencoder_for : _\n",
-		"}\n",
-	],
-	"",
-)
+domain_text = |d, tname, q, base| {
+	to_text = match base {
+		"Str" => "v"
+		"Bool" => "if (v) \"true\" else \"false\""
+		_ => "v.to_str()"
+	}
+	parse = "parse_${base.with_ascii_lowercased()}"
+	Str.join_with(
+		[
+			"## The domain ${d.shown} over ${d.base}. `from_value` and `value` convert;\n",
+			"## `==` is SQL's `=` in a lambda.\n",
+			"${tname} :: ${base}.{\n",
+			"\tfrom_value : ${base} -> ${q}\n",
+			"\tfrom_value = |v| ${tname}.(v)\n",
+			"\n",
+			"\tvalue : ${q} -> ${base}\n",
+			"\tvalue = |${tname}.(v)| v\n",
+			"\n",
+			"\t## The value as PostgreSQL reads it.\n",
+			"\tto_str : ${q} -> Str\n",
+			"\tto_str = |${tname}.(v)| ${to_text}\n",
+			"\n",
+			"\tis_eq : ${q}, ${q} -> Bool\n",
+			"\tis_eq = |${tname}.(a), ${tname}.(b)| a == b\n",
+			"\n",
+			"\tencoder_for : Sql.BindFormat -> (${q}, List(U8) -> Try(List(U8), []))\n",
+			"\tencoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)\n",
+			"\n",
+			"\tparser_for : encoding -> (state -> Try({ value : ${q}, rest : state }, err))\n",
+			"\t\twhere [encoding.${parse} : encoding, state -> Try({ value : ${base}, rest : state }, err)]\n",
+			"\tparser_for = |encoding| |state| {\n",
+			"\t\tgot = encoding.${parse}(state)?\n",
+			"\t\tOk({ value: ${tname}.(got.value), rest: got.rest })\n",
+			"\t}\n",
+			"}\n",
+		],
+		"",
+	)
+}
+
+## Whether a domain over this Roc type is written (its value has a text form here).
+domain_base_ok : Str -> Bool
+domain_base_ok = |base| ["I64", "I32", "I16", "F64", "F32", "Bool", "Str"].contains(base)
 
 action_of : Str -> Str
 action_of = |code| match code {

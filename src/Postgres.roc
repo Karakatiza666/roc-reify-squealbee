@@ -253,12 +253,13 @@ Postgres :: {}.{
 	## `CREATE DOMAIN ..`), for the plugin of `native_types` (03 R305): a
 	## column of the Roc type `t` is written `name` in DDL, with no `CHECK` of
 	## the package, and a captured value binds as `$n::name`. `t` is an opaque
-	## type of your own that reads and binds as a column type does: a tag union
-	## without payloads whose tag names are the enum's labels exactly
-	## (`Mood :: [Calm, Happy]`, `parser_for` and `encoder_for` derived), a
-	## `Str` with its own `parser_for` and `encoder_for` for labels that are
-	## not tag names (`in_progress`), or the base type of a domain
-	## (`PositiveInt :: I32`). `name` is the type's name as SQL writes it:
+	## type of your own over a tag union without payloads whose tag names are
+	## the enum's labels exactly (`Mood :: [Calm, Happy]`), over a `Str` for
+	## labels that are not tag names (`in_progress`), or over the base type of
+	## a domain (`PositiveInt :: I32`). Its `encoder_for` and `parser_for` are
+	## its own: bound as text (`Sql.bind_text`), read with `parse_str` (an
+	## enum) or the base's parser (`parse_i32`); derived ones have no
+	## parameter form. `name` is the type's name as SQL writes it:
 	## `mood`, or `app.state` for a type of another schema.
 	##
 	## `equal` is `Code.prim(T.is_eq)` of the type's own `is_eq`, written by

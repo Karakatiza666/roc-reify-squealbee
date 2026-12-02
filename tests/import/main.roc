@@ -39,11 +39,14 @@ Db : Schema.Db
 in_mood : Schema.Mood -> Sql.Prepared(Db, List(Str))
 in_mood = |m| Sql.from(Schema.people).filter(|p| p.mood == m).order_by(|p| p.email, Asc).select(|p| p.email).ready()
 
-add_person : Str, Schema.Mood, Try(Schema.PositiveInt, [Null]) -> Sql.Prepared(Db, Sql.Written)
+add_person : Str, Schema.Mood, Schema.PositiveInt -> Sql.Prepared(Db, Sql.Written)
 add_person = |email, mood, age| Sql.insert(Schema.people, { email, name: "n", mood, age, balance: Sql.Numeric.from_i64(1), tags: ["a"], joined: Postgres.Timestamptz.from_micros(0) }).ready()
 
+add_ageless : Str, Schema.Mood -> Sql.Prepared(Db, Sql.Written)
+add_ageless = |email, mood| Sql.insert(Schema.people, { email, name: "n", mood, balance: Sql.Numeric.from_i64(1), tags: ["a"], joined: Postgres.Timestamptz.from_micros(0) }).ready()
+
 add_task : I64, I32, Schema.AppTaskState -> Sql.Prepared(Db, Sql.Written)
-add_task = |owner, seq, state| Sql.insert(Schema.app_tasks, { owner, seq, state, due: Err(Null) }).ready()
+add_task = |owner, seq, state| Sql.insert(Schema.app_tasks, { owner, seq, state }).ready()
 
 everyone : Sql.Prepared(Db, List(Schema.People))
 everyone = Sql.from(Schema.people).order_by(|p| p.id, Asc).ready()
@@ -53,7 +56,7 @@ tasks_in = |s| Sql.from(Schema.app_tasks).filter(|t| t.state == s).order_by(|t| 
 
 Outcome : { name : Str, problem : Try({}, Str) }
 
-equal : Str, a, a -> Outcome where [a.is_eq : a, a -> Bool, a.to_inspect : a -> Str]
+equal : Str, a, a -> Outcome where [a.is_eq : a, a -> Bool]
 equal = |name, got, want| { name, problem: if (got == want) Ok({}) else Err("got ${Str.inspect(got)}, want ${Str.inspect(want)}") }
 
 server_code : Try(a, Sql.Error) -> Str
@@ -66,7 +69,7 @@ server_code = |r| match r {
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
 	dir = match args.map(|a| a.to_str_try() ?? "") {
-		[_, d, ..] => d
+		[.., d] if d != "" and !d.ends_with("/import") => d
 		_ => return Err(Exit(fail!("usage: main DIR")))
 	}
 	base = pg_config!({})
@@ -105,12 +108,12 @@ main! = |args| {
 		Err(e) => Err(Str.inspect(e))
 	}
 	people_written = [
-		conn.run!(add_person("a@x", Schema.Mood.from_tag(Happy), Ok(Schema.PositiveInt.from_value(30)))),
-		conn.run!(add_person("b@x", Schema.Mood.from_tag(Sad), Err(Null))),
-		conn.run!(add_person("c@x", Schema.Mood.from_tag(Happy), Err(Null))),
+		conn.run!(add_person("a@x", Schema.Mood.from_tag(Happy), Schema.PositiveInt.from_value(30))),
+		conn.run!(add_ageless("b@x", Schema.Mood.from_tag(Sad))),
+		conn.run!(add_ageless("c@x", Schema.Mood.from_tag(Happy))),
 	]
 		.map(|w| w.map_ok(|_| {}).map_err(Str.inspect))
-	zero_age = server_code(conn.run!(add_person("d@x", Schema.Mood.from_tag(Calm), Ok(Schema.PositiveInt.from_value(0)))))
+	zero_age = server_code(conn.run!(add_person("d@x", Schema.Mood.from_tag(Calm), Schema.PositiveInt.from_value(0))))
 	happy = conn.run!(in_mood(Schema.Mood.from_tag(Happy))).map_err(Str.inspect)
 	read = conn.run!(everyone).map_ok(|ps| ps.map(|p| (p.email, p.mood == Schema.Mood.from_tag(Happy), p.age.map_ok(|a| a == Schema.PositiveInt.from_value(30))))).map_err(Str.inspect)
 	in_progress = Schema.AppTaskState.from_str("in_progress") ?? crash "a label"

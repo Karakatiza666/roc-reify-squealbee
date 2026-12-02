@@ -129,7 +129,8 @@ A tag union without payloads is a `TEXT` column with a `CHECK` of its tag names.
 <!-- snippet: docs/guide/snippets/native.roc#types -->
 ```roc
 ## `CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')`: the labels are tag names.
-## Opaque, so `==` (its own `is_eq`) reaches the translator by name.
+## Opaque, so `==` (its own `is_eq`) reaches the translator by name; its
+## codecs write and read the label.
 Mood :: [Calm, Happy, Sad].{
 	from_tag : [Calm, Happy, Sad] -> Mood
 	from_tag = |t| Mood.(t)
@@ -137,11 +138,37 @@ Mood :: [Calm, Happy, Sad].{
 	tag : Mood -> [Calm, Happy, Sad]
 	tag = |Mood.(t)| t
 
+	to_str : Mood -> Str
+	to_str = |Mood.(t)| match t {
+		Calm => "Calm"
+		Happy => "Happy"
+		Sad => "Sad"
+	}
+
+	from_str : Str -> Try(Mood, [NotALabel(Str)])
+	from_str = |text| match text {
+		"Calm" => Ok(Mood.(Calm))
+		"Happy" => Ok(Mood.(Happy))
+		"Sad" => Ok(Mood.(Sad))
+		_ => Err(NotALabel(text))
+	}
+
 	is_eq : Mood, Mood -> Bool
 	is_eq = |Mood.(a), Mood.(b)| a == b
 
-	parser_for : _
-	encoder_for : _
+	## Bound as its label, `$1::mood`.
+	encoder_for : Sql.BindFormat -> (Mood, List(U8) -> Try(List(U8), []))
+	encoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)
+
+	parser_for : encoding -> (state -> Try({ value : Mood, rest : state }, err))
+		where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+	parser_for = |encoding| |state| {
+		got = encoding.parse_str(state)?
+		match Mood.from_str(got.value) {
+			Ok(v) => Ok({ value: v, rest: got.rest })
+			Err(_) => Err(encoding.invalid_value(state))
+		}
+	}
 }
 
 ## `CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)`: an opaque `I32`.
@@ -155,8 +182,16 @@ PositiveInt :: I32.{
 	is_eq : PositiveInt, PositiveInt -> Bool
 	is_eq = |PositiveInt.(a), PositiveInt.(b)| a == b
 
-	parser_for : _
-	encoder_for : _
+	## Bound as its digits, `$1::positive_int`; read as an `I32`.
+	encoder_for : Sql.BindFormat -> (PositiveInt, List(U8) -> Try(List(U8), []))
+	encoder_for = |_| |PositiveInt.(v), out| Sql.bind_text(v.to_str(), out)
+
+	parser_for : encoding -> (state -> Try({ value : PositiveInt, rest : state }, err))
+		where [encoding.parse_i32 : encoding, state -> Try({ value : I32, rest : state }, err)]
+	parser_for = |encoding| |state| {
+		got = encoding.parse_i32(state)?
+		Ok({ value: PositiveInt.(got.value), rest: got.rest })
+	}
 }
 
 mood_type : Code.Proxy(Mood)
@@ -207,7 +242,7 @@ in_mood = |m| Sql.from(people).filter(|p| p.mood == m).select(|p| p.id).ready()
 | --- | --- |
 | The Roc type is opaque (`::`), with `is_eq` written by hand (`is_eq = \|Mood.(a), Mood.(b)\| a == b`); `native_type` takes `Code.prim(Mood.is_eq)` | A function of an opaque type reaches the translator by name, so `m == p.mood` in a lambda becomes SQL `=` through it. The translator reads the body of a nominal (`:=`) type's `is_eq`, a `match` with no SQL form, and a derived `is_eq : _` has no name for `Code.prim`. A structural `[Calm, Happy]` stays a `TEXT` column with a `CHECK` |
 | A value in a lambda is a captured value (`in_mood(Mood.from_tag(Happy))`), not `Mood.from_tag(Happy)` written inside the lambda | A call of the type's own function inside a lambda has no SQL form |
-| An enum's tag names are its labels exactly | A value is read and written as its tag name |
+| An enum's tag names are its labels exactly, and its `encoder_for` and `parser_for` write and read the label as text (`Sql.bind_text`, `parse_str`); a domain's read its base type (`parse_i32`) | A derived codec of an opaque type has no parameter form (`Bind({ message: "this value has no SQL parameter form", .. })`) |
 | An enum with a label that is not a tag name (`in_progress`) is an opaque `Str` with its own `parser_for` and `encoder_for` (`Sql.bind_text`) | A label mapping is not designed yet; `MigrateCli import` writes such a type |
 | `name` is the SQL name as `format_type` writes it: `mood`, or `app.task_state` for a type outside the session's `search_path` | `verify!` compares the column's type in that form |
 | PostgreSQL only: on another dialect the config does not compile (`plugin conflict: the plugin native_types ..`) | Only PostgreSQL has these types in the package |
