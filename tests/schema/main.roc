@@ -318,10 +318,10 @@ setup = |target| {
 Steps : List(Sql.Step)
 
 ins : Str, List(Str), List(List(Ast.Literal)) -> Ast.Stmt
-ins = |table, columns, rows| Insert({ ctes: [], table, alias: "t1", columns, rows: Values(rows.map(|r| r.map(|l| Value(Literal(l))))), conflict: Err(None), returning: [] })
+ins = |table, columns, rows| Insert({ ctes: [], schema: "", table, alias: "t1", columns, rows: Values(rows.map(|r| r.map(|l| Value(Literal(l))))), conflict: Err(None), returning: [] })
 
 del : Str, I128 -> Ast.Stmt
-del = |table, id| Delete({ ctes: [], table, alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: Column({ source: "t1", name: "id" }), right: Literal(Int(id)) })), returning: [] })
+del = |table, id| Delete({ ctes: [], schema: "", table, alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: Column({ source: "t1", name: "id" }), right: Literal(Int(id)) })), returning: [] })
 
 no_read : List(_) -> Try({}, Sql.Error)
 no_read = |_| Err(NotFound)
@@ -428,7 +428,7 @@ named_phone = |name, p| {
 
 ## An upsert on the `unique_index` key `phone`: a taken phone keeps its row.
 upsert_phone : Str, Str -> Ast.Stmt
-upsert_phone = |name, phone| Insert({ ctes: [], table: "contacts", alias: "t1", columns: ["name", "phone"], rows: Values([[Value(Literal(Text(name))), Value(Literal(Text(phone)))]]), conflict: Ok({ target: ["phone"], action: Nothing, filter: Err(None) }), returning: [] })
+upsert_phone = |name, phone| Insert({ ctes: [], schema: "", table: "contacts", alias: "t1", columns: ["name", "phone"], rows: Values([[Value(Literal(Text(name))), Value(Literal(Text(phone)))]]), conflict: Ok({ target: ["phone"], action: Nothing, filter: Err(None) }), returning: [] })
 
 q_money = |{}| Sql.from(money).select(|m| { id: m.id, amount: m.amount }).ready()
 
@@ -629,12 +629,12 @@ cases = [
 	refused("date_invalid_mysql", ["mysql"], [ins("dates", ["day", "at", "clock", "key"], [[Text("2024-02-30"), Text("2024-02-29 13:45:00"), Text("13:45:00"), Text("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")]])], "type"),
 	# 03 R156: each foreign key has its own index, so an index of the schema
 	# on its columns can be dropped (without it, MySQL error 1553).
-	ok("fk_schema_index_dropped", ["mysql"], base.append(Ddl(DropIndex({ name: "posts_team_score_index", table: "posts" }))), reads.posts, post_rows.map(json)),
+	ok("fk_schema_index_dropped", ["mysql"], base.append(Ddl(DropIndex({ schema: "", name: "posts_team_score_index", table: "posts" }))), reads.posts, post_rows.map(json)),
 	# 19 G41: a key text longer than its `VARCHAR(255)` is an error, never cut.
 	# SQL Server: a `DATETIME2` text may end in `Z` (19 §2.5).
 	ok("dates_uuid_mssql", ["mssql"], [ins("dates", ["day", "at", "clock", "key"], [[Text("2024-02-29"), Text("2024-02-29T13:45:00.123456Z"), Text("13:45:00"), Text("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")]])], reads.dates, [json({ id: 1 })]),
 	refused("date_invalid_mssql", ["mssql"], [ins("dates", ["day", "at", "clock", "key"], [[Text("2024-02-30"), Text("2024-02-29T13:45:00Z"), Text("13:45:00"), Text("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")]])], "type"),
-	ok("fk_schema_index_dropped_mssql", ["mssql"], base.append(Ddl(DropIndex({ name: "posts_team_score_index", table: "posts" }))), reads.posts, post_rows.map(json)),
+	ok("fk_schema_index_dropped_mssql", ["mssql"], base.append(Ddl(DropIndex({ schema: "", name: "posts_team_score_index", table: "posts" }))), reads.posts, post_rows.map(json)),
 	refused("long_key_text", ["mysql"], base.append(ins("teams", ["name"], [[Text(Str.repeat("x", 300))]])), "long"),
 	# SQL Server: a key text is `NVARCHAR(450)` (2628). A `BIT` stores any non-zero
 	# number as 1 (20 F-12.4.7), so `bool_is_0_or_1` is not a SQL Server case.

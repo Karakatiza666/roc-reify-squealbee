@@ -288,8 +288,8 @@ kind_text = |k| match k {
 
 seed_stmts : List(Ast.Stmt)
 seed_stmts = [
-	Insert({ ctes: [], table: "members", alias: "t1", columns: ["name", "team", "score", "kind", "lead"], conflict: Err(None), returning: [], rows: Values(seed_members.map(|m| [Value(Literal(Text(m.name))), lit_opt(Sql.null(m.?team)), lit_int(m.score), Value(Literal(Text(kind_text(m.kind)))), lit_opt(m.lead)])) }),
-	Insert({ ctes: [], table: "teams", alias: "t1", columns: ["id", "title", "bonus"], conflict: Err(None), returning: [], rows: Values(seed_teams.map(|t| [lit_int(t.id), Value(Literal(Text(t.title))), lit_int(t.bonus)])) }),
+	Insert({ ctes: [], schema: "", table: "members", alias: "t1", columns: ["name", "team", "score", "kind", "lead"], conflict: Err(None), returning: [], rows: Values(seed_members.map(|m| [Value(Literal(Text(m.name))), lit_opt(Sql.null(m.?team)), lit_int(m.score), Value(Literal(Text(kind_text(m.kind)))), lit_opt(m.lead)])) }),
+	Insert({ ctes: [], schema: "", table: "teams", alias: "t1", columns: ["id", "title", "bonus"], conflict: Err(None), returning: [], rows: Values(seed_teams.map(|t| [lit_int(t.id), Value(Literal(Text(t.title))), lit_int(t.bonus)])) }),
 ]
 
 no_read : List(Dialect.Reply) -> Try({}, Sql.Error)
@@ -972,7 +972,7 @@ shapes_upsert = |news| {
 		{ column: "score", value: Arith({ op: Add, left: Column({ source: "t1", name: "score" }), right: Column({ source: "excluded", name: "score" }) }) },
 	]
 	rows = news.map(|n| [Value(Literal(Text(n.name))), score(n), Value(Literal(Text(kind_text(n.kind)))), lit_opt(n.lead)])
-	Insert({ ctes: [], table: "members", alias: "t1", columns: ["name", "score", "kind", "lead"], conflict: Ok({ target: ["name"], action: Set(sets), filter: Err(None) }), returning: [], rows: Values(rows) })
+	Insert({ ctes: [], schema: "", table: "members", alias: "t1", columns: ["name", "score", "kind", "lead"], conflict: Ok({ target: ["name"], action: Set(sets), filter: Err(None) }), returning: [], rows: Values(rows) })
 }
 
 ## `zed` is new and leaves out `score`; `ann` is taken (after `zed`, as an

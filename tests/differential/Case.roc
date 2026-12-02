@@ -150,7 +150,7 @@ Case :: {}.{
 	int = |n| Literal(Int(n))
 
 	table : Str, Str -> Try(Ast.Source, [None])
-	table = |name, alias| Ok(Table({ name, alias }))
+	table = |name, alias| Ok(Table({ schema: "", name, alias }))
 
 	out : Str, Ast.Expr -> { alias : Str, value : Ast.Expr }
 	out = |alias, value| { alias, value }

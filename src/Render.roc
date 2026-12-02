@@ -785,10 +785,10 @@ cmp : [Eq, Ne, Lt, Le, Gt, Ge, Same, NotSame, MaybeEq], Str, Str -> Ast.Expr
 cmp = |op, a, b| Compare({ op, left: col(a), right: col(b) })
 
 where_of : Ast.Expr -> Ast.Stmt
-where_of = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(filter) })
+where_of = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), filter: Ok(filter) })
 
 out_of : Ast.Expr -> Ast.Stmt
-out_of = |value| Select({ ..Ast.select, outputs: [{ alias: "v", value }], source: Ok(Table({ name: "t", alias: "t1" })) })
+out_of = |value| Select({ ..Ast.select, outputs: [{ alias: "v", value }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })
 
 # c01: positive, one side required: plain `=`.
 expect Render.lower_nulls(where_of(maybe_eq("a", "c"))) == where_of(cmp(Eq, "a", "c"))

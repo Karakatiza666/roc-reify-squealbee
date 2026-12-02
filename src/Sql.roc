@@ -172,11 +172,16 @@ Sql :: {}.{
 	## `dynamic()`, which runs when the program runs, need not build them at
 	## each call site (13 F-6.2, §3).
 	## `row` is the record a `SELECT` yields; `new` is the record an `INSERT` takes.
-	Table(db, row, new) :: { name : Str, ty : Box(Code.Ty), dyn : Box(Sql.DynBody) }.{
+	Table(db, row, new) :: { schema : Str, name : Str, ty : Box(Code.Ty), dyn : Box(Sql.DynBody) }.{
 		code_primitives = Sql.cut
 
 		name : Table(db, row, new) -> Str
 		name = |Table.(t)| t.name
+
+		## The table's schema (`Sql.table_in`), or "" for a table of `Sql.table`,
+		## which the session's `search_path` finds.
+		schema : Table(db, row, new) -> Str
+		schema = |Table.(t)| t.schema
 
 		## A condition over this table's rows as a value (05 §3.8, §4.7): its
 		## own translation, while the compiler runs, holding its own captured
@@ -189,7 +194,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			b = start(D.sql_config({}), tbl.name(), ty, [], 1)
+			b = start(D.sql_config({}), tbl.schema(), tbl.name(), ty, [], 1)
 			clause_built(b, ty, Translate.lowered(code, env_for(b.cfg), [b.ev]))
 		}
 
@@ -202,7 +207,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			b = start(D.sql_config({}), tbl.name(), ty, [], 1)
+			b = start(D.sql_config({}), tbl.schema(), tbl.name(), ty, [], 1)
 			clause_built(b, ty, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev]))
 		}
 
@@ -215,7 +220,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			b = start(D.sql_config({}), tbl.name(), ty, [], 1)
+			b = start(D.sql_config({}), tbl.schema(), tbl.name(), ty, [], 1)
 			order_built(b, ty, Translate.lowered(code, env_for(b.cfg), [b.ev]), ByDirection)
 		}
 
@@ -227,7 +232,7 @@ Sql :: {}.{
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
-			b = start(D.sql_config({}), tbl.name(), ty, [], 1)
+			b = start(D.sql_config({}), tbl.schema(), tbl.name(), ty, [], 1)
 			order_built(b, ty, Translate.lowered(code, env_for(b.cfg), [b.ev]), explicit(nulls))
 		}
 
@@ -260,7 +265,7 @@ Sql :: {}.{
 			caps_proxy : Code.Proxy(c)
 			caps_proxy = Code.proxy()
 			cfg = D.sql_config({})
-			draft = Schema.draft(tbl.name(), Code.ty_of(row_proxy), Code.ty_of(new_proxy))
+			draft = Schema.draft(tbl.schema(), tbl.name(), Code.ty_of(row_proxy), Code.ty_of(new_proxy))
 			SqlDef.({ cfg, draft: { ..draft, problems: Sql.config_problems(cfg, tbl.name(), Translate.shape_of("", Code.ty_of(caps_proxy)).columns) } })
 		}
 	}
@@ -272,7 +277,30 @@ Sql :: {}.{
 		proxy : Code.Proxy(row)
 		proxy = Code.proxy()
 		ty = Box.box(Code.ty_of(proxy))
-		Table.({ name: name, ty, dyn: dyn_table(name, ty) })
+		Table.({ schema: "", name: name, ty, dyn: dyn_table("", name, ty) })
+	}
+
+	## A handle for the table `name` in the schema `schema`: `"app"."users"`
+	## in every statement, its DDL and the migration plans (03 R304). A table
+	## of `Sql.table` has no schema: the session's `search_path` finds it.
+	## Needs the capability `schemas` (PostgreSQL). An empty schema, or a
+	## byte 0 in either name, stops the build (a table handle is a top-level
+	## constant).
+	##
+	## audit_log : Sql.Table(Pg, Entry, NewEntry)
+	## audit_log = Sql.table_in("audit", "log")
+	table_in : Str, Str -> Sql.Table(Sql.Db(d, { schemas : {}, ..c }), row, new)
+	table_in = |schema, name| {
+		if schema.is_empty() {
+			crash "Sql.table_in: the schema of the table `${name}` is empty; a table of the session's `search_path` is `Sql.table(\"${name}\")`"
+		}
+		if schema.to_utf8().contains(0) or name.to_utf8().contains(0) {
+			crash "Sql.table_in: the schema or the name of a table contains the byte 0"
+		}
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		ty = Box.box(Code.ty_of(proxy))
+		Table.({ schema, name, ty, dyn: dyn_table(schema, name, ty) })
 	}
 
 	## The result of a write with no `RETURNING`.
@@ -315,7 +343,8 @@ Sql :: {}.{
 		Err(why) => crash "schema refused: ${why}"
 	}
 
-	## The statements of a schema, for an empty database: each `CREATE TABLE`
+	## The statements of a schema, for an empty database: a `CREATE SCHEMA IF
+	## NOT EXISTS` for each schema of `Sql.table_in` (03 R304), then each `CREATE TABLE`
 	## and `CREATE INDEX` of `schema_text`, in its order, as the steps of one
 	## atomic statement. For tests and throwaway databases: an application
 	## creates and changes its tables with reviewed migration files and
@@ -583,6 +612,7 @@ Sql :: {}.{
 	## `<t>.<column>` list. DuckDB names no key (03 R137): `Unnamed`. A key
 	## that the schema does not define, such as an index made by hand, is
 	## `NotInSchema` with the engine's name; another error is `NotUnique`.
+	## A table of `Sql.table_in` is `table: "<schema>.<name>"`.
 	##
 	## ```roc
 	## match Sql.unique_columns(Shop.schema, e) {
@@ -594,8 +624,10 @@ Sql :: {}.{
 	unique_columns = |defs, e| match e {
 		Server(Unique({ constraint, info, .. })) => {
 			tables = defs.map(|Defined.(t)| t)
-			# The table the server names, when it names one of the schema (03 R311).
-			named = tables.keep_if(|t| t.name == info.table)
+			# The table the server names, when it names one of the schema (03 R311):
+			# of the schema it names, else one with no schema (the `search_path`'s).
+			exact = tables.keep_if(|t| t.name == info.table and t.schema == info.schema and !info.schema.is_empty())
+			named = if (exact.is_empty()) tables.keep_if(|t| t.name == info.table and t.schema.is_empty()) else exact
 			match Schema.unique_key(if (named.is_empty()) tables else named, constraint) {
 				Ok(k) => Ok(k)
 				Err(Unnamed) => Err(Unnamed)
@@ -1196,7 +1228,7 @@ Sql :: {}.{
 	## would copy the builders into every call site (13 F-6.2). `ready()`
 	## builds it, in the one function every use shares.
 	DynBody : {
-		start : Box({ base : [Select(Ast.Select), TableRows({ name : Str, ty : Box(Code.Ty) })], shape : Str, nullable : List(Str) }),
+		start : Box({ base : [Select(Ast.Select), TableRows({ schema : Str, name : Str, ty : Box(Code.Ty) })], shape : Str, nullable : List(Str) }),
 		held : List(Code.Value),
 		parts : List(Sql.DynPart),
 	}
@@ -1449,7 +1481,7 @@ Sql :: {}.{
 		D : d
 		proxy : Code.Proxy(row)
 		proxy = Code.proxy()
-		Query.(start(D.sql_config({}), tbl.name(), Code.ty_of(proxy), [], 1))
+		Query.(start(D.sql_config({}), tbl.schema(), tbl.name(), Code.ty_of(proxy), [], 1))
 	}
 
 	## A query as a derived table: `SELECT .. FROM (<query>) AS "t1"`. The
@@ -1489,7 +1521,7 @@ Sql :: {}.{
 				first = Translate.renumber(a, 1)
 				second = Translate.renumber(b, first.next)
 				body = Compound({ op: UnionAll, left: first.stmt, right: second.stmt, order_by: [], limit: Err(None), offset: Err(None) })
-				With.({ ctes: [{ name: handle.name(), columns: [], recursive: Bool.True, materialized: Default, body }], next: second.next, err: [], cfg: Ok(s.cfg) })
+				With.({ ctes: [{ name: handle.name(), columns: [], recursive: Bool.True, materialized: Default, body }], next: second.next, err: cte_schema(handle.schema(), handle.name()), cfg: Ok(s.cfg) })
 			}
 			(Err(why), _) | (_, Err(why)) => With.({ ctes: [], next: 1, err: [why], cfg: Ok(s.cfg) })
 		}
@@ -1507,7 +1539,7 @@ Sql :: {}.{
 			match body_of(b, Code.ty_of(proxy)) {
 				Ok(stmt) => {
 					nested = Translate.renumber(stmt, w.next)
-					With.({ ..w, ctes: w.ctes.append({ name: handle.name(), columns: [], recursive: Bool.False, materialized: Default, body: nested.stmt }), next: nested.next, cfg: Ok(b.cfg) })
+					With.({ ..w, ctes: w.ctes.append({ name: handle.name(), columns: [], recursive: Bool.False, materialized: Default, body: nested.stmt }), next: nested.next, err: w.err.concat(cte_schema(handle.schema(), handle.name())), cfg: Ok(b.cfg) })
 				}
 				Err(why) => With.({ ..w, err: w.err.append(why), cfg: Ok(b.cfg) })
 			}
@@ -1520,7 +1552,7 @@ Sql :: {}.{
 			proxy = Code.proxy()
 			match w.cfg {
 				Ok(cfg) => {
-					b = start(cfg, tbl.name(), Code.ty_of(proxy), w.ctes, w.next)
+					b = start(cfg, tbl.schema(), tbl.name(), Code.ty_of(proxy), w.ctes, w.next)
 					Query.({ ..b, err: w.err })
 				}
 				Err(_) => crash "Sql.With.from: a WITH with no CTE"
@@ -1547,7 +1579,7 @@ Sql :: {}.{
 		join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
-			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			side = side_of(q, tbl.schema(), tbl.name(), Code.ty_of(proxy))
 			Query.(joined(q, side, Inner, Translate.lowered(code, env_for(q.cfg), [q.ev, side.ev])))
 		}
 
@@ -1556,7 +1588,7 @@ Sql :: {}.{
 		left_join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
-			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			side = side_of(q, tbl.schema(), tbl.name(), Code.ty_of(proxy))
 			Query.(joined(q, side, Left, Translate.lowered(code, env_for(q.cfg), [q.ev, side.ev])))
 		}
 
@@ -1566,7 +1598,7 @@ Sql :: {}.{
 		right_join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
-			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			side = side_of(q, tbl.schema(), tbl.name(), Code.ty_of(proxy))
 			Query.(joined(q, side, Right, Translate.lowered(code, env_for(q.cfg), [q.ev, side.ev])))
 		}
 
@@ -1575,7 +1607,7 @@ Sql :: {}.{
 		full_join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
-			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			side = side_of(q, tbl.schema(), tbl.name(), Code.ty_of(proxy))
 			Query.(joined(q, side, Full, Translate.lowered(code, env_for(q.cfg), [q.ev, side.ev])))
 		}
 
@@ -1584,7 +1616,7 @@ Sql :: {}.{
 		cross_join = |Query.(q), tbl| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
-			side = side_of(q, tbl.name(), Code.ty_of(proxy))
+			side = side_of(q, tbl.schema(), tbl.name(), Code.ty_of(proxy))
 			Query.(joined(q, side, Cross, Ok(Translate.witness)))
 		}
 
@@ -2041,7 +2073,7 @@ Sql :: {}.{
 		D : d
 		new_proxy : Code.Proxy(new)
 		new_proxy = Code.proxy()
-		Insert.(inserted(D.sql_config({}), tbl.name(), code, Code.ty_of(new_proxy), Bool.False))
+		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, Code.ty_of(new_proxy), Bool.False))
 	}
 
 	## Rows of type `new` into the table, in one statement where they fit:
@@ -2053,7 +2085,7 @@ Sql :: {}.{
 		D : d
 		new_proxy : Code.Proxy(new)
 		new_proxy = Code.proxy()
-		Insert.(inserted(D.sql_config({}), tbl.name(), code, Code.ty_of(new_proxy), Bool.True))
+		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, Code.ty_of(new_proxy), Bool.True))
 	}
 
 	## The rows of a query into the table: `INSERT .. SELECT`. The query's
@@ -2063,7 +2095,7 @@ Sql :: {}.{
 		proxy : Code.Proxy(new)
 		proxy = Code.proxy()
 		Selected.(b) = query
-		base = { ctes: [], table: tbl.name(), alias: "t1", columns: [], rows: DefaultValues, conflict: Err(None), returning: [] }
+		base = { ctes: [], schema: tbl.schema(), table: tbl.name(), alias: "t1", columns: [], rows: DefaultValues, conflict: Err(None), returning: [] }
 		match body_of(b, Code.ty_of(proxy)) {
 			Ok(stmt) => {
 				nested = Translate.renumber(stmt, 2)
@@ -2090,7 +2122,7 @@ Sql :: {}.{
 		env = env_for(cfg)
 		filter = Translate.lowered(test, env, [Translate.row("t1", tbl.name())])
 		sets = patch_of(patch, Translate.lowered(patch, env, [Translate.row_fields(ty, "t1")]), ty, "t1", "")
-		Update.(updated(cfg, tbl.name(), "t1", Err(None), filter, sets))
+		Update.(updated(cfg, tbl.schema(), tbl.name(), "t1", Err(None), filter, sets))
 	}
 
 	## `update` with the `Sql.Scope` of the statement in both lambdas, for
@@ -2107,7 +2139,7 @@ Sql :: {}.{
 		env = env_for(cfg)
 		filter = Translate.lowered(test, env, [Translate.witness, Translate.row("t1", tbl.name())])
 		sets = patch_of(patch, Translate.lowered(patch, env, [Translate.witness, Translate.row_fields(ty, "t1")]), ty, "t1", "")
-		Update.(updated(cfg, tbl.name(), "t1", Err(None), filter, sets))
+		Update.(updated(cfg, tbl.schema(), tbl.name(), "t1", Err(None), filter, sets))
 	}
 
 	## `UPDATE .. FROM`: each row of the table and a row of `other` for which
@@ -2127,7 +2159,7 @@ Sql :: {}.{
 		me = tbl.name()
 		filter = Translate.lowered(test, env, [Translate.row(me, me), Translate.row("t2", other.name())])
 		sets = patch_of(patch, Translate.lowered(patch, env, [Translate.row_fields(ty, me), Translate.row_fields(Code.ty_of(other_proxy), "t2")]), ty, me, "")
-		Update.(updated(cfg, me, me, Ok(Table({ name: other.name(), alias: "t2" })), filter, sets))
+		Update.(updated(cfg, tbl.schema(), me, me, Ok(Table({ schema: other.schema(), name: other.name(), alias: "t2" })), filter, sets))
 	}
 
 	## `DELETE .. WHERE`: the rows for which `test` holds.
@@ -2136,7 +2168,7 @@ Sql :: {}.{
 		D : d
 		cfg = D.sql_config({})
 		filter = Translate.lowered(test, env_for(cfg), [Translate.row("t1", tbl.name())])
-		Delete.(deleted(cfg, tbl.name(), Err(None), filter))
+		Delete.(deleted(cfg, tbl.schema(), tbl.name(), Err(None), filter))
 	}
 
 	## A joined delete: the rows of the table for which some row of `other`
@@ -2147,7 +2179,7 @@ Sql :: {}.{
 		D : d
 		cfg = D.sql_config({})
 		filter = Translate.lowered(test, env_for(cfg), [Translate.row("t1", tbl.name()), Translate.row("t2", other.name())])
-		Delete.(deleted(cfg, tbl.name(), Ok(Table({ name: other.name(), alias: "t2" })), filter))
+		Delete.(deleted(cfg, tbl.schema(), tbl.name(), Ok(Table({ schema: other.schema(), name: other.name(), alias: "t2" })), filter))
 	}
 
 	## What a write holds while its chain runs in the compiler: the config, the
@@ -2379,6 +2411,7 @@ Sql :: {}.{
 	intrinsics : List({ prim : Code.PrimId, form : Builtins.Form })
 	intrinsics = [
 		{ prim: Code.prim(Sql.table), form: TableName },
+		{ prim: Code.prim(Sql.table_in), form: TableName },
 		{ prim: Code.prim(Sql.Table.rows), form: Rows },
 		{ prim: Code.prim(Sql.null), form: Null },
 		{ prim: Code.prim(Sql.max_of), form: Aggregate(Max) },
@@ -3035,7 +3068,7 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 		}
 		match (mine, referenced) {
 			(Ok(cols), Ok(ref_cols)) => {
-				r = { columns: cols, types: field_types(d.draft.row, cols), table: target.name(), ref_columns: ref_cols, ref_types: field_types(Code.ty_of(other_proxy), ref_cols), on_delete: ref_action(on_delete) }
+				r = { columns: cols, types: field_types(d.draft.row, cols), schema: target.schema(), table: target.name(), ref_columns: ref_cols, ref_types: field_types(Code.ty_of(other_proxy), ref_cols), on_delete: ref_action(on_delete) }
 				SqlDef.({ ..d, draft: { ..d.draft, refs: d.draft.refs.append(r) } })
 			}
 			(Err(why), _) | (_, Err(why)) => SqlDef.(def_problem(d, why))
@@ -3126,12 +3159,12 @@ json_proxy = Code.proxy()
 # chain (05 §4.8), so their cost does not reach a program.
 
 ## A table under the alias `t<n>`, as the start of a read.
-start : Sql.Config, Str, Code.Ty, List(Ast.Cte), U64 -> Sql.Build
-start = |cfg, name, ty, ctes, n| {
+start : Sql.Config, Str, Str, Code.Ty, List(Ast.Cte), U64 -> Sql.Build
+start = |cfg, schema, name, ty, ctes, n| {
 	alias = "t${n.to_str()}"
 	{
 		cfg,
-		sel: { ..Ast.select, ctes, source: Ok(Table({ name, alias })) },
+		sel: { ..Ast.select, ctes, source: Ok(Table({ schema, name, alias })) },
 		ev: Translate.row(alias, name),
 		next: n + 1,
 		err: [],
@@ -3139,6 +3172,11 @@ start = |cfg, name, ty, ctes, n| {
 		markers: [{ alias, present: marker(ty, alias) }],
 	}
 }
+
+## A CTE is named with `Sql.table`: a handle of `Sql.table_in` would read the
+## schema's table, not the CTE.
+cte_schema : Str, Str -> List(Str)
+cte_schema = |schema, name| if (schema.is_empty()) [] else ["the CTE `${name}` is named by a handle of `Sql.table_in`; a CTE has no schema: name it with `Sql.table(\"${name}\")`"]
 
 ## How a row of type `ty` under `alias` is known to be present after an outer
 ## join: one of its required columns is not NULL (05 §4.4). The row type is the
@@ -3326,21 +3364,21 @@ body_of = |b, ty| match b.err {
 }
 
 ## The next table of a join: its alias and row.
-side_of : Sql.Build, Str, Code.Ty -> { alias : Str, name : Str, ev : Translate.Ev, present : Try(Ast.Expr, Str) }
-side_of = |b, name, ty| {
+side_of : Sql.Build, Str, Str, Code.Ty -> { alias : Str, schema : Str, name : Str, ev : Translate.Ev, present : Try(Ast.Expr, Str) }
+side_of = |b, schema, name, ty| {
 	alias = "t${b.next.to_str()}"
-	{ alias, name, ev: Translate.row(alias, name), present: marker(ty, alias) }
+	{ alias, schema, name, ev: Translate.row(alias, name), present: marker(ty, alias) }
 }
 
 ## A join. An outer join wraps the side that may be absent in its presence test.
-joined : Sql.Build, { alias : Str, name : Str, ev : Translate.Ev, present : Try(Ast.Expr, Str) }, [Inner, Left, Right, Full, Cross], Try(Translate.Ev, Str) -> Sql.Build
+joined : Sql.Build, { alias : Str, schema : Str, name : Str, ev : Translate.Ev, present : Try(Ast.Expr, Str) }, [Inner, Left, Right, Full, Cross], Try(Translate.Ev, Str) -> Sql.Build
 joined = |b, side, kind, on| {
 	source = match b.sel.source {
 		Ok(s) => s
-		Err(_) => Table({ name: side.name, alias: side.alias })
+		Err(_) => Table({ schema: side.schema, name: side.name, alias: side.alias })
 	}
 	right : Ast.Source
-	right = Table({ name: side.name, alias: side.alias })
+	right = Table({ schema: side.schema, name: side.name, alias: side.alias })
 	cond = match kind {
 		Cross => Ok(NoCondition)
 		_ =>
@@ -3566,7 +3604,7 @@ shape_of = |b, ty| {
 
 source_shape : Ast.Source -> Str
 source_shape = |s| match s {
-	Table(t) => "${t.name} ${t.alias}"
+	Table(t) => if (t.schema.is_empty()) "${t.name} ${t.alias}" else "${t.schema}.${t.name} ${t.alias}"
 	Derived(d) => "(derived) ${d.alias}"
 	Join(j) => {
 		kind = match j.kind {
@@ -3641,8 +3679,8 @@ dynamic_built = |b, ty| {
 
 ## The start of `table.dynamic()`, built by `Sql.table` with the handle
 ## (13 F-6.2, §3).
-dyn_table : Str, Box(Code.Ty) -> Box(Sql.DynBody)
-dyn_table = |name, ty| Box.box({ start: Box.box({ base: TableRows({ name, ty }), shape: "", nullable: [] }), held: [], parts: [] })
+dyn_table : Str, Str, Box(Code.Ty) -> Box(Sql.DynBody)
+dyn_table = |schema, name, ty| Box.box({ start: Box.box({ base: TableRows({ schema, name, ty }), shape: "", nullable: [] }), held: [], parts: [] })
 
 ## Every change of a dynamic statement goes through these functions, which
 ## only append. The call site boxes the `Code.Bound` records and makes one
@@ -3707,7 +3745,7 @@ dyn_stmt = |cfg, d, bound| {
 		Select(q) => { base: q, shape: first.shape, nullable: first.nullable }
 		TableRows(t) => {
 			ty = Box.unbox(t.ty)
-			b = start(cfg, t.name, ty, [], 1)
+			b = start(cfg, t.schema, t.name, ty, [], 1)
 			match body_of(b, ty) {
 				Ok(Select(q)) => { base: q, shape: shape_of(b, ty), nullable: Decode.nullable_columns(ty) }
 				Ok(_) => return Err(Unsupported("a dynamic statement starts from a read"))
@@ -3877,9 +3915,9 @@ dyn_rendered = |cfg, b, paged| {
 ## `Sql.insert(users, form)`) arrives as one input: its fields become the
 ## columns, bound row by row when the statement runs (`Batch`). A value the
 ## compiler knows (literals) is translated into `VALUES` here.
-inserted : Sql.Config, Str, Code(v), Code.Ty, Bool -> Sql.Write
-inserted = |cfg, table, code, new_ty, many| {
-	base = { ctes: [], table, alias: "t1", columns: [], rows: DefaultValues, conflict: Err(None), returning: [] }
+inserted : Sql.Config, Str, Str, Code(v), Code.Ty, Bool -> Sql.Write
+inserted = |cfg, schema, table, code, new_ty, many| {
+	base = { ctes: [], schema, table, alias: "t1", columns: [], rows: DefaultValues, conflict: Err(None), returning: [] }
 	g = code.graph()
 	env = env_for(cfg)
 	match g.to_tree(g.root_row().id) {
@@ -4114,22 +4152,22 @@ with_returning = |w, code, out_ty| {
 	}
 }
 
-updated : Sql.Config, Str, Str, Try(Ast.Source, [None]), Try(Translate.Ev, Str), Try(List({ column : Str, value : Ast.Expr }), Str) -> Sql.Write
-updated = |cfg, table, alias, from, test, sets| {
+updated : Sql.Config, Str, Str, Str, Try(Ast.Source, [None]), Try(Translate.Ev, Str), Try(List({ column : Str, value : Ast.Expr }), Str) -> Sql.Write
+updated = |cfg, schema, table, alias, from, test, sets| {
 	filter = match test {
 		Ok(v) => Translate.expr(v)
 		Err(why) => Err(why)
 	}
-	base = { ctes: [], table, alias, set: [], from, filter: Err(None), returning: [] }
+	base = { ctes: [], schema, table, alias, set: [], from, filter: Err(None), returning: [] }
 	match (filter, sets) {
 		(Ok(e), Ok(xs)) => { cfg, stmt: Update({ ..base, set: xs, filter: Ok(e) }), rows: Fixed, err: [] }
 		(Err(why), _) | (_, Err(why)) => { cfg, stmt: Update(base), rows: Fixed, err: [why] }
 	}
 }
 
-deleted : Sql.Config, Str, Try(Ast.Source, [None]), Try(Translate.Ev, Str) -> Sql.Write
-deleted = |cfg, table, using, test| {
-	base = { ctes: [], table, alias: "t1", using, filter: Err(None), returning: [] }
+deleted : Sql.Config, Str, Str, Try(Ast.Source, [None]), Try(Translate.Ev, Str) -> Sql.Write
+deleted = |cfg, schema, table, using, test| {
+	base = { ctes: [], schema, table, alias: "t1", using, filter: Err(None), returning: [] }
 	filter = match test {
 		Ok(v) => Translate.expr(v)
 		Err(why) => Err(why)

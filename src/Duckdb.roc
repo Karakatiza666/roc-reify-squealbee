@@ -274,7 +274,7 @@ insert = |r, x| match x.conflict {
 		mine = cat([src, t(" ("), cols, t(") AS ("), body, t(")")])
 		recursive = if (x.ctes.any(|q| q.recursive)) "RECURSIVE " else ""
 		prefix = cat([t("WITH ${recursive}"), Dialect.Pieces.join(ctes.append(mine), ", "), t(" ")])
-		Ok(cat([prefix, t("INSERT INTO "), r.ident(x.table)?, t(" AS "), r.ident(x.alias)?, t(" ("), cols, t(") SELECT "), cols, t(" FROM "), src, t(" WHERE "), guard, conflict(r, c)?, returning(r, x)?]))
+		Ok(cat([prefix, t("INSERT INTO "), r.qualified(x.schema, x.table)?, t(" AS "), r.ident(x.alias)?, t(" ("), cols, t(") SELECT "), cols, t(" FROM "), src, t(" WHERE "), guard, conflict(r, c)?, returning(r, x)?]))
 	}
 	_ => (Dialect.standard.stmt)(r, Insert(x))
 }
@@ -376,6 +376,8 @@ live_tables = |replies| {
 			name = Dialect.cell_text(tr, "table")
 			mine = |list| list.keep_if(|x| Dialect.cell_text(x, "table") == name)
 			{
+				schema: "",
+				current: Bool.True,
 				name,
 				strict: Bool.False,
 				columns: mine(columns).map(|x| { name: Dialect.cell_text(x, "column"), ty: Dialect.cell_text(x, "type"), not_null: Dialect.cell_bool(x, "not_null"), identity: Bool.False, default: Dialect.cell_text(x, "default") }),
@@ -391,7 +393,7 @@ live_tables = |replies| {
 							ForeignKey => "NO ACTION"
 							_ => ""
 						}
-						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete }
+						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: "", ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete }
 					},
 				),
 				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
@@ -430,7 +432,7 @@ col : Str -> Ast.Expr
 col = |name| Column({ source: "t1", name })
 
 read : Ast.Expr -> Ast.Stmt
-read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ name: "t", alias: "t1" })), filter: Ok(filter) })
+read = |filter| Select({ ..Ast.select, outputs: [{ alias: "id", value: col("id") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), filter: Ok(filter) })
 
 column : Str, Ast.SqlType -> Ast.ColumnDef
 column = |name, ty| { name, ty, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }
@@ -458,22 +460,22 @@ expect sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Call({ name: "o
 expect sql(Select({ ..Ast.select, outputs: [{ alias: "v", value: Keyword(CurrentTimestamp) }] })) == "SELECT CAST(now() AT TIME ZONE 'UTC' AS TIMESTAMP) AS \"v\""
 
 # No row locks (19 §1.1).
-expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ name: "t", alias: "t1" })), locks: [{ strength: Update, of: [], wait: Wait }] })) == "ERROR: a row lock needs the capability `row_locks`, which this duckdb database type does not declare"
+expect sql(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), locks: [{ strength: Update, of: [], wait: Wait }] })) == "ERROR: a row lock needs the capability `row_locks`, which this duckdb database type does not declare"
 
 # DDL: DuckDB's types; RESTRICT is NO ACTION, CASCADE is refused; no partial index (19 G38, G39).
-expect sql(Ddl(CreateTable({ name: "k", if_absent: Bool.False, columns: [column("s", Text), column("f", Double), column("d", Numeric({ precision: 39, scale: 18 })), column("b", Bytes), column("j", Jsonb), column("z", TimestampTz)], constraints: [] }))) == "CREATE TABLE \"k\" (\"s\" VARCHAR NOT NULL, \"f\" DOUBLE NOT NULL, \"d\" DECIMAL(38, 18) NOT NULL, \"b\" BLOB NOT NULL, \"j\" JSON NOT NULL, \"z\" TIMESTAMPTZ NOT NULL)"
+expect sql(Ddl(CreateTable({ schema: "", name: "k", if_absent: Bool.False, columns: [column("s", Text), column("f", Double), column("d", Numeric({ precision: 39, scale: 18 })), column("b", Bytes), column("j", Jsonb), column("z", TimestampTz)], constraints: [] }))) == "CREATE TABLE \"k\" (\"s\" VARCHAR NOT NULL, \"f\" DOUBLE NOT NULL, \"d\" DECIMAL(38, 18) NOT NULL, \"b\" BLOB NOT NULL, \"j\" JSON NOT NULL, \"z\" TIMESTAMPTZ NOT NULL)"
 expect {
-	fk = |action| Ddl(CreateTable({ name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
+	fk = |action| Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
 	sql(fk(Restrict)) == "CREATE TABLE \"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION)"
 		and sql(fk(Cascade)) == "ERROR: ON DELETE CASCADE has no form on duckdb"
 }
-expect sql(Ddl(CreateIndex({ name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(Literal(Bool(Bool.True))) }))) == "ERROR: a partial index (an index with a filter) has no form on duckdb"
+expect sql(Ddl(CreateIndex({ schema: "", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(Literal(Bool(Bool.True))) }))) == "ERROR: a partial index (an index with a filter) has no form on duckdb"
 
 # A plan's new table: the canonical identity is a sequence default (19 G36);
 # a copy's new table uses the sequence of the table it replaces (03 R132).
 expect {
 	id = { name: "id", text: "\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.True }
-	snap = |name| Ddl(CreateSnapTable({ name, columns: [id], constraints: [], strict: Bool.False }))
+	snap = |name| Ddl(CreateSnapTable({ schema: "", name, columns: [id], constraints: [], strict: Bool.False }))
 	sql(snap("items")) == "CREATE TABLE \"items\" (\"id\" BIGINT NOT NULL DEFAULT (nextval('items_id_seq')))"
 		and sql(snap("items_reify_new")) == "CREATE TABLE \"items_reify_new\" (\"id\" BIGINT NOT NULL DEFAULT (nextval('items_id_seq')))"
 }
@@ -483,7 +485,7 @@ expect {
 expect {
 	sets = Set([{ column: "a", value: Arith({ op: Add, left: Column({ source: "excluded", name: "a" }), right: col("a") }) }])
 	row = |id, a| [Value(Literal(Int(id))), Value(Literal(Int(a)))]
-	up = |rows, ret| Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Values(rows), conflict: Ok({ target: ["id"], action: sets, filter: Err(None) }), returning: ret })
+	up = |rows, ret| Insert({ ctes: [], schema: "", table: "w", alias: "t1", columns: ["id", "a"], rows: Values(rows), conflict: Ok({ target: ["id"], action: sets, filter: Err(None) }), returning: ret })
 	id_out = [{ alias: "id", value: col("id") }]
 	sql(up([row(1, 100), row(9, 9)], [])) == "WITH \"reify_src\" (\"id\", \"a\") AS (VALUES (1, 100), (9, 9)) INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") SELECT \"id\", \"a\" FROM \"reify_src\" WHERE (SELECT CASE WHEN count(*) = count(DISTINCT (\"id\")) THEN TRUE ELSE error('reify: ON CONFLICT DO UPDATE would change one row twice') END FROM \"reify_src\" WHERE \"id\" IS NOT NULL) ON CONFLICT (\"id\") DO UPDATE SET \"a\" = (\"excluded\".\"a\" + \"t1\".\"a\")"
 		and sql(up([row(1, 100), row(9, 9)], id_out)) == "ERROR: an upsert of several rows with RETURNING; give the rows as a list has no form on duckdb"
@@ -494,7 +496,7 @@ expect {
 # `DO NOTHING` of several rows with RETURNING is one row per step (03 R150, 20 F-12.2b.1).
 expect {
 	row = |id| [Value(Literal(Int(id))), Value(Literal(Int(0)))]
-	ignore = |ret| Insert({ ctes: [], table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1), row(2)]), conflict: Ok({ target: ["id"], action: Nothing, filter: Err(None) }), returning: ret })
+	ignore = |ret| Insert({ ctes: [], schema: "", table: "w", alias: "t1", columns: ["id", "a"], rows: Values([row(1), row(2)]), conflict: Ok({ target: ["id"], action: Nothing, filter: Err(None) }), returning: ret })
 	sql(ignore([{ alias: "id", value: col("id") }])) == "INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (1, 0) ON CONFLICT (\"id\") DO NOTHING RETURNING \"id\" AS \"id\"; INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (2, 0) ON CONFLICT (\"id\") DO NOTHING RETURNING \"id\" AS \"id\""
 		and sql(ignore([])) == "INSERT INTO \"w\" AS \"t1\" (\"id\", \"a\") VALUES (1, 0), (2, 0) ON CONFLICT (\"id\") DO NOTHING"
 }
@@ -503,7 +505,7 @@ expect {
 up_ins : List(Str), Bool -> Ast.Insert
 up_ins = |target, update| {
 	action = if (update) Set([{ column: "a", value: Column({ source: "excluded", name: "a" }) }]) else Nothing
-	{ ctes: [], table: "w", alias: "t1", columns: [], rows: DefaultValues, conflict: Ok({ target, action, filter: Err(None) }), returning: [] }
+	{ ctes: [], schema: "", table: "w", alias: "t1", columns: [], rows: DefaultValues, conflict: Ok({ target, action, filter: Err(None) }), returning: [] }
 }
 
 up_fields : List({ name : Str, index : U64, optional : Bool, ty : Ast.SqlType })

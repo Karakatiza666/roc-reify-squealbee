@@ -34,6 +34,7 @@ SoftDelete :: {}.{
 					Delete(d) if tables.contains(d.table) and !scope.ctes.contains(d.table) =>
 						Update({
 							ctes: d.ctes,
+							schema: d.schema,
 							table: d.table,
 							alias: d.alias,
 							set: [{ column, value: Keyword(CurrentTimestamp) }],

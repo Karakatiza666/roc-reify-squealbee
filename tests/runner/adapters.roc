@@ -78,7 +78,7 @@ PositionalDb : Sql.Db(Positional, Sqlite.Caps({}))
 
 ## `DELETE FROM "people" WHERE "id" = <id>`.
 delete : I64 -> Ast.Stmt
-delete = |id| Delete({ ctes: [], table: "people", alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: Column({ source: "t1", name: "id" }), right: Literal(Int(id.to_i128())) })), returning: [] })
+delete = |id| Delete({ ctes: [], schema: "", table: "people", alias: "t1", using: Err(None), filter: Ok(Compare({ op: Eq, left: Column({ source: "t1", name: "id" }), right: Literal(Int(id.to_i128())) })), returning: [] })
 
 save_delete : I64 -> Sql.Prepared(SaveTxDb, Sql.Written)
 save_delete = |id| Sql.from_ast(delete(id), Sql.read_written)
@@ -103,7 +103,7 @@ two_shapes = |ns| Sql.insert_many(notes, ns).returning(|n| { id: n.id }).ready()
 
 ## Three rows of one shape, with `RETURNING`.
 three_rows : Sql.Prepared(UnorderedDb, List({ id : I64 }))
-three_rows = Sql.from_ast(Insert({ ctes: [], table: "people", alias: "t1", columns: ["id"], rows: Values([[Value(Literal(Int(1)))], [Value(Literal(Int(2)))], [Value(Literal(Int(3)))]]), conflict: Err(None), returning: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }] }), Sql.read_rows)
+three_rows = Sql.from_ast(Insert({ ctes: [], schema: "", table: "people", alias: "t1", columns: ["id"], rows: Values([[Value(Literal(Int(1)))], [Value(Literal(Int(2)))], [Value(Literal(Int(3)))]]), conflict: Err(None), returning: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }] }), Sql.read_rows)
 
 ## Captured rows (`Batch`, 03 R145, built in 12.2b by R150): with `RETURNING`,
 ## one row per step; without, one statement.
@@ -125,7 +125,7 @@ twice = Sql.from_ast(
 		ctes: [],
 		distinct: All,
 		outputs: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }],
-		source: Ok(Table({ name: "people", alias: "t1" })),
+		source: Ok(Table({ schema: "", name: "people", alias: "t1" })),
 		filter: Ok(Or([Compare({ op: Eq, left: Column({ source: "t1", name: "a" }), right: Slot({ at: 0, ty: BigInt }) }), Compare({ op: Eq, left: Column({ source: "t1", name: "b" }), right: Slot({ at: 0, ty: BigInt }) })])),
 		group_by: [],
 		having: Err(None),

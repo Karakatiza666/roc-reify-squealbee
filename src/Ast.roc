@@ -64,7 +64,8 @@ Ast :: {}.{
 
 	## Where rows come from.
 	Source := [
-		Table({ name : Str, alias : Str }),
+		## `schema` is "" for a table that the session's `search_path` finds.
+		Table({ schema : Str, name : Str, alias : Str }),
 		Derived({ body : Ast.Stmt, alias : Str, lateral : Bool }),
 		Join({ kind : [Inner, Left, Right, Full, Cross], left : Ast.Source, right : Ast.Source, on : [On(Ast.Expr), Using(List(Str)), Natural, NoCondition] }),
 
@@ -75,9 +76,10 @@ Ast :: {}.{
 	}
 
 	## `INSERT`. `alias` names the target row in `ON CONFLICT .. DO UPDATE`; the row
-	## the insert proposed is the source `excluded`.
+	## the insert proposed is the source `excluded`. `schema` is the table's, or "".
 	Insert : {
 		ctes : List(Ast.Cte),
+		schema : Str,
 		table : Str,
 		alias : Str,
 		columns : List(Str),
@@ -100,6 +102,7 @@ Ast :: {}.{
 	## `UPDATE`, with an optional `FROM` source.
 	Update : {
 		ctes : List(Ast.Cte),
+		schema : Str,
 		table : Str,
 		alias : Str,
 		set : List({ column : Str, value : Ast.Expr }),
@@ -112,6 +115,7 @@ Ast :: {}.{
 	## `WHERE EXISTS` on every dialect (05 §5.5).
 	Delete : {
 		ctes : List(Ast.Cte),
+		schema : Str,
 		table : Str,
 		alias : Str,
 		using : Try(Ast.Source, [None]),
@@ -204,17 +208,18 @@ Ast :: {}.{
 	## knowing the plugin; the plugin's `nodes` say how it is spelled.
 	ExtNode : { plugin : Str, name : Str, args : List(Ast.Expr), attrs : List({ key : Str, value : Str }) }
 
-	## Schema statements.
+	## Schema statements. `schema` is the schema of the table a node names
+	## (an index lives in its table's schema), or "" for the session's.
 	Ddl := [
-		CreateTable({ name : Str, if_absent : Bool, columns : List(Ast.ColumnDef), constraints : List(Ast.TableConstraint) }),
-		DropTable({ name : Str, if_present : Bool }),
-		AddColumn({ table : Str, column : Ast.ColumnDef }),
-		DropColumn({ table : Str, column : Str }),
-		RenameColumn({ table : Str, from : Str, to : Str }),
-		CreateIndex({ name : Str, table : Str, unique : Bool, keys : List(Ast.Expr), filter : Try(Ast.Expr, [None]) }),
+		CreateTable({ schema : Str, name : Str, if_absent : Bool, columns : List(Ast.ColumnDef), constraints : List(Ast.TableConstraint) }),
+		DropTable({ schema : Str, name : Str, if_present : Bool }),
+		AddColumn({ schema : Str, table : Str, column : Ast.ColumnDef }),
+		DropColumn({ schema : Str, table : Str, column : Str }),
+		RenameColumn({ schema : Str, table : Str, from : Str, to : Str }),
+		CreateIndex({ schema : Str, name : Str, table : Str, unique : Bool, keys : List(Ast.Expr), filter : Try(Ast.Expr, [None]) }),
 
 		## `table` is the index's table: MySQL writes `DROP INDEX .. ON ..`; the others ignore it.
-		DropIndex({ name : Str, table : Str }),
+		DropIndex({ schema : Str, name : Str, table : Str }),
 
 		## The statements of a migration plan (05 §9, 03 R112). The plan reads
 		## snapshots as text, so the parts that come from a snapshot are its
@@ -222,18 +227,24 @@ Ast :: {}.{
 		## writes PostgreSQL's forms; another dialect's compiler spells them its way.
 		CreateSnapTable(Ast.SnapTable),
 		CreateSnapIndex(Ast.SnapIndex),
-		AddSnapColumn({ table : Str, column : Ast.SnapColumn }),
+		AddSnapColumn({ schema : Str, table : Str, column : Ast.SnapColumn }),
 
 		## One change of a column; `from` and `to` are the whole column before and after.
-		AlterColumn({ table : Str, from : Ast.SnapColumn, to : Ast.SnapColumn, change : Ast.ColumnChange }),
-		AddConstraint({ table : Str, constraint : Ast.SnapConstraint }),
+		AlterColumn({ schema : Str, table : Str, from : Ast.SnapColumn, to : Ast.SnapColumn, change : Ast.ColumnChange }),
+		AddConstraint({ schema : Str, table : Str, constraint : Ast.SnapConstraint }),
 
 		## `kind` is the snapshot constraint's: MySQL drops a primary key and a
 		## foreign key (with its index) by kind (03 R156); the others ignore it.
-		DropConstraint({ table : Str, name : Str, kind : [PrimaryKey, Unique, ForeignKey, Check] }),
-		RenameTable({ from : Str, to : Str }),
-		RenameConstraint({ table : Str, from : Str, to : Str }),
-		RenameIndex({ table : Str, from : Str, to : Str }),
+		DropConstraint({ schema : Str, table : Str, name : Str, kind : [PrimaryKey, Unique, ForeignKey, Check] }),
+		RenameTable({ schema : Str, from : Str, to : Str }),
+		RenameConstraint({ schema : Str, table : Str, from : Str, to : Str }),
+		RenameIndex({ schema : Str, table : Str, from : Str, to : Str }),
+
+		## `CREATE SCHEMA IF NOT EXISTS`: before the first table of a schema (03 R304).
+		CreateSchema({ name : Str }),
+
+		## `ALTER TABLE .. SET SCHEMA`: the table `table` of `schema` moves to the schema `to`.
+		SetSchema({ schema : Str, table : Str, to : Str }),
 		CreateSequence({ name : Str }),
 		DropSequence({ name : Str }),
 		Ext(Ast.ExtNode),
@@ -241,9 +252,9 @@ Ast :: {}.{
 		is_eq : _
 	}
 
-	## A table of a snapshot (05 §9.1), read: its name, columns, constraints,
-	## and SQLite's `STRICT`.
-	SnapTable : { name : Str, columns : List(Ast.SnapColumn), constraints : List(Ast.SnapConstraint), strict : Bool }
+	## A table of a snapshot (05 §9.1), read: its schema ("" for none), name,
+	## columns, constraints, and SQLite's `STRICT`.
+	SnapTable : { schema : Str, name : Str, columns : List(Ast.SnapColumn), constraints : List(Ast.SnapConstraint), strict : Bool }
 
 	## A column of a snapshot's `CREATE TABLE`: its whole text, and the parts a
 	## plan compares. `ty` is the type text; `default` is `DEFAULT (..)` or "";
@@ -252,11 +263,11 @@ Ast :: {}.{
 
 	## A table constraint of a snapshot: `key` is `PRIMARY KEY` or the
 	## constraint's name; `text` its whole text; `refs` the `REFERENCES "t" (..)`
-	## text of a foreign key.
-	SnapConstraint : { key : Str, kind : [PrimaryKey, Unique, ForeignKey, Check], text : Str, columns : List(Str), ref_table : Str, ref_columns : List(Str), refs : Str, on_delete : Str }
+	## text of a foreign key, `ref_schema` the referenced table's schema or "".
+	SnapConstraint : { key : Str, kind : [PrimaryKey, Unique, ForeignKey, Check], text : Str, columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), refs : Str, on_delete : Str }
 
-	## An index of a snapshot: its whole `CREATE INDEX` text.
-	SnapIndex : { name : Str, table : Str, text : Str }
+	## An index of a snapshot: its whole `CREATE INDEX` text. `schema` is its table's.
+	SnapIndex : { schema : Str, name : Str, table : Str, text : Str }
 
 	## What an `AlterColumn` changes. `Type`: `convert` is true when a value
 	## may not convert without loss, so the plan asks a person to check it.
@@ -296,7 +307,9 @@ Ast :: {}.{
 		PrimaryKey(List(Str)),
 		Unique({ name : Str, columns : List(Str) }),
 		Check({ name : Str, test : Ast.Expr }),
-		ForeignKey({ name : Str, columns : List(Str), table : Str, ref_columns : List(Str), on_delete : Ast.RefAction, on_update : Ast.RefAction }),
+
+		## `schema` is the schema of the referenced `table`, or "".
+		ForeignKey({ name : Str, columns : List(Str), schema : Str, table : Str, ref_columns : List(Str), on_delete : Ast.RefAction, on_update : Ast.RefAction }),
 	]
 
 	RefAction : [NoAction, Restrict, Cascade, SetNull, SetDefault]
@@ -527,10 +540,10 @@ tenant_filter = |scope, q| match q.source {
 }
 
 read_users : Str -> Ast.Stmt
-read_users = |alias| Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: alias, name: "id" }) }], source: Ok(Table({ name: "users", alias })) })
+read_users = |alias| Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: alias, name: "id" }) }], source: Ok(Table({ schema: "", name: "users", alias })) })
 
 filtered : Str -> Ast.Stmt
-filtered = |alias| Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: alias, name: "id" }) }], source: Ok(Table({ name: "users", alias })), filter: Ok(Compare({ op: Eq, left: Column({ source: alias, name: "tenant" }), right: Extra({ name: "tenant", ty: BigInt }) })) })
+filtered = |alias| Select({ ..Ast.select, outputs: [{ alias: "id", value: Column({ source: alias, name: "id" }) }], source: Ok(Table({ schema: "", name: "users", alias })), filter: Ok(Compare({ op: Eq, left: Column({ source: alias, name: "tenant" }), right: Extra({ name: "tenant", ty: BigInt }) })) })
 
 expect Ast.SqlType.BigInt == Ast.SqlType.BigInt
 expect Ast.SqlType.ArrayOf(Text) != Ast.SqlType.ArrayOf(BigInt)
@@ -544,7 +557,7 @@ expect {
 
 # A CTE named `users` shadows the table: the walk passes its name in the scope.
 expect {
-	with_cte = |body| Select({ ..Ast.select, ctes: [{ name: "users", columns: [], recursive: Bool.False, materialized: Default, body }], outputs: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }], source: Ok(Table({ name: "users", alias: "t1" })) })
+	with_cte = |body| Select({ ..Ast.select, ctes: [{ name: "users", columns: [], recursive: Bool.False, materialized: Default, body }], outputs: [{ alias: "id", value: Column({ source: "t1", name: "id" }) }], source: Ok(Table({ schema: "", name: "users", alias: "t1" })) })
 	# The main query reads the CTE, so it is left alone; the CTE's own body reads
 	# the table (a non-recursive CTE does not see itself), so it is filtered.
 	Ast.map_selects(with_cte(read_users("t2")), tenant_filter) == with_cte(filtered("t2"))
@@ -554,11 +567,11 @@ expect {
 # subquery inside its filter is reached first.
 expect {
 	soft = |_, x| match x {
-		Delete(d) if d.table == "users" => Update({ ctes: d.ctes, table: d.table, alias: d.alias, set: [{ column: "gone", value: Literal(Bool(Bool.True)) }], from: Err(None), filter: d.filter, returning: d.returning })
+		Delete(d) if d.table == "users" => Update({ ctes: d.ctes, schema: d.schema, table: d.table, alias: d.alias, set: [{ column: "gone", value: Literal(Bool(Bool.True)) }], from: Err(None), filter: d.filter, returning: d.returning })
 		Select(q) => Select(tenant_filter({ ctes: [] }, q))
 		other => other
 	}
-	del = Delete({ ctes: [], table: "users", alias: "t1", using: Err(None), filter: Ok(Exists(read_users("s1"))), returning: [] })
-	want = Update({ ctes: [], table: "users", alias: "t1", set: [{ column: "gone", value: Literal(Bool(Bool.True)) }], from: Err(None), filter: Ok(Exists(filtered("s1"))), returning: [] })
+	del = Delete({ ctes: [], schema: "", table: "users", alias: "t1", using: Err(None), filter: Ok(Exists(read_users("s1"))), returning: [] })
+	want = Update({ ctes: [], schema: "", table: "users", alias: "t1", set: [{ column: "gone", value: Literal(Bool(Bool.True)) }], from: Err(None), filter: Ok(Exists(filtered("s1"))), returning: [] })
 	Ast.map_stmts(del, soft) == want
 }
