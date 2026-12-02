@@ -15,6 +15,14 @@ SecondMs :: [].{
 	scripts : [Runs, Unsupported, RelayRefuses]
 	scripts = RelayRefuses
 
+	## What `ping!`'s fallback, `SELECT 1`, gives through the relay, which
+	## the common checks of `ping!` expect. The relay reads rows through
+	## `FOR JSON PATH`, which refuses a column with no name (error 13605),
+	## so it is `Fails("13605")` until the relay reads such a column; then
+	## `Answers`. A driver of SQL Server's own protocol reads it.
+	select_one : [Answers, Fails(Str)]
+	select_one = Fails("13605")
+
 	## The failures of the engine's own checks (none yet).
 	checks! : Sql.Conn(Mssql.Db({})) => List(Str)
 	checks! = |_conn| []

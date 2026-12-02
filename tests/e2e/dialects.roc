@@ -43,7 +43,12 @@ import SecondMs
 
 main! : List(OsStr) => Try({}, [Exit(I32)])
 main! = |args| {
-	words = args.map(|a| a.display()).drop_first(1)
+	# The mode and its argument, after whatever comes before them.
+	all = args.map(|a| a.display())
+	words = match all.find_first_index(|a| ["lite", "duck", "my", "ms"].contains(a)) {
+		Ok(i) => all.drop_first(i)
+		Err(_) => []
+	}
 	piped = match words {
 		["duck"] | ["my"] | ["ms"] => Bool.True
 		_ => Bool.False
@@ -53,30 +58,30 @@ main! = |args| {
 			db = Sqlite.open!(Path.utf8(file), {}) ? |e| Exit(fail!("cannot open SQLite ${file}: ${Str.inspect(e)}"))
 			conn : Sql.Conn(Lite.Db({}))
 			conn = Sql.connect!(SqliteCli.driver(db)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
-			common = common!(conn, "CREATE TABLE dl (a INTEGER PRIMARY KEY, b TEXT NOT NULL)", Inside, SecondLite.scripts)
+			common = common!(conn, "CREATE TABLE dl (a INTEGER PRIMARY KEY, b TEXT NOT NULL)", Inside, SecondLite.scripts, Answers)
 			common.concat(own("sqlite", SecondLite.checks!(conn)))
 		}
 		["duck"] => {
 			conn : Sql.Conn(Duckdb.Db({}))
 			conn = Sql.connect!(pipe_driver(0)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
-			common = common!(conn, "CREATE TABLE dl (a BIGINT PRIMARY KEY, b VARCHAR NOT NULL)", Refused, SecondDuck.scripts)
+			common = common!(conn, "CREATE TABLE dl (a BIGINT PRIMARY KEY, b VARCHAR NOT NULL)", Refused, SecondDuck.scripts, Answers)
 			common.concat(own("duckdb", SecondDuck.checks!(conn)))
 		}
 		["my"] => {
 			conn : Sql.Conn(Mysql.Db({}))
 			conn = Sql.connect!(pipe_driver(0)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
-			common = common!(conn, "CREATE TABLE dl (a BIGINT PRIMARY KEY, b VARCHAR(20) NOT NULL)", Refused, SecondMy.scripts)
+			common = common!(conn, "CREATE TABLE dl (a BIGINT PRIMARY KEY, b VARCHAR(20) NOT NULL)", Refused, SecondMy.scripts, Answers)
 			common.concat(own("mysql", SecondMy.checks!(conn)))
 		}
 		["ms"] => {
 			conn : Sql.Conn(Mssql.Db({}))
 			conn = Sql.connect!(pipe_driver(0)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
-			common = common!(conn, "CREATE TABLE dl (a BIGINT PRIMARY KEY, b NVARCHAR(20) NOT NULL)", Refused, SecondMs.scripts)
+			common = common!(conn, "CREATE TABLE dl (a BIGINT PRIMARY KEY, b NVARCHAR(20) NOT NULL)", Refused, SecondMs.scripts, SecondMs.select_one)
 			common.concat(own("mssql", SecondMs.checks!(conn)))
 		}
 		_ => return Err(Exit(fail!("usage: dialects lite FILE | duck | my | ms")))
 	}
-	var $failed = 0
+	var $failed = 0.U64
 	for (name, result) in outcomes {
 		match result {
 			Ok({}) => say!(piped, "ok    ${name}")
@@ -105,15 +110,20 @@ Captured : [Refused, Inside]
 ## answers `relay-script`. Each engine module says which (`SecondLite.scripts`).
 Scripts : [Runs, Unsupported, RelayRefuses]
 
+## What `ping!`'s fallback, `SELECT 1`, gives on this transport: it
+## answers, or the transport fails it with the code given (SQL Server's
+## relay, `SecondMs.select_one`).
+SelectOne : [Answers, Fails(Str)]
+
 ## The common checks (03 R422): `ping!`, the busy guard, raw rows and a
 ## script, on one connection whose database has no table `dl` yet; `ddl`
 ## makes it, with an integer key `a` and a text `b`.
-common! : Sql.Conn(Sql.Db(d, c)), Str, Captured, Scripts => List((Str, Try({}, Str))) where [d.Sql.Dialect]
-common! = |conn, ddl, captured, scripts| {
+common! : Sql.Conn(Sql.Db(d, c)), Str, Captured, Scripts, SelectOne => List((Str, Try({}, Str))) where [d.Sql.Dialect]
+common! = |conn, ddl, captured, scripts, select_one| {
 	var $out = []
 
 	# ping!: no `status!` in these drivers, so `SELECT 1` (03 R328).
-	$out = $out.append(equal("ping!", conn.ping!(), Ok({})))
+	$out = $out.append(pinged("ping!", conn.ping!(), select_one))
 	seen : Try(Try({}, Sql.Error), [Db(Sql.Error), App({}), TooManyRetries(Sql.Error)])
 	seen = conn.transaction!({}, |_tx| Ok(conn.ping!()))
 	want_seen = match captured {
@@ -121,7 +131,7 @@ common! = |conn, ddl, captured, scripts| {
 		Inside => Ok(Ok({}))
 	}
 	$out = $out.append(equal("ping! of a Conn captured by a transaction's body (${Str.inspect(captured)})", seen, want_seen))
-	$out = $out.append(equal("ping! after the transaction", conn.ping!(), Ok({})))
+	$out = $out.append(pinged("ping! after the transaction", conn.ping!(), select_one))
 
 	# Raw rows (03 R301): the names of a two-column read and its cells as text.
 	made : Sql.Prepared(Sql.Db(d, c), Sql.Written)
@@ -165,6 +175,20 @@ common! = |conn, ddl, captured, scripts| {
 		}
 	}
 	$out
+}
+
+## A check of `ping!`'s result: `Ok({})`, or the server error of the code
+## the transport is known to fail `SELECT 1` with.
+pinged : Str, Try({}, Sql.Error), SelectOne -> (Str, Try({}, Str))
+pinged = |name, got, select_one| match select_one {
+	Answers => equal(name, got, Ok({}))
+	Fails(code) => {
+		seen_code = match got {
+			Err(e) => Sql.Error.info(e).map_ok(|i| i.code) ?? ""
+			Ok(_) => ""
+		}
+		("${name} (SELECT 1 fails through this transport with ${code})", if (seen_code == code) Ok({}) else Err("got ${Str.inspect(got)}"))
+	}
 }
 
 is_unsupported : Try({}, Sql.Error) -> Bool

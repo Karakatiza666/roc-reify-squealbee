@@ -92,7 +92,7 @@ main! = |args| {
 		}
 		_ => return Err(Exit(fail!("usage: rows lite | pg | duck | my | ms")))
 	}
-	var $failed = 0
+	var $failed = 0.U64
 	for (name, result) in outcomes {
 		match result {
 			Ok({}) => {
