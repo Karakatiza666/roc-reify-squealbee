@@ -2,7 +2,13 @@
 # MySQL Shell's Python mode, with the classic session that the shell opened
 # (`mysqlsh --py --uri .. --passwords-from-stdin --file /relay/mysqlsh_side.py`).
 #
-# It reads one request per line on stdin: {"sql", "params", "returns_rows"}.
+# It reads one request per line on stdin: {"sql", "params", "returns_rows"},
+# or a script {"script": text} (03 R419): the shell's own splitter
+# (`mysql.split_script`, the rules of the `mysql` client: quotes, comments,
+# `DELIMITER`) cuts the text, and each statement runs in order on the same
+# session; the first error stops the script, and the statements before it
+# stay. The answer to a script also has `ran`, the statements that ran, so
+# that the relay keeps its count of the transaction (the busy guard).
 # It writes one answer per line on stdout, after MARK + "J" (the shell can
 # print other text). Statements with parameters run as server-side prepared
 # statements: PREPARE reify_s FROM @reify_q, SET @reify_pN = <literal>,
@@ -17,6 +23,7 @@ import sys
 MARK = '\x1f'
 MAX_REQUESTS = 10000
 MAX_ROWS = 10000
+TYPE_NAMES = {'BYTES': 'BLOB'}
 INTS = {'TINYINT', 'SMALLINT', 'MEDIUMINT', 'INTEGER', 'INT', 'BIGINT', 'YEAR', 'UINTEGER', 'UBIGINT'}
 
 
@@ -107,7 +114,27 @@ def result(r, req):
                 return {'Server': {'code': 'relay-rows', 'message': 'more than %d rows' % MAX_ROWS}}
             rows.append([{'name': names[i], 'cell': cell(row[i], kinds[i])} for i in range(len(cols))])
     affected = 0 if req['returns_rows'] else r.get_affected_items_count()
-    return {'Reply': {'rows': rows, 'affected': affected, 'tag': req['sql'].split(' ')[0]}}
+    reply = {'rows': rows, 'affected': affected, 'tag': req['sql'].split(' ')[0]}
+    if r.has_data():
+        # The shell's names of the column types (03 R421): BIGINT, STRING,
+        # DECIMAL, DATETIME, ..; its BYTES is MySQL's BLOB.
+        reply['columns'] = [{'name': n, 'type_name': TYPE_NAMES.get(k, k)} for n, k in zip(names, kinds)]
+    return {'Reply': reply}
+
+
+def run_script(s, text):
+    """A script: each statement of the shell's splitter, in order. An error
+    is raised as it is (the relay answers it); the statements before it ran."""
+    ran = []
+    try:
+        for stmt in mysql.split_script(text):  # noqa: F821 (the shell's module)
+            if stmt.strip():
+                s.run_sql(stmt)
+                ran.append(stmt)
+    except Exception as e:
+        e.reify_ran = ran
+        raise
+    return {'Reply': {'rows': [], 'affected': 0, 'tag': 'SCRIPT'}, 'ran': ran}
 
 
 def main():
@@ -123,7 +150,7 @@ def main():
             break
         req = json.loads(line)
         try:
-            answer = run(s, req)
+            answer = run_script(s, req['script']) if 'script' in req else run(s, req)
         except ValueError as e:
             answer = {'Server': {'code': 'relay-bind', 'message': str(e)}}
         except Exception as e:  # mysqlsh.DBError
@@ -136,6 +163,8 @@ def main():
                     if msg.startswith(prefix):
                         msg = msg[len(prefix):]
                 answer = {'Server': {'code': str(code), 'message': msg}}
+            if hasattr(e, 'reify_ran'):
+                answer['ran'] = e.reify_ran
         out.write(MARK + 'J' + json.dumps(answer) + '\n')
         out.flush()
 
