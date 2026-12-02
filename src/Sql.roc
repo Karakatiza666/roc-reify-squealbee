@@ -1288,6 +1288,12 @@ Sql :: {}.{
 		## limit of its own.
 		ready_one : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), Try(row, [NotFound])) where [d.Sql.Dialect, row.Sql.Readable]
 		ready_one = |dy| Prepared.(dyn_ready_one(Box.box(dy)))
+
+		## The one row, `NotFound` when there is none, or `MoreThanOne`, as
+		## `Query.ready_single` (03 R297): `LIMIT 2` (a placeholder) unless the
+		## statement has a limit of its own.
+		ready_single : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), Try(row, [NotFound, MoreThanOne])) where [d.Sql.Dialect, row.Sql.Readable]
+		ready_single = |dy| Prepared.(dyn_ready_single(Box.box(dy)))
 	}
 
 	## The decoder of a statement that returns rows of type `row`: the `read`
@@ -1705,6 +1711,20 @@ Sql :: {}.{
 			ready_of(b.cfg, body_of(first_only(b), ty), Decode.nullable_columns(ty), read_head)
 		}
 
+		## The one row of a read: `Ok(row)`, `Err(NotFound)` when there is none,
+		## and `Err(MoreThanOne)` when there are more. It adds `LIMIT 2` unless
+		## the chain has a `limit` of its own, so the engine stops at the second
+		## row. For a lookup that must find at most one row (a key you believe
+		## unique, a join that must not repeat a row); `ready_one` is the first
+		## row of any number (03 R297).
+		ready_single : Sql.Query(db, row) -> Sql.Prepared(db, Try(row, [NotFound, MoreThanOne])) where [row.Sql.Readable]
+		ready_single = |Query.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(two_only(b), ty), Decode.nullable_columns(ty), read_single)
+		}
+
 		## A page and its total (05 §3.10, 03 Q7): two statements rendered while
 		## the compiler runs, the query and `SELECT COUNT(*)` over the query
 		## without its `ORDER BY`, `LIMIT` and `OFFSET`, sharing one input list.
@@ -1857,6 +1877,16 @@ Sql :: {}.{
 			ready_of(b.cfg, body_of(first_only(b), ty), Decode.nullable_columns(ty), read_head)
 		}
 
+		## The one row, `NotFound` when there is none, or `MoreThanOne`, as
+		## `Query.ready_single` (03 R297).
+		ready_single : Sql.Selected(db, out) -> Sql.Prepared(db, Try(out, [NotFound, MoreThanOne])) where [out.Sql.Readable]
+		ready_single = |Selected.(b)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(two_only(b), ty), Decode.nullable_columns(ty), read_single)
+		}
+
 		## The one row of `totals`, with no list: an aggregate over every row
 		## gives exactly one row, also over no rows (`COUNT(*)` is 0, a `SUM`
 		## is absent). Only after `totals`: after `aggregate` or `select`, or
@@ -1987,6 +2017,15 @@ Sql :: {}.{
 			ready_of(c.cfg, c.body.map_ok(|x| Compound(first_of_compound(x))), Decode.nullable_columns(Code.ty_of(proxy)), read_head)
 		}
 
+		## The one row, `NotFound` when there is none, or `MoreThanOne`, as
+		## `Query.ready_single` (03 R297).
+		ready_single : Sql.Compound(db, out) -> Sql.Prepared(db, Try(out, [NotFound, MoreThanOne])) where [out.Sql.Readable]
+		ready_single = |Compound.(c)| {
+			proxy : Code.Proxy(out)
+			proxy = Code.proxy()
+			ready_of(c.cfg, c.body.map_ok(|x| Compound(two_of_compound(x))), Decode.nullable_columns(Code.ty_of(proxy)), read_single)
+		}
+
 		## A page and its total (05 §3.10, 03 Q7).
 		ready_paged : Sql.Compound(db, out) -> Sql.Prepared(db, Sql.Page(out)) where [out.Sql.Readable]
 		ready_paged = |Compound.(c)| {
@@ -2023,6 +2062,16 @@ Sql :: {}.{
 			proxy = Code.proxy()
 			ty = Code.ty_of(proxy)
 			ready_of(b.cfg, body_of(first_only(b), ty), Decode.nullable_columns(ty), read_head)
+		}
+
+		## The one row, locked, `NotFound` when there is none, or
+		## `MoreThanOne`, as `Query.ready_single` (03 R297).
+		ready_single : Sql.Locked(db, row) -> Sql.Prepared(db, Try(row, [NotFound, MoreThanOne])) where [row.Sql.Readable]
+		ready_single = |Locked.(b)| {
+			proxy : Code.Proxy(row)
+			proxy = Code.proxy()
+			ty = Code.ty_of(proxy)
+			ready_of(b.cfg, body_of(two_only(b), ty), Decode.nullable_columns(ty), read_single)
 		}
 	}
 
@@ -3271,6 +3320,22 @@ first_of_compound = |c| match c.limit {
 	Err(_) => { ..c, limit: Ok(Literal(Int(1))) }
 }
 
+## At most two rows (`ready_single`, 03 R297): `LIMIT 2` when the read has no
+## limit of its own, so the engine stops at the row that makes it more than
+## one. A read with a limit keeps it.
+two_only : Sql.Build -> Sql.Build
+two_only = |b| match b.sel.limit {
+	Ok(_) => b
+	Err(_) => { ..b, sel: { ..b.sel, limit: Ok(Literal(Int(2))) } }
+}
+
+## `two_only` for a set operation.
+two_of_compound : Ast.Compound -> Ast.Compound
+two_of_compound = |c| match c.limit {
+	Ok(_) => c
+	Err(_) => { ..c, limit: Ok(Literal(Int(2))) }
+}
+
 ## The read of `ready_value` (03 R232), or the reason it can give another
 ## number of rows than one: only `totals` with nothing after it that can drop
 ## its one row gives exactly one.
@@ -3837,6 +3902,25 @@ dyn_ready_one = |boxed| {
 	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: read_head, nullable: x.nullable, atomic: Bool.False, batches: [] })))
 }
 
+## `Dynamic.ready_single` (03 R297): `LIMIT 2` as a part, unless the
+## statement has a limit, then the decoder of the one row. Built as
+## `dyn_ready_one` is.
+dyn_ready_single : Box(Sql.Dynamic(Sql.Db(d, c), row)) -> Code.Bound(Box(Try(Sql.Payload(Try(row, [NotFound, MoreThanOne])), Sql.Error))) where [d.Sql.Dialect, row.Sql.Readable]
+dyn_ready_single = |boxed| {
+	Dynamic.(b0) = Box.unbox(boxed)
+	b = if (dyn_has_limit(Box.unbox(b0.value()))) b0 else dyn_bounded(Box.box(b0), Limit(2))
+	D : d
+	x = match dyn_rendered(D.sql_config({}), b, Bool.False) {
+		Ok(r) => r
+		Err(e) => return Code.Bound.of(Box.box(Err(e)))
+	}
+	var $steps = []
+	for step in x.steps {
+		$steps = $steps.append(rebased(step, 0, 0))
+	}
+	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: read_single, nullable: x.nullable, atomic: Bool.False, batches: [] })))
+}
+
 ## Whether a dynamic statement has a limit: one of its parts, or its base's.
 dyn_has_limit : Sql.DynBody -> Bool
 dyn_has_limit = |d| {
@@ -4197,6 +4281,27 @@ read_head = |nullable, replies| match replies {
 					Err(_) => Ok(Err(NotFound))
 				}
 			Err(p) => Err(decode_error(p))
+		}
+	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
+}
+
+## The decoder of `ready_single` (03 R297): the one row of the one reply,
+## `NotFound` when it has none, `MoreThanOne` when it has more (counted
+## before any row is decoded). A top-level function with no captures (03 R201).
+read_single : List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound, MoreThanOne]), Sql.Error) where [row.Sql.Readable]
+read_single = |nullable, replies| match replies {
+	[reply] =>
+		if reply.rows.len() > 1 {
+			Ok(Err(MoreThanOne))
+		} else {
+			match Decode.rows(reply, nullable) {
+				Ok(rows) =>
+					match rows.first() {
+						Ok(x) => Ok(Ok(x))
+						Err(_) => Ok(Err(NotFound))
+					}
+				Err(p) => Err(decode_error(p))
+			}
 		}
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
 }
