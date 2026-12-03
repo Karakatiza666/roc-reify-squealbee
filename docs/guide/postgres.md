@@ -213,7 +213,7 @@ After any `Connection` error from the stream (a read or a write failed, or timed
 
 ## Server errors
 
-The drivers keep every field of the server's ErrorResponse that an app can act on: `detail`, `hint`, `position`, `context`, `schema`, `table`, `column`, `data_type` and `constraint`, besides the SQLSTATE and the message. `e.info()` gives them, and `e.to_str()` writes them one to a line ([Errors](errors.md#what-the-server-said)). The message is the server's own text, in the server's language (`lc_messages`); the names are in their fields, so `Unique`, `ForeignKey` and `Check` carry the constraint's name and `NotNull` the column in any language.
+The drivers keep every field of the server's ErrorResponse that an app can act on: `detail`, `hint`, `position`, `context`, `schema`, `table`, `column`, `data_type` and `constraint`, besides the SQLSTATE and the message. `s.info()` gives them, on the `s` of `Err(Db(Server(s)))`, and `Sql.error_text(e)` writes them one to a line ([Errors](errors.md#what-the-server-said)). The message is the server's own text, in the server's language (`lc_messages`); the names are in their fields, so `Unique`, `ForeignKey` and `Check` carry the constraint's name and `NotNull` the column in any language.
 
 ## Statement timeouts and cancel requests
 

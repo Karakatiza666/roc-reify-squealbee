@@ -82,9 +82,10 @@ DialectsCommon :: [].{
 					.append(equal("a refused script writes nothing", left, Ok([])))
 			RelayRefuses => {
 				# The relay's answer carries an optional field (`hint`), which
-				# the pipe driver reads into `Sql.Error.info`.
+				# the pipe driver reads into the server error's `info`.
 				info = match ran {
-					Err(Db(e)) => Sql.Error.info(e).map_ok(|i| (i.code, i.hint)).map_err(|_| "not a server error: ${Str.inspect(e)}")
+					Err(Db(Server(s))) => Ok((s.info().code, s.info().hint))
+					Err(Db(e)) => Err("not a server error: ${Str.inspect(e)}")
 					Ok(_) => Err("the script ran")
 				}
 				$out
@@ -188,7 +189,8 @@ pinged = |name, got, select_one| match select_one {
 	Answers => equal(name, got, Ok({}))
 	Fails(code) => {
 		seen_code = match got {
-			Err(Db(e)) => Sql.Error.info(e).map_ok(|i| i.code) ?? ""
+			Err(Db(Server(s))) => s.info().code
+			Err(Db(_)) => ""
 			Ok(_) => ""
 		}
 		("${name} (SELECT 1 fails through this transport with ${code})", if (seen_code == code) Ok({}) else Err("got ${Str.inspect(got)}"))

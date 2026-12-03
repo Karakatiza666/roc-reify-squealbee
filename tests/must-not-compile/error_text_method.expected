@@ -1,0 +1,5 @@
+error_text_method.roc:12:14
+missing method
+This to_str method is being called on a value whose type doesn't have that method.
+The value's type, which does not have a method named to_str, is:
+Server(Dialect.ServerError), Timeout(Str), Unsupported(Str)]

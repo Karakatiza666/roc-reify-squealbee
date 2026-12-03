@@ -199,12 +199,12 @@ answer! = |result| match result {
 ## A unique key, a check or a foreign key is the client's fault: 409 with
 ## the shop's own text. Any other error is the server's: its whole text goes
 ## to the log (stderr), and the client gets a 500 with a generic body, since
-## `e.to_str()` can name tables, columns and values.
+## `Sql.error_text(e)` can name tables, columns and values.
 failed! : Sql.Error => (U16, Str)
 failed! = |e| match client_fault(e) {
 	Ok(text) => (409, problem(text))
 	Err(NotClients) => {
-		_ = Stderr.line!("internal error: ${e.to_str()}")
+		_ = Stderr.line!("internal error: ${Sql.error_text(e)}")
 		(500, problem("internal error"))
 	}
 }
@@ -227,7 +227,7 @@ client_fault = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 ## not to the client.
 unavailable! : Sql.Error => (U16, Str)
 unavailable! = |e| {
-	_ = Stderr.line!("cannot connect: ${e.to_str()}")
+	_ = Stderr.line!("cannot connect: ${Sql.error_text(e)}")
 	if (Str.inspect(e).contains("CapacityExhausted")) (503, problem("busy, try again")) else (500, problem("internal error"))
 }
 

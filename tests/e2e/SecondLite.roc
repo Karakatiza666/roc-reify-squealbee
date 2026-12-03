@@ -40,7 +40,12 @@ SecondLite :: [].{
 		$out = $out.concat(
 			same(
 				"a script whose second statement fails: the check's error",
-				broken.map_err(|Db(e)| Sql.Error.info(e).map_ok(|i| (i.code, i.constraint)) ?? ("", "")),
+				broken.map_err(
+					|Db(e)| match e {
+						Server(s) => (s.info().code, s.info().constraint)
+						_ => ("", "")
+					},
+				),
 				Err(("275", "ea_age_check")),
 			),
 		)
@@ -96,12 +101,13 @@ failed! = |conn, name, text, want| {
 	got = match run!(conn, text) {
 		Ok(_) => Err("the statement ran")
 		Err(Db(e)) =>
-			match Sql.Error.info(e) {
-				Ok(i) => {
+			match e {
+				Server(s) => {
+					i = s.info()
 					(class, named) = class_of(e)
 					Ok((class, named, i.code, i.table, i.column, i.constraint))
 				}
-				Err(_) => Err("not a server error: ${Str.inspect(e)}")
+				_ => Err("not a server error: ${Str.inspect(e)}")
 			}
 	}
 	same(name, got, Ok(want))

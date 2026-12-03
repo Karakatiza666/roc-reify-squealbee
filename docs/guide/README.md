@@ -43,7 +43,7 @@ The sections for the work after release 0.0.1: PostgreSQL first (0.0.2), then th
 
 | Topic | Section |
 | --- | --- |
-| The server's error fields (`detail`, `hint`, `constraint`, ..), `e.info()`, `e.to_str()` | [What the server said](errors.md#what-the-server-said); Server errors on [PostgreSQL](postgres.md#server-errors), [SQLite](sqlite.md#server-errors), [DuckDB](duckdb.md#server-errors), [MySQL](mysql.md#server-errors), [SQL Server](mssql.md#server-errors) |
+| The server's error fields (`detail`, `hint`, `constraint`, ..), `s.info()`, `Sql.error_text(e)` | [What the server said](errors.md#what-the-server-said); Server errors on [PostgreSQL](postgres.md#server-errors), [SQLite](sqlite.md#server-errors), [DuckDB](duckdb.md#server-errors), [MySQL](mysql.md#server-errors), [SQL Server](mssql.md#server-errors) |
 | Several statements in one round trip (flights, `run_all!`) | [Sequences and round trips](queries.md#sequences-and-round-trips) |
 | A text of several statements (`Sql.Unchecked.script`) | [Scripts](queries.md#scripts) (the rules of the five engines); [SQLite](sqlite.md#scripts), [DuckDB](duckdb.md#scripts), [MySQL](mysql.md#scripts), [SQL Server](mssql.md#scripts) |
 | The health check `conn.ping!()` | [`ping!`](postgres.md#ping); [A health check](basic-webserver.md#a-health-check) |

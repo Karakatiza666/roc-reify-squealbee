@@ -51,6 +51,8 @@ Each row of the build tables has a program in `tests/must-not-compile/` (or `ext
 | `default_now` on a column that is not a `Sql.Timestamp` | `type mismatch` and `But default_now needs the first argument to be:` | Give the clock default to a `Sql.Timestamp` column | `tests/must-not-compile/default_now_not_timestamp.roc` |
 | `/` of two `Sql.Numeric` values | `missing method` and `doesn't have a div_by method` | Divide in Roc after the statement, with the scale you want; PostgreSQL chooses a quotient's scale by a rule of its own ([types](types.md#exact-decimals-of-any-size)) | `tests/must-not-compile/numeric_division.roc` |
 | A function that takes a query and a run-time value and filters with it (`\|q, id\| q.filter(\|p\| p.author == id)`) | `reified function captures a value` and `The chain ends in a value of type Sql.Query(Pg, Post), which is neither.` | Make the piece a row function that takes the value (`mine : Post, I64 -> Bool`) and call it in each statement's own lambda (`filter(\|p\| mine(p, id))`), or use a `Clause` ([Reusable pieces](queries.md#reusable-pieces)) | `tests/must-not-compile/fragment_capture.roc` |
+| `e.to_str()` or `e.info()` on a `Sql.Error` (code written for 0.0.2) | `missing method`, then `This to_str method is being called on a value whose type doesn't have that method.` and the union spelled out, ending `Server(Dialect.ServerError), Timeout(Str), Unsupported(Str)]` | Since 0.0.3 `Sql.Error` is a plain tag union with no methods (03 R495): write `Sql.error_text(e)`, and `s.info()` in an arm that matched `Server(s)` ([What the server said](#what-the-server-said)) | `tests/must-not-compile/error_text_method.roc` |
+| Code written for 0.0.2 that still tags the error of `conn.run!` (`.map_err(\|e\| Db(e))`, `? \|e\| Db(e)`), then reads it as a `Sql.Error` | `type mismatch`, then `[Db(Sql.Error), Server([Unique(_f)])]` and `But the function needs the first argument to be:` `Sql.Error` | Drop the tag: `conn.run!` gives `[Db(Sql.Error)]` since 0.0.3. While the error is only passed on or printed the leftover compiles, and prints as `Db(Db(..))`: search for `\|e\| Db(e)` | `tests/must-not-compile/conn_run_tagged_twice.roc` |
 | Code written for 0.0.1 that matches a server error: `Server(ForeignKey)`, `Server(Unique({ constraint }))` | `The first pattern in this match is incompatible.`, then for the record pattern `Hint: This record is missing the field: info`, and for the bare tag `RolledBack, Server([ForeignKey])` in the type the pattern needs | Since 0.0.2 each class carries a record with `info`, and a record pattern without `..` names every field: write `Server(ForeignKey(_))`, `Server(Unique({ constraint, .. }))`. With `..`, a field added later is not a break ([Run-time errors](#run-time-errors)) | `tests/must-not-compile/server_error_bare_tag.roc` |
 
 ## Refused translations
@@ -155,11 +157,12 @@ Every function that can fail with a `Sql.Error` gives it tagged, `Err(Db(e))` wi
 | To | Write |
 | --- | --- |
 | Match one class | `Err(Db(Server(Unique({ constraint, .. })))) =>` |
-| Log any database error | `Err(Db(e)) => e.to_str()` |
+| Read what the server said | `Err(Db(Server(s))) => s.info().code` |
+| Log any database error | `Err(Db(e)) => Sql.error_text(e)` |
 | Pass the result to a function that takes a bare `Sql.Error` (as `failed!` below) | `result.map_err(\|Db(e)\| e)` |
 | Compare in a test | `r == Err(Db(RolledBack))`. A comparison written for 0.0.2, `r == Err(RolledBack)`, still compiles and is never true |
 
-The table below names `e`, the error inside `Db(..)`.
+The table below names `e`, the error inside `Db(..)`. `Sql.Error` is a plain tag union (03 R495): it has no methods, so its text is the function `Sql.error_text(e)`, and the server's fields are `s.info()` on the `s` of `Server(s)`.
 
 | Error | When it comes | What to do |
 | --- | --- | --- |
@@ -226,10 +229,10 @@ On MySQL the classifier reads the names from the message into `schema`, `table`,
 
 | Function | Gives |
 | --- | --- |
-| `e.info()` | `Ok(info)` for a `Server(..)` error, `Err(NotServer)` for another error |
-| `e.to_str()` | The error as text for a log, one fact per line. For a server error, the first line has the code, the class with its key, and the message, then one line per field that is not empty: `server error 23505 (unique key "users_email_unique"): duplicate key value violates unique constraint "users_email_unique"`, `detail: Key (email)=(a@b.c) already exists.`, `table: public.users`. Every other error is one line (`connection error: ..`, `decode error in column "age": ..`) |
+| `s.info()`, on the `s` of `Server(s)` (a `Dialect.ServerError`) | The `info` of any class: `Err(Db(Server(s))) => s.info().code` |
+| `Sql.error_text(e)` | The error as text for a log, one fact per line. For a server error, the first line has the code, the class with its key, and the message, then one line per field that is not empty: `server error 23505 (unique key "users_email_unique"): duplicate key value violates unique constraint "users_email_unique"`, `detail: Key (email)=(a@b.c) already exists.`, `table: public.users`. Every other error is one line (`connection error: ..`, `decode error in column "age": ..`) |
 
-Write `to_str()` to a log, for a developer. Do not send it to a client, not even in an HTTP 500 body: the server's message and its fields can name tables, columns and values. To a user, show your own text for the class, and a generic text (such as `internal error`) for an error that is not the user's fault, as the shop example below does.
+Write `Sql.error_text(e)` to a log, for a developer. Do not send it to a client, not even in an HTTP 500 body: the server's message and its fields can name tables, columns and values. To a user, show your own text for the class, and a generic text (such as `internal error`) for an error that is not the user's fault, as the shop example below does.
 
 ### Which key a unique error is about
 
@@ -240,12 +243,12 @@ Write `to_str()` to a log, for a developer. Do not send it to a client, not even
 ## A unique key, a check or a foreign key is the client's fault: 409 with
 ## the shop's own text. Any other error is the server's: its whole text goes
 ## to the log (stderr), and the client gets a 500 with a generic body, since
-## `e.to_str()` can name tables, columns and values.
+## `Sql.error_text(e)` can name tables, columns and values.
 failed! : Sql.Error => (U16, Str)
 failed! = |e| match client_fault(e) {
 	Ok(text) => (409, problem(text))
 	Err(NotClients) => {
-		_ = Stderr.line!("internal error: ${e.to_str()}")
+		_ = Stderr.line!("internal error: ${Sql.error_text(e)}")
 		(500, problem("internal error"))
 	}
 }
