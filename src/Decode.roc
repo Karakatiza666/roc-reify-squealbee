@@ -147,8 +147,9 @@ Decode :: {}.{
 			}
 		}
 
-		## The text of an exact number (`Sql.Numeric`): `NUMERIC` as text
-		## (PostgreSQL), or an integer. A real is refused: its digits are not exact.
+		## The text of an exact number (`Sql.Numeric`): `NUMERIC` or `DECIMAL`
+		## as text with its scale (`3.37500`), or an integer (03 R409). A real is
+		## refused: its digits are not exact.
 		parse_decimal_text : Decode.Format, Decode.State -> Try({ value : Str, rest : Decode.State }, Decode.Problem)
 		parse_decimal_text = |_, state| {
 			t = take(state)?

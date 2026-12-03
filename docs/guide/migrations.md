@@ -183,12 +183,15 @@ A plugin's setup statements (`CREATE EXTENSION`, FTS5's `CREATE VIRTUAL TABLE`) 
 | --- | --- |
 | PostgreSQL | `CREATE TABLE`, `ADD COLUMN`, the `ALTER COLUMN` forms (type, `SET`/`DROP NOT NULL`, `SET`/`DROP DEFAULT`), `DROP CONSTRAINT` and `ADD ..` for keys and checks, `RENAME COLUMN`, `ALTER TABLE .. RENAME TO`, `ALTER TABLE .. SET SCHEMA`, `CREATE SCHEMA IF NOT EXISTS` |
 | SQLite | `CREATE TABLE .. STRICT`, `ADD COLUMN`, `DROP COLUMN` and `RENAME COLUMN` where SQLite allows them; any other change rebuilds the table (a new table, the rows copied, the old one dropped, the new one renamed, with foreign keys off around the transaction and `PRAGMA foreign_key_check` before `COMMIT`). A NOT NULL column with the clock as its default (`default_now`) is a rebuild: SQLite's `ADD COLUMN` takes a constant default only |
+| DuckDB | `ALTER TABLE` where DuckDB can change the table in place, else a copy of the table ([DuckDB](duckdb.md#migrations)) |
+| MySQL | `ALTER TABLE .. MODIFY COLUMN` with the whole column, `RENAME TABLE`, a foreign key with its own index; each DDL statement is a section of its own, with no transaction ([MySQL](mysql.md#migrations)) |
+| SQL Server | `ALTER TABLE .. ALTER COLUMN` with the column's default and indexes dropped first and made again, `EXEC sp_rename` for renames ([SQL Server](mssql.md#migrations)) |
 
 A person must decide: a NOT NULL column with no default on a table with rows (`-- reify: edit`), a type change that can lose values, and a dropped column or table (`KeepData`, the default, keeps it until a `--drop` plan). A dropped and an added column of the same type is a `MaybeRenamed` warning: plan it with `--rename`.
 
-### Tables of schemas (PostgreSQL)
+### Tables of schemas
 
-A table of `Sql.table_in("app", "users")` is `"app"."users"` in the snapshot and in every statement of a plan ([schemas](postgres.md#schemas-and-search_path)). Its identity is the schema and the name: `app.users` and `audit.users` are two tables.
+A table of `Sql.table_in("app", "users")` is `"app"."users"` in the snapshot and in every statement of a plan, on each dialect with the capability `schemas`: PostgreSQL ([schemas](postgres.md#schemas-and-search_path)), DuckDB ([schemas](duckdb.md#schemas)), MySQL, where a schema is a database ([schemas](mysql.md#schemas)), and SQL Server ([schemas](mssql.md#schemas)). SQLite has none. Its identity is the schema and the name: `app.users` and `audit.users` are two tables. The rows below are PostgreSQL's; the next table gives the other dialects'.
 
 | Change | The plan writes |
 | --- | --- |
@@ -197,6 +200,14 @@ A table of `Sql.table_in("app", "users")` is `"app"."users"` in the snapshot and
 | Moved and renamed | `--rename-table app.users=audit.people`: `SET SCHEMA`, then `ALTER TABLE "audit"."users" RENAME TO "people"` |
 | A column of a table of a schema renamed | `--rename app.users.email=mail`: the column is after the last `.` |
 
-A table of a schema cannot move to the session's schema in a plan: `--rename-table app.users=users` is refused, since the session's schema has no name in the plan. The other way, `--rename-table users=app.users`, is `SET SCHEMA "app"`.
+A table of a schema cannot move to the session's schema in a plan on PostgreSQL: `--rename-table app.users=users` is refused, since the session's schema has no name in the plan. The other way, `--rename-table users=app.users`, is `SET SCHEMA "app"`.
+
+| Change | DuckDB | MySQL | SQL Server |
+| --- | --- | --- | --- |
+| The first table of a schema | `CREATE SCHEMA IF NOT EXISTS "app"` | `` CREATE DATABASE IF NOT EXISTS `app` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin ``; a plan never drops a database | `IF SCHEMA_ID(N'app') IS NULL EXEC(N'CREATE SCHEMA [app]')` (`CREATE SCHEMA` must be first in its batch) |
+| A table moved to another schema, with `--rename-table` | The plan fails: DuckDB has no `ALTER TABLE .. SET SCHEMA`. Without the rename, a drop and a create, with the warning about the rows | `` RENAME TABLE `app`.`users` TO `audit`.`users` ``, also when the name changes; the rows stay | `ALTER SCHEMA [audit] TRANSFER [app].[users]`, then `sp_rename` when the name changes. A move to the session's schema works (through `SCHEMA_NAME()`) |
+| A foreign key to a table of another schema | Refused when the schema is evaluated | Allowed; a key from a table of `Sql.table_in` to one of `Sql.table` is refused | Allowed |
+| An identity column | A sequence in the table's schema | `AUTO_INCREMENT` | A sequence in the session's schema: two tables of one name in two schemas cannot both have an identity |
+| The history table and the lock | The session's schema | `DATABASE()` | The session's schema |
 
 `Sql.create(schema)` is for tests and throwaway databases.

@@ -2,6 +2,8 @@
 
 The dialect `Sqlite` writes SQL for SQLite 3.37 and newer. Its database type is `Sqlite.Db({})`. The drivers are `SqliteCli` (basic-cli) and `SqliteServer` (basic-webserver). Each session starts with `PRAGMA foreign_keys = ON`. Placeholders are `?1`, `?2`, ..; one value used twice is one placeholder.
 
+Each gap of releases 0.0.2 and 0.0.3 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
+
 ## What is different
 
 | Item | On SQLite | What to do |
@@ -10,6 +12,9 @@ The dialect `Sqlite` writes SQL for SQLite 3.37 and newer. Its database type is 
 | `Dec`, `Sql.Numeric` | No exact decimal type: a `Dec` or `Sql.Numeric` column, literal or capture stops the build ([below](#exact-decimals)) | Store an `I64` in fixed units (cents), or an `F64` |
 | Dates and times | Text of one fixed width, so text order is time order ([Types](types.md#dates-and-times-on-sqlite)) | Write dates through the package, or in its form |
 | `Postgres.Timestamptz` | No column type: the build stops | Store a `Sql.Timestamp` in UTC |
+| Native enum and domain types | None: `Postgres.native_types` in the config stops the build (`` plugin conflict: the plugin native_types (`Postgres.native_types`) is for PostgreSQL; sqlite has no native enum or domain types ``). The message names PostgreSQL only, but DuckDB and MySQL take the plugin too ([types](types.md#native-enum-and-domain-columns)) | Use a tag union without payloads: a `TEXT` column with a `CHECK` of its names |
+| Schemas | No capability `schemas`: `Sql.table_in` does not compile. An attached database (`ATTACH`) is per connection and holds no foreign key to another file | Keep the tables in one database file, with `Sql.table` |
+| Lists | No array type: a `List(a)` column stops the build (`an array type`) | Use `Sql.JsonOf(List(a))` |
 | `DEFAULT` in `VALUES` | None. A `?:` field that a row leaves out is left out of its statement, so rows of other shapes go in other statements, all in one transaction | Nothing |
 | Upsert with a repeated key | SQLite itself applies two source rows with one key in turn, with no error (PostgreSQL fails with 21000). The package closes this. A literal multi-row `on_conflict` (`DO UPDATE`), or one of `insert_from`, gets a guard: the rows go in a CTE `reify_src`, and the statement fails when two rows have one key: `Server(Other({ code: "1", message: "integer overflow" }))`, with nothing kept. Captured rows (`insert_many` of a list value) are checked before any statement: `Err(Unsupported("reify: ON CONFLICT DO UPDATE would change one row twice"))`. A row with a `NULL` key is not counted (03 R168) | Send each key once. The error text differs from PostgreSQL's (`cannot affect row a second time`, 21000), but on both engines the statement fails and keeps nothing |
 | Upsert of literal rows of two shapes | A literal multi-row `on_conflict` whose rows leave out different `?:` fields would be two statements, so a key repeated across them would be applied in turn. It stops the build: `an upsert whose rows become more than one statement; give the rows as a list has no form on sqlite` (03 R176). `on_conflict_ignore` (`DO NOTHING`) is not refused: two statements keep the first row, as one does | Give the rows as a list that the program captures (`insert_many(t, rows)`, checked when it runs), or give every row the same fields |

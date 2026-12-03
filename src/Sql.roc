@@ -293,10 +293,11 @@ Sql :: {}.{
 
 	## A handle for the table `name` in the schema `schema`: `"app"."users"`
 	## in every statement, its DDL and the migration plans (03 R304). A table
-	## of `Sql.table` has no schema: the session's `search_path` finds it.
-	## Needs the capability `schemas` (PostgreSQL, DuckDB, MySQL, SQL Server). An empty schema, or a
-	## byte 0 in either name, stops the build (a table handle is a top-level
-	## constant).
+	## of `Sql.table` has no schema: the session's schema finds it
+	## (PostgreSQL's `search_path`). Needs the capability `schemas`:
+	## PostgreSQL, DuckDB, MySQL (where a schema is a database) and SQL Server
+	## (03 R402); SQLite has none. An empty schema, or a byte 0 in either
+	## name, stops the build (a table handle is a top-level constant).
 	##
 	## audit_log : Sql.Table(Pg, Entry, NewEntry)
 	## audit_log = Sql.table_in("audit", "log")
@@ -616,11 +617,13 @@ Sql :: {}.{
 	## Which key of `schema` a unique violation is about (03 R270): the table
 	## and the columns of the primary key, `unique` or `unique_index` that a
 	## `Server(Unique({ constraint, .. }))` names, the same on every dialect.
-	## When the server names the table (PostgreSQL), a key of that table is
-	## preferred. It
-	## reads the names that the package gives keys in DDL (`<t>_pkey`,
-	## `<t>_<columns>_unique`), MySQL's `<t>.PRIMARY` and SQLite's
-	## `<t>.<column>` list. DuckDB names no key (03 R137) but its columns: the one key with exactly those columns, else `Unnamed` (R401). A key
+	## When the error's `info` names the table (every engine but DuckDB; with
+	## its schema on PostgreSQL and SQL Server), a key of that table is
+	## preferred. It reads the names that the package gives keys in DDL
+	## (`<t>_pkey`, `<t>_<columns>_unique`), MySQL's `<t>.PRIMARY` and
+	## SQLite's `<t>.<column>` list. DuckDB names no key (03 R137) but its
+	## columns: the one key with exactly those columns, else `Unnamed`
+	## (R401). A key
 	## that the schema does not define, such as an index made by hand, is
 	## `NotInSchema` with the engine's name; another error is `NotUnique`.
 	## A table of `Sql.table_in` is `table: "<schema>.<name>"`.
@@ -899,8 +902,14 @@ Sql :: {}.{
 	## `Dec`'s 18 places or 20 integer digits do not fit. In a lambda: `+`, `-`,
 	## `*`, unary `-`, the comparisons and `round_to`, with PostgreSQL's scales,
 	## so plain Roc gives what the database gives; there is no `/` (03 R299).
-	## PostgreSQL only for now: the other dialects refuse it without
-	## `Def.numeric`.
+	##
+	## On DuckDB, MySQL and SQL Server a column needs `Def.numeric` and is
+	## `DECIMAL(p, s)` (precision at most 38; MySQL 65 and scale 30), and a
+	## captured value is bound in the engine's widest form (`DECIMAL(38, 18)`;
+	## MySQL `DECIMAL(65, 30)`): a value that does not fit is a `Bind` error,
+	## never rounded (03 R406, R407). Some operations have no exact form there
+	## and stop the build: `*` on MySQL; `+`, `-`, `*` and `round_to` on SQL
+	## Server (03 R408). SQLite has no exact decimal type: refused (03 R411).
 	Numeric :: { value : Decimal }.{
 
 		## The number from its text, `-12.340`: a sign, digits, a point.
@@ -968,7 +977,8 @@ Sql :: {}.{
 		to_inspect : Sql.Numeric -> Str
 		to_inspect = |x| x.to_str()
 
-		## A captured number binds as its text, cast to `NUMERIC`.
+		## A captured number binds as its text, cast to `NUMERIC` (PostgreSQL)
+		## or to the dialect's widest `DECIMAL` (`Spec.numeric_any`, 03 R407).
 		encoder_for : Bind.Format -> (Sql.Numeric, List(U8) -> Try(List(U8), []))
 		encoder_for = |_| |Numeric.(x), out| Bind.Format.encode_str(x.value.to_str(), out)
 
@@ -1430,7 +1440,8 @@ Sql :: {}.{
 		## A column that is missing or does not fit its field is a `Decode`
 		## error when the statement runs. Before any row is read, two columns
 		## of one name are a `Decode` error; when the driver gives the reply's
-		## columns (PostgreSQL), so are a field with no column and a column
+		## columns (the PostgreSQL drivers; a driver of DuckDB, MySQL or SQL
+		## Server can, 03 R421), so are a field with no column and a column
 		## whose type the field cannot read, also when there are no rows (03 R302).
 		query : Sql.Unchecked.Raw -> Sql.Prepared(Sql.Db(d, c), List(row)) where [d.Sql.Dialect, row.Sql.Readable]
 		query = |raw| {
@@ -1444,7 +1455,7 @@ Sql :: {}.{
 
 		## Rows read as they come (03 R301): the column names in order, and
 		## each row's cells by name. `columns` is the reply's columns when the
-		## driver gives them (PostgreSQL), else the names of the first row
+		## driver gives them (PostgreSQL; 03 R421), else the names of the first row
 		## (none for a reply with no rows).
 		Rows : { columns : List(Str), rows : List(Dialect.Row) }
 
@@ -1517,7 +1528,11 @@ Sql :: {}.{
 		## in a string or a function body is safe). For seeds, fixtures and
 		## dumps. Outside a transaction the statements are one implicit
 		## transaction unless the text has its own `BEGIN` and `COMMIT`. A
-		## driver whose connection has no `script!` gives `Unsupported`.
+		## driver whose connection has no `script!` gives `Unsupported`. On
+		## the other engines the driver's `script!` sends the text, and the
+		## engine's rules apply (03 R418, R419): SQLite and DuckDB keep the
+		## statements before a failure, MySQL commits each DDL statement, and
+		## SQL Server runs it as one batch (no `GO`).
 		##
 		## ```roc
 		## seed : Sql.Prepared(Pg, {})
@@ -3194,7 +3209,11 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## (PostgreSQL checks them: a value with more places is rounded to `s`, one
 	## with more than `p - s` integer digits is an error). A precision from 1
 	## to 1000 and a scale up to the precision; the column may be nullable:
-	## `.numeric(|o| o.total, 12, 2)`.
+	## `.numeric(|o| o.total, 12, 2)`. DuckDB and SQL Server write
+	## `DECIMAL(p, s)` with a precision of at most 38, MySQL with a precision
+	## of at most 65 and a scale of at most 30; a larger one stops the build,
+	## never clamped, except `(39, 18)`, `Dec`'s form (`DECIMAL(38, 18)` on
+	## DuckDB and SQL Server, 03 R406). SQLite refuses every `Sql.Numeric`.
 	numeric : Sql.Def(db, row, new), Code(row -> v), U16, U16 -> Sql.Def(db, row, new)
 	numeric = |SqlDef.(d), path, precision, scale| {
 		env = stored_env(d.cfg, "the column of `numeric`")

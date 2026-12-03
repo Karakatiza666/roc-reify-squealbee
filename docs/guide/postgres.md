@@ -119,7 +119,7 @@ history = |email| Sql.from(users).join(entries, |u, e| e.user == u.id).filter(|(
 - The names the package gives keys and indexes (`users_pkey`, `users_email_unique`, `entries_user_fkey`) use the bare table name: they live in the table's schema, so `app.users` and `audit.users` may both have a `users_email_unique`.
 - `Sql.unique_columns` names a table of a schema `app.users`. When two tables of the list have the key name the server reports, the schema and table of the error (`info.schema`, `info.table`) decide.
 - A table's identity is its schema and its name. Warnings, drift and the plan tool's renames write it `app.users`.
-- A plan that makes the first table of a schema writes `CREATE SCHEMA IF NOT EXISTS "app"` before it. A plan never drops a schema ([Migrations](migrations.md#tables-of-schemas-postgresql)).
+- A plan that makes the first table of a schema writes `CREATE SCHEMA IF NOT EXISTS "app"` before it. A plan never drops a schema ([Migrations](migrations.md#tables-of-schemas)).
 - `verify!` reads every schema but PostgreSQL's own, and compares the tables of the session's schema (`current_schema()`, where the tables of `Sql.table` are) and of the schemas the definitions name. A table of another schema is not drift.
 - Plugin transforms (soft delete, tenancy) see a table by its bare name: a shape of `users` applies to `app.users` and `audit.users` alike.
 - A CTE has no schema: a `Sql.table_in` handle given to `with_cte` is refused.

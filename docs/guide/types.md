@@ -16,15 +16,15 @@ The column type of each Roc type, for each dialect. Where a SQL type holds more 
 | `Str` | `TEXT` | `TEXT` | `VARCHAR` | `LONGTEXT`; `VARCHAR(255)` in a key or an index | `NVARCHAR(MAX)`; `NVARCHAR(450)` in a key or an index |
 | `List(U8)` | `BYTEA` | `BLOB` | `BLOB` | `LONGBLOB`; `VARBINARY(255)` in a key or an index | `VARBINARY(MAX)`; `VARBINARY(900)` in a key or an index |
 | A tag union with no payloads | `TEXT` with a `CHECK` of the tag names | The same | `VARCHAR` with the same `CHECK` | `VARCHAR(n)` with the same `CHECK`, `n` the longest name | `NVARCHAR(n)` with the same `CHECK`, `n` the longest name |
-| A type of your own mapped by `Postgres.native_type` | The database's enum or domain, with no `CHECK` ([below](#native-enum-and-domain-columns)) | Refused | Refused | Refused | Refused |
+| A type of your own mapped by `Postgres.native_type` (MySQL: `Mysql.enum_type`) | The database's enum or domain, with no `CHECK` ([below](#native-enum-and-domain-columns)) | Refused: the config does not compile | An enum of `CREATE TYPE .. AS ENUM`, named in DDL (`mood`) ([DuckDB](duckdb.md#native-enum-types)) | The inline `ENUM('Calm','Happy')` of the column ([MySQL](mysql.md#native-enum-columns)) | Refused: the config does not compile |
 | `Sql.Date` | `DATE` | `TEXT` in the package's fixed-width form | `DATE` | `DATE` | `DATE` |
 | `Sql.Time` | `TIME` | The same | `TIME` | `TIME(6)` | `TIME(6)` |
 | `Sql.Timestamp` | `TIMESTAMP` | The same | `TIMESTAMP` | `DATETIME(6)` | `DATETIME2(6)` |
 | `Postgres.Timestamptz` | `TIMESTAMPTZ` | Refused | `TIMESTAMPTZ` | Refused | Refused |
 | `Sql.Uuid` | `UUID` | `TEXT` | `UUID` | `CHAR(36)` | `CHAR(36)` |
-| `Sql.Numeric` | `NUMERIC`; `NUMERIC(p, s)` with `Def.numeric` ([below](#exact-decimals-of-any-size)) | Refused | Not yet: refused without `Def.numeric` | Not yet, as DuckDB | Not yet, as DuckDB |
+| `Sql.Numeric` | `NUMERIC`; `NUMERIC(p, s)` with `Def.numeric` ([below](#exact-decimals-of-any-size)) | Refused | `DECIMAL(p, s)` with `Def.numeric`, `p` at most 38; refused without it ([DuckDB](duckdb.md#exact-decimals)) | `DECIMAL(p, s)` with `Def.numeric`, `p` at most 65, `s` at most 30; refused without it ([MySQL](mysql.md#exact-decimals)) | As DuckDB ([SQL Server](mssql.md#exact-decimals)) |
 | `Sql.JsonOf(a)` | `JSONB` | `TEXT` with `CHECK (json_valid(..))`, which needs `json1` | `JSON` | `JSON` | `NVARCHAR(MAX)` with `CHECK (ISJSON(..) = 1)` |
-| A list of an item type that needs no `CHECK`: `List(I64)`, `List(Str)`, `List(Bool)`, `List(F64)`, `List(Sql.Date)`, .. | An array: `BIGINT[]`, `TEXT[]`, ..; reads back as a `List` ([below](#lists-on-postgresql)) | Refused: use `Sql.JsonOf(List(a))` | An array, as PostgreSQL (`VARCHAR[]`, ..); not read back yet | Refused, as SQLite | Refused, as SQLite |
+| A list of an item type that needs no `CHECK`: `List(I64)`, `List(Str)`, `List(Bool)`, `List(F64)`, `List(Sql.Date)`, .. | An array: `BIGINT[]`, `TEXT[]`, ..; reads back as a `List` ([below](#lists-on-postgresql)) | Refused: use `Sql.JsonOf(List(a))` | An array, as PostgreSQL (`VARCHAR[]`, ..); reads back as a `List` ([DuckDB](duckdb.md#lists)) | Refused, as SQLite | Refused, as SQLite |
 
 On MySQL and SQL Server a text column has a binary collation (`utf8mb4_0900_bin`, `Latin1_General_100_BIN2`), so `'a' = 'A'` is false there, as in Roc. On SQLite and DuckDB text compares by its bytes. On PostgreSQL a text column takes the database's collation: `=` is exact, but `<` and `ORDER BY` follow the collation's locale, so text sorts as in Roc only in a database made with the `C` locale (`initdb --locale=C`, or `CREATE DATABASE .. LOCALE 'C' TEMPLATE template0`). See [PostgreSQL](postgres.md#text-order-follows-the-databases-collation).
 
@@ -46,7 +46,11 @@ Refused on every dialect: `U64`, `I128`, `U128`, records, tuples, unions with pa
 | `Bool` | MySQL, SQL Server | A `TINYINT` with `CHECK (.. IN (0, 1))` on MySQL, a `BIT` on SQL Server. A query reads it as a Roc `Bool`, as on the other dialects | Nothing |
 | `Sql.JsonOf(a)` | SQL Server | Text with an `ISJSON` check; MySQL and DuckDB have a JSON type | Nothing |
 | Lists | SQLite, MySQL, SQL Server | No array type: a list column stops the build | Use `Sql.JsonOf(List(a))` |
-| `Sql.Numeric` | SQLite, DuckDB, MySQL, SQL Server | Not designed yet: a `Sql.Numeric` column or captured value without `Def.numeric` stops the build. With `Def.numeric`, DuckDB, MySQL and SQL Server write `DECIMAL(p, s)` in DDL, but a captured value is still refused | Use it on PostgreSQL; elsewhere a `Dec` |
+| Native enum types | SQLite, SQL Server | None: `Postgres.native_types` in the config stops the build (SQL Server cannot `CAST` to an alias type) | Use a tag union without payloads (a `CHECK` of its names) |
+| `Sql.Numeric` column | DuckDB, MySQL, SQL Server | Needs `Def.numeric(c, p, s)`: `DECIMAL(p, s)`, refused above the engine's limit (38; MySQL 65 and scale 30), never clamped. `(39, 18)` is `Dec`'s form, `DECIMAL(38, 18)` on DuckDB and SQL Server | Give each `Sql.Numeric` column its precision and scale |
+| A captured `Sql.Numeric` | DuckDB, MySQL, SQL Server | Bound in the engine's widest form: `DECIMAL(38, 18)` (MySQL `DECIMAL(65, 30)`). A value with more places or integer digits is a `Bind` error before anything is sent, never rounded | Round it in Roc first, or compare in Roc after the read |
+| `Sql.Numeric` arithmetic in a lambda | MySQL, SQL Server | MySQL refuses `*` and a `round_to` whose places are captured; SQL Server refuses `+`, `-`, `*` and `round_to` (comparisons and unary `-` stay). The build stops; MySQL's `round_to` with captured places when the statement renders ([below](#exact-decimals-on-the-other-dialects)) | Do the arithmetic in Roc after the read, or use `Dec` |
+| `Sql.Numeric` | SQLite | No exact decimal type: every `Sql.Numeric` stops the build | Store an `I64` in fixed units (cents), or an `F64` |
 
 The dialect pages give the other differences ([DuckDB](duckdb.md), [MySQL](mysql.md), [SQL Server](mssql.md)).
 
@@ -71,7 +75,7 @@ expect Postgres.Timestamptz.from_str("2026-11-25T10:00:00").is_err()
 
 ## Exact decimals of any size
 
-`Sql.Numeric` is PostgreSQL's `numeric`: an exact number of any size that keeps its scale (`1.50` has two places). Use it where `Dec`'s 18 places or 20 integer digits do not fit, or where the scale is part of the value (money). The column is `NUMERIC`, of any precision; `Def.numeric(|r| r.total, 12, 2)` makes it `NUMERIC(12, 2)`, and PostgreSQL then rounds a value with more places to 2 and refuses one with more than 10 integer digits.
+`Sql.Numeric` is PostgreSQL's `numeric`: an exact number of any size that keeps its scale (`1.50` has two places). Use it where `Dec`'s 18 places or 20 integer digits do not fit, or where the scale is part of the value (money). The column is `NUMERIC`, of any precision; `Def.numeric(|r| r.total, 12, 2)` makes it `NUMERIC(12, 2)`, and PostgreSQL then rounds a value with more places to 2 and refuses one with more than 10 integer digits. DuckDB, MySQL and SQL Server need `Def.numeric` and refuse some operations; SQLite has no form ([Exact decimals on the other dialects](#exact-decimals-on-the-other-dialects)).
 
 <!-- snippet: docs/guide/snippets/numeric.roc#table -->
 ```roc
@@ -121,6 +125,26 @@ expect Sql.Numeric.from_str("1e3").is_err()
 ```
 
 A captured value binds as its text, `$1::NUMERIC`. PostgreSQL's `NaN` and `Infinity` are not `Sql.Numeric` values: reading one is a `Decode` error. PostgreSQL has no negative zero, and neither has `Sql.Numeric`: `-0.00` is `0.00`. A nested list (a list field read from another table) cannot hold a `Sql.Numeric`: the build stops (`the column type Sql.Numeric in a nested list has no form yet`), as for a `Dec`. A list column of `Sql.Numeric` (`NUMERIC[]`) reads back exactly ([Lists on PostgreSQL](#lists-on-postgresql)).
+
+## Exact decimals on the other dialects
+
+DuckDB, MySQL and SQL Server have `DECIMAL(p, s)` and no `NUMERIC` of any precision, and their arithmetic does not always give PostgreSQL's (and Roc's) result. So a `Sql.Numeric` column needs `Def.numeric(c, p, s)` there, a captured value takes one fixed form, and each operation that the engine gets wrong is refused (03 R406 to R411):
+
+| Item | PostgreSQL | DuckDB | MySQL | SQL Server | SQLite |
+| --- | --- | --- | --- | --- | --- |
+| A column | `NUMERIC`, or `NUMERIC(p, s)` | `DECIMAL(p, s)`, `p` at most 38 | `DECIMAL(p, s)`, `p` at most 65, `s` at most 30 | `DECIMAL(p, s)`, `p` at most 38 | Refused |
+| Without `Def.numeric` | `NUMERIC` | Refused | Refused | Refused | Refused |
+| `Def.numeric(c, 39, 18)` | `NUMERIC(39, 18)` | `DECIMAL(38, 18)`, as `Dec` | `DECIMAL(39, 18)` | `DECIMAL(38, 18)`, as `Dec` | Refused, with `Dec`'s text |
+| A captured value | `$1::NUMERIC` | `$1::DECIMAL(38, 18)` | `CAST(? AS DECIMAL(65, 30))` | `CAST(@p1 AS DECIMAL(38, 18))` | Refused |
+| A captured value that does not fit | None | More than 18 places or 20 integer digits: a `Bind` error, nothing sent, never rounded | More than 30 places or 35 integer digits: the same | As DuckDB | |
+| `==`, `<`, `<=`, `>`, `>=` | Yes | Yes | Yes | Yes | |
+| `+`, `-` | Yes | Yes | Yes (an overflow is error 1690) | Refused | |
+| Unary `-` | Yes | Yes | Yes | Yes | |
+| `*` | Yes | Yes (a scale above 38 is an error) | Refused | Refused | |
+| `round_to(x, s)` | Yes | Yes | Yes when `s` is a number in the code; refused when it is captured | Refused | |
+| A cell | Text or an integer | The driver gives `Text` of the digits with the scale (`3.37500`), or `Int`; a `Real` is a `Decode` error | The same | The same | |
+
+A refused operation stops the build with `` `Sql.Numeric.times` has no exact form on mysql: .. `` ([errors](errors.md#refused-translations)): do the arithmetic in Roc after the read (`Sql.Numeric` is exact there), or use `Dec`. On DuckDB a captured value has 18 places, so `price * k` has the scale of `price` plus 18: an equal value with another text ([DuckDB](duckdb.md#exact-decimals)). Each dialect page has the details: [DuckDB](duckdb.md#exact-decimals), [MySQL](mysql.md#exact-decimals), [SQL Server](mssql.md#exact-decimals), [SQLite](sqlite.md#exact-decimals).
 
 ## Native enum and domain columns
 
@@ -245,7 +269,16 @@ in_mood = |m| Sql.from(people).filter(|p| p.mood == m).select(|p| p.id).ready()
 | An enum's tag names are its labels exactly, and its `encoder_for` and `parser_for` write and read the label as text (`Sql.bind_text`, `parse_str`); a domain's read its base type (`parse_i32`) | A derived codec of an opaque type has no parameter form (`Bind({ message: "this value has no SQL parameter form", .. })`) |
 | An enum with a label that is not a tag name (`in_progress`) is an opaque `Str` with its own `parser_for` and `encoder_for` (`Sql.bind_text`) | A label mapping is not designed yet; `MigrateCli import` writes such a type ([Migrations](migrations.md#start-from-an-existing-database)) |
 | `name` is the SQL name as `format_type` writes it: `mood`, or `app.task_state` for a type outside the session's `search_path` | `verify!` compares the column's type in that form |
-| PostgreSQL only: on another dialect the config does not compile (`plugin conflict: the plugin native_types ..`) | Only PostgreSQL has these types in the package |
+| PostgreSQL, DuckDB and MySQL take the plugin; on SQLite and SQL Server the config does not compile (`plugin conflict: the plugin native_types ..`) | SQLite has no such types; SQL Server has no enums and cannot `CAST` to an alias type (03 R415) |
+
+On the other dialects:
+
+| Dialect | Native types |
+| --- | --- |
+| PostgreSQL | Enums and domains, as above |
+| DuckDB | Enums: `Postgres.native_type` and `Postgres.native_types` as on PostgreSQL, with `CREATE TYPE .. AS ENUM` as the setup statement; a slot is `$1::mood`. No domains: DuckDB's alias types read back as their base type, so `verify!` would report them ([DuckDB](duckdb.md#native-enum-types)) |
+| MySQL | The column's own `ENUM('..')`: `Mysql.enum_type(proxy, labels, Code.prim(T.is_eq))` in `Postgres.native_types(types, [])`, with no setup statement; a captured value binds as its label ([MySQL](mysql.md#native-enum-columns)) |
+| SQLite, SQL Server | None: the config does not compile ([errors](errors.md#schema-and-config-checks)). SQLite's message still says the plugin is for PostgreSQL only; DuckDB and MySQL take it too |
 
 The setup statements are not in the snapshot or a plan. `Sql.setup({})` runs them (for tests); a migration file holds them by hand, at its top, as for a plugin ([Migrations](migrations.md#plugin-setup-statements)). A label added to an enum later (`ALTER TYPE .. ADD VALUE`) is a hand-written statement too, and it cannot be used in the transaction that adds it.
 
@@ -260,6 +293,8 @@ A list column is an array (`BIGINT[]`, `TEXT[]`, `BOOLEAN[]`, `DOUBLE PRECISION[
 | A two-dimensional array, an array with bounds (`[2:3]={..}`), a float `NaN` or `Infinity` element | A `Decode` error that names the column: JSON has no form for them |
 
 A `Str` read from an array column gets the JSON text (`["a","b"]`), not PostgreSQL's (`{a,b}`).
+
+DuckDB's list columns (`T[]`) work the same way: a captured list is bound as JSON text and cast, and the driver gives a `LIST` cell as the text of a JSON array ([DuckDB](duckdb.md#lists)). SQLite, MySQL and SQL Server have no array type: use `Sql.JsonOf(List(a))`.
 
 ## The text of dates and times
 

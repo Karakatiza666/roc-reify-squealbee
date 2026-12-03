@@ -47,16 +47,16 @@ The [guide index](docs/guide/README.md) lists every section of every page. The [
 | [Setup](docs/guide/setup.md) | The compiler, the bundles and their URLs, database types, connect, notes on this compiler |
 | [Queries](docs/guide/queries.md) | Reads, joins, aggregates, subqueries, run-time values, shared bases, dynamic statements, raw SQL (`Sql.Unchecked`) |
 | [Writes](docs/guide/writes.md) | Insert, upsert, update, delete, returning |
-| [Types](docs/guide/types.md) | Column types for each dialect, `Postgres.Timestamptz`, dates on SQLite |
+| [Types](docs/guide/types.md) | Column types for each dialect, `Postgres.Timestamptz`, `Sql.Numeric` on each dialect, native enum columns, lists, dates on SQLite |
 | [Transactions](docs/guide/transactions.md) | `transaction!`, savepoints, retries, the outer `Conn` |
 | [Migrations](docs/guide/migrations.md) | Snapshot and files, the CI check, deploy, `no-transaction` sections, plugin setup |
 | [Plugins](docs/guide/plugins.md) | Plugin fields, shapes, the schema module, setup statements, config checks |
-| [SQLite](docs/guide/sqlite.md) | What differs on SQLite: the capabilities `json1` and `right_join`, no `Dec`, no `DEFAULT` in `VALUES`, the guard of an upsert with a repeated key, rebuild migrations |
-| [Dialects and drivers](docs/guide/dialects.md) | No driver for DuckDB, MySQL and SQL Server: a driver of your own or `to_sql()`; what a dialect of your own gives (`Spec`, `Adapter`, `Migrations`) |
+| [SQLite](docs/guide/sqlite.md) | What differs on SQLite: the capabilities `json1` and `right_join`, no `Dec`, no `DEFAULT` in `VALUES`, the guard of an upsert with a repeated key, rebuild migrations, server errors, scripts, no `Sql.Numeric` |
+| [Dialects and drivers](docs/guide/dialects.md) | No driver for DuckDB, MySQL and SQL Server: a driver of your own or `to_sql()`; the 17 gaps of releases 0.0.2 and 0.0.3 on each dialect; what a dialect of your own gives (`Spec`, `Adapter`, `Migrations`) |
 | [PostgreSQL driver](docs/guide/postgres.md) | TLS, login methods, SCRAM, errors, timeouts, the busy guard, drivers of your own |
-| [DuckDB](docs/guide/duckdb.md) | What differs on DuckDB 2.0.1: one writer process, no savepoints, aborted transactions, foreign key actions, identity as a sequence, upserts, migrations that copy a table |
-| [MySQL](docs/guide/mysql.md) | What differs on MySQL 8.4: `Sql.create` and not `Sql.schema_text`, no `RETURNING`, `on_duplicate_key` on any unique key, binary text, long key values, DDL that is not transactional and what to do after a failed section |
-| [SQL Server](docs/guide/mssql.md) | What differs on SQL Server 2022: trailing spaces in text comparison (the one exception), `OUTPUT` and `MERGE`, identity as a sequence, no read-only transaction, transactional migrations with `sp_getapplock` |
+| [DuckDB](docs/guide/duckdb.md) | What differs on DuckDB 2.0.1: one writer process, no savepoints, aborted transactions, foreign key actions, identity as a sequence, upserts, migrations that copy a table, server errors, schemas, `DECIMAL`, lists, enums, scripts |
+| [MySQL](docs/guide/mysql.md) | What differs on MySQL 8.4: `Sql.create` and not `Sql.schema_text`, no `RETURNING`, `on_duplicate_key` on any unique key, binary text, long key values, DDL that is not transactional and what to do after a failed section, server errors, schemas as databases, `DECIMAL`, `Mysql.enum_type`, scripts |
+| [SQL Server](docs/guide/mssql.md) | What differs on SQL Server 2022: trailing spaces in text comparison (the one exception), `OUTPUT` and `MERGE`, identity as a sequence, no read-only transaction, transactional migrations with `sp_getapplock`, server errors, schemas, `DECIMAL`, scripts |
 | [basic-webserver](docs/guide/basic-webserver.md) | One `Conn` per request, 64 streams, `max_handlers`, crashes, the nonce |
 | [Errors](docs/guide/errors.md) | Every build-time error with its message and fix; the run-time errors |
 

@@ -847,8 +847,11 @@ Dialect :: {}.{
 	## (`users.email`); DuckDB names none, so it is `""` (03 R137).
 	## `Sql.unique_columns` maps each to the schema's table and columns.
 	## `ForeignKey` and `Check` name the constraint, `NotNull` the column,
-	## where the engine says them (PostgreSQL always; SQLite a check's name
-	## and a column; the others `""` for now).
+	## where the engine says them. PostgreSQL's drivers give every field;
+	## on the other engines the classifier fills the empty `info` fields
+	## (`schema`, `table`, `column`, `constraint`, `detail`) from the English
+	## message (03 R397, R398): names stay `""` where the message has none
+	## (DuckDB never names a constraint, SQLite never names a foreign key).
 	ServerError : [
 		Unique({ constraint : Str, info : Dialect.ServerInfo }),
 		ForeignKey({ constraint : Str, info : Dialect.ServerInfo }),
