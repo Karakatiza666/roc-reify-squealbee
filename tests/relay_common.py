@@ -21,7 +21,7 @@ with no values, `Dialect.Connection.script!`, 03 R419). A request is
   "InTransaction"   (the busy guard of 03 Q5: an unpinned request on a
                      connection inside a transaction)
 
-The pipe driver of tests/e2e/dialects.roc parses each answer straight into
+The pipe driver of tests/e2e/dialects_<engine>.roc parses each answer straight into
 the `Dialect` records, so every field given here reaches `Sql.Error.info`
 and the reply check. A script runs through the connection's `script(text)`,
 which returns an answer (`script_reply()` or `server(..)`); a relay whose

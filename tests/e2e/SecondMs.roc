@@ -1,7 +1,7 @@
 import sql.Sql
 import sql.Mssql
 
-## The SQL Server checks of tests/e2e/dialects.roc (`dialects ms`, through
+## The SQL Server checks of tests/e2e/dialects_ms.roc (`dialects_ms ms`, through
 ## tests/relay_mssql.py), run after the common checks on the same
 ## connection. Each check that fails gives one line: what it checked, and
 ## what it got. Its own module, so that the package of each engine edits

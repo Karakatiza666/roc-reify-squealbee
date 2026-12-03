@@ -1,8 +1,9 @@
 import sql.Sql
 import sql.Sqlite
 
-## The SQLite checks of tests/e2e/dialects.roc (`dialects lite FILE`,
-## basic-cli's SQLite through `SqliteCli`), run after the common checks on
+## The SQLite checks of tests/e2e/dialects_lite.roc (`dialects_lite lite FILE`,
+## basic-cli's SQLite through `SqliteCli`, or `dialects_lite pipe` through
+## tests/e2e.py on another SQLite), run after the common checks on
 ## the same connection. Each check that fails gives one line: what it
 ## checked, and what it got. Its own module, so that the package of each
 ## engine edits only its own file (03 R423).

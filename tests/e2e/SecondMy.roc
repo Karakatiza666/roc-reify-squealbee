@@ -2,7 +2,7 @@ import sql.Sql
 import sql.Mysql
 import sql.Postgres
 
-## The MySQL checks of tests/e2e/dialects.roc (`dialects my`, through
+## The MySQL checks of tests/e2e/dialects_my.roc (`dialects_my my`, through
 ## tests/relay_mysql.py), run after the common checks on the same
 ## connection. Each check that fails gives one line: what it checked, and
 ## what it got. Its own module, so that the package of each engine edits
@@ -69,7 +69,7 @@ SecondMy :: [].{
 		sql_config = |{}| SecondMy.native_config
 	}
 
-	## The database type of these checks (tests/e2e/dialects.roc connects with it).
+	## The database type of these checks (tests/e2e/dialects_my.roc connects with it).
 	Db : Sql.Db(SecondMy.Native, Mysql.Caps({ native_types : {} }))
 
 	## The failures of the engine's own checks.

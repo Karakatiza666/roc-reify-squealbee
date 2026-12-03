@@ -32,10 +32,14 @@
 # of scripts/mssql_local.sh.
 # With the LIBRARY duckdb, mysql or mssql, E2E_RELAY_PARTS="cli uniques
 # nested race dialects rows" (default all) splits the run the same way:
-# dialects runs tests/e2e/dialects.roc (the common checks and the engine's
-# module, 03 R422, R423) and rows runs tests/e2e/rows.roc through the relay.
-# Without LIBRARY, the part dialects runs tests/e2e/dialects.roc on
-# basic-cli's SQLite (`dialects lite FILE`).
+# dialects runs the engine's dialects app (tests/e2e/dialects_duck.roc,
+# dialects_my.roc or dialects_ms.roc: the common checks of
+# tests/e2e/DialectsCommon.roc and the engine's module, 03 R422, R423, R480)
+# and rows runs tests/e2e/rows.roc through the relay.
+# Without LIBRARY, the part dialects runs tests/e2e/dialects_lite.roc on
+# basic-cli's SQLite (`dialects_lite lite FILE`); with a SQLite LIBRARY, it
+# runs the same app in pipe mode through tests/e2e.py (03 R481), after cli and
+# search. One app per engine, each built in its own job (F-15n.6).
 #
 # Each build and run is capped (scripts/capped.sh); the binaries and the
 # server's database file stay under .tmp/e2e/.
@@ -60,7 +64,10 @@ build_nested() {
 # 03 R270: a small app of its own, built and run with each LIBRARY too).
 # The uniques part also builds and runs tests/e2e/rows.roc (ready_single, raw
 # rows and the reply check, 03 R297, R301, R302) on basic-cli's SQLite. The
-# part dialects builds and runs tests/e2e/dialects.roc (03 R422).
+# part dialects builds and runs tests/e2e/dialects_lite.roc (03 R422, R480);
+# with a SQLite LIBRARY, E2E_PARTS="cli dialects" (default all) splits the
+# run too: cli runs cli and search through tests/e2e.py, dialects runs
+# dialects_lite through it.
 e2e_part() {
 	[ -z "${E2E_PARTS:-}" ] && return 0
 	case " $E2E_PARTS " in *" $1 "*) return 0 ;; esac
@@ -94,6 +101,19 @@ build_one() {
 	}
 }
 
+# Runs a dialects app (the command after $1) and checks that the engine
+# $1's own checks ran (03 R482): an app that lost its engine module would
+# still pass its common checks. The app's report is kept in .tmp/e2e/.
+run_dialects() {
+	local engine="$1" log="$out/dialects_$1.log"
+	shift
+	"$@" 2>&1 | tee "$log"
+	grep -qx "ok    $engine: the engine's own checks" "$log" || {
+		echo "the dialects app did not run the $engine checks"
+		return 1
+	}
+}
+
 # Whether the selected parts run the app $1 (cli, search or uniques), so that
 # a run builds only what it runs (N-15.22): `E2E_PG_PARTS=numeric` builds
 # neither cli nor search. E2E_BUILD_ONLY=1 with a LIBRARY builds all three.
@@ -113,8 +133,8 @@ runs_app() {
 		# cli pg, uniques pg: the part cli.
 		postgres) [ "$app" != search ] && pg_part cli && return 0 ;;
 		duckdb | mysql | mssql) [ "$app" != search ] && relay_part "$app" && return 0 ;;
-		# A SQLite library: tests/e2e.py runs cli and search.
-		*) [ "$app" != uniques ] && return 0 ;;
+		# A SQLite library: tests/e2e.py runs cli and search (the part cli).
+		*) [ "$app" != uniques ] && e2e_part cli && return 0 ;;
 		esac
 	done
 	return 1
@@ -137,10 +157,10 @@ if [ "$#" = 0 ] && e2e_part uniques; then
 	"$CAPPED" 2G 60 "$out/rows" lite
 fi
 if [ "$#" = 0 ] && e2e_part dialects; then
-	build_one dialects tests/e2e/dialects.roc
-	echo "# the common checks and SQLite's own (tests/e2e/dialects.roc), basic-cli's SQLite"
-	rm -f "$out/dialects.sqlite"
-	"$CAPPED" 2G 60 "$out/dialects" lite "$out/dialects.sqlite"
+	build_one dialects_lite tests/e2e/dialects_lite.roc
+	echo "# the common checks and SQLite's own (tests/e2e/dialects_lite.roc), basic-cli's SQLite"
+	rm -f "$out/dialects_lite.sqlite"
+	run_dialects sqlite "$CAPPED" 2G 60 "$out/dialects_lite" lite "$out/dialects_lite.sqlite"
 fi
 build_app cli tests/e2e/cli.roc "$@"
 build_app search tests/search/cli.roc "$@"
@@ -275,9 +295,9 @@ else
 			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib "$out/nested" duck
 			fi
 			if relay_part dialects; then
-			build_one dialects tests/e2e/dialects.roc
-			echo "# the common checks and DuckDB's own (tests/e2e/dialects.roc)"
-			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/dialects" duck
+			build_one dialects_duck tests/e2e/dialects_duck.roc
+			echo "# the common checks and DuckDB's own (tests/e2e/dialects_duck.roc)"
+			run_dialects duckdb "$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/dialects_duck" duck
 			fi
 			if relay_part rows; then
 			build_one rows tests/e2e/rows.roc
@@ -302,9 +322,9 @@ else
 			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py "$out/nested" my
 			fi
 			if relay_part dialects; then
-			build_one dialects tests/e2e/dialects.roc
-			echo "# the common checks and MySQL's own (tests/e2e/dialects.roc)"
-			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/dialects" my
+			build_one dialects_my tests/e2e/dialects_my.roc
+			echo "# the common checks and MySQL's own (tests/e2e/dialects_my.roc)"
+			run_dialects mysql "$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/dialects_my" my
 			fi
 			if relay_part rows; then
 			build_one rows tests/e2e/rows.roc
@@ -335,9 +355,9 @@ else
 			"$CAPPED" 4G 300 python3 -I tests/relay_mssql.py "$out/nested" ms
 			fi
 			if relay_part dialects; then
-			build_one dialects tests/e2e/dialects.roc
-			echo "# the common checks and SQL Server's own (tests/e2e/dialects.roc)"
-			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/dialects" ms
+			build_one dialects_ms tests/e2e/dialects_ms.roc
+			echo "# the common checks and SQL Server's own (tests/e2e/dialects_ms.roc)"
+			run_dialects mssql "$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/dialects_ms" ms
 			fi
 			if relay_part rows; then
 			build_one rows tests/e2e/rows.roc
@@ -353,7 +373,14 @@ else
 			fi
 			continue
 		fi
+		if e2e_part cli; then
 		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/cli" "$lib"
 		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/search" "$lib"
+		fi
+		if e2e_part dialects; then
+		build_one dialects_lite tests/e2e/dialects_lite.roc
+		echo "# the common checks and SQLite's own (tests/e2e/dialects_lite.roc), $lib"
+		run_dialects sqlite "$CAPPED" 2G 60 python3 -I -u tests/e2e.py "$out/dialects_lite" "$lib"
+		fi
 	done
 fi

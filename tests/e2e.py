@@ -25,6 +25,10 @@ did not come through a transaction's pinned connection (`pinned` false) while
 its connection is inside a transaction (`sqlite3_get_autocommit` is 0) is
 answered `InTransaction`: the busy guard of 03 Q5, which this driver can give
 because it can ask its SQLite (14 F-7.1).
+
+A script is a line of its own, `{conn, pinned, script}` (tests/e2e/
+dialects_lite.roc, 03 R481): `sqlite3_exec` runs its statements in order and
+stops at the first that fails, as basic-cli's `execute_script!` does.
 """
 import ctypes
 import ctypes.util
@@ -78,6 +82,7 @@ class Engine:
         lib.sqlite3_extended_errcode.argtypes = [vp]
         lib.sqlite3_get_autocommit.argtypes = [vp]
         lib.sqlite3_busy_timeout.argtypes = [vp, ci]
+        lib.sqlite3_exec.argtypes = [vp, ctypes.c_char_p, vp, vp, vp]
         self.lib = lib
         self.dir = tempfile.mkdtemp(prefix='e2e-')
         self.conns = {}
@@ -98,6 +103,13 @@ class Engine:
         return self.conns[n]
 
     def answer(self, line):
+        if isinstance(line, dict) and 'script' in line:
+            self.db = self.connection(int(line['conn']))
+            if not line['pinned'] and self.lib.sqlite3_get_autocommit(self.db) == 0:
+                return 'InTransaction'
+            if self.lib.sqlite3_exec(self.db, line['script'].encode(), None, None, None) != 0:
+                return self.failure()
+            return {'Reply': {'rows': [], 'affected': 0, 'tag': 'SCRIPT'}}
         if isinstance(line, dict) and 'request' in line:
             self.db = self.connection(int(line['conn']))
             if not line['pinned'] and self.lib.sqlite3_get_autocommit(self.db) == 0:
