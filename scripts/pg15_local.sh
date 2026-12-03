@@ -51,8 +51,12 @@ start)
 	systemd-run --user --scope --quiet --expand-environment=no --unit="$unit" -p MemoryMax=4G -p MemorySwapMax=0 \
 		timeout "${PG_TIMEOUT:-600}" bash -c "$(declare -f in_root); PG_ROOT='$PG_ROOT' state='$state' in_root postgres -D /pgdata -p $PG_PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=/sock -c fsync=off -c shared_buffers=64MB" \
 		>"$state/server.log" 2>&1 </dev/null &
-	for _ in $(seq 100); do
-		[ -S "$state/sock/.s.PGSQL.$PG_PORT" ] && exit 0
+	# The socket appears before recovery ends ("the database system is starting
+	# up", 57P03): wait for a query to answer, not for the socket.
+	for _ in $(seq 150); do
+		if [ -S "$state/sock/.s.PGSQL.$PG_PORT" ] && "$0" psql -X -q -t -c "SELECT 1" >/dev/null 2>&1; then
+			exit 0
+		fi
 		sleep 0.2
 	done
 	cat "$state/server.log" >&2
