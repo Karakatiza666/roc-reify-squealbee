@@ -278,7 +278,7 @@ On the other dialects:
 | PostgreSQL | Enums and domains, as above |
 | DuckDB | Enums: `Postgres.native_type` and `Postgres.native_types` as on PostgreSQL, with `CREATE TYPE .. AS ENUM` as the setup statement; a slot is `$1::mood`. No domains: DuckDB's alias types read back as their base type, so `verify!` would report them ([DuckDB](duckdb.md#native-enum-types)) |
 | MySQL | The column's own `ENUM('..')`: `Mysql.enum_type(proxy, labels, Code.prim(T.is_eq))` in `Postgres.native_types(types, [])`, with no setup statement; a captured value binds as its label ([MySQL](mysql.md#native-enum-columns)) |
-| SQLite, SQL Server | None: the config does not compile ([errors](errors.md#schema-and-config-checks)). SQLite's message still says the plugin is for PostgreSQL only; DuckDB and MySQL take it too |
+| SQLite, SQL Server | None: the config does not compile ([errors](errors.md#schema-and-config-checks)); the message says that the plugin is for PostgreSQL, DuckDB and MySQL |
 
 The setup statements are not in the snapshot or a plan. `Sql.setup({})` runs them (for tests); a migration file holds them by hand, at its top, as for a plugin ([Migrations](migrations.md#plugin-setup-statements)). A label added to an enum later (`ALTER TYPE .. ADD VALUE`) is a hand-written statement too, and it cannot be used in the transaction that adds it.
 

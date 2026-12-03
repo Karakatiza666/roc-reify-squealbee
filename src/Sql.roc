@@ -141,7 +141,7 @@ Sql :: {}.{
 					if spec.name == "mssql" {
 						"the plugin native_types is for PostgreSQL, DuckDB and MySQL; SQL Server has no enum types and cannot CAST to an alias type: use a tag union without payloads"
 					} else {
-						"the plugin native_types (`Postgres.native_types`) is for PostgreSQL; ${spec.name} has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"
+						"the plugin native_types (`Postgres.native_types`) is for PostgreSQL, DuckDB and MySQL; ${spec.name} has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"
 					},
 				)
 			}
@@ -5673,7 +5673,7 @@ expect Sql.config(test_spec, [plugin("a", "a", [])]).capabilities() == ["test", 
 # `native_types` on PostgreSQL, DuckDB and MySQL only (03 R415).
 expect ["postgres", "duckdb", "mysql"].all(|name| Sql.conflicts({ ..test_spec, name }, [plugin("native_types", "native_types", [])]) == [])
 expect Sql.conflicts({ ..test_spec, name: "mssql" }, [plugin("native_types", "native_types", [])]) == ["the plugin native_types is for PostgreSQL, DuckDB and MySQL; SQL Server has no enum types and cannot CAST to an alias type: use a tag union without payloads"]
-expect Sql.conflicts({ ..test_spec, name: "sqlite" }, [plugin("native_types", "native_types", [])]) == ["the plugin native_types (`Postgres.native_types`) is for PostgreSQL; sqlite has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"]
+expect Sql.conflicts({ ..test_spec, name: "sqlite" }, [plugin("native_types", "native_types", [])]) == ["the plugin native_types (`Postgres.native_types`) is for PostgreSQL, DuckDB and MySQL; sqlite has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"]
 
 # Functions, types and nodes (05 §7.6).
 fn_plugin : Str, Str, Code.PrimId -> Dialect.Plugin
