@@ -622,44 +622,45 @@ named! = |base, prefix, direct| {
 		}
 	}
 
-	# Through PgBouncer (a pool of two server connections, scripts/pg_bouncer.sh):
-	# h1 holds one in a transaction while the text is prepared on the other;
-	# h2 then holds that one, and h1 lets its own go, so the run goes to the
-	# server connection without the name. With max_prepared_statements = 0
-	# (PG_BOUNCER_PREPARED=0) the server says 26000, and the driver prepares
-	# and runs it in one write (03 R375).
+	# Through PgBouncer (a pool of three server connections, handed out in
+	# turn: scripts/pg_bouncer.sh sets default_pool_size = 3 and
+	# server_round_robin = 1). h1 and h2 hold two in transactions while the
+	# text is prepared on the third; h3 then holds that one, and h1 and h2
+	# let theirs go, so two server connections without the name are free, in
+	# the order h1's, h2's. With max_prepared_statements = 0
+	# (PG_BOUNCER_PREPARED=0) the run goes to h1's and the server says 26000;
+	# the pool puts that one last, so the retry goes to h2's, where the driver
+	# prepares and runs the text in one write (03 R375). A retry in two writes
+	# would run on h1's again and get 26000 (23 F-15p.1).
 	if !direct {
-		match ((PgCli.driver(base).acquire!)({}), (PgCli.driver(base).acquire!)({})) {
-			(Ok(h1), Ok(h2)) => {
-				moved = match ((h1.begin!)("BEGIN")) {
-					Ok(p1) => {
-						_ = pinned_one!(p1, "SELECT 1")
+		match ((PgCli.driver(base).acquire!)({}), (PgCli.driver(base).acquire!)({}), (PgCli.driver(base).acquire!)({})) {
+			(Ok(h1), Ok(h2), Ok(h3)) => {
+				moved = match (hold!(h1), hold!(h2)) {
+					(Ok((p1, pid1)), Ok((p2, pid2))) => {
 						prepared_here = conn.prepare!(pool_series(1))
-						held = match (h2.begin!)("BEGIN") {
-							Ok(p2) => {
-								_ = pinned_one!(p2, "SELECT 1")
-								Ok(p2)
-							}
-							Err(e) => Err(e)
-						}
+						held = hold!(h3)
 						_ = pinned_one!(p1, "COMMIT")
+						_ = pinned_one!(p2, "COMMIT")
 						got = match prepared_here {
 							Ok(c) => c.run!(pool_series(3)).map_ok(|rows| rows.len()).map_err(|e| Str.inspect(e))
 							Err(e) => Err(Str.inspect(e))
 						}
 						match held {
-							Ok(p2) => {
-								_ = pinned_one!(p2, "COMMIT")
+							Ok((p3, pid3)) => {
+								_ = pinned_one!(p3, "COMMIT")
+								distinct = pid1 != pid2 and pid2 != pid3 and pid1 != pid3
+								$out = $out.append(equal("${prefix}the pool check holds three server connections", distinct, Bool.True))
 								got
 							}
-							Err(e) => Err(Str.inspect(e))
+							Err(e) => Err(e)
 						}
 					}
-					Err(e) => Err(Str.inspect(e))
+					(a, b) => Err(Str.inspect((a.map_ok(|(_, pid)| pid), b.map_ok(|(_, pid)| pid))))
 				}
-				$out = $out.append(equal("${prefix}a name missing on the pool's server connection", moved, Ok(3)))
+				$out = $out.append(equal("${prefix}a name missing on the pool's server connection, two others free", moved, Ok(3)))
 				(h1.release!)({})
 				(h2.release!)({})
+				(h3.release!)({})
 			}
 			_ => {
 				$out = $out.append(("${prefix}a name missing on the pool's server connection: connect", Err("no connection")))
@@ -815,7 +816,18 @@ error_checks! = |base| {
 one! : Dialect.Connection, Str => Try(List(List(Dialect.Cell)), Dialect.DriverError)
 one! = |c, text| (c.execute!)({ sql: text, params: [], columns: [], returns_rows: Bool.True }).map_ok(|r| r.rows.map(|row| row.map(|x| x.cell)))
 
-pinned_one! : Dialect.Pinned, Str => Try(List(List(Dialect.Cell)), Dialect.DriverError)
+## Begins a transaction on `c` and runs a statement in it, so that PgBouncer
+## keeps one server connection for it; with that connection's process id.
+hold! : Dialect.Connection => Try((Dialect.Pinned, Str), Str)
+hold! = |c| match (c.begin!)("BEGIN") {
+	Ok(p) => match pinned_one!(p, "SELECT pg_backend_pid()::text") {
+		Ok([[Text(pid)]]) => Ok((p, pid))
+		other => Err("pg_backend_pid: ${Str.inspect(other)}")
+	}
+	Err(e) => Err(Str.inspect(e))
+}
+
+pinned_one! : Dialect.Pinned, Str =>Try(List(List(Dialect.Cell)), Dialect.DriverError)
 pinned_one! = |p, text| (p.execute!)({ sql: text, params: [], columns: [], returns_rows: Bool.True }).map_ok(|r| r.rows.map(|row| row.map(|x| x.cell)))
 
 code_of : Dialect.DriverError -> Str
