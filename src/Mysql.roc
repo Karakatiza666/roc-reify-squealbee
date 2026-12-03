@@ -14,6 +14,7 @@ import Sql
 import Dialect
 import Ast
 import Canon
+import Migrate
 import Postgres
 
 Mysql :: {}.{
@@ -1536,3 +1537,43 @@ expect planned(CreateTable({ schema: "", name: "e", if_absent: Bool.False, colum
 expect sql(read(Compare({ op: Eq, left: Cast({ value: col("m"), to: Named("ENUM('a','b')") }), right: Slot({ at: 0, ty: Named("ENUM('a','b')") }) }))) == "SELECT `t1`.`id` AS `id` FROM `t` AS `t1` WHERE (CAST(`t1`.`m` AS CHAR) = ?)"
 # No DISTINCT ON (19 G12): no builder writes it, so the refusal is here (as R152 for G39).
 expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })) })) == "ERROR: DISTINCT ON needs the capability `distinct_on`, which this mysql database type does not declare"
+
+# verify! of a nullable U8 column (F-15j2.1, 03 R483): its snapshot text has
+# the name of its CHECK after the type and no NOT NULL before it; MySQL's
+# COLUMN_TYPE is `smallint`. The column agrees with the schema.
+levels : Sql.Table(My, { id : I64, level : Try(U8, [Null]) }, { id : I64, level ?: U8 })
+levels = Sql.table("levels")
+
+levels_text : Str
+levels_text = Sql.schema_text([levels.define().primary_key(|x| x.id).done()])
+
+level_drift : List(Migrate.Drift)
+level_drift = {
+	live = {
+		schema: "",
+		current: Bool.True,
+		name: "levels",
+		strict: Bool.False,
+		columns: [
+			{ name: "id", ty: "bigint", not_null: Bool.True, identity: Bool.False, default: "" },
+			{ name: "level", ty: "smallint", not_null: Bool.False, identity: Bool.False, default: "" },
+		],
+		keys: [],
+		indexes: [],
+		checks: [],
+	}
+	catalog = Dialect.Catalog.from({ requests: [], read: |_| Ok([live]), column_type: catalog_type, reports: { identity: Bool.True, strict: Bool.False } })
+	match Migrate.read(levels_text) {
+		Ok(model) =>
+			(Migrate.drift(model, catalog, []) ?? []).keep_if(
+				|d| match d {
+					Column(_) => Bool.True
+					_ => Bool.False
+				},
+			)
+		Err(_) => [MissingTable("the snapshot does not read")]
+	}
+}
+
+expect levels_text.contains("\"level\" SMALLINT CONSTRAINT \"levels_level_check\" CHECK (")
+expect level_drift == []
