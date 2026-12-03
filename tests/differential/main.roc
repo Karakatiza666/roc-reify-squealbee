@@ -243,7 +243,7 @@ tr_line = |c, r| {
 	}
 	error = match r.steps {
 		Ok(_) => "null"
-		Err(e) => Case.js(error_text(e))
+		Err(Db(e)) => Case.js(error_text(e))
 	}
 	fields = [
 		"\"case\":${Case.js(c.name)}",
