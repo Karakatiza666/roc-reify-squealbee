@@ -156,6 +156,11 @@ roc_capped check tests/e2e/dialects_duck.roc
 roc_capped check tests/e2e/dialects_my.roc
 roc_capped check tests/e2e/dialects_ms.roc
 roc_capped check tests/import/main.roc
+# The importer on the other engines, one app per engine (03 R485).
+roc_capped check tests/import/dialects_lite.roc
+roc_capped check tests/import/dialects_duck.roc
+roc_capped check tests/import/dialects_my.roc
+roc_capped check tests/import/dialects_ms.roc
 roc_capped check tests/search/cli.roc
 fi
 if part e2e; then

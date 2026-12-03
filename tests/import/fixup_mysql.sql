@@ -1,4 +1,4 @@
--- What a person does after `import` on MySQL (tests/import/dialects.roc):
+-- What a person does after `import` on MySQL (tests/import/dialects_my.roc):
 -- make the database agree with the items the module lists as not written.
 ALTER TABLE `people` MODIFY `name` VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL;
 ALTER TABLE `people` RENAME INDEX `people_email_key` TO `people_email_unique`;

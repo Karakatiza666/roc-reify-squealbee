@@ -40,9 +40,12 @@
 # basic-cli's SQLite (`dialects_lite lite FILE`); with a SQLite LIBRARY, it
 # runs the same app in pipe mode through tests/e2e.py (03 R481), after cli and
 # search. One app per engine, each built in its own job (F-15n.6).
-# The part import runs `MigrateCli import` (tests/import/dialects.roc, 03 R414)
-# on basic-cli's SQLite without LIBRARY, and through the relay with duckdb,
-# mysql or mssql.
+# The part import runs `MigrateCli import` (03 R414) on basic-cli's SQLite
+# without LIBRARY (tests/import/dialects_lite.roc), and through the relay
+# with duckdb, mysql or mssql (dialects_duck.roc, dialects_my.roc,
+# dialects_ms.roc): one app per engine with their shared module
+# tests/import/ImportCommon.roc (03 R485), each built in its own job
+# (F-15j2.2) as .tmp/e2e/import_<engine>.
 #
 # Each build and run is capped (scripts/capped.sh); the binaries and the
 # server's database file stay under .tmp/e2e/.
@@ -165,18 +168,18 @@ if [ "$#" = 0 ] && e2e_part dialects; then
 	rm -f "$out/dialects_lite.sqlite"
 	run_dialects sqlite "$CAPPED" 2G 60 "$out/dialects_lite" lite "$out/dialects_lite.sqlite"
 fi
-# `MigrateCli import` on the four other engines (03 R412 to R414;
-# tests/import/dialects.roc, an app of its own). Each run makes its module
-# and plan under $out/import-<engine>/.
+# `MigrateCli import` on the four other engines (03 R412 to R414, R485;
+# tests/import/dialects_<engine>.roc, one app per engine). Each run makes its
+# module and plan under $out/import-<engine>/.
 import_dir() {
 	rm -rf "$out/import-$1"
 	mkdir -p "$out/import-$1"
 	echo "$out/import-$1"
 }
 if [ "$#" = 0 ] && e2e_part import; then
-	build_one import_dialects tests/import/dialects.roc
-	echo "# import, plan, adopt, basic-cli's SQLite"
-	"$CAPPED" 2G 60 "$out/import_dialects" lite "$(import_dir lite)"
+	build_one import_lite tests/import/dialects_lite.roc
+	echo "# import, plan, adopt, basic-cli's SQLite (tests/import/dialects_lite.roc)"
+	"$CAPPED" 2G 60 "$out/import_lite" lite "$(import_dir lite)"
 fi
 build_app cli tests/e2e/cli.roc "$@"
 build_app search tests/search/cli.roc "$@"
@@ -321,9 +324,9 @@ else
 			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/rows" duck
 			fi
 			if relay_part import; then
-			build_one import_dialects tests/import/dialects.roc
-			echo "# import, adopt!, DuckDB (tests/import/dialects.roc)"
-			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/import_dialects" duck "$(import_dir duck)"
+			build_one import_duck tests/import/dialects_duck.roc
+			echo "# import, adopt!, DuckDB (tests/import/dialects_duck.roc)"
+			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/import_duck" duck "$(import_dir duck)"
 			fi
 			continue
 		fi
@@ -353,9 +356,9 @@ else
 			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/rows" my
 			fi
 			if relay_part import; then
-			build_one import_dialects tests/import/dialects.roc
-			echo "# import, adopt!, MySQL (tests/import/dialects.roc)"
-			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/import_dialects" my "$(import_dir my)"
+			build_one import_my tests/import/dialects_my.roc
+			echo "# import, adopt!, MySQL (tests/import/dialects_my.roc)"
+			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/import_my" my "$(import_dir my)"
 			fi
 			if relay_part race; then
 			echo "# two migration runners at once, MySQL"
@@ -391,9 +394,9 @@ else
 			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/rows" ms
 			fi
 			if relay_part import; then
-			build_one import_dialects tests/import/dialects.roc
-			echo "# import, adopt!, SQL Server (tests/import/dialects.roc)"
-			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/import_dialects" ms "$(import_dir ms)"
+			build_one import_ms tests/import/dialects_ms.roc
+			echo "# import, adopt!, SQL Server (tests/import/dialects_ms.roc)"
+			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/import_ms" ms "$(import_dir ms)"
 			fi
 			if relay_part race; then
 			echo "# two concurrent MERGE upserts, SQL Server (and the mutant without HOLDLOCK)"

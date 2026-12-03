@@ -1,4 +1,4 @@
--- The database that tests/import/dialects.roc imports on SQLite (03 R412 to
+-- The database that tests/import/dialects_lite.roc imports on SQLite (03 R412 to
 -- R414): the package's STRICT forms of an identity, a Bool, an I32 and a U8
 -- (an INTEGER with its check), F64, Str, List(U8), literal defaults, a unique
 -- key, a foreign key with CASCADE and a composite key; then what the package
