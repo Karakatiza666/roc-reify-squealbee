@@ -832,3 +832,12 @@ F (R483 to R486) fixed F-15j2.1 and F-15l1.3 and split the import app (F-15j2.2)
 | F-15f.2 | Under an I/O pressure of 80 to 90 % (`/proc/pressure/io`, full avg60 78), the SQLite import run took 330 s, every commit waiting on the ext4 journal (state D, `jbd2_log_wait_commit`); `scripts/e2e.sh` kills it at its 60 s cap. J2's binary of the one app did the same. At a pressure of 2 % it passed within the cap. The MySQL suites timed out the same way (`relay_common.Timeout`, the relay's 20 s per request; a `DROP DATABASE` 36 s in "checking permissions"); each passed when the pressure fell. Caps and timeouts not changed |
 | F-15f.3 | The import builds after the split, under a load of 17 to 40: SQLite 289 s / 2.9 GB, DuckDB 135 s / 1.7 GB, MySQL 175 s / 1.8 GB, SQL Server 278 s / 2.2 GB (the one app: 449 to 467 s, 4.3 GB). SQLite's is the largest: it holds the whole `MigrateCli` tool and `SqliteCli` |
 | F-15f.4 | `tests/import/dialects.roc` had no `check` line in `all_tests.sh`; the four new apps have one each in part drivers (1 to 7 s each) |
+
+## 24. Coordinator, after E24b
+
+| # | Fact |
+| --- | --- |
+| F-15n.7 (closed) | Budget at the merged heads: all four rows within limits at 4e3fd2d, 7636179 (97 s) and e198a37 (85 s), and in E24b's own run at a load of 7.6 to 11.6. The over-limit run was load. Limits unchanged |
+| F-15c.1 | The pin moved to reify `ca3c36c` (7636179): `088b758` crashed (SIGSEGV in boxy_lowering) building examples/shop/server.roc and the PostgreSQL driver test on main after E24. The full suite passed on `ca3c36c` at 7636179 and at e198a37 |
+| F-15c.2 | `scripts/pg15_local.sh start` returned once the socket existed; after an unclean stop the server was still in recovery and pg-e2e-cli failed with 57P03 ("the database system is starting up"). `start` now waits for `SELECT 1` (6a99e09); the rerun passed |
+| F-15c.3 | `snapshot_check.sh`'s 60 s run cap is load-sensitive (an empty `up1.log` at 17805a9; the rerun passed). Cap not changed |
