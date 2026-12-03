@@ -153,6 +153,8 @@ E costs a rename and a silent hole (E5) and buys nothing that C lacks.
 
 ## 6. Text for the 0.0.3 notes
 
+Updated for E2 (§10, 03 R495 to R497).
+
 > **Breaking: database errors come tagged `Db(..)`.** `Sql.connect!`, `conn.run!`, `ping!`, `prepare!`, `migrate!`, `adopt!`, `verify!`, `Sql.plan`, `Sql.check`, `Plan.renaming`, `Plan.renaming_table`, `Sql.migration`, `to_sql`, `checked`, `params` and `params_with` now return `Try(a, [Db(Sql.Error)])`, as `tx.run!` and `transaction!` already did. `?` now merges them with other errors in `main!`:
 >
 > ```roc
@@ -161,17 +163,21 @@ E costs a rename and a silent hole (E5) and buys nothing that C lacks.
 > Stdout.line!("${Str.inspect(rows.len())} rows")?
 > ```
 >
+> **Breaking: `Sql.Error` is a plain tag union** (03 R495). It has the same tags and `==`, and no methods. Its text is a function, and the server's fields are a method of the server error:
+>
 > | 0.0.2 | 0.0.3 |
 > | --- | --- |
-> | `conn.run!(q) ? \|e\| Db(e)`, `conn.run!(q).map_err(\|e\| Db(e))?` | `conn.run!(q)?` (the old form is a type error: `Db([Db(Sql.Error)])`) |
+> | `conn.run!(q) ? \|e\| Db(e)`, `conn.run!(q).map_err(\|e\| Db(e))?` | `conn.run!(q)?`. The old form tags twice. It is a type error only where the code reads the doubled value as a `Sql.Error` (`Sql.error_text(e)`, or a function of a bare `Sql.Error`: "needs the first argument to be: `Sql.Error`"); where the error is only passed on or printed it compiles, and `Str.inspect` prints `Db(Db(..))`. Search your code for `\|e\| Db(e)` |
 > | `f! : .. => Try(a, Sql.Error)` | `f! : .. => Try(a, [Db(Sql.Error)])` |
 > | `Err(Server(Unique(u))) =>` on a `conn.run!` result | `Err(Db(Server(Unique(u)))) =>` |
-> | `Err(e) => e.to_str()` | `Err(Db(e)) => e.to_str()` |
+> | `Err(e) => e.to_str()` | `Err(Db(e)) => Sql.error_text(e)`. `e.to_str()` is now "missing method" (03 R496) |
+> | `e.info()` (`Ok(info)` or `Err(NotServer)`) | `s.info()` in the arm that matched `Server(s)`: `Err(Db(Server(s))) => s.info().code` (no `Try`; `Dialect.ServerError` is nominal with `info`, 03 R497) |
+> | A printer `Err(e) => Str.inspect(e)` of one of the 16 functions | Prints `Db(..)` around the old text; match `Err(Db(e)) => Str.inspect(e)` to keep it |
 > | `r == Err(RolledBack)` | `r == Err(Db(RolledBack))`. **The old comparison still compiles and is never true**: search your code for `Err(` followed by a `Sql.Error` tag (`Server`, `Busy`, `RolledBack`, `Timeout`, `Connection`, `Decode`, `Bind`, `Protocol`, `Unsupported`, `Migration`, `NotFound`) |
 > | A function that takes a bare `Sql.Error` | Pass `result.map_err(\|Db(e)\| e)` |
 > | `Migrations.roc`: `all : Try(List(Sql.Migration), Sql.Error)` | Run `plan` (or `files`) once to write it again, or change the line to `[Db(Sql.Error)]` |
 >
-> `Sql.Error` itself is unchanged: the same tags, `to_str`, `info` and `==`.
+> The tags of `Sql.Error` and of the server classes, `==` and the text of an error are unchanged. A server class is still written without a qualifier (`Server(Unique({ constraint, .. }))`), in patterns and in values.
 
 ## 7. Call sites at `4e3fd2d`
 
