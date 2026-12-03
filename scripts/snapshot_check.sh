@@ -25,8 +25,20 @@
 # fails `check`, and `files` lists it.
 #
 # Usage: ROC=/path/to/roc scripts/snapshot_check.sh
+#
+# SNAPSHOT_STEPS="checks tool" runs only the named steps (default: both):
+# `checks` is the apps' `roc test` and the teeth, `tool` the migration tool.
+# scripts/all_tests.sh runs them as two parts (docs-snapshot,
+# docs-migrate-tool), each well within one 600 s job.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
+# step NAME: true when the step NAME runs (SNAPSHOT_STEPS unset runs both).
+step() {
+	[ -z "${SNAPSHOT_STEPS:-}" ] && return 0
+	case " $SNAPSHOT_STEPS " in *" $1 "*) return 0 ;; esac
+	return 1
+}
+if step checks; then
 apps=()
 for dir in "$REPO/examples" "$REPO"/examples/*/ "$REPO/tests/snapshot"; do
 	[ -d "$dir" ] || continue
@@ -79,7 +91,9 @@ grep -q 'ALTER TABLE "tags" ADD COLUMN "note" TEXT' "$teeth/check.log" || {
 }
 echo "snapshot check: a schema change with no file fails (roc test and the check command)"
 rm -rf "$teeth"
+fi
 
+if step tool; then
 # The migration tool (MigrateCli) on a copy of examples/tasks/.
 tool="$REPO/.tmp/migrate-tool"
 rm -rf "$tool"
@@ -134,3 +148,4 @@ run files.log files || { cat "$tool/files.log"; fail "files failed"; }
 grep -q '("0005_stray", m_0005_stray),' "$tool/examples/tasks/Migrations.roc" || fail "files did not list the folder's files"
 echo "snapshot check: the migration tool plans, lists, squashes and applies (MigrateCli)"
 rm -rf "$tool"
+fi
