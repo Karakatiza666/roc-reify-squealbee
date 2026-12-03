@@ -1,0 +1,4 @@
+conn_error_untagged.roc:18:18
+type mismatch
+It has the type: Try(List(Str), [Db(Sql.Error)])
+But the annotation says it should be: Try(List(Str), Sql.Error)

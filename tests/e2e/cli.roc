@@ -167,7 +167,19 @@ main! = |args| {
 		Err(e) => return fail!("a migration check could not run: ${e}")
 	}
 	mig_conn.close!()
-	all_failed = failed + raw_failed + tx_failed + mig_failed
+	merge_failed =
+		if piped {
+			0
+		} else {
+			match merged!({}) {
+				Ok(_) => 0
+				Err(e) => {
+					say!(piped, "FAIL  ? merges the errors of Sql.connect!, conn.run! and Stdout.line!: ${Str.inspect(e)}")
+					1
+				}
+			}
+		}
+	all_failed = failed + raw_failed + tx_failed + mig_failed + merge_failed
 	if all_failed == 0 {
 		say!(piped, "all end-to-end checks passed")
 		Ok({})
@@ -441,6 +453,21 @@ pg_config! = |{}| {
 		database: "postgres",
 		password: env!("PGPASSWORD", ""),
 	}
+}
+
+## `?` merges the errors of `Sql.connect!`, `conn.run!` and the platform's
+## `Stdout.line!`, with no tag or `map_err` of the app's own (03 R488).
+merged! : {} => Try({}, _)
+merged! = |{}| {
+	db = Sqlite.open_in_memory!()?
+	conn : Sql.Conn(Club.Lite)
+	conn = Sql.connect!(SqliteCli.driver(db))?
+	one : Sql.Prepared(Club.Lite, List({ one : I64 }))
+	one = Sql.Unchecked.query("SELECT 1 AS one")
+	rows = conn.run!(one)?
+	conn.close!()
+	Stdout.line!("ok    ? merges the errors of Sql.connect!, conn.run! and Stdout.line! (${rows.len().to_str()} row)")?
+	Ok({})
 }
 
 say! : Bool, Str => {}
