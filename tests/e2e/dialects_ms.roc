@@ -47,7 +47,7 @@ finish! = |outcomes| {
 line! : Str => Try(Str, Str)
 line! = |text| {
 	Stdout.line!(text) ? |_| "cannot write the request"
-	Stdin.line!() ? |_| "the engine closed the pipe"
+	Ok(Stdin.line!() ? |_| "the engine closed the pipe")
 }
 
 ## Prints the reason; the exit code.
