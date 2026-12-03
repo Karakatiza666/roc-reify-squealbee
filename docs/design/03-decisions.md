@@ -879,3 +879,13 @@ Wave 3 built gaps 7 and 17 in two worktrees (agents J and K). J (native enum and
 Changes to 05: §15, the Phase 15 row (wave 3 status).
 
 For the user: the Pages setting (source: GitHub Actions) and the first deploy are yours; nothing is pushed or enabled. R391 can be overruled (deploy at a tag instead of at each push to `main`).
+
+## Phase 15 dialects pass, wave 3, package S (2026-12-03)
+
+S split the e2e app of the dialects (tests/e2e/dialects.roc), whose build took 505 to 601 s and 4.2 to 4.7 GB (23 F-15n.6, F-15o.1, F-15m.6).
+
+| # | Question | Decision | Reason |
+| --- | --- | --- | --- |
+| R480 | S: how the dialects app is split | One app per engine (`tests/e2e/dialects_lite.roc`, `dialects_duck.roc`, `dialects_my.roc`, `dialects_ms.roc`), each with its engine module (`SecondLite.roc` and the others, unchanged) and one shared type module, `tests/e2e/DialectsCommon.roc`: the common checks, the report, and the pipe driver, which takes the app's line exchange as a function (a type module imports no platform). `tests/e2e/dialects.roc` is removed; `scripts/e2e.sh` builds `.tmp/e2e/dialects_<engine>` in the part dialects; `all_tests.sh` checks the four apps | A build compiles one engine module only: SQLite 26 s, DuckDB 303 s, MySQL 307 s, SQL Server 406 s under load 24, each under 600 s. The common checks stay in one place, so every engine runs the same ones |
+| R481 | S: the dialects checks on SQLite 3.37.2 and the system's SQLite | `dialects_lite pipe` runs through `tests/e2e.py`, which now answers a script line (`{conn, pinned, script}`) with `sqlite3_exec`; `scripts/e2e.sh LIBRARY` runs it after cli and search, and `E2E_PARTS="cli dialects"` splits a SQLite LIBRARY run too. In pipe mode a captured `Conn` is `Refused` (the busy guard) | basic-cli's SQLite is the platform's 3.49 only; the same checks now run on the floor version 3.37.2 |
+| R482 | S: an app that lost its engine module | `scripts/e2e.sh` (`run_dialects`) fails a dialects run whose report has no line `ok    <engine>: the engine's own checks` | Without it, an app that no longer calls its engine's `checks!` passes its common checks and exits 0 (revert check: 9 checks, exit 0 before the guard) |
