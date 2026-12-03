@@ -384,7 +384,7 @@ text_of : Sql.Prepared(db, {}) -> Str
 text_of = |p| match p.to_sql() {
 	Ok([step]) => step.sql
 	Ok(steps) => Str.join_with(steps.map(|x| x.sql), "; ")
-	Err(Unsupported(why)) => "ERROR: ${why}"
+	Err(Db(Unsupported(why))) => "ERROR: ${why}"
 	Err(_) => "ERROR"
 }
 

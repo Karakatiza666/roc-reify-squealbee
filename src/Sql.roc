@@ -463,13 +463,18 @@ Sql :: {}.{
 	## `plan.renaming(table, from, to)` makes it a `RENAME COLUMN`, which
 	## keeps the values. A dropped and a new table with the same columns is a
 	## `MaybeRenamedTable` warning: `plan.renaming_table(from, to)`.
-	plan : Str, List(Sql.Defined(Sql.Db(d, c))) -> Try(Sql.Plan, Sql.Error) where [d.Sql.Dialect]
+	plan : Str, List(Sql.Defined(Sql.Db(d, c))) -> Try(Sql.Plan, [Db(Sql.Error)]) where [d.Sql.Dialect]
 	plan = |previous, defs| {
 		D : d
 		spec = D.sql_config({}).spec()
-		to = Schema.text(defs.map(|Defined.(t)| t)).map_err(|why| Unsupported("schema refused: ${why}"))?
-		p = Migrate.plan(previous, to, spec).map_err(|e| Migration(e))?
-		Ok(Plan.({ p: p }))
+		planned = match Schema.text(defs.map(|Defined.(t)| t)) {
+			Err(why) => Err(Unsupported("schema refused: ${why}"))
+			Ok(to) => Migrate.plan(previous, to, spec).map_err(|e| Migration(e))
+		}
+		match planned {
+			Ok(p) => Ok(Plan.({ p: p }))
+			Err(e) => Err(Db(e))
+		}
 	}
 
 	## Whether the snapshot is the schema (03 Q4): `Ok` with the tables and
@@ -480,12 +485,12 @@ Sql :: {}.{
 	## ```roc
 	## expect Sql.check(pg_snapshot, pg_schema).is_ok()
 	## ```
-	check : Str, List(Sql.Defined(Sql.Db(d, c))) -> Try({ pending_drops : List(Str) }, Sql.Error) where [d.Sql.Dialect]
+	check : Str, List(Sql.Defined(Sql.Db(d, c))) -> Try({ pending_drops : List(Str) }, [Db(Sql.Error)]) where [d.Sql.Dialect]
 	check = |snapshot, defs| {
 		Plan.(m) = Sql.plan(snapshot, defs)?
 		match Migrate.statements(m.p, KeepData).join() {
 			[] => Ok({ pending_drops: Migrate.dropped(m.p) })
-			pending => Err(Migration({ name: "", problem: Unplanned(pending) }))
+			pending => Err(Db(Migration({ name: "", problem: Unplanned(pending) })))
 		}
 	}
 
@@ -533,8 +538,8 @@ Sql :: {}.{
 		## TABLE .. RENAME COLUMN`) instead of dropped and added: the values
 		## stay. A name that the snapshot or the schema does not have is a
 		## `Migration` error.
-		renaming : Plan, Str, Str, Str -> Try(Plan, Sql.Error)
-		renaming = |Plan.(m), on, old_name, new_name| Migrate.renaming(m.p, on, old_name, new_name).map_ok(|p| Plan.({ p: p })).map_err(|e| Migration(e))
+		renaming : Plan, Str, Str, Str -> Try(Plan, [Db(Sql.Error)])
+		renaming = |Plan.(m), on, old_name, new_name| Migrate.renaming(m.p, on, old_name, new_name).map_ok(|p| Plan.({ p: p })).map_err(|e| Db(Migration(e)))
 
 		## The plan with the table `from` renamed to `to` (`ALTER TABLE ..
 		## RENAME TO`) instead of dropped and made again: the rows stay, and
@@ -544,8 +549,8 @@ Sql :: {}.{
 		## before the columns: `renaming` names a table by its new name. A
 		## name that the snapshot or the schema does not have is a
 		## `Migration` error.
-		renaming_table : Plan, Str, Str -> Try(Plan, Sql.Error)
-		renaming_table = |Plan.(m), old_name, new_name| Migrate.renaming_table(m.p, old_name, new_name).map_ok(|p| Plan.({ p: p })).map_err(|e| Migration(e))
+		renaming_table : Plan, Str, Str -> Try(Plan, [Db(Sql.Error)])
+		renaming_table = |Plan.(m), old_name, new_name| Migrate.renaming_table(m.p, old_name, new_name).map_ok(|p| Plan.({ p: p })).map_err(|e| Db(Migration(e)))
 	}
 
 	## A migration file, read for `conn.migrate!`: its name, its text
@@ -578,8 +583,8 @@ Sql :: {}.{
 	## that a person writes. A `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` or
 	## `RELEASE` is a `Text` error: the runner makes each section one
 	## transaction. A statement ends with a `;` at the end of a line.
-	migration : Str, Str -> Try(Sql.Migration, Sql.Error)
-	migration = |name, text| Migrate.parse(name, text).map_ok(|file| Migration.({ file: file })).map_err(|e| Migration(e))
+	migration : Str, Str -> Try(Sql.Migration, [Db(Sql.Error)])
+	migration = |name, text| Migrate.parse(name, text).map_ok(|file| Migration.({ file: file })).map_err(|e| Db(Migration(e)))
 
 	## A warning as the text of its `-- warning:` line.
 	warning_text : Sql.Warning -> Str
@@ -1094,10 +1099,13 @@ Sql :: {}.{
 		## captured record or list (12 F-5.2) is written out for its rows, as it
 		## will run: one statement per run of rows of one shape and per
 		## `max_params`, and every placeholder of it reads `Pre(k)`.
-		to_sql : Prepared(db, out) -> Try(List(Sql.Step), Sql.Error)
-		to_sql = |Prepared.(b)| match Box.unbox(b.value()) {
-			Ok(p) => expanded(p, b.inputs()).map_ok(|x| x.payload.steps)
-			Err(e) => Err(e)
+		to_sql : Prepared(db, out) -> Try(List(Sql.Step), [Db(Sql.Error)])
+		to_sql = |Prepared.(b)| {
+			steps = match Box.unbox(b.value()) {
+				Ok(p) => expanded(p, b.inputs()).map_ok(|x| x.payload.steps)
+				Err(e) => Err(e)
+			}
+			steps.map_err(|e| Db(e))
 		}
 
 		## The statement itself, or the error that `run!` would return before
@@ -1105,35 +1113,38 @@ Sql :: {}.{
 		## statement, whose clauses are joined when the program runs), or
 		## captured insert rows that cannot be written out. For a test or a check at
 		## start: `expect search(form).checked().is_ok()`.
-		checked : Prepared(db, out) -> Try(Prepared(db, out), Sql.Error)
+		checked : Prepared(db, out) -> Try(Prepared(db, out), [Db(Sql.Error)])
 		checked = |p| {
 			Prepared.(b) = p
-			match Box.unbox(b.value()) {
+			found = match Box.unbox(b.value()) {
 				Ok(payload) => expanded(payload, b.inputs()).map_ok(|_| p)
 				Err(e) => Err(e)
 			}
+			found.map_err(|e| Db(e))
 		}
 
 		## The values of each step's placeholders, in order, bound as `run!` binds
 		## them (05 §4.6), with no connection. A value a transform asks for
 		## (`with_extra`) is not here, so a statement that needs one is a `Bind`
 		## error; `params_with` takes those values.
-		params : Prepared(Sql.Db(d, c), out) -> Try(List(List(Dialect.Param)), Sql.Error) where [d.Sql.Dialect]
+		params : Prepared(Sql.Db(d, c), out) -> Try(List(List(Dialect.Param)), [Db(Sql.Error)]) where [d.Sql.Dialect]
 		params = |p| p.params_with([])
 
 		## As `params`, with the values that transforms ask for by name, as a
 		## connection holds them (`Conn.with_extra`, 05 §7.5).
-		params_with : Prepared(Sql.Db(d, c), out), List({ name : Str, value : Dialect.Param }) -> Try(List(List(Dialect.Param)), Sql.Error) where [d.Sql.Dialect]
+		params_with : Prepared(Sql.Db(d, c), out), List({ name : Str, value : Dialect.Param }) -> Try(List(List(Dialect.Param)), [Db(Sql.Error)]) where [d.Sql.Dialect]
 		params_with = |Prepared.(b), extras| {
 			D : d
 			lists = D.sql_config({}).spec().adapter.list_param
-			match Box.unbox(b.value()) {
-				Ok(p) => {
-					x = expanded(p, b.inputs())?
-					x.payload.steps.map_try(|step| Bind.plan(step.plan, { inputs: x.inputs, pre: x.payload.pre, extras, lists }).map_err(|e| Bind(e)))
-				}
+			bound = match Box.unbox(b.value()) {
+				Ok(p) =>
+					match expanded(p, b.inputs()) {
+						Ok(x) => x.payload.steps.map_try(|step| Bind.plan(step.plan, { inputs: x.inputs, pre: x.payload.pre, extras, lists }).map_err(|e| Bind(e)))
+						Err(e) => Err(e)
+					}
 				Err(e) => Err(e)
 			}
+			bound.map_err(|e| Db(e))
 		}
 
 		## The values of the captured inputs, in slot order: what a plan's
@@ -2638,50 +2649,13 @@ Sql :: {}.{
 	##
 	## conn : Sql.Conn(Lite)
 	## conn = Sql.connect!(SqliteCli.driver(db))?
-	connect! : Dialect.Driver => Try(Sql.Conn(Sql.Db(d, c)), Sql.Error) where [d.Sql.Dialect]
+	connect! : Dialect.Driver => Try(Sql.Conn(Sql.Db(d, c)), [Db(Sql.Error)]) where [d.Sql.Dialect]
 	connect! = |driver| {
 		D : d
-		cfg = D.sql_config({})
-		spec = cfg.spec()
-		a = spec.adapter
-		m = spec.migrations
-		facts = {
-			begin: a.begin_atomic,
-			tx_begin: a.begin,
-			lists: a.list_param,
-			savepoints: a.?savepoints ?? Standard,
-			error_aborts: a.?error_aborts ?? Bool.False,
-			classify: spec.classify,
-			dialect: spec.name,
-			lock: m.lock,
-			rebuild_outside: m.rebuild_outside,
-			alter: m.alter,
-			transactional_ddl: m.transactional_ddl,
-			history_table: m.?history_table ?? Migrate.bootstrap,
-			quote: |name| (spec.quote_ident)(name) ?? name,
-			catalog: m.catalog,
-			rows: cfg.plugins().join_map(|p| p.transform_row),
+		match open_conn!(driver, D.sql_config({})) {
+			Ok(state) => Ok(Conn.(state))
+			Err(e) => Err(Db(e))
 		}
-		connection = match (driver.acquire!)({}) {
-			Ok(x) => x
-			Err(e) => return Err(driver_error(e, facts.classify))
-		}
-		# A statement that the driver's login already did is not sent (03 R376).
-		preset = connection.?preset ?? []
-		for text in spec.on_connect.concat(cfg.plugins().join_map(|p| p.on_connect)).drop_if(|t| preset.contains(t)) {
-			match (connection.execute!)(plain(text)) {
-				Ok(_) => {}
-				Err(e) => {
-					(connection.release!)({})
-					return Err(driver_error(e, facts.classify))
-				}
-			}
-		}
-		sleep! = match driver.?sleep! {
-			Ok(f) => f
-			Err(MissingField) => |_| {}
-		}
-		Ok(Conn.({ connection, extras: [], facts, sleep!, prepared: [] }))
 	}
 
 	## A connection to a database of type `db` (05 §3.9, §11): a statement of
@@ -2694,10 +2668,20 @@ Sql :: {}.{
 		## Runs a statement of the same database and decodes its result: binds
 		## each step's placeholders, runs the steps in order (in one
 		## transaction when the statement is `atomic()`), and reads the replies.
-		run! : Conn(db), Sql.Prepared(db, out) => Try(out, Sql.Error)
-		run! = |Conn.(c), Prepared.(b)| match Box.unbox(b.value()) {
-			Err(e) => Err(e)
-			Ok(p) => run_payload!(c, p, b.inputs())
+		## Its error is tagged `Db(..)`, as `tx.run!`'s is (03 R488), so `?`
+		## merges it with the other errors of `main!` or a handler:
+		## `rows = conn.run!(q)?`; match it as `Err(Db(Server(Unique(u))))`,
+		## or `Err(Db(e)) => e.to_str()`.
+		run! : Conn(db), Sql.Prepared(db, out) => Try(out, [Db(Sql.Error)])
+		run! = |Conn.(c), Prepared.(b)| {
+			ran = match Box.unbox(b.value()) {
+				Err(e) => Err(e)
+				Ok(p) => run_payload!(c, p, b.inputs())
+			}
+			match ran {
+				Ok(v) => Ok(v)
+				Err(e) => Err(Db(e))
+			}
 		}
 
 		## The connection with the value a transform asks for under `name`
@@ -2711,8 +2695,8 @@ Sql :: {}.{
 		## the error of the connection (`Connection(..)` after it was lost).
 		## With the driver's `status!` (PostgreSQL: one Sync) no statement
 		## runs; other drivers run `SELECT 1`. For a health check.
-		ping! : Conn(db) => Try({}, Sql.Error)
-		ping! = |Conn.(c)| conn_ping!(c)
+		ping! : Conn(db) => Try({}, [Db(Sql.Error)])
+		ping! = |Conn.(c)| conn_ping!(c).map_err(|e| Db(e))
 
 		## The connection, with the statements of `p` prepared on the server under
 		## a name: from then on `run!` of a statement with the same text sends only
@@ -2729,10 +2713,16 @@ Sql :: {}.{
 		## conn2 = conn.prepare!(by_id(0))?
 		## for id in ids { _ = conn2.run!(by_id(id))? }
 		## ```
-		prepare! : Conn(db), Sql.Prepared(db, out) => Try(Conn(db), Sql.Error)
-		prepare! = |Conn.(c), Prepared.(b)| match Box.unbox(b.value()) {
-			Err(e) => Err(e)
-			Ok(p) => prepare_payload!(c, p, b.inputs()).map_ok(|x| Conn.(x))
+		prepare! : Conn(db), Sql.Prepared(db, out) => Try(Conn(db), [Db(Sql.Error)])
+		prepare! = |Conn.(c), Prepared.(b)| {
+			prepared = match Box.unbox(b.value()) {
+				Err(e) => Err(e)
+				Ok(p) => prepare_payload!(c, p, b.inputs())
+			}
+			match prepared {
+				Ok(x) => Ok(Conn.(x))
+				Err(e) => Err(Db(e))
+			}
 		}
 
 		## Gives the connection back to the driver.
@@ -2856,73 +2846,8 @@ Sql :: {}.{
 		## transaction body (`Tx` has no `migrate!`).
 		# Not generic over the files: `transaction!` is called at one place
 		# with one body type (`mig_job!`, a call, 13 F-6.11).
-		migrate! : Conn(db), List(Sql.Migration) => Try(Sql.Applied, Sql.Error)
-		migrate! = |conn, migrations| {
-			Conn.(c) = conn
-			files = migrations.map(|Migration.(m)| m.file)
-			run_job! = |job| {
-				mig_lock!(c)?
-				rebuilt = mig_rebuilt(job)
-				outside = rebuilt != ""
-				before = if (outside) mig_pragmas!(c, c.facts.rebuild_outside.before) else Ok({})
-				result = if (before.is_ok()) mig_result(conn.transaction!({}, |Tx.(t)| mig_job!(t, job))) else Err(Unsupported("not run"))
-				# On every path, also after an error (05 §9.5).
-				after = if (outside) mig_pragmas!(c, c.facts.rebuild_outside.after) else Ok({})
-				released = mig_unlock!(c)
-				before?
-				out = result?
-				after?
-				released?
-				Ok(out)
-			}
-			rows = match run_job!(History)? {
-				Rows(r) => r
-				_ => []
-			}
-			rebuilds = match c.facts.alter {
-				Rebuild => Bool.True
-				InPlace | Copy => Bool.False
-			}
-			decided = Migrate.decide(rows, files, c.facts.dialect, rebuilds).map_err(|e| Migration(e))?
-			var $ran = []
-			var $adopted = []
-			for action in decided.actions {
-				match action {
-					Run(r) =>
-						match files.find_first(|f| f.name == r.name) {
-							Ok(file) => {
-								var $mine = Bool.False
-								for k in r.from..=file.sections.len() {
-									outside = !c.facts.transactional_ddl or (file.sections.get(k - 1).map_ok(|p| p.outside) ?? Bool.False)
-									job_out = if (outside) mig_outside!(c, run_job!, file, k)? else run_job!(Section({ file, k }))?
-									match job_out {
-										Mine => {
-											$mine = Bool.True
-										}
-										_ => {}
-									}
-								}
-								if $mine {
-									$ran = $ran.append(r.name)
-								}
-							}
-							Err(_) => {}
-						}
-					Adopt(name) =>
-						match files.find_first(|f| f.name == name) {
-							Ok(file) =>
-								match run_job!(Adopt(file))? {
-									Mine => {
-										$adopted = $adopted.append(name)
-									}
-									_ => {}
-								}
-							Err(_) => {}
-						}
-				}
-			}
-			Ok({ ran: $ran, adopted: $adopted, ahead: decided.ahead })
-		}
+		migrate! : Conn(db), List(Sql.Migration) => Try(Sql.Applied, [Db(Sql.Error)])
+		migrate! = |conn, migrations| migrate_files!(conn, migrations).map_err(|e| Db(e))
 
 		## Records the migration file as applied, and runs none of its
 		## statements (03 R306): for a database that already has what the file
@@ -2932,27 +2857,8 @@ Sql :: {}.{
 		## writes the file's row in the runners' lock, as `migrate!` records a
 		## squashed file. A file already in the history, and a file of another
 		## dialect, are `Migration` errors.
-		adopt! : Conn(db), Sql.Migration => Try({}, Sql.Error)
-		adopt! = |conn, Migration.(m)| {
-			Conn.(c) = conn
-			file = m.file
-			if file.dialect != c.facts.dialect {
-				return Err(Migration({ name: file.name, problem: Text("the file is for ${file.dialect}, and the connection is ${c.facts.dialect}") }))
-			}
-			run_job! = |job| {
-				mig_lock!(c)?
-				result = mig_result(conn.transaction!({}, |Tx.(t)| mig_job!(t, job)))
-				released = mig_unlock!(c)
-				out = result?
-				released?
-				Ok(out)
-			}
-			_ = run_job!(History)?
-			match run_job!(Adopt(file))? {
-				Mine => Ok({})
-				_ => Err(Migration({ name: file.name, problem: Text("the file is in the history already; `adopt!` records a file that no runner has recorded") }))
-			}
-		}
+		adopt! : Conn(db), Sql.Migration => Try({}, [Db(Sql.Error)])
+		adopt! = |conn, file| adopt_file!(conn, file).map_err(|e| Db(e))
 
 		## The differences between a schema and the live database (05 §9.6):
 		## missing and extra tables, columns and indexes, a column whose type
@@ -2966,13 +2872,8 @@ Sql :: {}.{
 		## `Sql.kept_drift` keeps apart from the drift (03 R220 to R222). A
 		## column or table that a `KeepData` file kept is reported as extra.
 		## For CI after the files are applied, and as a start-up check.
-		verify! : Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), Sql.Error)
-		verify! = |Conn.(c), defs| {
-			text = Schema.text(defs.map(|Defined.(t)| t)).map_err(|why| Unsupported("schema refused: ${why}"))?
-			model = Migrate.read(text).map_err(|e| Migration(e))?
-			replies = run_each!(c.connection.execute!, c.facts.classify, c.facts.catalog.requests())?
-			Migrate.drift(model, c.facts.catalog, replies).map_err(|why| Migration({ name: "", problem: Text("the catalog of ${c.facts.dialect}: ${why}") }))
-		}
+		verify! : Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), [Db(Sql.Error)])
+		verify! = |Conn.(c), defs| verify_defs!(c, defs).map_err(|e| Db(e))
 	}
 
 	## The options of `conn.transaction!` (05 §6.3). Every field has a
@@ -3065,7 +2966,11 @@ Sql :: {}.{
 		with_extra = |Tx.(t), name, value| Tx.({ ..t, extras: t.extras.drop_if(|x| x.name == name).append({ name, value }) })
 	}
 
-	## One error type for every phase (05 §10.1).
+	## One error type for every phase (05 §10.1). Every function that can
+	## fail with it returns it tagged, `Try(a, [Db(Sql.Error)])` (03 R488):
+	## `connect!`, `run!`, `transaction!`, `migrate!`, `plan`, `to_sql` and
+	## the others. So `?` merges it with an app's own errors, and a match
+	## reads `Err(Db(Server(Unique(u))))` or `Err(Db(e)) => e.to_str()`.
 	Error := [
 		## Translation or rendering, only on the run-time path.
 		Unsupported(Str),
@@ -4751,6 +4656,51 @@ rows_transformed = |replies, fs|
 		$out
 	}
 
+# The body of `connect!`, with the error untagged (03 R488).
+open_conn! : Dialect.Driver, Sql.Config => Try(ConnState, Sql.Error)
+open_conn! = |driver, cfg| {
+	spec = cfg.spec()
+	a = spec.adapter
+	m = spec.migrations
+	facts = {
+		begin: a.begin_atomic,
+		tx_begin: a.begin,
+		lists: a.list_param,
+		savepoints: a.?savepoints ?? Standard,
+		error_aborts: a.?error_aborts ?? Bool.False,
+		classify: spec.classify,
+		dialect: spec.name,
+		lock: m.lock,
+		rebuild_outside: m.rebuild_outside,
+		alter: m.alter,
+		transactional_ddl: m.transactional_ddl,
+		history_table: m.?history_table ?? Migrate.bootstrap,
+		quote: |name| (spec.quote_ident)(name) ?? name,
+		catalog: m.catalog,
+		rows: cfg.plugins().join_map(|p| p.transform_row),
+	}
+	connection = match (driver.acquire!)({}) {
+		Ok(x) => x
+		Err(e) => return Err(driver_error(e, facts.classify))
+	}
+	# A statement that the driver's login already did is not sent (03 R376).
+	preset = connection.?preset ?? []
+	for text in spec.on_connect.concat(cfg.plugins().join_map(|p| p.on_connect)).drop_if(|t| preset.contains(t)) {
+		match (connection.execute!)(plain(text)) {
+			Ok(_) => {}
+			Err(e) => {
+				(connection.release!)({})
+				return Err(driver_error(e, facts.classify))
+			}
+		}
+	}
+	sleep! = match driver.?sleep! {
+		Ok(f) => f
+		Err(MissingField) => |_| {}
+	}
+	Ok({ connection, extras: [], facts, sleep!, prepared: [] })
+}
+
 ConnState : {
 	connection : Dialect.Connection,
 	extras : List({ name : Str, value : Dialect.Param }),
@@ -5438,6 +5388,107 @@ mig_rebuilt : MigJob -> Str
 mig_rebuilt = |job| match job {
 	Section(s) => s.file.sections.get(s.k - 1).map_ok(|p| p.rebuild) ?? ""
 	_ => ""
+}
+
+# The body of `Conn.migrate!`, with the error untagged (03 R488).
+migrate_files! : Sql.Conn(db), List(Sql.Migration) => Try(Sql.Applied, Sql.Error)
+migrate_files! = |conn, migrations| {
+	Conn.(c) = conn
+	files = migrations.map(|Migration.(m)| m.file)
+	run_job! = |job| {
+		mig_lock!(c)?
+		rebuilt = mig_rebuilt(job)
+		outside = rebuilt != ""
+		before = if (outside) mig_pragmas!(c, c.facts.rebuild_outside.before) else Ok({})
+		result = if (before.is_ok()) mig_result(conn.transaction!({}, |Tx.(t)| mig_job!(t, job))) else Err(Unsupported("not run"))
+		# On every path, also after an error (05 §9.5).
+		after = if (outside) mig_pragmas!(c, c.facts.rebuild_outside.after) else Ok({})
+		released = mig_unlock!(c)
+		before?
+		out = result?
+		after?
+		released?
+		Ok(out)
+	}
+	rows = match run_job!(History)? {
+		Rows(r) => r
+		_ => []
+	}
+	rebuilds = match c.facts.alter {
+		Rebuild => Bool.True
+		InPlace | Copy => Bool.False
+	}
+	decided = Migrate.decide(rows, files, c.facts.dialect, rebuilds).map_err(|e| Migration(e))?
+	var $ran = []
+	var $adopted = []
+	for action in decided.actions {
+		match action {
+			Run(r) =>
+				match files.find_first(|f| f.name == r.name) {
+					Ok(file) => {
+						var $mine = Bool.False
+						for k in r.from..=file.sections.len() {
+							outside = !c.facts.transactional_ddl or (file.sections.get(k - 1).map_ok(|p| p.outside) ?? Bool.False)
+							job_out = if (outside) mig_outside!(c, run_job!, file, k)? else run_job!(Section({ file, k }))?
+							match job_out {
+								Mine => {
+									$mine = Bool.True
+								}
+								_ => {}
+							}
+						}
+						if $mine {
+							$ran = $ran.append(r.name)
+						}
+					}
+					Err(_) => {}
+				}
+			Adopt(name) =>
+				match files.find_first(|f| f.name == name) {
+					Ok(file) =>
+						match run_job!(Adopt(file))? {
+							Mine => {
+								$adopted = $adopted.append(name)
+							}
+							_ => {}
+						}
+					Err(_) => {}
+				}
+		}
+	}
+	Ok({ ran: $ran, adopted: $adopted, ahead: decided.ahead })
+}
+
+# The body of `Conn.adopt!`, with the error untagged (03 R488).
+adopt_file! : Sql.Conn(db), Sql.Migration => Try({}, Sql.Error)
+adopt_file! = |conn, Migration.(m)| {
+	Conn.(c) = conn
+	file = m.file
+	if file.dialect != c.facts.dialect {
+		return Err(Migration({ name: file.name, problem: Text("the file is for ${file.dialect}, and the connection is ${c.facts.dialect}") }))
+	}
+	run_job! = |job| {
+		mig_lock!(c)?
+		result = mig_result(conn.transaction!({}, |Tx.(t)| mig_job!(t, job)))
+		released = mig_unlock!(c)
+		out = result?
+		released?
+		Ok(out)
+	}
+	_ = run_job!(History)?
+	match run_job!(Adopt(file))? {
+		Mine => Ok({})
+		_ => Err(Migration({ name: file.name, problem: Text("the file is in the history already; `adopt!` records a file that no runner has recorded") }))
+	}
+}
+
+# The body of `Conn.verify!`, with the error untagged (03 R488).
+verify_defs! : ConnState, List(Sql.Defined(db)) => Try(List(Sql.Drift), Sql.Error)
+verify_defs! = |c, defs| {
+	text = Schema.text(defs.map(|Defined.(t)| t)).map_err(|why| Unsupported("schema refused: ${why}"))?
+	model = Migrate.read(text).map_err(|e| Migration(e))?
+	replies = run_each!(c.connection.execute!, c.facts.classify, c.facts.catalog.requests())?
+	Migrate.drift(model, c.facts.catalog, replies).map_err(|why| Migration({ name: "", problem: Text("the catalog of ${c.facts.dialect}: ${why}") }))
 }
 
 ## Connection statements outside a transaction (SQLite's pragmas around a rebuild).
