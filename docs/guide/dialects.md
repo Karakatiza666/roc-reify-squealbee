@@ -1,6 +1,6 @@
 # Dialects and drivers
 
-The package has five dialects: `Postgres`, `Sqlite`, `Duckdb`, `Mysql` and `Mssql`. A dialect of your own needs no change to the package: the package has no list of dialects. This page says what a dialect gives and what a driver must do.
+The package has five dialects: `Postgres`, `Sqlite`, `Duckdb`, `Mysql` and `Mssql`. A dialect of your own needs no change to the package: the package has no list of dialects. This page says what a dialect gives and what a driver must do, and what the package does on each engine ([The gaps on each dialect](#the-gaps-on-each-dialect)).
 
 ## Drivers for DuckDB, MySQL and SQL Server
 
@@ -69,6 +69,37 @@ main! = |_args| {
 ```
 
 A driver must give every error that the engine reports as `Server({ code, message })`, with the engine's own code (SQLSTATE, the error number, or DuckDB's error type), and any other field of `Dialect.ServerFailure` that the engine gives (`detail`, `hint`, `position`, `table`, `column`, `constraint`, ..: each is optional): the dialect's `classify` reads it (`Dialect.info_of(failure)` is the `info` that each class carries), `transaction!` retries by it, and a dialect with `error_aborts` needs it (below). An error of the connection itself is `Connection`, `Timeout` or `Protocol`.
+
+## The gaps on each dialect
+
+Release 0.0.2 closed 17 gaps against another PostgreSQL client on PostgreSQL; release 0.0.3 takes each one to the other four dialects (03 R395 to R429). Gaps 4 and 7 have two rows each. A cell says what the package does on that engine, with the section that says more:
+
+- **Yes**: the package does it on that engine (shared code, tested there).
+- **Driver**: the feature lives in a driver. The package ships drivers only for PostgreSQL and SQLite (03 R128); on DuckDB, MySQL and SQL Server the field of `Dialect.Connection` is open for an app's driver, and the dialect page says how the engine gives it. Without it the runner falls back.
+- **Refused**: the build stops, with the message of the [error catalogue](errors.md).
+- **None**: the engine has nothing to give (no login, no round trips).
+
+| # | Gap | PostgreSQL | SQLite | DuckDB | MySQL | SQL Server |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | The server's error fields in `e.info()` | Yes: every field the server sends ([Server errors](postgres.md#server-errors)) | Yes: table, column and check name from the message ([Server errors](sqlite.md#server-errors)) | Yes: columns, table and the value in `detail`; no constraint names ([Server errors](duckdb.md#server-errors)) | Yes: database, table, column, constraint ([Server errors](mysql.md#server-errors)) | Yes: schema, table, column, constraint; `context` from the driver ([Server errors](mssql.md#server-errors)) |
+| 2 | Several statements in one round trip (`run_all!`) | Yes: flights ([Sequences and round trips](queries.md#sequences-and-round-trips)) | None: in process ([What a driver may add](sqlite.md#what-a-driver-may-add)) | None: in process ([What a driver gives](duckdb.md#what-a-driver-gives-and-may-add)) | Driver: `CLIENT_MULTI_STATEMENTS` ([What a driver may add](mysql.md#what-a-driver-of-this-engine-may-add)) | Driver: one batch ([What a driver may add](mssql.md#what-a-driver-of-this-engine-may-add)) |
+| 3 | A pooler (PgBouncer) | Yes ([Behind PgBouncer](postgres.md#behind-pgbouncer)) | None: `SqliteServer`'s pool is the platform's | None: in process | Driver (a proxy is the app's) | Driver |
+| 4a | Session settings, the app's name | Yes ([Session settings](postgres.md#session-settings)) | None: a pragma goes in a plugin's `on_connect` | None: no login | Driver: connection attributes | Driver: the login's `APP_NAME` (`preset`) |
+| 4b | Tables of schemas (`Sql.table_in`) | Yes ([Schemas](postgres.md#schemas-and-search_path)) | Refused: no capability `schemas` | Yes, without a foreign key to another schema or a move ([Schemas](duckdb.md#schemas)) | Yes: a schema is a database ([Schemas](mysql.md#schemas)) | Yes ([Schemas](mssql.md#schemas)) |
+| 5 | At most one row (`ready_single`) | Yes ([One row](queries.md#one-row-one-value-ready_one-ready_single-ready_value)) | Yes | Yes | Yes | Yes |
+| 6 | Exact decimals (`Sql.Numeric`) | Yes, every operation ([Exact decimals](types.md#exact-decimals-of-any-size)) | Refused: no exact decimal type ([Exact decimals](sqlite.md#exact-decimals)) | Yes, with `Def.numeric`, every operation ([Exact decimals](duckdb.md#exact-decimals)) | Yes, with `Def.numeric`; `*` refused ([Exact decimals](mysql.md#exact-decimals)) | Yes, with `Def.numeric`; comparisons and unary `-` only ([Exact decimals](mssql.md#exact-decimals)) |
+| 7a | A schema module from an existing database (`MigrateCli import`) | Yes ([Start from an existing database](migrations.md#start-from-an-existing-database)) | See [Start from an existing database](migrations.md#start-from-an-existing-database) | See the same section | See the same section | See the same section |
+| 7b | Native enum and domain columns | Yes: enums and domains ([Native types](types.md#native-enum-and-domain-columns)) | Refused | Yes: enums ([Native enum types](duckdb.md#native-enum-types)) | Yes: the column's `ENUM` with `Mysql.enum_type` ([Native enum columns](mysql.md#native-enum-columns)) | Refused: no enums, no `CAST` to an alias type |
+| 8 | A text of several statements (`Sql.Unchecked.script`) | Yes ([Scripts](queries.md#scripts)) | Yes on `SqliteCli`; `Unsupported` on `SqliteServer` ([Scripts](sqlite.md#scripts)) | Driver: `duckdb_query` ([Scripts](duckdb.md#scripts)) | Driver: `CLIENT_MULTI_STATEMENTS` ([Scripts](mysql.md#scripts)) | Driver: one batch ([Scripts](mssql.md#scripts)) |
+| 9 | Named prepared statements (`conn.prepare!`) | Yes ([Named statements](postgres.md#named-statements)) | Yes: the platforms keep each connection's statements; `prepare!` changes nothing | Driver | Driver: `COM_STMT_PREPARE` | Driver: `sp_prepare` |
+| 10 | A byte 0 in a statement text | Refused before it is sent ([Scripts](queries.md#scripts)) | The same | The same | The same | The same |
+| 11 | List columns read back | Yes ([Lists on PostgreSQL](types.md#lists-on-postgresql)) | Refused: use `Sql.JsonOf(List(a))` | Yes: `T[]`; the driver gives a cell as JSON text ([Lists](duckdb.md#lists)) | Refused | Refused |
+| 12 | A config from a URL | Yes ([From a URL](postgres.md#from-a-url)) | None: a file path | None: a file path | Driver | Driver |
+| 13 | A health check (`conn.ping!`) | Yes: one Sync ([`ping!`](postgres.md#ping)) | Yes: `SELECT 1` | Yes: `SELECT 1` | Yes: `SELECT 1`, or the driver's `status!` | Yes: `SELECT 1`, or the driver's `status!` |
+| 14 | The reply check of `Sql.Unchecked.query` | Yes: names and types ([Raw SQL](queries.md#raw-sql-sqlunchecked)) | Names only: the platforms give no column types | Yes when the driver gives `Reply.columns` ([What a driver gives](duckdb.md#what-a-driver-gives-and-may-add)) | The same ([What a driver may add](mysql.md#what-a-driver-of-this-engine-may-add)) | The same ([What a driver may add](mssql.md#what-a-driver-of-this-engine-may-add)) |
+| 15 | Server trust, connect timeout | Yes ([Login methods](postgres.md#login-methods)) | None: no login | None: no login | Driver | Driver |
+| 16 | Rows of any shape (`Sql.Unchecked.rows`) | Yes ([Rows of any shape](queries.md#rows-of-any-shape)) | Yes | Yes | Yes | Yes |
+| 17 | The API reference | Yes: `roc docs` of every module ([README](../../README.md#the-guide)) | Yes | Yes | Yes | Yes |
 
 ## A dialect of your own
 

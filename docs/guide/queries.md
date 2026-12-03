@@ -481,7 +481,17 @@ fixture = |text| Sql.Unchecked.script(Sql.Unchecked.Script.from_text(text))
 expect seed.to_sql().map_ok(|steps| steps.map(|s| (s.sql, s.kind))) == Ok([("INSERT INTO authors (name) VALUES ('Ann; the first'); INSERT INTO authors (name) VALUES ('Bo')", Script)])
 ```
 
-A driver needs `script!` for it (the PostgreSQL drivers and `SqliteCli` have it, [SQLite](sqlite.md#scripts)); on `SqliteServer` a script is ``Unsupported("this driver cannot run a script: its connection has no `script!`")`` and nothing is sent ([errors](errors.md#run-time-errors)). A statement text that holds the byte 0 is refused before it is sent, on every driver.
+A driver needs `script!` for it (the PostgreSQL drivers and `SqliteCli` have it; an app's driver of DuckDB, MySQL or SQL Server can give it); on `SqliteServer`, and on any driver without `script!`, a script is ``Unsupported("this driver cannot run a script: its connection has no `script!`")`` and nothing is sent ([errors](errors.md#run-time-errors)). A statement text that holds the byte 0 is refused before it is sent, on every driver.
+
+Each engine splits and runs the text by its own rules (03 R418, R419):
+
+| Engine | How the driver sends it | A failed statement | Rules for the text |
+| --- | --- | --- | --- |
+| PostgreSQL | One simple-protocol Query; inside `atomic()` between `BEGIN` and `COMMIT` | Outside a transaction the statements are one implicit transaction: none is kept (unless the text has its own `BEGIN` and `COMMIT`) | A `;` in a string or a function body is safe |
+| SQLite | `SqliteCli`: the platform's `execute_script!`. `SqliteServer`: none (`Unsupported`) | SQLite stops at it; the statements before it stay, unless the text has its own `BEGIN` or the script runs in `transaction!` ([SQLite](sqlite.md#scripts)) | A `;` in a string is safe |
+| DuckDB | `duckdb_query` of the whole text | DuckDB stops at it. Outside a transaction each statement before it stays (each commits alone); inside `transaction!` nothing stays ([DuckDB](duckdb.md#scripts)) | A text with its own `BEGIN` that fails leaves an aborted transaction: the driver sends `ROLLBACK` |
+| MySQL | One `COM_QUERY` with `CLIENT_MULTI_STATEMENTS` | The server stops at it; the statements before it stay. Each DDL statement commits, also inside a transaction ([MySQL](mysql.md#scripts)) | No `DELIMITER` (a command of the `mysql` client, not SQL) |
+| SQL Server | One batch (a TDS `SQLBatch`) | Without `SET XACT_ABORT ON` a constraint error ends only its statement: the others before and after it stay. With it the batch stops, and inside a transaction the whole transaction rolls back ([SQL Server](mssql.md#scripts)) | No `GO`; `CREATE VIEW`, `PROCEDURE`, `FUNCTION`, `TRIGGER` and `SCHEMA` alone, one per script; balance `BEGIN TRANSACTION` and `COMMIT` (else error 266) |
 
 ## Types
 
