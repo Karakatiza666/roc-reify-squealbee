@@ -127,9 +127,12 @@ seen = |r| {
 				Server(Other(_)) => "Other"
 				other => Str.inspect(other)
 			}
-			match Sql.Error.info(e) {
-				Ok(i) => { class, code: i.code, schema: i.schema, table: i.table, column: i.column, constraint: i.constraint, detail: i.detail }
-				Err(_) => { ..none, class }
+			match e {
+				Server(s) => {
+					i = s.info()
+					{ class, code: i.code, schema: i.schema, table: i.table, column: i.column, constraint: i.constraint, detail: i.detail }
+				}
+				_ => { ..none, class }
 			}
 		}
 	}

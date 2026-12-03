@@ -29,7 +29,7 @@ respond! = |_request, context| {
 		# An error is a value: the server goes on. A `crash` would end the process.
 		# Its text is for the log: it can name tables and values.
 		Err(Db(e)) => {
-			_ = Stderr.line!("internal error: ${e.to_str()}")
+			_ = Stderr.line!("internal error: ${Sql.error_text(e)}")
 			text(500, "internal error")
 		}
 	}
@@ -39,7 +39,7 @@ respond! = |_request, context| {
 ## `Connection(..CapacityExhausted..)`: answer HTTP 503.
 unavailable! : Sql.Error => Try(Server.Outcome, _)
 unavailable! = |e| {
-	_ = Stderr.line!("cannot connect: ${e.to_str()}")
+	_ = Stderr.line!("cannot connect: ${Sql.error_text(e)}")
 	if (Str.inspect(e).contains("CapacityExhausted")) text(503, "busy, try again") else text(500, "internal error")
 }
 
@@ -67,7 +67,7 @@ health! = |config| {
 	match alive {
 		Ok({}) => text(200, "ok")
 		Err(Db(e)) => {
-			_ = Stderr.line!("health: ${e.to_str()}")
+			_ = Stderr.line!("health: ${Sql.error_text(e)}")
 			text(503, "unavailable")
 		}
 	}
@@ -103,7 +103,7 @@ init! = || {
 
 A Roc `crash` in a handler ends the whole process, with every request in it: basic-webserver 0.22.0 does not answer 500 and go on. This includes the run-time crash of a statement that the translator refuses when the program runs (a chain that runs at run time; see [queries](queries.md#run-time-values)).
 
-- Return errors as values in handlers (`Err(..)` or an HTTP 500 response). The server logs a handler's `Err` and goes on. Write the error's `to_str()` to the log (stderr) and send a generic 500 body: the text can name tables, columns and values.
+- Return errors as values in handlers (`Err(..)` or an HTTP 500 response). The server logs a handler's `Err` and goes on. Write the error's text (`Sql.error_text(e)`) to the log (stderr) and send a generic 500 body: the text can name tables, columns and values.
 - Run the server under a supervisor that restarts it: for example systemd with `Restart=always`, or a container restart policy (`restart: always`).
 
 ## The SCRAM nonce

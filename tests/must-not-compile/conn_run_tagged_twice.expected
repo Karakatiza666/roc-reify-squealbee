@@ -1,0 +1,5 @@
+conn_run_tagged_twice.roc:27:31
+type mismatch
+[Db(Sql.Error), Server([Unique(_f)])]
+But the function needs the first argument to be:
+Sql.Error

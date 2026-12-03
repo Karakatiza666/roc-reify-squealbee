@@ -66,7 +66,7 @@ respond! = |_request, context| {
 		# An error is a value: the server goes on. A `crash` would end the process.
 		# Its text is for the log: it can name tables and values.
 		Err(Db(e)) => {
-			_ = Stderr.line!("internal error: ${e.to_str()}")
+			_ = Stderr.line!("internal error: ${Sql.error_text(e)}")
 			text(500, "internal error")
 		}
 	}
@@ -76,7 +76,7 @@ respond! = |_request, context| {
 ## `Connection(..CapacityExhausted..)`: answer HTTP 503.
 unavailable! : Sql.Error => Try(Server.Outcome, _)
 unavailable! = |e| {
-	_ = Stderr.line!("cannot connect: ${e.to_str()}")
+	_ = Stderr.line!("cannot connect: ${Sql.error_text(e)}")
 	if (Str.inspect(e).contains("CapacityExhausted")) text(503, "busy, try again") else text(500, "internal error")
 }
 
@@ -97,7 +97,7 @@ health! = |config| {
 	match alive {
 		Ok({}) => text(200, "ok")
 		Err(Db(e)) => {
-			_ = Stderr.line!("health: ${e.to_str()}")
+			_ = Stderr.line!("health: ${Sql.error_text(e)}")
 			text(503, "unavailable")
 		}
 	}

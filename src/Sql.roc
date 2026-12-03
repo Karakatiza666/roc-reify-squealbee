@@ -2671,7 +2671,7 @@ Sql :: {}.{
 		## Its error is tagged `Db(..)`, as `tx.run!`'s is (03 R488), so `?`
 		## merges it with the other errors of `main!` or a handler:
 		## `rows = conn.run!(q)?`; match it as `Err(Db(Server(Unique(u))))`,
-		## or `Err(Db(e)) => e.to_str()`.
+		## or `Err(Db(e)) => Sql.error_text(e)`.
 		run! : Conn(db), Sql.Prepared(db, out) => Try(out, [Db(Sql.Error)])
 		run! = |Conn.(c), Prepared.(b)| {
 			ran = match Box.unbox(b.value()) {
@@ -2970,8 +2970,11 @@ Sql :: {}.{
 	## fail with it returns it tagged, `Try(a, [Db(Sql.Error)])` (03 R488):
 	## `connect!`, `run!`, `transaction!`, `migrate!`, `plan`, `to_sql` and
 	## the others. So `?` merges it with an app's own errors, and a match
-	## reads `Err(Db(Server(Unique(u))))` or `Err(Db(e)) => e.to_str()`.
-	Error := [
+	## reads `Err(Db(Server(Unique(u))))` or `Err(Db(e)) => Sql.error_text(e)`.
+	## A plain tag union (03 R495): it has no methods; its text is
+	## `Sql.error_text(e)`, and what the server said is `s.info()` on the
+	## `s` of `Server(s)` (`Dialect.ServerError.info`).
+	Error : [
 		## Translation or rendering, only on the run-time path.
 		Unsupported(Str),
 
@@ -2992,31 +2995,23 @@ Sql :: {}.{
 		RolledBack,
 		Migration({ name : Str, problem : [Changed, OutOfOrder, Text(Str), Edit, ForeignKeyCheck(Str), Unplanned(List(Str))] }),
 		NotFound,
-	].{
-		is_eq : _
+	]
 
-		## The error as text for a log or a message to a developer, one fact
-		## per line. A server error's first line names its class and its key,
-		## then one line per field that the server gave (`detail`, `hint`,
-		## `position`, `context`, `table`, `column`, `data_type`,
-		## `constraint`; a name that the first line has is not repeated):
-		##
-		##     server error 23505 (unique key "users_email_unique"): duplicate key value violates unique constraint "users_email_unique"
-		##     detail: Key (email)=(a@b.c) already exists.
-		##     table: public.users
-		##
-		## The labels are fixed English; the server's own text is as it sent it.
-		to_str : Sql.Error -> Str
-		to_str = |e| error_text(e)
-
-		## What the server said, for a `Server(..)` error (every field, "" or
-		## 0 where the engine gave none); `Err(NotServer)` for any other error.
-		info : Sql.Error -> Try(Dialect.ServerInfo, [NotServer])
-		info = |e| match e {
-			Server(s) => Ok(server_info(s))
-			_ => Err(NotServer)
-		}
-	}
+	## The error as text for a log or a message to a developer, one fact
+	## per line (03 R496). A server error's first line names its class and
+	## its key, then one line per field that the server gave (`detail`,
+	## `hint`, `position`, `context`, `table`, `column`, `data_type`,
+	## `constraint`; a name that the first line has is not repeated):
+	##
+	##     server error 23505 (unique key "users_email_unique"): duplicate key value violates unique constraint "users_email_unique"
+	##     detail: Key (email)=(a@b.c) already exists.
+	##     table: public.users
+	##
+	## The labels are fixed English; the server's own text is as it sent it.
+	## `Sql.Error` is a plain tag union, so this is a function, not a method:
+	## `e.to_str()` does not compile.
+	error_text : Sql.Error -> Str
+	error_text = |e| error_text_of(e)
 }
 
 # ---------------------------------------------------------------------------
@@ -4735,15 +4730,7 @@ driver_error = |e, classify| match e {
 	InTransaction => Busy(InTransaction)
 }
 
-## The info of a classified server error.
-server_info : Dialect.ServerError -> Dialect.ServerInfo
-server_info = |s| match s {
-	Unique({ info, .. }) | ForeignKey({ info, .. }) | Check({ info, .. }) | NotNull({ info, .. }) => info
-	Serialization({ info, .. }) | Deadlock({ info, .. }) | Busy({ info, .. }) | BusySnapshot({ info, .. }) | LockNotAvailable({ info, .. }) => info
-	Other(info) => info
-}
-
-## The class of a server error as the first line of `Sql.Error.to_str` names it,
+## The class of a server error as the first line of `Sql.error_text` names it,
 ## and the fields that line already shows.
 server_class : Dialect.ServerError -> { label : Str, shows : [Constraint, Column, Neither] }
 server_class = |s| {
@@ -4762,12 +4749,12 @@ server_class = |s| {
 	}
 }
 
-## `Sql.Error.to_str`.
-error_text : Sql.Error -> Str
-error_text = |e| match e {
+## `Sql.error_text`.
+error_text_of : Sql.Error -> Str
+error_text_of = |e| match e {
 	Unsupported(why) => "unsupported: ${why}"
 	Server(s) => {
-		i = server_info(s)
+		i = s.info()
 		c = server_class(s)
 		line = |label, value| if (value.is_empty()) [] else ["${label}: ${value}"]
 		table = if (i.schema.is_empty()) i.table else if (i.table.is_empty()) "" else "${i.schema}.${i.table}"
@@ -5665,53 +5652,66 @@ test_spec = {
 	classify: |f| Other(Dialect.info_of(f)),
 }
 
-# `Sql.Error.to_str`: the class and key, then one line per field the server gave (03 R283, R311).
+# `Sql.error_text`: the class and key, then one line per field the server gave (03 R283, R311).
 expect {
 	f : Dialect.ServerFailure
 	f = { code: "23505", message: "duplicate key value violates unique constraint \"users_email_unique\"", detail: "Key (email)=(a@b.c) already exists.", schema: "public", table: "users", constraint: "users_email_unique" }
 	e : Sql.Error
 	e = Server(Dialect.postgres_classify(f))
-	e.to_str() == "server error 23505 (unique key \"users_email_unique\"): duplicate key value violates unique constraint \"users_email_unique\"\ndetail: Key (email)=(a@b.c) already exists.\ntable: public.users"
+	Sql.error_text(e) == "server error 23505 (unique key \"users_email_unique\"): duplicate key value violates unique constraint \"users_email_unique\"\ndetail: Key (email)=(a@b.c) already exists.\ntable: public.users"
 }
 expect {
 	e : Sql.Error
 	e = Server(Dialect.postgres_classify({ code: "23502", message: "null value in column \"email\"", column: "email", table: "users", hint: "h", position: 3, context: "c", data_type: "text" }))
-	e.to_str() == "server error 23502 (not null column \"email\"): null value in column \"email\"\nhint: h\nposition: 3\ncontext: c\ntable: users\ndata_type: text"
+	Sql.error_text(e) == "server error 23502 (not null column \"email\"): null value in column \"email\"\nhint: h\nposition: 3\ncontext: c\ntable: users\ndata_type: text"
 }
 expect {
 	e : Sql.Error
 	e = Server(Dialect.sqlite_classify({ code: "787", message: "FOREIGN KEY constraint failed" }))
-	e.to_str() == "server error 787 (foreign key): FOREIGN KEY constraint failed"
+	Sql.error_text(e) == "server error 787 (foreign key): FOREIGN KEY constraint failed"
 }
 expect {
 	e : Sql.Error
 	e = Server(Dialect.postgres_classify({ code: "42P01", message: "relation \"x\" does not exist", position: 15, constraint: "k" }))
-	e.to_str() == "server error 42P01: relation \"x\" does not exist\nposition: 15\nconstraint: k"
+	Sql.error_text(e) == "server error 42P01: relation \"x\" does not exist\nposition: 15\nconstraint: k"
 }
 expect {
 	e : Sql.Error
 	e = Server(Dialect.postgres_classify({ code: "40P01", message: "deadlock detected" }))
-	(e.to_str(), retryable(e)) == ("server error 40P01 (deadlock): deadlock detected", Bool.True)
+	(Sql.error_text(e), retryable(e)) == ("server error 40P01 (deadlock): deadlock detected", Bool.True)
 }
 expect {
 	e : Sql.Error
 	e = Decode({ column: "age", expected: "an integer (I64)", found: "the text \"x\"" })
-	e.to_str() == "decode error in column \"age\": expected an integer (I64), found the text \"x\""
+	Sql.error_text(e) == "decode error in column \"age\": expected an integer (I64), found the text \"x\""
 }
 expect {
 	e : Sql.Error
 	e = Migration({ name: "", problem: Unplanned(["DROP TABLE a", "DROP TABLE b"]) })
-	e.to_str() == "migration: the schema has changes that no file plans:\nDROP TABLE a\nDROP TABLE b"
+	Sql.error_text(e) == "migration: the schema has changes that no file plans:\nDROP TABLE a\nDROP TABLE b"
+}
+# What the server said is `s.info()` on the `s` of `Server(s)` (03 R497).
+code_of : Sql.Error -> Str
+code_of = |e| match e {
+	Server(s) => s.info().code
+	_ => "-"
 }
 expect {
 	e : Sql.Error
 	e = Busy(InTransaction)
-	e.info() == Err(NotServer)
+	code_of(e) == "-"
 }
 expect {
 	e : Sql.Error
 	e = Server(Dialect.postgres_classify({ code: "23503", message: "m", detail: "d", constraint: "k" }))
-	e.info().map_ok(|i| (i.code, i.detail, i.constraint, i.position)) == Ok(("23503", "d", "k", 0))
+	got = match e {
+		Server(s) => {
+			i = s.info()
+			Ok((i.code, i.detail, i.constraint, i.position))
+		}
+		_ => Err(NotServer)
+	}
+	got == Ok(("23503", "d", "k", 0))
 }
 
 expect Sql.conflicts(test_spec, []) == []

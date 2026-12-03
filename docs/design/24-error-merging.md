@@ -23,7 +23,7 @@ No. Nominal is not needed for the merge: the `Db(..)` tag alone fixes `?` (optio
 
 What does not decide it: `==`, `Str.inspect`, user matches, generic helpers over the error row, retry loops and hand-built errors in tests are the same under both (§10.3). The "double tag" of 0.0.2 code (E5) is a migration leftover only: under E2 it is caught as soon as the code reads the error as a `Sql.Error` (M6b, M6c), and harmless where it does not (the value is only printed); a migration note and one grep cover it (§10.1).
 
-The recommendation stays C, narrowly (R495): the same user code, `e.to_str()` kept, shorter messages, no rename. E2 is a sound design; if the user prefers it, §10.5 is the exact delta on top of C.
+The design agent's recommendation was C, narrowly: the same user code, `e.to_str()` kept, shorter messages, no rename. **E2 is chosen** (R495), on the user's direction: nominal only the payloads that need methods, and a structural top union. §10.5 is the delta on top of C, built by package E24b.
 
 ## 1. The answer
 
@@ -327,7 +327,7 @@ The hints follow one rule (F-24.9): the compiler suggests a tag name only inside
 | The rule "nominal only where a method is needed" | The top is nominal for `to_str` and `info` | Met |
 | Cost on top of C | None | The delta below; `Dialect.ServerError` becomes nominal |
 
-Recommendation: **C** (R495). The two are equal on everything the apps exercise. C keeps `e.to_str()`, which basic-cli's own error type has (`IOErr.to_str`), keeps the messages short, and needs no rename. E2 is acceptable. If the user chooses it, apply the table below on top of the C package of §8, which is common to both (the 16 functions tagged `[Db(Sql.Error)]`, R488 to R494).
+Recommendation: C was the narrow recommendation of this round. The two are equal on everything the apps exercise. C keeps `e.to_str()`, which basic-cli's own error type has (`IOErr.to_str`), keeps the messages short, and needs no rename. E2 is acceptable. **E2 was chosen** (R495), on the user's direction; the table below is applied on top of the C package of §8, which is common to both (the 16 functions tagged `[Db(Sql.Error)]`, R488 to R494).
 
 Signatures under E2:
 
@@ -376,7 +376,7 @@ The delta from C to E2 (only these rows; everything in §8 stays):
 
 | # | Question | Decision | Reason |
 | --- | --- | --- | --- |
-| R495 | The user's review: E2 (structural `Sql.Error` in `Db(..)`, nominal `Dialect.ServerError` with `info`) or C? | C stays the recommendation, narrowly. E2 is an accepted alternative for the user to choose, with §10.5 as its exact delta on top of C. Corrects R487's reason: the double tag (E5) is a migration leftover, caught at use under E2 (M6b, M6c), and no reason by itself | Six apps are the same code under both (§10.3). C keeps `e.to_str()` and short messages (M3 to M5) and needs no rename; E2 meets the rule "nominal only where a method is needed" and hints a misspelled top tag (M3) |
+| R495 | The user's review: E2 (structural `Sql.Error` in `Db(..)`, nominal `Dialect.ServerError` with `info`) or C? | **E2, chosen on the user's direction** (nominal only the payloads that need methods, a structural top union). The design agent's recommendation was C, narrowly; E2 was found acceptable. §10.5 is the delta on top of C. Supersedes R487's "`Sql.Error` stays a nominal type". Corrects R487's reason: the double tag (E5) is a migration leftover, caught at use under E2 (M6b, M6c), and no reason by itself | Six apps are the same code under both (§10.3). C keeps `e.to_str()` and short messages (M3 to M5) and needs no rename; E2 meets the rule "nominal only where a method is needed" and hints a misspelled top tag (M3) |
 | R496 | Under E2: where the text of an error lives | A function, `Sql.error_text : Sql.Error -> Str`; no `to_str` on the payloads | Static dispatch cannot reach a structural union (S1 to S3); the text needs the whole union; six payloads are a `Str` or nothing |
 | R497 | Under E2: which payloads become nominal | Only `Dialect.ServerError`, with `is_eq` and `info`. `Decode`, `Bind` and `Migration` stay records | Only the server error has a field that all its cases share (`info`); the records' fields are read directly |
 
@@ -388,3 +388,6 @@ The delta from C to E2 (only these rows; everything in §8 stays):
 | F-24.10 | A `match` whose arms give `Ok(..)` and `Err(..)` has a structural type, not `Try`: `.map_ok` on it is "missing method" (`[Err([NotServer]), Ok(Dialect.ServerInfo)]`) |
 | F-24.11 | A helper generic over the error row (`Try(a, [Db(Sql.Error), ..others])` in and out) compiles under both forms and takes both `conn.run!`'s result and a helper's wider union (U3) |
 | F-24.12 | The machine was loaded during this round: several `roc check` runs waited minutes for a heavy slot; each check took 0 to 2 s once it ran |
+| F-24.16 | (E24b) F-24.13 is not resolved by the pin: on `x-ca3c36c`, with `Sql.Error` structural, `steps : Try(List(Sql.Step), [Db(Sql.Error)])` in `Case.R` (the workaround of F-24.13 taken out) still makes `roc check tests/differential/main.roc` and the run die with SIGSEGV, fault address 0x10, no stack trace. The workaround stays |
+| F-24.17 | (E24b) Under E2, `server_error_bare_tag` gives the same two errors: with `Dialect.ServerError` nominal, the pattern's side of the report still spells the classes as a structural union (`Server([Busy({ info: Dialect.ServerInfo }), .., Unique({ constraint: Str })])`), against `Sql.Error`, with "Hint: This record is missing the field: info". Its `.expected` is unchanged |
+| F-24.18 | (E24b) On the real package and `x-ca3c36c`, M6 holds: `conn.run!(..) ? \|e\| Db(e)` next to `conn.transaction!(..)?` compiles, and `Str.inspect(Db(Db(RolledBack)))` is `"Db(Db(RolledBack))"`. `tx_run_tagged_twice` (a `map_err(\|e\| Db(e))` inside the transaction's body) is still a type error, since the body's type is fixed as `[App(_e), Db(Sql.Error)]`; its `.expected` is unchanged |

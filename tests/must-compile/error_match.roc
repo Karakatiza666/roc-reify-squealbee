@@ -2,7 +2,7 @@
 # `Err(Db(Server(Unique(u))))` and `Err(Db(e))` are exhaustive over a
 # result of `conn.run!`; `.map_err(|Db(e)| e)` passes it to a function that
 # takes a bare `Sql.Error` (24 C2, C10). The expects check that the text of an
-# error is the text it had before the tag.
+# error (`Sql.error_text`, 03 R496) is the text it had before the tag.
 app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
@@ -23,14 +23,14 @@ added! : Sql.Conn(Lite), Str => Str
 added! = |conn, text| match conn.run!(add(text)) {
 	Ok(w) => "added ${w.affected.to_str()}"
 	Err(Db(Server(Unique({ constraint, .. })))) => "taken: ${constraint}"
-	Err(Db(e)) => e.to_str()
+	Err(Db(e)) => Sql.error_text(e)
 }
 
 ## A function of the bare error, as an app's own `failed!` is.
 answer : Try(a, Sql.Error) -> Str
 answer = |r| match r {
 	Ok(_) => "ok"
-	Err(e) => e.to_str()
+	Err(e) => Sql.error_text(e)
 }
 
 answered! : Sql.Conn(Lite), Str => Str
@@ -47,14 +47,24 @@ bad_migration : Try(Sql.Migration, [Db(Sql.Error)])
 bad_migration = Sql.migration("x", "bad")
 
 # The text of 0.0.2, before the tag.
-expect bad_migration.map_ok(|_| {}).map_err(|Db(e)| e.to_str()) == Err("migration x: the first line is not `-- reify-sql migration x dialect <dialect> from <hash>`")
+expect bad_migration.map_ok(|_| {}).map_err(|Db(e)| Sql.error_text(e)) == Err("migration x: the first line is not `-- reify-sql migration x dialect <dialect> from <hash>`")
 expect
 	match bad_migration {
 		Err(Db(Migration({ name: "x", .. }))) => Bool.True
 		_ => Bool.False
 	}
 expect Str.inspect(rolled) == "Db(RolledBack)"
-expect fake_run("").map_err(|Db(e)| e.to_str()) == Err("timeout: slow")
+expect fake_run("").map_err(|Db(e)| Sql.error_text(e)) == Err("timeout: slow")
 expect fake_run("") != Err(Db(RolledBack))
+
+## What the server said: `s.info()` on the `s` of `Server(s)` (03 R497).
+code_of : Sql.Error -> Str
+code_of = |e| match e {
+	Server(s) => s.info().code
+	_ => "-"
+}
+
+expect code_of(Server(Other({ code: "XX000", message: "m", detail: "", hint: "", position: 0, context: "", schema: "", table: "", column: "", data_type: "", constraint: "" }))) == "XX000"
+expect code_of(Timeout("slow")) == "-"
 
 main! = |_args| Ok({})

@@ -800,7 +800,7 @@ Dialect :: {}.{
 	}
 
 	## Everything the server said about an error, as the app reads it
-	## (`Sql.Error.info`, and the `info` of each `ServerError` class): a
+	## (`Dialect.ServerError.info`, and the `info` of each class): a
 	## field that the engine or the driver did not give is "" (`position` 0).
 	## `position` is the 1-based character in the statement's text
 	## (PostgreSQL's `P`).
@@ -852,7 +852,11 @@ Dialect :: {}.{
 	## (`schema`, `table`, `column`, `constraint`, `detail`) from the English
 	## message (03 R397, R398): names stay `""` where the message has none
 	## (DuckDB never names a constraint, SQLite never names a foreign key).
-	ServerError : [
+	##
+	## A nominal type, the one payload of `Sql.Error` with a method (03
+	## R497): `s.info()` gives the `info` of any class. Its tags are written
+	## without a qualifier, in patterns and in values.
+	ServerError := [
 		Unique({ constraint : Str, info : Dialect.ServerInfo }),
 		ForeignKey({ constraint : Str, info : Dialect.ServerInfo }),
 		Check({ constraint : Str, info : Dialect.ServerInfo }),
@@ -863,7 +867,20 @@ Dialect :: {}.{
 		BusySnapshot({ info : Dialect.ServerInfo }),
 		LockNotAvailable({ info : Dialect.ServerInfo }),
 		Other(Dialect.ServerInfo),
-	]
+	].{
+		is_eq : _
+
+		## Everything the server said, whatever the class (every field, ""
+		## or 0 where the engine gave none): `Err(Db(Server(s))) => s.info().code`.
+		info : Dialect.ServerError -> Dialect.ServerInfo
+		# The field is bound as `i`: a pattern name `info` would shadow this
+		# method (24 F-24.8).
+		info = |s| match s {
+			Unique({ info: i, .. }) | ForeignKey({ info: i, .. }) | Check({ info: i, .. }) | NotNull({ info: i, .. }) => i
+			Serialization({ info: i, .. }) | Deadlock({ info: i, .. }) | Busy({ info: i, .. }) | BusySnapshot({ info: i, .. }) | LockNotAvailable({ info: i, .. }) => i
+			Other(i) => i
+		}
+	}
 
 	## `InTransaction`: the connection is pinned by a transaction that is still
 	## open, and the statement did not come through its `Pinned` (05 §6.3, 03

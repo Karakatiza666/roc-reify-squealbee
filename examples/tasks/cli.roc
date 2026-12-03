@@ -387,7 +387,7 @@ class_of : Sql.Error -> Str
 class_of = |e| match e {
 	Server(Unique({ constraint, .. })) => "Unique ${constraint}"
 	Server(Check({ constraint, .. })) => "Check ${constraint}"
-	_ => e.to_str()
+	_ => Sql.error_text(e)
 }
 
 ## A database error as text, without its tag (03 R488).

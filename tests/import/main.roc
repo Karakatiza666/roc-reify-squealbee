@@ -62,7 +62,7 @@ equal = |name, got, want| { name, problem: if (got == want) Ok({}) else Err("got
 server_code : Try(a, [Db(Sql.Error)]) -> Str
 server_code = |r| match r {
 	Ok(_) => "ok"
-	Err(Db(Server(e))) => Sql.Error.info(Server(e)).map_ok(|i| i.code) ?? "?"
+	Err(Db(Server(s))) => s.info().code
 	Err(Db(e)) => Str.inspect(e)
 }
 

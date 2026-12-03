@@ -9,7 +9,7 @@ import sql.Mssql
 ##
 ## | Part | What it checks |
 ## | --- | --- |
-## | server errors (03 R397 to R400) | a unique key, a foreign key (insert and delete), a check and a not-null column fill `Sql.Error.info`: schema, table, column, constraint, the duplicate value in `detail`, the relay's `context` |
+## | server errors (03 R397 to R400) | a unique key, a foreign key (insert and delete), a check and a not-null column fill the server error's `info`: schema, table, column, constraint, the duplicate value in `detail`, the relay's `context` |
 ## | schemas (03 R402, R405) | `Sql.table_in` tables of two schemas and of `dbo`, a join, each write, `verify!` clean, a drift in the other schema reported, an unrelated schema not, `unique_columns` tells two tables of one name apart, a plan moves a table to a new schema |
 ## | exact decimals (03 R406 to R409) | `Def.numeric(c, 30, 2)` round trips with its scale, a captured value in a comparison, unary minus, a captured value that does not fit `DECIMAL(38, 18)` is a bind error, `verify!` clean |
 ## | scripts (03 R419) | a failing statement without and with `SET XACT_ABORT ON`, a script inside `transaction!` |

@@ -759,14 +759,15 @@ class_key = |Db(e)| match e {
 	Server(ForeignKey({ constraint, .. })) => "ForeignKey ${constraint}"
 	Server(Check({ constraint, .. })) => "Check ${constraint}"
 	Server(NotNull({ column, .. })) => "NotNull ${column}"
-	_ => e.to_str()
+	_ => Sql.error_text(e)
 }
 
 ## What the server said about a failed run, or why there is nothing to read.
 said : Try(a, [Db(Sql.Error)]) -> Try(Dialect.ServerInfo, Str)
 said = |r| match r {
 	Ok(_) => Err("the statement did not fail")
-	Err(Db(e)) => e.info().map_err(|_| e.to_str())
+	Err(Db(Server(s))) => Ok(s.info())
+	Err(Db(e)) => Err(Sql.error_text(e))
 }
 
 message_of : Dialect.DriverError -> Str
@@ -776,13 +777,13 @@ message_of = |e| match e {
 }
 
 ## Server errors keep what the server said (03 R282): through the runner,
-## read with `Sql.Error.info`, and as text with `to_str`.
+## read with `s.info()` on `Server(s)`, and as text with `Sql.error_text`.
 error_checks! : PgCli.Config => List(Check)
 error_checks! = |base| {
 	conn : Sql.Conn(Pg)
 	conn = match Sql.connect!(PgCli.driver(base)) {
 		Ok(x) => x
-		Err(Db(e)) => return [("connect for the error checks", Err(e.to_str()))]
+		Err(Db(e)) => return [("connect for the error checks", Err(Sql.error_text(e)))]
 	}
 	_ = conn.run!(Sql.Unchecked.execute("DROP TABLE IF EXISTS r282_books, r282_authors"))
 	_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE r282_authors (id int8 PRIMARY KEY, name text NOT NULL CONSTRAINT r282_name_short CHECK (length(name) < 10), email text CONSTRAINT r282_authors_email_unique UNIQUE)"))
@@ -805,7 +806,7 @@ error_checks! = |base| {
 		equal("a syntax error: its position", said(syntax).map_ok(|i| (i.code, i.position)), Ok(("42601", 15))),
 		equal(
 			"to_str of a unique violation",
-			unique.map_err(|Db(e)| e.to_str()),
+			unique.map_err(|Db(e)| Sql.error_text(e)),
 			Err("server error 23505 (unique key \"r282_authors_email_unique\"): duplicate key value violates unique constraint \"r282_authors_email_unique\"\ndetail: Key (email)=(a@b.c) already exists.\ntable: public.r282_authors"),
 		),
 	]
@@ -881,14 +882,14 @@ schemas! = |base| {
 	conn : Sql.Conn(Pg)
 	conn = match Sql.connect!(PgCli.driver({ ..base, settings: [("search_path", "r304_home")] })) {
 		Ok(x) => x
-		Err(Db(e)) => return [("connect for the schema checks", Err(e.to_str()))]
+		Err(Db(e)) => return [("connect for the schema checks", Err(Sql.error_text(e)))]
 	}
 	_ = conn.run!(Sql.Unchecked.execute("DROP SCHEMA IF EXISTS r304_app, r304_audit, r304_other, r304_home CASCADE"))
 	_ = conn.run!(Sql.Unchecked.execute("CREATE SCHEMA r304_home"))
 	_ = conn.run!(Sql.Unchecked.execute("CREATE SCHEMA r304_other"))
 	_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE r304_other.stray (x int)"))
 	created = conn.run!(Sql.create(acct_schema))
-	added = [conn.run!(add_app("a@b.c")), conn.run!(add_audit("a@b.c")), conn.run!(add_app("d@e.f"))].map(|r| r.map_ok(|w| w.affected).map_err(|Db(e)| e.to_str()))
+	added = [conn.run!(add_app("a@b.c")), conn.run!(add_audit("a@b.c")), conn.run!(add_app("d@e.f"))].map(|r| r.map_ok(|w| w.affected).map_err(|Db(e)| Sql.error_text(e)))
 	updated = conn.run!(rename_app("d@e.f", "g@h.i"))
 	deleted = conn.run!(drop_app("zzz"))
 	read = conn.run!(app_emails)
@@ -900,13 +901,13 @@ schemas! = |base| {
 	drifted = conn.verify!(acct_schema)
 	_ = conn.run!(Sql.Unchecked.execute("DROP SCHEMA r304_app, r304_audit, r304_other, r304_home CASCADE"))
 	[
-		equal("schemas: Sql.create makes the schemas and the tables", created.map_err(|Db(e)| e.to_str()), Ok({})),
+		equal("schemas: Sql.create makes the schemas and the tables", created.map_err(|Db(e)| Sql.error_text(e)), Ok({})),
 		equal("schemas: inserts into two schemas", added, [Ok(1), Ok(1), Ok(1)]),
-		equal("schemas: an update and a delete", [updated, deleted].map(|r| r.map_ok(|w| w.affected).map_err(|Db(e)| e.to_str())), [Ok(1), Ok(0)]),
-		equal("schemas: a read of a table of a schema", read.map_err(|Db(e)| e.to_str()), Ok(["a@b.c", "g@h.i"])),
-		equal("schemas: a join across two schemas", joined.map_err(|Db(e)| e.to_str()), Ok([{ ours: "a@b.c", theirs: "a@b.c" }])),
-		equal("schemas: verify! is clean, and another schema is not drift", clean.map_err(|Db(e)| e.to_str()), Ok([])),
-		equal("schemas: verify! reports a drift in a schema the definitions name", drifted.map_err(|Db(e)| e.to_str()), Ok([ExtraColumn({ table: "r304_app.accts", column: "extra" })])),
+		equal("schemas: an update and a delete", [updated, deleted].map(|r| r.map_ok(|w| w.affected).map_err(|Db(e)| Sql.error_text(e))), [Ok(1), Ok(0)]),
+		equal("schemas: a read of a table of a schema", read.map_err(|Db(e)| Sql.error_text(e)), Ok(["a@b.c", "g@h.i"])),
+		equal("schemas: a join across two schemas", joined.map_err(|Db(e)| Sql.error_text(e)), Ok([{ ours: "a@b.c", theirs: "a@b.c" }])),
+		equal("schemas: verify! is clean, and another schema is not drift", clean.map_err(|Db(e)| Sql.error_text(e)), Ok([])),
+		equal("schemas: verify! reports a drift in a schema the definitions name", drifted.map_err(|Db(e)| Sql.error_text(e)), Ok([ExtraColumn({ table: "r304_app.accts", column: "extra" })])),
 		equal("schemas: unique_columns tells apart two tables of one name (app)", app_dup.map_err(|Db(e)| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_app.accts", columns: ["email"] }))),
 		equal("schemas: unique_columns tells apart two tables of one name (audit)", audit_dup.map_err(|Db(e)| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_audit.accts", columns: ["email"] }))),
 	]

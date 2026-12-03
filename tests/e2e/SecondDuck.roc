@@ -9,7 +9,7 @@ import sql.Postgres
 ## what it got. Its own module, so that the package of each engine edits
 ## only its own file (03 R423).
 ##
-## Package M (03 R445 to R452): the fields of `Sql.Error.info` that the
+## Package M (03 R445 to R452): the fields of a server error's `info` that the
 ## classifier reads from DuckDB's messages (R397, R398) and
 ## `Sql.unique_columns` by a key's columns (R401); tables of schemas
 ## (R402, R403) with `verify!`; a native enum (R416); scripts (R419); list
@@ -393,7 +393,8 @@ natives! = |outer| {
 	bad : Sql.Prepared(Native, Sql.Written)
 	bad = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text("INSERT INTO feelings VALUES (3, 'Sad', NULL)")]))
 	bad_code = match conn.run!(bad) {
-		Err(Db(e)) => Sql.Error.info(e).map_ok(|i| i.code).map_err(|_| Str.inspect(e))
+		Err(Db(Server(s))) => Ok(s.info().code)
+		Err(Db(e)) => Err(Str.inspect(e))
 		Ok(_) => Err("the write did not fail")
 	}
 	[]
@@ -502,11 +503,12 @@ leading_digits = |bytes| {
 
 ## A failure of the connection given, as this driver's.
 driver_error : [Db(Sql.Error)] -> Dialect.DriverError
-driver_error = |Db(e)| match Sql.Error.info(e) {
-	Ok(i) => {
+driver_error = |Db(e)| match e {
+	Server(s) => {
+		i = s.info()
 		f : Dialect.ServerFailure
 		f = { code: i.code, message: i.message }
 		Server(f)
 	}
-	Err(_) => Protocol(Str.inspect(e))
+	_ => Protocol(Str.inspect(e))
 }

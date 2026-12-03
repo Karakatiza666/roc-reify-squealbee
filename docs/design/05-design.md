@@ -1503,7 +1503,8 @@ outside, on every path    PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys =
 
 ```roc
 ## Every public function that can fail with it returns it tagged: Try(a, [Db(Error)]) (03 R488).
-Error := [
+## A plain tag union (03 R495): its text is error_text(e), a server error's fields s.info() (R496, R497).
+Error : [
 	Unsupported(Str),                                  ## translation or rendering, only on the run-time path
 	Server(Dialect.ServerError),                       ## the database said no, classified
 	Decode({ column : Str, expected : Str, found : Str }),
@@ -1525,7 +1526,7 @@ Error := [
 | Run | `Server`, `Decode`, `Bind`, `Connection`, `Timeout`, `Protocol`, `Busy`, `RolledBack`, `NotFound` |
 | Start | `Migration` |
 
-**The tag `Db`** (03 R487 to R489, 24). The 16 public functions whose error is an `Error` (`Sql.connect!`, `Conn.run!`, `ping!`, `prepare!`, `migrate!`, `adopt!`, `verify!`, `Sql.plan`, `Sql.check`, `Plan.renaming`, `Plan.renaming_table`, `Sql.migration`, `Prepared.to_sql`, `checked`, `params`, `params_with`) return `Try(a, [Db(Error)])`, closed, as `Tx.run!` and `transaction!` do, so `?` merges a database error with the platform's and the app's own in one function. `Error` stays nominal, with `is_eq`, `to_str` and `info`; it appears bare only inside `TooManyRetries(..)`, as the argument of `to_str`, `info` and `Sql.unique_columns`, and in a payload's reader. User code matches `Err(Db(Server(Unique(u))))` and `Err(Db(e)) => e.to_str()`, and passes `result.map_err(|Db(e)| e)` to a function of a bare `Error` (R490).
+**The tag `Db`** (03 R487 to R489, 24). The 16 public functions whose error is an `Error` (`Sql.connect!`, `Conn.run!`, `ping!`, `prepare!`, `migrate!`, `adopt!`, `verify!`, `Sql.plan`, `Sql.check`, `Plan.renaming`, `Plan.renaming_table`, `Sql.migration`, `Prepared.to_sql`, `checked`, `params`, `params_with`) return `Try(a, [Db(Error)])`, closed, as `Tx.run!` and `transaction!` do, so `?` merges a database error with the platform's and the app's own in one function. `Error` is a plain tag union (R495, option E2 of 24 §10): no methods, `==` derived. Its text is the function `Sql.error_text : Error -> Str` (R496); the one payload with a method is `Dialect.ServerError`, nominal with `is_eq` and `info : ServerError -> ServerInfo` (R497). `Error` appears bare only inside `TooManyRetries(..)`, as the argument of `Sql.error_text` and `Sql.unique_columns`, and in a payload's reader. User code matches `Err(Db(Server(Unique(u))))`, `Err(Db(Server(s))) => s.info().code` and `Err(Db(e)) => Sql.error_text(e)`, and passes `result.map_err(|Db(e)| e)` to a function of a bare `Error` (R490).
 
 `Dialect.ServerError` is classified from SQLSTATE or SQLite's extended codes into `Unique({ constraint })`, `ForeignKey`, `Check`, `NotNull`, `Serialization`, `Deadlock`, `Busy`, `BusySnapshot`, `LockNotAvailable` (`55P03`) and `Other` **[01 §7.2, 02 Feature 8, 11]**.
 
