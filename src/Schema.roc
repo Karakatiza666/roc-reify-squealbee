@@ -77,7 +77,8 @@ Schema :: {}.{
 
 		## The dialect's statement that makes the table's schema when it is
 		## missing (`Ast.CreateSchema`: PostgreSQL `CREATE SCHEMA IF NOT
-		## EXISTS`, SQL Server `IF SCHEMA_ID(..) IS NULL EXEC(..)`), or "" for a
+		## EXISTS`, SQL Server `IF SCHEMA_ID(..) IS NULL EXEC(..)`, MySQL `CREATE
+		## DATABASE IF NOT EXISTS`), or "" for a
 		## table with no schema (03 R304, R405).
 		schema_create : Str,
 	}

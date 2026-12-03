@@ -23,10 +23,110 @@ Each session starts with `SET time_zone = '+00:00'` and `SET NAMES utf8mb4 COLLA
 | Identifiers | 64 characters at most. A longer name stops the build; the package never cuts it | Use shorter table, column and constraint names |
 | Foreign key actions | `ON DELETE SET DEFAULT` has no form: the build stops | Use `SetNull`, `Cascade`, `Restrict` or `NoAction` |
 | Partial index | No form: rendering it is an error | Index the whole table |
-| Errors | 1062 is `Unique` (with the key name; the primary key as `<table>.PRIMARY`), 1451 and 1452 `ForeignKey`, 3819 `Check`, 1048 and 1364 `NotNull` (their `constraint` and `column` are `""` for now: read the `info.message`), 1213 `Deadlock` (and `transaction!` retries it), 1205 and 3572 `LockNotAvailable` | Nothing |
+| Errors | 1062 is `Unique` (with the key name; the primary key as `<table>.PRIMARY`), 1451 and 1452 `ForeignKey`, 3819 `Check`, 1048 and 1364 `NotNull`, each with the names of the message ([Server errors](#server-errors)); 1213 `Deadlock` (and `transaction!` retries it), 1205 and 3572 `LockNotAvailable` | Nothing |
+| Lists (`List(a)` columns) | MySQL has no array type: a list column stops the build | Use `Sql.JsonOf(List(a))`, a `JSON` column |
 | An error in a transaction | A failed statement does not end the transaction. A body that catches the error and goes on commits the other writes | Return the error from the body to roll back |
 | Savepoints | `tx.savepoint!` and `atomic()` inside a transaction use `SAVEPOINT` | Nothing |
 | Read-only transaction | `SET TRANSACTION READ ONLY`; a write is error 1792 | Nothing |
+
+## Server errors
+
+The classifier reads the names from MySQL's English message and puts them in `info` (03 R397, R398). A field that the driver gave is kept. A value of the row goes only to `detail`. A server set to another language still classifies by the number, and the names are `""`.
+
+| Code | Class | `info` fields filled |
+| --- | --- | --- |
+| 1062 `Duplicate entry 'x@y' for key 'users.users_email_key'` | `Unique({ constraint: "users_email_key" })`, the primary key as `users.PRIMARY` | `table` (`users`), `constraint` (`users_email_key`, or `PRIMARY`), `detail` (`Duplicate entry 'x@y'`) |
+| 1452, 1451 `` .. a foreign key constraint fails (`shop`.`orders`, CONSTRAINT `orders_customer_fkey` FOREIGN KEY (`customer`) REFERENCES ..) `` | `ForeignKey({ constraint: "orders_customer_fkey" })` | `schema` (the database, `shop`), `table` (the referencing table, for both codes), `column` (`customer`; several as `a, b`), `constraint` |
+| 3819 `Check constraint 'users_age_check' is violated.` | `Check({ constraint: "users_age_check" })` | `constraint` |
+| 1048 `Column 'email' cannot be null`, 1364 `Field 'email' doesn't have a default value` | `NotNull({ column: "email" })` | `column` |
+| 1265, 1406, 1264, 1366 `.. for column 'mood' at row 1` | `Other` | `column` |
+
+The message of 1062 names the table but not its database. So `Sql.unique_columns` cannot tell apart two tables of one name in two databases when their keys have one name too: it takes the table of the session's database.
+
+### What a driver gives in `ServerFailure`
+
+| Field | Value |
+| --- | --- |
+| `code` | The error number, as text (`"1062"`). The SQLSTATE is not kept: the number is finer, and `ServerInfo` has no field for it |
+| `message` | The message, without a prefix of the client library |
+| Others | None: the classifier fills them from the message |
+
+## Schemas
+
+`Mysql.Caps` has the capability `schemas`: a schema of `Sql.table_in(schema, name)` is a MySQL database (03 R402, R404).
+
+| Item | On MySQL |
+| --- | --- |
+| A table's name | `` `audit`.`log` `` |
+| A new schema in a plan or `Sql.create` | `` CREATE DATABASE IF NOT EXISTS `audit` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin ``. A plan never drops a database |
+| A table moved to another schema (`plan.renaming_table("log", "audit.log")`) | `` RENAME TABLE `log` TO `audit`.`log` ``, then `RENAME TABLE` again when the name changes too. The rows stay |
+| A foreign key to a table of another database | Allowed: `` REFERENCES `app`.`users` (..) `` |
+| A foreign key from a table of `Sql.table_in` to a table of `Sql.table` | Refused: MySQL looks for an unqualified name in the referencing table's own database (error 1824), and the package does not know the session's database at build time. Give the referenced table `Sql.table_in` too |
+| The session's schema | `DATABASE()`. A table of `Sql.table` is there, and so are the history table and the runners' lock |
+| What `verify!` reads | `information_schema` of every database but `mysql`, `sys`, `information_schema` and `performance_schema`; it compares only `DATABASE()` and the databases that the definitions name. On a server with many databases this reads them all |
+| Rights | The app's user needs rights on each database it names |
+
+## Exact decimals
+
+A `Sql.Numeric` column needs `Def.numeric(c, p, s)`: it is `DECIMAL(p, s)`. MySQL allows a precision of 65 and a scale of 30 at most; a larger one stops the build, and the package never clamps it (03 R406). A `Sql.Numeric` without `Def.numeric` has no form. `Dec` is `DECIMAL(39, 18)`.
+
+| Operation in a lambda | On MySQL |
+| --- | --- |
+| `==`, `<`, `<=`, `>`, `>=` | Yes |
+| `+`, `-`, unary `-` | Yes. The scale of the result is the larger scale; a result too large for `DECIMAL(65, ..)` is error 1690 |
+| `*` | Refused at build time: MySQL caps the scale of a product at 30 places and can give a wrong product with no error. Multiply in Roc after the read, or use `Dec` |
+| `round_to(x, s)` with `s` a number in the code | `ROUND(x, s)`, half away from zero (`ROUND(-1.555, 2)` is `-1.56`) |
+| `round_to(x, s)` with `s` a captured value | Refused when the statement renders: with a parameter for the places, MySQL keeps the scale of `x` (`ROUND(2.25, ?)` with 1 is `2.30`, Roc's is `2.3`). Write the places as a number |
+
+A captured `Sql.Numeric` has no column, so it is bound as `CAST(? AS DECIMAL(65, 30))`, MySQL's widest form (03 R407). A value with more than 30 places or more than 35 integer digits does not fit: `run!` gives `Bind({ message: "the value .. does not fit DECIMAL(65, 30), ..", .. })` before anything is sent. It is never rounded.
+
+A driver gives a `DECIMAL` cell as `Text` of its digits with its scale (`3.37500`), or as `Int`. A `Real` cell for a `Sql.Numeric` field is a `Decode` error.
+
+## Native enum columns
+
+`Mysql.enum_type(proxy, labels, equal)` makes a column of MySQL's inline enum type, `ENUM('Calm','Happy')`, for the plugin `Postgres.native_types(types, [])` (03 R417). The Roc type is an opaque type with its own codecs and `is_eq`, as for `Postgres.native_type` ([types](types.md#native-enum-and-domain-columns)). The database type has the capability `native_types`.
+
+<!-- snippet: docs/guide/snippets/mysql.roc#enum -->
+```roc
+moods_config : Sql.Config
+moods_config = Mysql.config([Postgres.native_types([Mysql.enum_type(mood, ["Calm", "Happy"], Code.prim(Mood.is_eq))], [])])
+
+```
+
+| Item | On MySQL |
+| --- | --- |
+| The column | `ENUM('Calm','Happy')`, with no `CHECK` of the package. There is no setup statement: the type is the column's own |
+| A captured value | Bound as its label, with no cast: MySQL compares an enum with its label (binary, so `'calm'` is not `'Calm'`) |
+| A label that is not in the list | Error 1265 (`Data truncated for column 'mood' at row 1`): `Other`, with `info.column` |
+| `verify!` | Reads `COLUMN_TYPE`, `enum('Calm','Happy')`, labels in their case |
+| Labels the build refuses | An empty list, an empty label, a NUL or a `\`, a trailing space (MySQL drops it), a label twice |
+
+## Scripts
+
+`Sql.Unchecked.script(text)` runs through the driver's `script!` (03 R419). The rules of MySQL for a driver:
+
+| Rule | What it means |
+| --- | --- |
+| The driver sends the text in one `COM_QUERY` with the client flag `CLIENT_MULTI_STATEMENTS` | The server splits the text itself, so a `;` in a string or a procedure body is safe |
+| The server stops at the first error | The statements before it stay; the ones after it never run |
+| Each DDL statement commits | A script with DDL cannot be undone by a transaction around it |
+| No `DELIMITER` | `DELIMITER` is a command of the `mysql` client, not SQL: a driver's server gives a syntax error |
+
+The test relay (`tests/relay_mysql.py`) runs a script through MySQL Shell's own splitter (`mysql.split_script`) on the connection's session, one statement after another, up to the first error, and refuses `DELIMITER`.
+
+## What a driver of this engine may add
+
+The package has no MySQL driver (03 R128). An app's driver may give these optional fields of `Dialect.Connection` (03 R424):
+
+| Field | MySQL's means |
+| --- | --- |
+| `script!` | `COM_QUERY` with `CLIENT_MULTI_STATEMENTS` (above) |
+| `run_all!` | Several statements in one `COM_QUERY` with `CLIENT_MULTI_STATEMENTS`; the classic protocol has no pipelining. Without it the runner sends `START TRANSACTION`, each statement, and `COMMIT` |
+| `status!` | The server status flag `SERVER_STATUS_IN_TRANS` of each OK packet. Without it, `ping!` sends `SELECT 1` |
+| `prepare!`, `execute_named!` | `COM_STMT_PREPARE` and `COM_STMT_EXECUTE` |
+| `preset` | The `on_connect` statements the driver already sent at login (`SET time_zone`, `SET NAMES`) |
+| Login | A connection URL, TLS, connection attributes (`program_name`): the driver's own |
+| `Reply.columns` | The column type of each field of a result set (`MYSQL_TYPE_LONGLONG` as `bigint`, ..), so that `Sql.Unchecked.query` checks an empty reply too (03 R421) |
 
 ## Migrations
 

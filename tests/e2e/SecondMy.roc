@@ -1,11 +1,21 @@
 import sql.Sql
 import sql.Mysql
+import sql.Postgres
 
 ## The MySQL checks of tests/e2e/dialects.roc (`dialects my`, through
 ## tests/relay_mysql.py), run after the common checks on the same
 ## connection. Each check that fails gives one line: what it checked, and
 ## what it got. Its own module, so that the package of each engine edits
 ## only its own file (03 R423).
+##
+## | Part | What it checks |
+## | --- | --- |
+## | errors | 1062, 1452, 1451, 3819, 1048, 1364 and 1406 give their class and the `info` fields of the message (03 R397, R398) |
+## | schemas | tables of a second database (`Sql.table_in`, 03 R402, R404): `Sql.create`, writes, a join, `verify!` (a drift in that database, not in an unrelated one), `unique_columns`, a move with `renaming_table` |
+## | decimals | `DECIMAL(65, 30)` and `DECIMAL(30, 2)` round trip; a captured value that does not fit `DECIMAL(65, 30)` is a bind error (03 R406, R407) |
+## | enums | `Mysql.enum_type`: a column, a captured label, a bad label (1265), `verify!` (03 R417) |
+## | scripts | three statements with a `;` in a literal; a failing second statement keeps the first; a script in a transaction rolls back (03 R419) |
+## | reply check | an empty reply whose column has another type (03 R421) |
 SecondMy :: [].{
 
 	## What `Sql.Unchecked.script` does through the relay, which the common
@@ -13,9 +23,371 @@ SecondMy :: [].{
 	## `script(text)` (the script's rows are then there), `RelayRefuses`
 	## while it has none (the answer `relay-script`).
 	scripts : [Runs, Unsupported, RelayRefuses]
-	scripts = RelayRefuses
+	scripts = Runs
 
-	## The failures of the engine's own checks (none yet).
-	checks! : Sql.Conn(Mysql.Db({})) => List(Str)
-	checks! = |_conn| []
+	## Two labels of an inline enum column, `ENUM('Calm','Happy')`.
+	Mood :: [Calm, Happy].{
+		from_tag : [Calm, Happy] -> Mood
+		from_tag = |t| Mood.(t)
+
+		tag : Mood -> [Calm, Happy]
+		tag = |Mood.(t)| t
+
+		to_str : Mood -> Str
+		to_str = |Mood.(t)| match t {
+			Calm => "Calm"
+			Happy => "Happy"
+		}
+
+		is_eq : Mood, Mood -> Bool
+		is_eq = |Mood.(a), Mood.(b)| a == b
+
+		encoder_for : Sql.BindFormat -> (Mood, List(U8) -> Try(List(U8), []))
+		encoder_for = |_| |v, out| Sql.bind_text(v.to_str(), out)
+
+		parser_for : encoding -> (state -> Try({ value : Mood, rest : state }, err))
+			where [encoding.parse_str : encoding, state -> Try({ value : Str, rest : state }, err), encoding.invalid_value : encoding, state -> err]
+		parser_for = |encoding| |state| {
+			got = encoding.parse_str(state)?
+			match got.value {
+				"Calm" => Ok({ value: Mood.(Calm), rest: got.rest })
+				"Happy" => Ok({ value: Mood.(Happy), rest: got.rest })
+				_ => Err(encoding.invalid_value(state))
+			}
+		}
+	}
+
+	mood : Code.Proxy(SecondMy.Mood)
+	mood = Code.proxy()
+
+	native_config : Sql.Config
+	native_config = Mysql.config([Postgres.native_types([Mysql.enum_type(SecondMy.mood, ["Calm", "Happy"], Code.prim(SecondMy.Mood.is_eq))], [])])
+
+	## MySQL with the enum of `Mood`.
+	Native :: {}.{
+		sql_config : {} -> Sql.Config
+		sql_config = |{}| SecondMy.native_config
+	}
+
+	## The database type of these checks (tests/e2e/dialects.roc connects with it).
+	Db : Sql.Db(SecondMy.Native, Mysql.Caps({ native_types : {} }))
+
+	## The failures of the engine's own checks.
+	checks! : Sql.Conn(SecondMy.Db) => List(Str)
+	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(enums!(conn)).concat(scripts!(conn)).concat(reply_check!(conn))
+}
+
+My : SecondMy.Db
+
+## The second database of the schema checks, and one they must not report.
+second : Str
+second = "reify_n_second"
+
+## A failure line, or none.
+check : Str, a, a -> List(Str) where [a.is_eq : a, a -> Bool]
+check = |name, got, want| if (got == want) [] else ["${name}: got ${Str.inspect(got)}, want ${Str.inspect(want)}"]
+
+exec! : Sql.Conn(My), Str => Try({}, Sql.Error)
+exec! = |conn, text| {
+	p : Sql.Prepared(My, Sql.Written)
+	p = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text(text)]))
+	conn.run!(p).map_ok(|_| {})
+}
+
+texts! : Sql.Conn(My), Str => Try(List(List(Str)), Sql.Error)
+texts! = |conn, text| {
+	p : Sql.Prepared(My, Sql.Unchecked.Rows)
+	p = Sql.Unchecked.rows(Sql.Unchecked.pieces([Text(text)]))
+	conn.run!(p).map_ok(|r| r.rows.map(|row| row.map(|x| Sql.Unchecked.cell_text(x.cell))))
+}
+
+## The drift that `verify!` finds, without the tables of the session's
+## database that the other checks made (`dl`, `my_p`, ..).
+drift! : Sql.Conn(My), List(Sql.Defined(My)) => Try(List(Str), Sql.Error)
+drift! = |conn, ds| {
+	others = ["dl", "my_c", "my_p", "my_prices", "my_feelings", "my_s", "my_accts", "my_items", "my_moved"]
+	conn.verify!(ds).map_ok(|found| found.map(Sql.drift_text).drop_if(|line| others.any(|t| line == "the table `${t}` is not in the schema")))
+}
+
+## A server error's class with its name, and the `info` fields of the
+## message (03 R397).
+Seen : { class : Str, code : Str, schema : Str, table : Str, column : Str, constraint : Str, detail : Str }
+
+seen : Try({}, Sql.Error) -> Seen
+seen = |r| {
+	none = { class: "", code: "", schema: "", table: "", column: "", constraint: "", detail: "" }
+	match r {
+		Ok(_) => { ..none, class: "ran" }
+		Err(e) => {
+			class = match e {
+				Server(Unique({ constraint, .. })) => "Unique ${constraint}"
+				Server(ForeignKey({ constraint, .. })) => "ForeignKey ${constraint}"
+				Server(Check({ constraint, .. })) => "Check ${constraint}"
+				Server(NotNull({ column, .. })) => "NotNull ${column}"
+				Server(Other(_)) => "Other"
+				other => Str.inspect(other)
+			}
+			match Sql.Error.info(e) {
+				Ok(i) => { class, code: i.code, schema: i.schema, table: i.table, column: i.column, constraint: i.constraint, detail: i.detail }
+				Err(_) => { ..none, class }
+			}
+		}
+	}
+}
+
+# ------------------------------------------------------------------ errors
+
+errors! : Sql.Conn(My) => List(Str)
+errors! = |conn| {
+	_ = exec!(conn, "DROP TABLE IF EXISTS my_c")
+	_ = exec!(conn, "DROP TABLE IF EXISTS my_p")
+	made = [
+		exec!(conn, "CREATE TABLE my_p (id BIGINT PRIMARY KEY, email VARCHAR(20) NOT NULL, age INT NOT NULL, CONSTRAINT my_p_email_key UNIQUE (email), CONSTRAINT my_p_age_check CHECK (age > 0))"),
+		exec!(conn, "CREATE TABLE my_c (id BIGINT PRIMARY KEY, p_id BIGINT NOT NULL, CONSTRAINT my_c_p_fkey FOREIGN KEY (p_id) REFERENCES my_p (id))"),
+		exec!(conn, "INSERT INTO my_p VALUES (1, 'x@y', 5)"),
+		exec!(conn, "INSERT INTO my_c VALUES (1, 1)"),
+	]
+	db = (texts!(conn, "SELECT DATABASE()") ?? []).first().map_ok(|r| r.first() ?? "") ?? ""
+	none = { class: "", code: "", schema: "", table: "", column: "", constraint: "", detail: "" }
+	check("errors: the tables", made, List.repeat(Ok({}), 4))
+		.concat(check("errors: 1062", seen(exec!(conn, "INSERT INTO my_p VALUES (2, 'x@y', 5)")), { ..none, class: "Unique my_p_email_key", code: "1062", table: "my_p", constraint: "my_p_email_key", detail: "Duplicate entry 'x@y'" }))
+		.concat(check("errors: 1062 of the primary key", seen(exec!(conn, "INSERT INTO my_p VALUES (1, 'z', 5)")), { ..none, class: "Unique my_p.PRIMARY", code: "1062", table: "my_p", constraint: "PRIMARY", detail: "Duplicate entry '1'" }))
+		.concat(check("errors: 1452", seen(exec!(conn, "INSERT INTO my_c VALUES (2, 9)")), { ..none, class: "ForeignKey my_c_p_fkey", code: "1452", schema: db, table: "my_c", column: "p_id", constraint: "my_c_p_fkey" }))
+		.concat(check("errors: 1451", seen(exec!(conn, "DELETE FROM my_p WHERE id = 1")), { ..none, class: "ForeignKey my_c_p_fkey", code: "1451", schema: db, table: "my_c", column: "p_id", constraint: "my_c_p_fkey" }))
+		.concat(check("errors: 3819", seen(exec!(conn, "INSERT INTO my_p VALUES (3, 'c', 0)")), { ..none, class: "Check my_p_age_check", code: "3819", constraint: "my_p_age_check" }))
+		.concat(check("errors: 1048", seen(exec!(conn, "INSERT INTO my_p VALUES (4, NULL, 1)")), { ..none, class: "NotNull email", code: "1048", column: "email" }))
+		.concat(check("errors: 1364", seen(exec!(conn, "INSERT INTO my_p (id, age) VALUES (5, 1)")), { ..none, class: "NotNull email", code: "1364", column: "email" }))
+		.concat(check("errors: 1406", seen(exec!(conn, "INSERT INTO my_p VALUES (6, '${Str.repeat("e", 21)}', 1)")), { ..none, class: "Other", code: "1406", column: "email" }))
+}
+
+# ------------------------------------------------------------------ schemas
+
+Acct : { id : I64, email : Str }
+
+Note : { id : I64, acct : I64, text : Str }
+
+Item : { id : I64, acct : I64 }
+
+accts : Sql.Table(My, Acct, { email : Str })
+accts = Sql.table("my_accts")
+
+other_accts : Sql.Table(My, Acct, { email : Str })
+other_accts = Sql.table_in("reify_n_second", "my_accts")
+
+other_notes : Sql.Table(My, Note, { acct : I64, text : Str })
+other_notes = Sql.table_in("reify_n_second", "my_notes")
+
+items : Sql.Table(My, Item, { acct : I64 })
+items = Sql.table("my_items")
+
+moved_here : Sql.Table(My, Acct, { email : Str })
+moved_here = Sql.table("my_moved")
+
+moved_there : Sql.Table(My, Acct, { email : Str })
+moved_there = Sql.table_in("reify_n_second", "my_moved")
+
+acct_def : Sql.Table(My, Acct, { email : Str }) -> Sql.Defined(My)
+acct_def = |t| t.define().identity(|a| a.id).unique(|a| a.email).done()
+
+## A table of each database, a foreign key inside the second, and one from
+## the session's database to the second.
+defs : List(Sql.Defined(My))
+defs = [
+	acct_def(accts),
+	acct_def(other_accts),
+	other_notes.define().identity(|n| n.id).references(|n| n.acct, other_accts, |a| a.id, Cascade).done(),
+	items.define().identity(|i| i.id).references(|i| i.acct, other_accts, |a| a.id, Cascade).done(),
+]
+
+notes_of : Sql.Prepared(My, List({ email : Str, text : Str }))
+notes_of = Sql.from(other_notes).join(other_accts, |n, a| n.acct == a.id).select(|(n, a)| { email: a.email, text: n.text }).ready()
+
+## The statements of the move of `my_moved` to the second database.
+move_statements : {} -> Try(List(Str), Sql.Error)
+move_statements = |{}| {
+	p = Sql.plan(Sql.schema_text([acct_def(moved_here)]), [acct_def(moved_there)])?
+	q = p.renaming_table("my_moved", "reify_n_second.my_moved")?
+	Ok(q.statements(KeepData).join())
+}
+
+schemas! : Sql.Conn(My) => List(Str)
+schemas! = |conn| {
+	# The server is shared: the databases of this check are made again.
+	for text in ["DROP DATABASE IF EXISTS reify_n_second", "DROP DATABASE IF EXISTS reify_n_unrelated", "DROP TABLE IF EXISTS my_items", "DROP TABLE IF EXISTS my_accts", "DROP TABLE IF EXISTS my_moved"] {
+		_ = exec!(conn, text)
+	}
+	created = conn.run!(Sql.create(defs))
+	written = [
+		conn.run!(Sql.insert(other_accts, { email: "o@x" }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert(accts, { email: "s@x" }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert(other_notes, { acct: 1, text: "n" }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert(items, { acct: 1 }).ready()).map_ok(|_| {}),
+	]
+	joined = conn.run!(notes_of)
+	clean = drift!(conn, defs)
+	ours = conn.run!(Sql.insert(accts, { email: "s@x" }).ready())
+	theirs = conn.run!(Sql.insert(other_accts, { email: "o@x" }).ready())
+	key_of = |r| match r {
+		Err(e) => Sql.unique_columns(defs, e).map_err(Str.inspect)
+		Ok(_) => Err("no error")
+	}
+	# A drift in the second database is reported; a table of an unrelated one is not.
+	_ = exec!(conn, "ALTER TABLE reify_n_second.my_notes ADD COLUMN extra INT")
+	_ = exec!(conn, "CREATE DATABASE reify_n_unrelated")
+	_ = exec!(conn, "CREATE TABLE reify_n_unrelated.stray (a INT)")
+	drifted = drift!(conn, defs)
+	# A move to the second database keeps the rows.
+	_ = conn.run!(Sql.create([acct_def(moved_here)]))
+	_ = conn.run!(Sql.insert(moved_here, { email: "m@x" }).ready())
+	moved = match move_statements({}) {
+		Ok(statements) => {
+			var $failed = []
+			for text in statements {
+				match exec!(conn, text) {
+					Ok(_) => {}
+					Err(e) => {
+						$failed = $failed.append(Str.inspect(e))
+					}
+				}
+			}
+			$failed
+		}
+		Err(e) => [Str.inspect(e)]
+	}
+	check("schemas: Sql.create with a second database", created, Ok({}))
+		.concat(check("schemas: writes to both databases", written, List.repeat(Ok({}), 4)))
+		.concat(check("schemas: a join in the second database", joined, Ok([{ email: "o@x", text: "n" }])))
+		.concat(check("schemas: verify! is clean", clean, Ok([])))
+		.concat(check("schemas: unique_columns of the session's table", key_of(ours), Ok({ table: "my_accts", columns: ["email"] })))
+		# 1062 names the table but not its database (F-15n.2): of two tables
+		# of one name, the session's is taken.
+		.concat(check("schemas: unique_columns of the second database's table (1062 names no database)", key_of(theirs), Ok({ table: "my_accts", columns: ["email"] })))
+		.concat(check("schemas: verify! reports the drift of the second database only", drifted, Ok(["the column `reify_n_second.my_notes.extra` is not in the schema"])))
+		.concat(check("schemas: the move's statements", move_statements({}), Ok(["CREATE DATABASE IF NOT EXISTS `reify_n_second` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", "RENAME TABLE `my_moved` TO `reify_n_second`.`my_moved`"])))
+		.concat(check("schemas: the move runs", moved, []))
+		.concat(check("schemas: the moved rows", texts!(conn, "SELECT email FROM reify_n_second.my_moved"), Ok([["m@x"]])))
+}
+
+# ------------------------------------------------------------------ decimals
+
+Price : { id : I64, v : Sql.Numeric, w : Sql.Numeric }
+
+prices : Sql.Table(My, Price, { v : Sql.Numeric, w : Sql.Numeric })
+prices = Sql.table("my_prices")
+
+prices_def : Sql.Defined(My)
+prices_def = prices.define().identity(|p| p.id).numeric(|p| p.v, 65, 30).numeric(|p| p.w, 30, 2).done()
+
+num : Str -> Sql.Numeric
+num = |text| Sql.Numeric.from_str(text) ?? crash "a numeric: ${text}"
+
+above : Sql.Numeric -> Sql.Prepared(My, List({ id : I64, s : Sql.Numeric }))
+above = |k| Sql.from(prices).filter(|p| p.v > k).order_by(|p| p.id, Asc).select(|p| { id: p.id, s: (p.w + k).round_to(1) - p.w }).ready()
+
+## 35 integer digits and 30 places: the widest value of `DECIMAL(65, 30)`.
+wide : Str
+wide = "12345678901234567890123456789012345.123456789012345678901234567890"
+
+decimals! : Sql.Conn(My) => List(Str)
+decimals! = |conn| {
+	_ = exec!(conn, "DROP TABLE IF EXISTS my_prices")
+	created = conn.run!(Sql.create([prices_def]))
+	written = [
+		conn.run!(Sql.insert(prices, { v: num(wide), w: num("1.50") }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert(prices, { v: num("-0.000000000000000000000000000001"), w: num("-2.25") }).ready()).map_ok(|_| {}),
+	]
+	read = conn.run!(Sql.from(prices).order_by(|p| p.id, Asc).ready()).map_ok(|ps| ps.map(|p| (p.v.to_str(), p.w.to_str())))
+	k = num("0.000000000000000000000000000001")
+	in_roc = [{ id: 1, s: (num("1.50") + k).round_to(1) - num("1.50") }].map(|r| (r.id, r.s.to_str()))
+	in_db = conn.run!(above(k)).map_ok(|rs| rs.map(|r| (r.id, r.s.to_str())))
+	# 31 places do not fit DECIMAL(65, 30): a bind error before anything is sent, never rounded.
+	too_fine = match conn.run!(above(num("0.0000000000000000000000000000001"))) {
+		Err(Bind({ message, .. })) => if (message.contains("does not fit DECIMAL(65, 30)")) "bind" else message
+		other => Str.inspect(other)
+	}
+	verified = drift!(conn, [prices_def])
+	check("decimals: the table", created, Ok({}))
+		.concat(check("decimals: the rows", written, List.repeat(Ok({}), 2)))
+		.concat(check("decimals: DECIMAL(65, 30) and DECIMAL(30, 2) read back with their scale", read, Ok([(wide, "1.50"), ("-0.000000000000000000000000000001", "-2.25")])))
+		.concat(check("decimals: a captured value in DECIMAL(65, 30), with + and round_to, equals Roc's", in_db, Ok(in_roc)))
+		.concat(check("decimals: a captured value with 31 places is a bind error", too_fine, "bind"))
+		.concat(check("decimals: verify! is clean", verified, Ok([])))
+}
+
+# ------------------------------------------------------------------ enums
+
+Feeling : { id : I64, mood : SecondMy.Mood }
+
+feelings : Sql.Table(My, Feeling, { mood : SecondMy.Mood })
+feelings = Sql.table("my_feelings")
+
+feelings_def : Sql.Defined(My)
+feelings_def = feelings.define().identity(|f| f.id).done()
+
+by_mood : SecondMy.Mood -> Sql.Prepared(My, List(I64))
+by_mood = |m| Sql.from(feelings).filter(|f| f.mood == m).order_by(|f| f.id, Asc).select(|f| f.id).ready()
+
+enums! : Sql.Conn(My) => List(Str)
+enums! = |conn| {
+	_ = exec!(conn, "DROP TABLE IF EXISTS my_feelings")
+	created = conn.run!(Sql.create([feelings_def]))
+	var $written = []
+	for t in [Calm, Happy, Calm] {
+		$written = $written.append(conn.run!(Sql.insert(feelings, { mood: SecondMy.Mood.from_tag(t) }).ready()).map_ok(|_| {}))
+	}
+	written = $written
+	calm = conn.run!(by_mood(SecondMy.Mood.from_tag(Calm)))
+	read = conn.run!(Sql.from(feelings).order_by(|f| f.id, Asc).ready()).map_ok(|fs| fs.map(|f| f.mood.to_str()))
+	bad = seen(exec!(conn, "INSERT INTO my_feelings (mood) VALUES ('calm')"))
+	column_type = texts!(conn, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'my_feelings' AND COLUMN_NAME = 'mood'")
+	verified = drift!(conn, [feelings_def])
+	check("enums: the table", created, Ok({}))
+		.concat(check("enums: the rows", written, List.repeat(Ok({}), 3)))
+		.concat(check("enums: the column is ENUM('Calm','Happy')", column_type, Ok([["enum('Calm','Happy')"]])))
+		.concat(check("enums: a captured label in a filter", calm, Ok([1, 3])))
+		.concat(check("enums: the labels read back", read, Ok(["Calm", "Happy", "Calm"])))
+		.concat(check("enums: a label of another case is 1265", (bad.code, bad.column), ("1265", "mood")))
+		.concat(check("enums: verify! is clean", verified, Ok([])))
+}
+
+# ------------------------------------------------------------------ scripts
+
+scripts! : Sql.Conn(My) => List(Str)
+scripts! = |conn| {
+	script! = |text| {
+		p : Sql.Prepared(My, {})
+		p = Sql.Unchecked.script(Sql.Unchecked.Script.from_text(text))
+		conn.run!(p)
+	}
+	_ = exec!(conn, "DROP TABLE IF EXISTS my_s")
+	three = script!("CREATE TABLE my_s (a INT PRIMARY KEY, b VARCHAR(10) NOT NULL); INSERT INTO my_s VALUES (1, 'a;b'); INSERT INTO my_s VALUES (2, 'c')")
+	after_three = texts!(conn, "SELECT a, b FROM my_s ORDER BY a")
+	failing = seen(script!("INSERT INTO my_s VALUES (3, 'x'); INSERT INTO my_s VALUES (1, 'dup'); INSERT INTO my_s VALUES (4, 'y')"))
+	after_failing = texts!(conn, "SELECT a FROM my_s WHERE a > 2 ORDER BY a")
+	in_tx : Try({}, [Db(Sql.Error), App(Str), TooManyRetries(Sql.Error)])
+	in_tx = conn.transaction!(
+		{},
+		|tx| {
+			p : Sql.Prepared(My, {})
+			p = Sql.Unchecked.script("INSERT INTO my_s VALUES (5, 'p'); INSERT INTO my_s VALUES (6, 'q')")
+			_ = tx.run!(p)?
+			Err(App("undo"))
+		},
+	)
+	after_tx = texts!(conn, "SELECT a FROM my_s WHERE a > 4 ORDER BY a")
+	check("scripts: three statements, a ; in a literal", three, Ok({}))
+		.concat(check("scripts: their rows", after_three, Ok([["1", "a;b"], ["2", "c"]])))
+		.concat(check("scripts: a failing second statement is its error", (failing.class, failing.code), ("Unique my_s.PRIMARY", "1062")))
+		.concat(check("scripts: the first statement stays, the third never ran", after_failing, Ok([["3"]])))
+		.concat(check("scripts: a script in a transaction that rolls back", in_tx, Err(App("undo"))))
+		.concat(check("scripts: its rows are gone", after_tx, Ok([])))
+}
+
+# ------------------------------------------------------------------ reply check
+
+reply_check! : Sql.Conn(My) => List(Str)
+reply_check! = |conn| {
+	empty : Sql.Prepared(My, List({ b : I64 }))
+	empty = Sql.Unchecked.query("SELECT b FROM my_s WHERE a < 0")
+	check("reply check: an empty reply whose text column is read as an integer", conn.run!(empty), Err(Decode({ column: "b", expected: "an integer", found: "a column of type STRING" })))
 }

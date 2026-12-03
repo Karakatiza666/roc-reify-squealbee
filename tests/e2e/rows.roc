@@ -82,7 +82,7 @@ main! = |args| {
 			conn : Sql.Conn(My)
 			conn = Sql.connect!(pipe_driver(0)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
 			_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE rw (k BIGINT PRIMARY KEY, tag VARCHAR(20) NOT NULL)"))
-			checks!(conn, Untyped)
+			checks!(conn, Typed("BIGINT"))
 		}
 		"ms" => {
 			conn : Sql.Conn(Ms)
