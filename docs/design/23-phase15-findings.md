@@ -302,7 +302,7 @@ Wave 2's rows are in §13; wave 3 adds its own.
 | N-15.18 | Package docs that `roc docs` cannot build, if K finds any | None: `roc docs` builds all five packages (F-15k.1) |
 | N-15.19 | `scripts/ci_local.sh` and `scripts/bundle_test.sh` on the merged tree after each wave; the 0.0.2 tags of the package and roc-postgres-wire with the notes of §6 | Suite done: the full suite on the merged tree on reify `ca3c36c` (every `all_tests.sh` part, the five engines, the e2e apps, `bundle_test.sh` in three parts, the budget) passed 59 of 59 steps at `7636179`, and at `e198a37` after one rerun of `pg-e2e-cli` (F-15c.2; §24). Left: the user's push and the 0.0.2 tags of the package and roc-postgres-wire, with one set of notes (§6, §13, §22.3, note 24 §6; 03 R498) |
 | N-15.20 | The machine's inotify limit of 128 instances fails the docs part when many jobs run (F-15a.4, F-15b.6) | None (a machine setting; a rerun passes) |
-| N-15.21 | No test tells the one-write 26000 retry (R375) from a two-part retry: the pool check has only one free server connection (§11.2). A pool check with two or more server connections, where a two-part retry can land on a connection without the name | Before the 0.0.2 tag |
+| N-15.21 | No test tells the one-write 26000 retry (R375) from a two-part retry: the pool check has only one free server connection (§11.2). A pool check with two or more server connections, where a two-part retry can land on a connection without the name | Done: a pool of three, handed out in turn (§25, F-15p.1) |
 | N-15.22 | `scripts/e2e.sh` builds the cli and search apps for every part unless `E2E_NO_BUILD=1` (F-15g.8): build cli only for the cli part | Scripts, when next touched (with N-15.11) |
 | N-15.23 | `scripts/gen_budget.py` builds AST nodes by hand, so a new AST field breaks only the budget run (F-15h.3): a check in `all_tests.sh` that builds the generated programs, or a generator that uses the package's constructors | Scripts, when next touched |
 | N-15.24 | A job that loses its output: exit 120 after 4 KiB of stdout on the SQL Server differential (F-15e.1), and a PostgreSQL job that printed nothing (F-15i.4). A rerun passed each time | Watch; if it occurs again, keep the job's scope and logs before a rerun |
@@ -470,7 +470,7 @@ F-15i.4. One `pgrun` job ran 21 s and printed nothing. The same command passed w
 
 F-15i.5. `roc fmt` puts a blank line before a top-level `# snippet end:` marker, so the guide's block must end with that blank line (`4b2a24c`; also F-15d.5).
 
-Open: no test tells the one-write retry from a two-part retry. In the pool check only one server connection is free, so both forms pass (N-15.21).
+Closed (N-15.21, §25): no test told the one-write retry from a two-part retry. In the pool check only one server connection was free, so both forms passed. The pool check now has two free server connections without the name, and a two-part retry fails it (F-15p.1).
 
 ### 11.3 Tests
 
@@ -845,3 +845,15 @@ F (R483 to R486) fixed F-15j2.1 and F-15l1.3 and split the import app (F-15j2.2)
 | F-15c.1 | The pin moved to reify `ca3c36c` (7636179): `088b758` crashed (SIGSEGV in boxy_lowering) building examples/shop/server.roc and the PostgreSQL driver test on main after E24. The full suite passed on `ca3c36c` at 7636179 and at e198a37 |
 | F-15c.2 | `scripts/pg15_local.sh start` returned once the socket existed; after an unclean stop the server was still in recovery and pg-e2e-cli failed with 57P03 ("the database system is starting up"). `start` now waits for `SELECT 1` (6a99e09); the rerun passed |
 | F-15c.3 | `snapshot_check.sh`'s 60 s run cap is load-sensitive (an empty `up1.log` at 17805a9; the rerun passed). Cap not changed |
+
+## 25. The pool check of the 26000 retry (N-15.21)
+
+The PgBouncer pool check of R375 (`named!` in `adapters/postgres/tests/driver.roc`) now has two free server connections without the name when the run comes. `scripts/pg_bouncer.sh` sets `default_pool_size = 3` (was 2) and `server_round_robin = 1`. h1 and h2 hold two server connections in transactions, the text is prepared on the third, h3 holds that one, then h1 and h2 commit. A new check reads `pg_backend_pid()` in each held transaction and asserts three different server connections. No change in `src/` or in the adapter.
+
+| # | Fact |
+| --- | --- |
+| F-15p.1 | PgBouncer 1.26.1 hands out its idle server connections LIFO by default: a connection that a client releases is the next one given out. A retry in two writes (prepare, then execute) therefore lands both writes on one server connection, however many are free, so no pool size alone tells it from the one-write retry. With `server_round_robin = 1` a released connection goes last. With `max_prepared_statements = 0`, the run goes to h1's connection (26000); a one-write retry runs on h2's and passes; a two-part retry prepares on h2's and executes on h1's again: `26000 prepared statement "r1947d824e696c2dbfc665a3a" does not exist`. Revert check (the retry made two writes, `PgWire.prepare!` then `PgWire.execute_prepared!`): the check failed 3 runs of 3; with `server_round_robin = 0` the same mutant passed. The forcing is deterministic: the pool has three server connections and no other client |
+
+| Test | Result |
+| --- | --- |
+| `pg_driver.sh` (`PG_AUTH=1`, PgBouncer at 0 and at 200) | 124 driver checks each, 0 failed; differential 288 of 288 each (60 to 64 s per job) |

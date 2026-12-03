@@ -8,6 +8,9 @@
 # the server's own login rule (trust for postgres on 127.0.0.1) applies.
 # PG_BOUNCER_PREPARED: its max_prepared_statements (default 200, PgBouncer's
 # own default since 1.22; 0 turns named statements off).
+# A pool of three server connections, handed out in turn (server_round_robin:
+# a released one goes last), so that the driver's pool check can tell a
+# one-write retry after 26000 from a retry in two writes (03 R375).
 # Usage: scripts/pg_bouncer.sh start | stop
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
@@ -29,7 +32,8 @@ unix_socket_dir =
 auth_type = trust
 auth_file = /etc/pgbouncer/userlist.txt
 pool_mode = transaction
-default_pool_size = 2
+default_pool_size = 3
+server_round_robin = 1
 track_extra_parameters = search_path
 max_prepared_statements = ${PG_BOUNCER_PREPARED:-200}
 EOF
