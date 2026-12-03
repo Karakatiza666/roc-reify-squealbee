@@ -101,6 +101,19 @@ build_one() {
 	}
 }
 
+# Runs a dialects app (the command after $1) and checks that the engine
+# $1's own checks ran (03 R482): an app that lost its engine module would
+# still pass its common checks. The app's report is kept in .tmp/e2e/.
+run_dialects() {
+	local engine="$1" log="$out/dialects_$1.log"
+	shift
+	"$@" 2>&1 | tee "$log"
+	grep -qx "ok    $engine: the engine's own checks" "$log" || {
+		echo "the dialects app did not run the $engine checks"
+		return 1
+	}
+}
+
 # Whether the selected parts run the app $1 (cli, search or uniques), so that
 # a run builds only what it runs (N-15.22): `E2E_PG_PARTS=numeric` builds
 # neither cli nor search. E2E_BUILD_ONLY=1 with a LIBRARY builds all three.
@@ -147,7 +160,7 @@ if [ "$#" = 0 ] && e2e_part dialects; then
 	build_one dialects_lite tests/e2e/dialects_lite.roc
 	echo "# the common checks and SQLite's own (tests/e2e/dialects_lite.roc), basic-cli's SQLite"
 	rm -f "$out/dialects_lite.sqlite"
-	"$CAPPED" 2G 60 "$out/dialects_lite" lite "$out/dialects_lite.sqlite"
+	run_dialects sqlite "$CAPPED" 2G 60 "$out/dialects_lite" lite "$out/dialects_lite.sqlite"
 fi
 build_app cli tests/e2e/cli.roc "$@"
 build_app search tests/search/cli.roc "$@"
@@ -284,7 +297,7 @@ else
 			if relay_part dialects; then
 			build_one dialects_duck tests/e2e/dialects_duck.roc
 			echo "# the common checks and DuckDB's own (tests/e2e/dialects_duck.roc)"
-			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/dialects_duck" duck
+			run_dialects duckdb "$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/dialects_duck" duck
 			fi
 			if relay_part rows; then
 			build_one rows tests/e2e/rows.roc
@@ -311,7 +324,7 @@ else
 			if relay_part dialects; then
 			build_one dialects_my tests/e2e/dialects_my.roc
 			echo "# the common checks and MySQL's own (tests/e2e/dialects_my.roc)"
-			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/dialects_my" my
+			run_dialects mysql "$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/dialects_my" my
 			fi
 			if relay_part rows; then
 			build_one rows tests/e2e/rows.roc
@@ -344,7 +357,7 @@ else
 			if relay_part dialects; then
 			build_one dialects_ms tests/e2e/dialects_ms.roc
 			echo "# the common checks and SQL Server's own (tests/e2e/dialects_ms.roc)"
-			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/dialects_ms" ms
+			run_dialects mssql "$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/dialects_ms" ms
 			fi
 			if relay_part rows; then
 			build_one rows tests/e2e/rows.roc
@@ -367,7 +380,7 @@ else
 		if e2e_part dialects; then
 		build_one dialects_lite tests/e2e/dialects_lite.roc
 		echo "# the common checks and SQLite's own (tests/e2e/dialects_lite.roc), $lib"
-		"$CAPPED" 2G 60 python3 -I -u tests/e2e.py "$out/dialects_lite" "$lib"
+		run_dialects sqlite "$CAPPED" 2G 60 python3 -I -u tests/e2e.py "$out/dialects_lite" "$lib"
 		fi
 	done
 fi
