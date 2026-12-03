@@ -290,7 +290,9 @@ Postgres :: {}.{
 	## `Sql.setup` runs in order; a migration file holds them by hand (03
 	## R62). Its capability is `native_types`:
 	## `Sql.Db(AppDialect, Postgres.Caps({ native_types : {} }))`. PostgreSQL,
-	## DuckDB (`CREATE TYPE .. AS ENUM`, 03 R416) and MySQL; on SQLite and SQL Server it is a plugin conflict (03 R415).
+	## DuckDB (`CREATE TYPE .. AS ENUM`, 03 R416) and MySQL (with
+	## `Mysql.enum_type` and no setup statement, 03 R417); on SQLite and SQL
+	## Server it is a plugin conflict (03 R415).
 	native_types : List(Postgres.NativeType), List(Str) -> Dialect.Plugin
 	native_types = |types, setup| {
 		..Dialect.plugin("native_types", "native_types"),
