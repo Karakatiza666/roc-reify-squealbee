@@ -40,7 +40,7 @@ DuckTx :: [].{
 
 	## Runs every check on `conn` (a fresh database) and reports each one with
 	## `report!`. The result is the number of checks that failed.
-	run_all! : Sql.Conn(DuckTx.Duck), (DuckTx.Outcome => {}) => Try(U64, Sql.Error)
+	run_all! : Sql.Conn(DuckTx.Duck), (DuckTx.Outcome => {}) => Try(U64, [Db(Sql.Error)])
 	run_all! = |conn, report!| {
 		_ = conn.run!(Sql.create(schema))?
 		var $out = []

@@ -46,7 +46,7 @@ check : Str, a, a -> List(Str) where [a.is_eq : a, a -> Bool]
 check = |name, got, want| if (got == want) [] else ["${name}: got ${Str.inspect(got)}, want ${Str.inspect(want)}"]
 
 ## A statement of text.
-exec! : Sql.Conn(Duck), Str => Try({}, Sql.Error)
+exec! : Sql.Conn(Duck), Str => Try({}, [Db(Sql.Error)])
 exec! = |conn, text| {
 	p : Sql.Prepared(Duck, Sql.Written)
 	p = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text(text)]))
@@ -54,7 +54,7 @@ exec! = |conn, text| {
 }
 
 ## The rows of a read as text.
-texts! : Sql.Conn(Duck), Str => Try(List(List(Str)), Sql.Error)
+texts! : Sql.Conn(Duck), Str => Try(List(List(Str)), [Db(Sql.Error)])
 texts! = |conn, text| {
 	p : Sql.Prepared(Duck, Sql.Unchecked.Rows)
 	p = Sql.Unchecked.rows(Sql.Unchecked.pieces([Text(text)]))
@@ -64,10 +64,10 @@ texts! = |conn, text| {
 ## `info` fields of a failed statement: the class's tag, then the fields.
 Seen : { class : Str, table : Str, column : Str, detail : Str, payload : Str }
 
-seen : Try(a, Sql.Error) -> Try(Seen, Str)
+seen : Try(a, [Db(Sql.Error)]) -> Try(Seen, Str)
 seen = |r| match r {
 	Ok(_) => Err("the statement did not fail")
-	Err(Server(e)) => {
+	Err(Db(Server(e))) => {
 		(class, payload, info) = match e {
 			Unique(x) => ("Unique", x.constraint, x.info)
 			ForeignKey(x) => ("ForeignKey", x.constraint, x.info)
@@ -78,7 +78,7 @@ seen = |r| match r {
 		}
 		Ok({ class, table: info.table, column: info.column, detail: info.detail, payload })
 	}
-	Err(e) => Err("not a server error: ${Str.inspect(e)}")
+	Err(Db(e)) => Err("not a server error: ${Str.inspect(e)}")
 }
 
 # ---------------------------------------------------------------------------
@@ -147,7 +147,7 @@ schemas! = |conn| {
 	# `email` is a key of `app.accts` and of `plain_accts`, `code` of `audit.accts` alone.
 	again! = |w| match conn.run!(w) {
 		Ok(_) => Err(NotInSchema("the write did not fail"))
-		Err(e) => Sql.unique_columns(accts_schema, e)
+		Err(Db(e)) => Sql.unique_columns(accts_schema, e)
 	}
 	repeat_code : Sql.Prepared(Duck, Sql.Written)
 	repeat_code = Sql.insert(audit_accts, { code: "c1", acct: 1 }).ready()
@@ -285,10 +285,10 @@ numerics! = |conn| {
 }
 
 ## The message of a bind error.
-bind_text : Try(a, Sql.Error) -> Try(Str, Str)
+bind_text : Try(a, [Db(Sql.Error)]) -> Try(Str, Str)
 bind_text = |r| match r {
-	Err(Bind(b)) => Ok(b.message)
-	Err(e) => Err(Str.inspect(e))
+	Err(Db(Bind(b))) => Ok(b.message)
+	Err(Db(e)) => Err(Str.inspect(e))
 	Ok(_) => Err("the statement ran")
 }
 
@@ -303,7 +303,7 @@ replies! = |conn| {
 	good : Sql.Prepared(Duck, List({ a : I64 }))
 	good = Sql.Unchecked.query(Sql.Unchecked.pieces([Text("SELECT 7::BIGINT AS a WHERE false")]))
 	[]
-		.concat(check("reply check: an integer field, a VARCHAR column, no rows", conn.run!(q), Err(Decode({ column: "a", expected: "an integer", found: "a column of type VARCHAR" }))))
+		.concat(check("reply check: an integer field, a VARCHAR column, no rows", conn.run!(q), Err(Db(Decode({ column: "a", expected: "an integer", found: "a column of type VARCHAR" })))))
 		.concat(check("reply check: an integer field, a BIGINT column, no rows", conn.run!(good), Ok([])))
 }
 
@@ -393,7 +393,7 @@ natives! = |outer| {
 	bad : Sql.Prepared(Native, Sql.Written)
 	bad = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text("INSERT INTO feelings VALUES (3, 'Sad', NULL)")]))
 	bad_code = match conn.run!(bad) {
-		Err(e) => Sql.Error.info(e).map_ok(|i| i.code).map_err(|_| Str.inspect(e))
+		Err(Db(e)) => Sql.Error.info(e).map_ok(|i| i.code).map_err(|_| Str.inspect(e))
 		Ok(_) => Err("the write did not fail")
 	}
 	[]
@@ -501,8 +501,8 @@ leading_digits = |bytes| {
 }
 
 ## A failure of the connection given, as this driver's.
-driver_error : Sql.Error -> Dialect.DriverError
-driver_error = |e| match Sql.Error.info(e) {
+driver_error : [Db(Sql.Error)] -> Dialect.DriverError
+driver_error = |Db(e)| match Sql.Error.info(e) {
 	Ok(i) => {
 		f : Dialect.ServerFailure
 		f = { code: i.code, message: i.message }

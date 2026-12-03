@@ -20,6 +20,6 @@ Migrations :: [].{
 	]
 
 	## The files, parsed. An error names a file that is not a migration.
-	all : Try(List(Sql.Migration), Sql.Error)
+	all : Try(List(Sql.Migration), [Db(Sql.Error)])
 	all = Migrations.files.map_try(|(name, text)| Sql.migration(name, text))
 }

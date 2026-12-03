@@ -12,7 +12,7 @@ Pg : Postgres.Db({})
 
 Lite : Sqlite.Db({})
 
-count! : Sql.Conn(Lite), Sql.Prepared(Pg, Sql.Written) => Try(Sql.Written, Sql.Error)
+count! : Sql.Conn(Lite), Sql.Prepared(Pg, Sql.Written) => Try(Sql.Written, [Db(Sql.Error)])
 count! = |conn, statement| conn.run!(statement)
 
 main! = |_args| Ok({})

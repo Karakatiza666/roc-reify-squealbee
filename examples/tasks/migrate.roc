@@ -50,7 +50,7 @@ main! = |args| MigrateCli.main!(
 		connect!: |rest| match rest {
 			[path] => {
 				db = Sqlite.open!(Path.unix(path), {}).map_err(Str.inspect)?
-				Sql.connect!(SqliteCli.driver(db)).map_err(Str.inspect)
+				Sql.connect!(SqliteCli.driver(db)).map_err(|Db(e)| Str.inspect(e))
 			}
 			_ => Err("`up` and `verify` take the database file: up tasks.sqlite")
 		},

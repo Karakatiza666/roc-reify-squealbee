@@ -82,11 +82,11 @@ date : I64, I64, I64 -> Sql.Date
 date = |y, m, d| Sql.Date.from_ymd(y, m, d) ?? crash "a date"
 
 ## A read's outcome as text: read, or the error with its column.
-outcome : Try(a, Sql.Error) -> Str
+outcome : Try(a, [Db(Sql.Error)]) -> Str
 outcome = |r| match r {
 	Ok(_) => "read"
-	Err(Decode(d)) => "decode ${d.column}: ${d.found}"
-	Err(e) => Str.inspect(e)
+	Err(Db(Decode(d))) => "decode ${d.column}: ${d.found}"
+	Err(Db(e)) => Str.inspect(e)
 }
 
 main! : List(OsStr) => Try({}, [Exit(I32)])

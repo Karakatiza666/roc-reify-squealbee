@@ -345,10 +345,10 @@ ms_stmt = |s| Sql.from_ast(s, no_read)
 lite_json_stmt : Ast.Stmt -> Sql.Prepared(LiteJson, {})
 lite_json_stmt = |s| Sql.from_ast(s, no_read)
 
-steps_of : Try(List(Sql.Step), Sql.Error) -> Steps
+steps_of : Try(List(Sql.Step), [Db(Sql.Error)]) -> Steps
 steps_of = |t| match t {
 	Ok(xs) => xs
-	Err(Unsupported(why)) => [{ sql: "RENDER ERROR: ${why}", plan: [], columns: [], kind: Write }]
+	Err(Db(Unsupported(why))) => [{ sql: "RENDER ERROR: ${why}", plan: [], columns: [], kind: Write }]
 	Err(_) => [{ sql: "RENDER ERROR", plan: [], columns: [], kind: Write }]
 }
 

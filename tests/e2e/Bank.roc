@@ -38,9 +38,9 @@ Bank :: [].{
 	## Runs every check on `conn` (a fresh database file) and `other` (a second
 	## connection to the same file), and reports each one with `report!`. The
 	## result is the number of checks that failed.
-	run_all! : Sql.Conn(Bank.Lite), Dialect.Connection, Bank.Captured, (Bank.Outcome => {}) => Try(U64, Sql.Error)
+	run_all! : Sql.Conn(Bank.Lite), Dialect.Connection, Bank.Captured, (Bank.Outcome => {}) => Try(U64, [Db(Sql.Error)])
 	run_all! = |conn, other, captured, report!| {
-		_ = (other.execute!)({ sql: "PRAGMA journal_mode = WAL", params: [], columns: ["journal_mode"], returns_rows: Bool.True }) ? |_| Protocol("cannot switch to WAL")
+		_ = (other.execute!)({ sql: "PRAGMA journal_mode = WAL", params: [], columns: ["journal_mode"], returns_rows: Bool.True }) ? |_| Db(Protocol("cannot switch to WAL"))
 		_ = conn.run!(Sql.create(schema))?
 		var $failed = 0
 		var $outcomes = []
@@ -178,7 +178,7 @@ Bank :: [].{
 			{},
 			|tx| {
 				_ = tx.run!(open("zed", 1))?
-				n = conn.run!(count({})).map_err(|e| Db(e))?
+				n = conn.run!(count({}))?
 				Err(App(n))
 			},
 		)

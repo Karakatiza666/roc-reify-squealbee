@@ -125,7 +125,7 @@ SecondCases :: [].{
 My : Mysql.Db({})
 
 my : Sql.Prepared(My, out) -> List(Case.R)
-my = |p| [{ target: "mysql", steps: p.to_sql(), inputs: p.inputs(), params: p.params() ?? [] }]
+my = |p| [{ target: "mysql", steps: p.to_sql().map_err(|Db(e)| e), inputs: p.inputs(), params: p.params() ?? [] }]
 
 ## The fixture `numeric_mysql` (tests/differential.py): `a` and `c` are
 ## `DECIMAL(30, 3)`, `b` is `DECIMAL(30, 2)`; each value has its column's scale.
@@ -219,7 +219,7 @@ dnum = |name, p, rows| {
 	name,
 	rule: "numeric",
 	fixture: "numeric_duckdb",
-	renders: [{ target: "duckdb", steps: p.to_sql(), inputs: p.inputs(), params: p.params() ?? [] }],
+	renders: [{ target: "duckdb", steps: p.to_sql().map_err(|Db(e)| e), inputs: p.inputs(), params: p.params() ?? [] }],
 	want: rows.map(|r| Encoding.Json.to_str_try(r) ?? "\"ENCODE-ERROR\""),
 	ordered: Bool.False,
 	all_steps: Bool.False,
@@ -263,7 +263,7 @@ ms_decimal_table : U16, U16 -> Ast.Stmt
 ms_decimal_table = |p, sc| Ddl(CreateTable({ schema: "", name: "dn", if_absent: Bool.False, columns: [{ name: "v", ty: Numeric({ precision: p, scale: sc }), nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.False }], constraints: [] }))
 
 ms : Sql.Prepared(Ms, out) -> Case.R
-ms = |p| { target: "mssql", steps: p.to_sql(), inputs: p.inputs(), params: p.params() ?? [] }
+ms = |p| { target: "mssql", steps: p.to_sql().map_err(|Db(e)| e), inputs: p.inputs(), params: p.params() ?? [] }
 
 ## The rows of the fixture `numeric_mssql` (tests/differential.py): `a`
 ## `DECIMAL(20, 3)`, `b` `DECIMAL(10, 2)`, `c` `DECIMAL(10, 3)` or NULL, each

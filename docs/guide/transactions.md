@@ -38,14 +38,16 @@ The body can see the outer `conn`, because Roc has no way to hide it. A statemen
 <!-- snippet: docs/guide/snippets/transactions.roc#captured -->
 ```roc
 ## Wrong: the body uses the outer `conn`. That statement is not part of the
-## transaction. On PostgreSQL it fails with `Busy(InTransaction)`; on the
-## SQLite drivers of basic-cli and basic-webserver it is not refused yet.
+## transaction. It type-checks with no `map_err`, since `conn.run!` gives
+## `[Db(Sql.Error)]` as `tx.run!` does, and it is still wrong. On PostgreSQL
+## it fails with `Busy(InTransaction)`; on the SQLite drivers of basic-cli and
+## basic-webserver it is not refused yet.
 wrong! : Sql.Conn(Pg), Str => Try({}, [Db(Sql.Error), App([]), TooManyRetries(Sql.Error)])
 wrong! = |conn, owner| conn.transaction!(
 	{},
 	|tx| {
 		_ = tx.run!(move(owner, 1))?
-		_ = conn.run!(log_line(owner)).map_err(|e| Db(e))?
+		_ = conn.run!(log_line(owner))?
 		Ok({})
 	},
 )

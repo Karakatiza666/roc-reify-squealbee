@@ -110,7 +110,7 @@ MigrateCli :: [].{
 			list,
 			"\n",
 			"\t## The files, parsed. An error names a file that is not a migration.\n",
-			"\tall : Try(List(Sql.Migration), Sql.Error)\n",
+			"\tall : Try(List(Sql.Migration), [Db(Sql.Error)])\n",
 			"\tall = ${module_name}.files.map_try(|(name, text)| Sql.migration(name, text))\n",
 			"}\n",
 		]
@@ -214,12 +214,16 @@ plan! = |tool, given, options| {
 }
 
 ## The plan with the table renames, then the column renames.
-renamed : Try(Sql.Plan, Sql.Error), Options -> Try(Sql.Plan, Str)
+renamed : Try(Sql.Plan, [Db(Sql.Error)]), Options -> Try(Sql.Plan, Str)
 renamed = |planned, options| {
-	p = planned.map_err(Str.inspect)?
-	tabled = options.tables.fold_try(p, |acc, (from, to)| acc.renaming_table(from, to)).map_err(Str.inspect)?
-	options.renames.fold_try(tabled, |acc, (table, from, to)| acc.renaming(table, from, to)).map_err(Str.inspect)
+	p = planned.map_err(db_text)?
+	tabled = options.tables.fold_try(p, |acc, (from, to)| acc.renaming_table(from, to)).map_err(db_text)?
+	options.renames.fold_try(tabled, |acc, (table, from, to)| acc.renaming(table, from, to)).map_err(db_text)
 }
+
+## The text of a database error, as the tool printed it before the tag (03 R492).
+db_text : [Db(Sql.Error)] -> Str
+db_text = |Db(e)| Str.inspect(e)
 
 ## Whether the snapshot is the schema, and the module lists the folder's files.
 check! : MigrateCli.Tool(Sql.Db(d, c)) => Try({}, Str) where [d.Sql.Dialect]
@@ -233,12 +237,12 @@ check! = |tool| {
 	say!(text)
 }
 
-checked : Try({ pending_drops : List(Str) }, Sql.Error) -> Try(Str, Str)
+checked : Try({ pending_drops : List(Str) }, [Db(Sql.Error)]) -> Try(Str, Str)
 checked = |result| match result {
 	Ok(agreed) if agreed.pending_drops.is_empty() => Ok("ok: the snapshot is the schema")
 	Ok(agreed) => Ok("ok: the snapshot is the schema; kept and not in the schema: ${Str.join_with(agreed.pending_drops, ", ")}")
-	Err(Migration({ problem: Unplanned(statements), .. })) => Err("the schema has changes that no file has; run `plan`:\n${Str.join_with(statements, "\n")}")
-	Err(e) => Err(Str.inspect(e))
+	Err(Db(Migration({ problem: Unplanned(statements), .. }))) => Err("the schema has changes that no file has; run `plan`:\n${Str.join_with(statements, "\n")}")
+	Err(Db(e)) => Err(Str.inspect(e))
 }
 
 ## Writes the module again from the folder's files.
@@ -270,7 +274,7 @@ squash! = |tool, given| {
 	if on_disk.contains(name) {
 		return Err("`${name}` is one of the files it replaces")
 	}
-	p = Sql.plan("", tool.schema).map_err(Str.inspect)?.replacing(on_disk)
+	p = Sql.plan("", tool.schema).map_err(db_text)?.replacing(on_disk)
 	_ = MigrateCli.module_text("M", ".", [name])?
 	write!("${tool.folder}/migrations/${name}.sql", p.to_file(name, KeepData))?
 	write!("${tool.folder}/schema.sql", p.snapshot(KeepData))?
@@ -286,18 +290,18 @@ squash! = |tool, given| {
 ## other drift.
 up! : MigrateCli.Tool(Sql.Db(d, c)), List(Str), [Apply, Compare] => Try({}, Str) where [d.Sql.Dialect]
 up! = |tool, rest, what| {
-	list = tool.files.map_try(|(name, text)| Sql.migration(name, text)).map_err(Str.inspect)?
+	list = tool.files.map_try(|(name, text)| Sql.migration(name, text)).map_err(db_text)?
 	connect! = tool.connect!
 	conn = connect!(rest)?
 	match what {
 		Apply => {
-			done = conn.migrate!(list).map_err(Str.inspect)?
+			done = conn.migrate!(list).map_err(db_text)?
 			say!("ran ${Str.inspect(done.ran)}, recorded ${Str.inspect(done.adopted)}, newer ${Str.inspect(done.ahead)}")?
 		}
 		Compare => {}
 	}
-	drift = conn.verify!(tool.schema).map_err(Str.inspect)?
-	agreed = Sql.check(tool.snapshot, tool.schema).map_err(Str.inspect)?
+	drift = conn.verify!(tool.schema).map_err(db_text)?
+	agreed = Sql.check(tool.snapshot, tool.schema).map_err(db_text)?
 	conn.close!()
 	split = Sql.kept_drift(drift, agreed.pending_drops)
 	for d in split.kept {
@@ -334,7 +338,7 @@ import! = |tool, path, rest| {
 			Ok(r) => {
 				$replies = $replies.append(r.rows)
 			}
-			Err(e) => {
+			Err(Db(e)) => {
 				conn.close!()
 				return Err("the catalog: ${Str.inspect(e)}")
 			}
@@ -386,12 +390,12 @@ adopt! = |tool, name, rest| {
 	args = rest.keep_if(|a| a != "--accept-drift")
 	file = "${tool.folder}/migrations/${name}.sql"
 	text = Path.unix(file).read_utf8!().map_err(|e| "cannot read ${file}: ${Str.inspect(e)}")?
-	migration = Sql.migration(name, text).map_err(Str.inspect)?
+	migration = Sql.migration(name, text).map_err(db_text)?
 	connect! = tool.connect!
 	conn = connect!(args)?
 	drift = match conn.verify!(tool.schema) {
 		Ok(d) => d
-		Err(e) => {
+		Err(Db(e)) => {
 			conn.close!()
 			return Err(Str.inspect(e))
 		}
@@ -409,7 +413,7 @@ adopt! = |tool, name, rest| {
 	}
 	adopted = conn.adopt!(migration)
 	conn.close!()
-	_ = adopted.map_err(Str.inspect)?
+	_ = adopted.map_err(db_text)?
 	say!("Recorded ${name} in the history of the database; none of its statements ran.")
 }
 
@@ -615,7 +619,7 @@ expect
 			\\	]
 			\\
 			\\	## The files, parsed. An error names a file that is not a migration.
-			\\	all : Try(List(Sql.Migration), Sql.Error)
+			\\	all : Try(List(Sql.Migration), [Db(Sql.Error)])
 			\\	all = Migrations.files.map_try(|(name, text)| Sql.migration(name, text))
 			\\}
 			\\

@@ -109,12 +109,12 @@ main! = |_args| {
 	in_roc = read.keep_if(|l| l.amount >= k).map(|l| (l.id, due(l, k).to_str()))
 	too_big = match conn.run!(add(zero, num("10000000000000000000000000000.00"), Err(Null))) {
 		Ok(_) => "kept"
-		Err(e) => if (Str.inspect(e).contains("22003")) "22003" else Str.inspect(e)
+		Err(Db(e)) => if (Str.inspect(e).contains("22003")) "22003" else Str.inspect(e)
 	}
 	nan_read = match conn.run!(nan) {
 		Ok(xs) => "read ${Str.inspect(texts(xs))}"
-		Err(Decode(d)) => "decode ${d.column}: ${d.found}"
-		Err(e) => Str.inspect(e)
+		Err(Db(Decode(d))) => "decode ${d.column}: ${d.found}"
+		Err(Db(e)) => Str.inspect(e)
 	}
 	outcomes = [
 		equal("numeric: the table made by hand", made, Ok({})),

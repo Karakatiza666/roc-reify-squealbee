@@ -76,11 +76,11 @@ open! : Str => Try(Sql.Conn(Tasks.Lite), Str)
 open! = |file| {
 	db = Sqlite.open!(Path.unix(file), {}).map_err(|e| "cannot open ${file}: ${Str.inspect(e)}")?
 	conn : Sql.Conn(Tasks.Lite)
-	conn = Sql.connect!(SqliteCli.driver(db)).map_err(Str.inspect)?
-	files = Migrations.all.map_err(Str.inspect)?
-	_ = conn.migrate!(files).map_err(Str.inspect)?
+	conn = Sql.connect!(SqliteCli.driver(db)).map_err(db_text)?
+	files = Migrations.all.map_err(db_text)?
+	_ = conn.migrate!(files).map_err(db_text)?
 	# A default or check that `verify!` cannot read is not drift (`kept_drift`).
-	drift = conn.verify!(Tasks.schema).map_ok(|ds| Sql.kept_drift(ds, []).other).map_err(Str.inspect)?
+	drift = conn.verify!(Tasks.schema).map_ok(|ds| Sql.kept_drift(ds, []).other).map_err(db_text)?
 	if drift.is_empty() {
 		Ok(conn)
 	} else {
@@ -170,7 +170,7 @@ adding = |title, rest| {
 done! : Sql.Conn(Tasks.Lite), Str => Try({}, Str)
 done! = |conn, text| {
 	id = I64.from_str(text) ? |_| "a task id is a number: ${text}"
-	match conn.run!(Tasks.finish(id)).map_err(Str.inspect)? {
+	match conn.run!(Tasks.finish(id)).map_err(db_text)? {
 		[title] => say!("done: ${title}")
 		_ => Err("no open task #${text}")
 	}
@@ -181,13 +181,13 @@ list! = |conn, rest| {
 	(project_name, f) = filter_of(rest)?
 	project = match project_name {
 		Ok(name) =>
-			match conn.run!(Tasks.project_id(name)).map_err(Str.inspect)? {
+			match conn.run!(Tasks.project_id(name)).map_err(db_text)? {
 				Ok(id) => Ok(id)
 				Err(NotFound) => return Err("no project ${name}")
 			}
 		Err(_) => Err(None)
 	}
-	page = conn.run!(Tasks.list({ ..f, project })).map_err(Str.inspect)?
+	page = conn.run!(Tasks.list({ ..f, project })).map_err(db_text)?
 	for t in page.rows {
 		say!(line(t))?
 	}
@@ -257,7 +257,7 @@ line = |t| {
 
 tagged! : Sql.Conn(Tasks.Lite), Str => Try({}, Str)
 tagged! = |conn, label| {
-	for t in conn.run!(Tasks.tagged(label)).map_err(Str.inspect)? {
+	for t in conn.run!(Tasks.tagged(label)).map_err(db_text)? {
 		say!(line(t))?
 	}
 	Ok({})
@@ -265,7 +265,7 @@ tagged! = |conn, label| {
 
 next! : Sql.Conn(Tasks.Lite) => Try({}, Str)
 next! = |conn| {
-	for r in conn.run!(Tasks.next_per_project({})).map_err(Str.inspect)? {
+	for r in conn.run!(Tasks.next_per_project({})).map_err(db_text)? {
 		say!("${r.project}: ${r.title} (priority ${r.priority.to_str()})")?
 	}
 	Ok({})
@@ -273,7 +273,7 @@ next! = |conn| {
 
 stats! : Sql.Conn(Tasks.Lite) => Try({}, Str)
 stats! = |conn| {
-	for r in conn.run!(Tasks.stats({})).map_err(Str.inspect)? {
+	for r in conn.run!(Tasks.stats({})).map_err(db_text)? {
 		say!("${r.project}: ${r.open.to_str()} open, ${r.done.to_str()} done")?
 	}
 	Ok({})
@@ -289,7 +289,7 @@ say! = |text| Stdout.line!(text).map_err(Str.inspect)
 ## be. One line each; an error when one fails.
 check! : Sql.Conn(Tasks.Lite) => Try({}, Str)
 check! = |conn| {
-	if conn.run!(Tasks.project_count).map_err(Str.inspect)? != 0 {
+	if conn.run!(Tasks.project_count).map_err(db_text)? != 0 {
 		return Err("check needs a database with no projects")
 	}
 	task = |title, project, priority| { title, project, priority, due: Err(None), tags: [], ref: Err(None) }
@@ -321,7 +321,7 @@ check! = |conn| {
 	results = [
 		equal("add: five tasks in two new projects, one transaction each", added.map(|r| r.map_err(Str.inspect)), [Ok(1), Ok(2), Ok(3), Ok(4), Ok(5)]),
 		equal("add with a ref again: an upsert, the same task", again.map_err(Str.inspect), Ok(5)),
-		equal("a ref is unique (unique_index)", twice.map_err(class_of), Err("Unique tasks.ref")),
+		equal("a ref is unique (unique_index)", twice.map_err(|Db(e)| class_of(e)), Err("Unique tasks.ref")),
 		equal(
 			"a failed step rolls the transaction back",
 			bad.map_err(
@@ -332,20 +332,20 @@ check! = |conn| {
 			),
 			Err("Db Check tasks_priority_range"),
 		),
-		equal("the rolled back project is not there", projects.map_err(Str.inspect), Ok(2)),
+		equal("the rolled back project is not there", projects.map_err(db_text), Ok(2)),
 		equal("list: open tasks of a project, most urgent first", ids(urgent_home), Ok(([3, 2, 4], 3))),
 		equal("list: the first page of all tasks, newest first", ids(newest), Ok(([5, 4, 3], 5))),
 		equal("list: the second page", ids(second), Ok(([2, 1], 5))),
-		equal("done: RETURNING the title", finished.map_err(Str.inspect), Ok(["Fix the bike"])),
-		equal("done again: no open task", finished_again.map_err(Str.inspect), Ok([])),
+		equal("done: RETURNING the title", finished.map_err(db_text), Ok(["Fix the bike"])),
+		equal("done again: no open task", finished_again.map_err(db_text), Ok([])),
 		equal("list: open tasks due by a day", ids(due_soon), Ok(([1], 1))),
 		equal("list: titles that contain a text", ids(starting), Ok(([5], 1))),
 		equal("list: a text in the middle of titles", ids(lower_the), Ok(([4, 3, 1], 3))),
-		equal("the upsert changed the title", starting.map_ok(|p| p.rows.map(|t| t.title)).map_err(Str.inspect), Ok(["Review PR 7 again"])),
-		equal("tag: a label that the task has is skipped", more_tags.map_ok(|w| w.affected).map_err(Str.inspect), Ok(1)),
-		equal("tagged: a subquery on the labels", reviews.map_ok(|ts| ts.map(|t| t.id)).map_err(Str.inspect), Ok([5])),
-		equal("next: a window function, one task per project", next.map_err(Str.inspect), Ok([{ project: "home", title: "Buy milk", priority: 1 }, { project: "work", title: "Review PR 7 again", priority: 3 }])),
-		equal("stats: a group with two counts", counts.map_err(Str.inspect), Ok([{ project: "home", open: 2, done: 1 }, { project: "work", open: 2, done: 0 }])),
+		equal("the upsert changed the title", starting.map_ok(|p| p.rows.map(|t| t.title)).map_err(db_text), Ok(["Review PR 7 again"])),
+		equal("tag: a label that the task has is skipped", more_tags.map_ok(|w| w.affected).map_err(db_text), Ok(1)),
+		equal("tagged: a subquery on the labels", reviews.map_ok(|ts| ts.map(|t| t.id)).map_err(db_text), Ok([5])),
+		equal("next: a window function, one task per project", next.map_err(db_text), Ok([{ project: "home", title: "Buy milk", priority: 1 }, { project: "work", title: "Review PR 7 again", priority: 3 }])),
+		equal("stats: a group with two counts", counts.map_err(db_text), Ok([{ project: "home", open: 2, done: 1 }, { project: "work", open: 2, done: 0 }])),
 	]
 	var $failed = 0
 	for r in results {
@@ -368,8 +368,8 @@ equal : Str, a, a -> Try(Str, Str) where [a.is_eq : a, a -> Bool]
 equal = |name, got, want| if (got == want) Ok(name) else Err("${name}: got ${Str.inspect(got)}, want ${Str.inspect(want)}")
 
 ## The ids of a page and its total.
-ids : Try(Sql.Page(Tasks.Task), Sql.Error) -> Try((List(I64), U64), Str)
-ids = |page| page.map_ok(|p| (p.rows.map(|t| t.id), p.total)).map_err(Str.inspect)
+ids : Try(Sql.Page(Tasks.Task), [Db(Sql.Error)]) -> Try((List(I64), U64), Str)
+ids = |page| page.map_ok(|p| (p.rows.map(|t| t.id), p.total)).map_err(db_text)
 
 ## A date of the checks: a constant, so a bad one stops at the first run.
 date : Str -> Sql.Date
@@ -389,3 +389,7 @@ class_of = |e| match e {
 	Server(Check({ constraint, .. })) => "Check ${constraint}"
 	_ => e.to_str()
 }
+
+## A database error as text, without its tag (03 R488).
+db_text : [Db(Sql.Error)] -> Str
+db_text = |Db(e)| Str.inspect(e)

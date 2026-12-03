@@ -25,10 +25,10 @@ Ms : Mssql.Db({})
 Person : { id : I64, name : Str }
 
 ## The texts and the parameters of each step.
-shown : Sql.Prepared(db, out) -> Try(List(Str), Sql.Error)
+shown : Sql.Prepared(db, out) -> Try(List(Str), [Db(Sql.Error)])
 shown = |p| p.to_sql().map_ok(|steps| steps.map(|s| s.sql))
 
-columns : Sql.Prepared(db, out) -> Try(List(List(Str)), Sql.Error)
+columns : Sql.Prepared(db, out) -> Try(List(List(Str)), [Db(Sql.Error)])
 columns = |p| p.to_sql().map_ok(|steps| steps.map(|s| s.columns))
 
 ## A name that holds a quote: it is a parameter, so the text never holds it.

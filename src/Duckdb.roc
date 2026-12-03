@@ -525,7 +525,7 @@ sql : Ast.Stmt -> Str
 sql = |s| match prepared(s).to_sql() {
 	Ok([step]) => step.sql
 	Ok(steps) => Str.join_with(steps.map(|x| x.sql), "; ")
-	Err(Unsupported(why)) => "ERROR: ${why}"
+	Err(Db(Unsupported(why))) => "ERROR: ${why}"
 	Err(_) => "ERROR"
 }
 

@@ -22,7 +22,7 @@ both! = |conn| conn.transaction!(
 	{},
 	|tx| {
 		_ = tx.run!(remove(1))?
-		conn.run!(remove(2)).map_err(|e| Db(e))
+		conn.run!(remove(2))
 	},
 )
 

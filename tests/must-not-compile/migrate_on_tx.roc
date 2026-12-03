@@ -9,6 +9,6 @@ import sql.Sqlite
 Lite : Sqlite.Db({})
 
 inside! : Sql.Conn(Lite), List(Sql.Migration) => Try(Sql.Applied, _)
-inside! = |conn, files| conn.transaction!({}, |tx| tx.migrate!(files).map_err(|e| Db(e)))
+inside! = |conn, files| conn.transaction!({}, |tx| tx.migrate!(files))
 
 main! = |_args| Ok({})

@@ -18,7 +18,7 @@ by_id = |id| Sql.from(items).filter(|i| i.id == id).ready()
 outside! : Sql.Conn(Pg) => Try(List(Item), [Db(Sql.Error), App({}), TooManyRetries(Sql.Error)])
 outside! = |conn| match conn.prepare!(by_id(0)) {
 	Ok(named) => named.transaction!({}, |tx| tx.run!(by_id(1)))
-	Err(e) => Err(Db(e))
+	Err(e) => Err(e)
 }
 
 main! = |_args| Ok({})

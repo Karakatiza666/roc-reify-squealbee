@@ -84,11 +84,11 @@ main! = |_args| {
 	echo!("  = ${Str.inspect(got)}\n")
 	echo!("run with no tenant\n")
 	missing = conn.run!(q_bodies)
-	echo!("  = ${Str.inspect(missing)}\n")
+	echo!("  = ${Str.inspect(missing.map_err(|Db(e)| e))}\n")
 	conn.close!()
 	ok = got == Ok([{ body: "A" }, { body: "C" }])
 		and match missing {
-			Err(Bind(_)) => Bool.True
+			Err(Db(Bind(_))) => Bool.True
 			_ => Bool.False
 		}
 	if ok {

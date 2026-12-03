@@ -17,7 +17,7 @@ Raw :: [].{
 
 	## Runs every check on `conn` and reports each one with `report!`. The
 	## result is the number of checks that failed.
-	run_all! : Sql.Conn(Sql.Db(d, c)), (Raw.Outcome => {}) => Try(U64, Sql.Error) where [d.Sql.Dialect]
+	run_all! : Sql.Conn(Sql.Db(d, c)), (Raw.Outcome => {}) => Try(U64, [Db(Sql.Error)]) where [d.Sql.Dialect]
 	run_all! = |conn, report!| {
 		dropped : Sql.Prepared(Sql.Db(d, c), Sql.Written)
 		dropped = Sql.Unchecked.execute("DROP TABLE IF EXISTS raw_people")
@@ -70,10 +70,10 @@ Raw :: [].{
 		# any row is read (03 R302); the others when the row is read.
 		got_missing = conn.run!(missing)
 		$out = $out.append(
-			if got_missing == Err(Decode({ column: "age", expected: "a column", found: "no column of that name" })) {
+			if got_missing == Err(Db(Decode({ column: "age", expected: "a column", found: "no column of that name" }))) {
 				{ name: "unchecked: a missing column is Decode (the reply check)", problem: Ok({}) }
 			} else {
-				equal("unchecked: a missing column is Decode", got_missing, Err(Decode({ column: "age", expected: "a value", found: "NULL or no column" })))
+				equal("unchecked: a missing column is Decode", got_missing, Err(Db(Decode({ column: "age", expected: "a value", found: "NULL or no column" }))))
 			},
 		)
 
@@ -99,8 +99,8 @@ equal = |name, got, want| { name, problem: if (got == want) Ok({}) else Err("got
 
 ## A `Decode` error that names `column`. The rest of its text (what was
 ## found) differs by engine, so it is printed for the log.
-decode_error : Str, Try(a, Sql.Error), Str -> Raw.Outcome
+decode_error : Str, Try(a, [Db(Sql.Error)]), Str -> Raw.Outcome
 decode_error = |name, got, column| match got {
-	Err(Decode(d)) if d.column == column => { name: "${name} (${d.expected}, found ${d.found})", problem: Ok({}) }
+	Err(Db(Decode(d))) if d.column == column => { name: "${name} (${d.expected}, found ${d.found})", problem: Ok({}) }
 	other => { name, problem: Err("got ${Str.inspect(other.map_ok(|_| {}))}, want a Decode error for `${column}`") }
 }

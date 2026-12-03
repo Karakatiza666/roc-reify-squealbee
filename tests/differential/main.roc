@@ -126,7 +126,7 @@ LiteT : Sql.Db(LiteApp, Sqlite.Caps({ demo : {} }))
 
 LiteJsonT : Sql.Db(LiteJsonApp, Sqlite.Caps({ json1 : {}, demo : {} }))
 
-Steps : Try(List(Sql.Step), Sql.Error)
+Steps : Try(List(Sql.Step), [Db(Sql.Error)])
 
 no_read : List(Dialect.Reply) -> Try({}, Sql.Error)
 no_read = |_| Err(Unsupported("decoding arrives in Phase 4"))
@@ -178,7 +178,7 @@ render = |target, plain, s| match (target, plain) {
 	("mysql", Bool.False) => my_app(s).to_sql()
 	("mssql", Bool.True) => ms_plain(s).to_sql()
 	("mssql", Bool.False) => ms_app(s).to_sql()
-	_ => Err(Unsupported("unknown target ${target}"))
+	_ => Err(Db(Unsupported("unknown target ${target}")))
 }
 
 ty_json : Ast.SqlType -> Str
@@ -212,7 +212,7 @@ line = |c, target| {
 	}
 	error = match rendered {
 		Ok(_) => "null"
-		Err(e) => Case.js(error_text(e))
+		Err(Db(e)) => Case.js(error_text(e))
 	}
 	extras = Case.json_list(c.extras.map(|x| "[${Case.js(x.name)},${Case.value_json(x.value)}]"))
 	expect_rows = Case.json_list(c.want.map(|row| Case.json_list(row.map(Case.js))))
@@ -298,7 +298,7 @@ main! = |_args| {
 sql_of : Steps -> Str
 sql_of = |steps| match steps {
 	Ok(xs) => Str.join_with(xs.map(|x| x.sql), "; ")
-	Err(e) => "ERROR: ${error_text(e)}"
+	Err(Db(e)) => "ERROR: ${error_text(e)}"
 }
 
 first_sql : Str, Str -> Str

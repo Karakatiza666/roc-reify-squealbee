@@ -62,10 +62,10 @@ pg_files = [("0001_init", pg_0001_init)]
 lite_files : List((Str, Str))
 lite_files = [("0001_init", lite_0001_init)]
 
-pg_migrations : Try(List(Sql.Migration), Sql.Error)
+pg_migrations : Try(List(Sql.Migration), [Db(Sql.Error)])
 pg_migrations = pg_files.map_try(|(name, text)| Sql.migration(name, text))
 
-lite_migrations : Try(List(Sql.Migration), Sql.Error)
+lite_migrations : Try(List(Sql.Migration), [Db(Sql.Error)])
 lite_migrations = lite_files.map_try(|(name, text)| Sql.migration(name, text))
 
 # The snapshot check (03 Q4): CI fails when the schema has a change that no
@@ -98,12 +98,16 @@ plan! = |name, options| {
 }
 
 ## The plan with the table renames, then the column renames.
-renamed : Try(Sql.Plan, Sql.Error), Options -> Try(Sql.Plan, Str)
+renamed : Try(Sql.Plan, [Db(Sql.Error)]), Options -> Try(Sql.Plan, Str)
 renamed = |planned, options| {
-	p = planned.map_err(Str.inspect)?
-	tabled = options.tables.fold_try(p, |acc, (from, to)| acc.renaming_table(from, to)).map_err(Str.inspect)?
-	options.renames.fold_try(tabled, |acc, (table, from, to)| acc.renaming(table, from, to)).map_err(Str.inspect)
+	p = planned.map_err(db_text)?
+	tabled = options.tables.fold_try(p, |acc, (from, to)| acc.renaming_table(from, to)).map_err(db_text)?
+	options.renames.fold_try(tabled, |acc, (table, from, to)| acc.renaming(table, from, to)).map_err(db_text)
 }
+
+## A database error as text, without its tag.
+db_text : [Db(Sql.Error)] -> Str
+db_text = |Db(e)| Str.inspect(e)
 
 write_dialect! : Str, Str, Str, Str, List(Sql.Warning) => Try({}, Str)
 write_dialect! = |dialect, name, text, snapshot, warnings| {
@@ -126,12 +130,12 @@ check! = |{}| {
 	say!("sqlite: ${checked(Sql.check(lite_snapshot, Blog.lite_schema))?}")
 }
 
-checked : Try({ pending_drops : List(Str) }, Sql.Error) -> Try(Str, Str)
+checked : Try({ pending_drops : List(Str) }, [Db(Sql.Error)]) -> Try(Str, Str)
 checked = |result| match result {
 	Ok(agreed) if agreed.pending_drops.is_empty() => Ok("ok: the snapshot is the schema")
 	Ok(agreed) => Ok("ok: the snapshot is the schema; kept and not in the schema: ${Str.join_with(agreed.pending_drops, ", ")}")
-	Err(Migration({ problem: Unplanned(statements), .. })) => Err("the schema has changes that no file has; run `plan`:\n${Str.join_with(statements, "\n")}")
-	Err(e) => Err(Str.inspect(e))
+	Err(Db(Migration({ problem: Unplanned(statements), .. }))) => Err("the schema has changes that no file has; run `plan`:\n${Str.join_with(statements, "\n")}")
+	Err(Db(e)) => Err(Str.inspect(e))
 }
 
 # ------------------------------------------------------------- deploy

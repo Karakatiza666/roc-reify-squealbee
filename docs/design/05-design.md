@@ -378,16 +378,17 @@ A `Dynamic` runs the same pipeline as `ready()`, but at run time: `conn.run_dyna
 
 ```roc
 ## A connection is typed by its database, so a statement of another dialect does not compile.
-show_cards! : Sql.Conn(Pg), Str => Try(List(Card), Sql.Error)
+## Every function that can fail with a `Sql.Error` gives it tagged `Db` (03 R488), as `tx.run!` does.
+show_cards! : Sql.Conn(Pg), Str => Try(List(Card), [Db(Sql.Error)])
 show_cards! = |conn, domain| conn.run!(active_cards(domain, 20))
 
 ## Two reads, each with its own result: one flight on a driver with `run_all!` (03 R286).
-both! : Sql.Conn(Pg), Str => Try((List(Card), List(Titled)), Sql.Error)
+both! : Sql.Conn(Pg), Str => Try((List(Card), List(Titled)), [Db(Sql.Error)])
 both! = |conn, domain| conn.run!(active_cards(domain, 20).then(with_titles(5)))
 
 ## All or nothing, with no application logic in between: one flight (one implicit
 ## transaction) on a driver with `run_all!`, else BEGIN, the steps, COMMIT.
-publish! : Sql.Conn(Pg), NewPost, I64 => Try(Sql.Written, Sql.Error)
+publish! : Sql.Conn(Pg), NewPost, I64 => Try(Sql.Written, [Db(Sql.Error)])
 publish! = |conn, post, user| conn.run!(Sql.all([add_post(post), touch_user(user)]).atomic().map(|_| { affected: 2 }))
 
 ## Logic between statements: a transaction body receives a Tx, a different type from Conn (03 U8).
@@ -409,7 +410,7 @@ transfer! = |conn, from, to, amount|
 	)
 ```
 
-Built in Phase 7: the scripted-driver transcript, and real-engine retry and rollback on SQLite (both platforms and pipe mode) and on PostgreSQL 15 through a test transport **[run: 14 §1, F-7.6]**. A `COMMIT` that the server answers with `ROLLBACK` is `Db(RolledBack)`, the same tag as for `atomic()` (03 R43; built in Phase 8, 15 §1). What a distinct `Tx` type does and does not catch is in §6.3. Outside a body, a tag is not a function: write `.map_err(|e| Db(e))`, not `.map_err(Db)` (14 F-7.10).
+Built in Phase 7: the scripted-driver transcript, and real-engine retry and rollback on SQLite (both platforms and pipe mode) and on PostgreSQL 15 through a test transport **[run: 14 §1, F-7.6]**. A `COMMIT` that the server answers with `ROLLBACK` is `Db(RolledBack)`, the same tag as for `atomic()` (03 R43; built in Phase 8, 15 §1). What a distinct `Tx` type does and does not catch is in §6.3. History: until 0.0.3, `Conn.run!` and the other functions of a `Conn` returned a bare `Sql.Error`, and `main!` tagged each call with `.map_err(|e| Db(e))` (a tag is not a function: not `.map_err(Db)`, 14 F-7.10). Since 0.0.3 they return `[Db(Sql.Error)]`, so `?` merges them with the platform's errors in `main!` with no `map_err` (03 R488, 24).
 
 **Round trips of a sequence** (Phase 15, 03 R285 to R288, R321, R322, R326). Until Phase 15 this section said that `then` is "one round trip"; that was false (23 F-15.0c): the runner sent one request per step. A driver with the optional `run_all!` (the PostgreSQL drivers) now sends several statements in one write with one Sync, a flight. What the runner sends depends on the steps:
 
@@ -494,7 +495,7 @@ import "db/sqlite/schema.sql" as lite_snapshot : Str
 import "db/sqlite/migrations/0001_init.sql" as lite_0001_init : Str
 import "db/sqlite/migrations/0002_tags.sql" as lite_0002_tags : Str
 
-lite_migrations : Try(List(Sql.Migration), Sql.Error)
+lite_migrations : Try(List(Sql.Migration), [Db(Sql.Error)])
 lite_migrations = [("0001_init", lite_0001_init), ("0002_tags", lite_0002_tags)].map_try(|(name, text)| Sql.migration(name, text))
 
 ## CI fails when the schema has a change that no file has (03 Q4). One check per dialect.
@@ -970,6 +971,7 @@ TxOptions := {
 
 Conn.transaction! : Conn(db), TxOptions, (Tx(db) => Try(a, [Db(Error), App(e)])) => Try(a, [Db(Error), App(e), TooManyRetries(Error)])
 Tx.run! : Tx(db), Prepared(db, out) => Try(out, [Db(Error)])   ## tagged, as the body returns it (03 R233)
+Conn.run! : Conn(db), Prepared(db, out) => Try(out, [Db(Error)]) ## the same tag outside a body (03 R488)
 Tx.savepoint! : Tx(db), (Tx(db) => Try(a, [Db(Error), App(e)])) => Try(a, [Db(Error), App(e)])
 Tx.attempt : Tx(db) -> U64                       ## 1, then 2 after the first retry, ..
 Tx.with_extra : Tx(db), Str, Dialect.Param -> Tx(db)
@@ -1352,15 +1354,15 @@ The file format **[built: 15 F-8.8]**:
 
 | Name | Signature (built) | Use |
 | --- | --- | --- |
-| `Sql.plan` | `Str, List(Sql.Defined(Sql.Db(d, c))) -> Try(Sql.Plan, Sql.Error)` | The diff from a snapshot (`""` for an empty database) to the schema |
-| `Plan.renaming` | `Plan, Str, Str, Str -> Try(Plan, Sql.Error)` | Column `from` of a table is renamed to `to` (R46). The table is named by its new name when it is also renamed (R71) |
-| `Plan.renaming_table` | `Plan, Str, Str -> Try(Plan, Sql.Error)` | Table `from` is renamed to `to` (R46). Refuses a `from` that the snapshot does not have or that the schema still has, a `to` that the schema does not have or that the snapshot already has, and a second rename of either name |
+| `Sql.plan` | `Str, List(Sql.Defined(Sql.Db(d, c))) -> Try(Sql.Plan, [Db(Sql.Error)])` | The diff from a snapshot (`""` for an empty database) to the schema |
+| `Plan.renaming` | `Plan, Str, Str, Str -> Try(Plan, [Db(Sql.Error)])` | Column `from` of a table is renamed to `to` (R46). The table is named by its new name when it is also renamed (R71) |
+| `Plan.renaming_table` | `Plan, Str, Str -> Try(Plan, [Db(Sql.Error)])` | Table `from` is renamed to `to` (R46). Refuses a `from` that the snapshot does not have or that the schema still has, a `to` that the schema does not have or that the snapshot already has, and a second rename of either name |
 | `Plan.to_file`, `Plan.snapshot` | `Plan, Str, [KeepData, DropData] -> Str`; `Plan, [KeepData, DropData] -> Str` | The file text and the new snapshot |
 | `Plan.warnings`, `statements`, `dropped`, `is_empty`, `replacing` | | Review; `replacing(names)` makes a squashed file |
-| `Sql.check` | `Str, List(Sql.Defined(Sql.Db(d, c))) -> Try({ pending_drops : List(Str) }, Sql.Error)` | `Err(Migration({ problem: Unplanned(statements) }))` when a file is missing |
-| `Sql.migration` | `Str, Str -> Try(Sql.Migration, Sql.Error)` | Reads a file; `name`, `checksum`, `sections`, `replaces`, `dialect_name` |
-| `conn.migrate!` | `Conn(db), List(Sql.Migration) => Try(Sql.Applied, Sql.Error)` | `Applied : { ran, adopted, ahead }`. Not on `Tx` (must-not-compile case) |
-| `conn.verify!` | `Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), Sql.Error)` | §9.6 |
+| `Sql.check` | `Str, List(Sql.Defined(Sql.Db(d, c))) -> Try({ pending_drops : List(Str) }, [Db(Sql.Error)])` | `Err(Db(Migration({ problem: Unplanned(statements) })))` when a file is missing |
+| `Sql.migration` | `Str, Str -> Try(Sql.Migration, [Db(Sql.Error)])` | Reads a file; `name`, `checksum`, `sections`, `replaces`, `dialect_name` |
+| `conn.migrate!` | `Conn(db), List(Sql.Migration) => Try(Sql.Applied, [Db(Sql.Error)])` | `Applied : { ran, adopted, ahead }`. Not on `Tx` (must-not-compile case) |
+| `conn.verify!` | `Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), [Db(Sql.Error)])` | §9.6 |
 | `Sql.warning_text`, `Sql.drift_text` | `Sql.Warning -> Str`, `Sql.Drift -> Str` | One line each |
 | `Sql.kept_drift` | `List(Sql.Drift), List(Str) -> { kept : List(Sql.Drift), not_compared : List(Sql.Drift), other : List(Sql.Drift) }` | Splits `verify!`'s drift by `Sql.check(..).pending_drops`: what `KeepData` kept, what `Canon` could not read, and the rest (R76, R87, R222) |
 | `Sql.create` | `List(Sql.Defined(db)) -> Sql.Prepared(db, {})` | Tests and throwaway databases only (R52) |
@@ -1500,6 +1502,7 @@ outside, on every path    PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys =
 *Illustrative*
 
 ```roc
+## Every public function that can fail with it returns it tagged: Try(a, [Db(Error)]) (03 R488).
 Error := [
 	Unsupported(Str),                                  ## translation or rendering, only on the run-time path
 	Server(Dialect.ServerError),                       ## the database said no, classified
@@ -1521,6 +1524,8 @@ Error := [
 | Run, dynamic path only | `Unsupported` cannot occur for a clause (its translation is compile time); it can for a dynamic statement whose render fails, such as a plugin node on a dialect it does not support |
 | Run | `Server`, `Decode`, `Bind`, `Connection`, `Timeout`, `Protocol`, `Busy`, `RolledBack`, `NotFound` |
 | Start | `Migration` |
+
+**The tag `Db`** (03 R487 to R489, 24). The 16 public functions whose error is an `Error` (`Sql.connect!`, `Conn.run!`, `ping!`, `prepare!`, `migrate!`, `adopt!`, `verify!`, `Sql.plan`, `Sql.check`, `Plan.renaming`, `Plan.renaming_table`, `Sql.migration`, `Prepared.to_sql`, `checked`, `params`, `params_with`) return `Try(a, [Db(Error)])`, closed, as `Tx.run!` and `transaction!` do, so `?` merges a database error with the platform's and the app's own in one function. `Error` stays nominal, with `is_eq`, `to_str` and `info`; it appears bare only inside `TooManyRetries(..)`, as the argument of `to_str`, `info` and `Sql.unique_columns`, and in a payload's reader. User code matches `Err(Db(Server(Unique(u))))` and `Err(Db(e)) => e.to_str()`, and passes `result.map_err(|Db(e)| e)` to a function of a bare `Error` (R490).
 
 `Dialect.ServerError` is classified from SQLSTATE or SQLite's extended codes into `Unique({ constraint })`, `ForeignKey`, `Check`, `NotNull`, `Serialization`, `Deadlock`, `Busy`, `BusySnapshot`, `LockNotAvailable` (`55P03`) and `Other` **[01 §7.2, 02 Feature 8, 11]**.
 

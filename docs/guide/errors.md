@@ -1,13 +1,13 @@
 # Errors
 
-The package finds most mistakes while the compiler runs. A mistake that the types cannot show stops the build with a report. The rest come back from `run!` as a value of `Sql.Error`.
+The package finds most mistakes while the compiler runs. A mistake that the types cannot show stops the build with a report. The rest come back from `run!` as a value of `Sql.Error`, tagged `Db(..)`.
 
 | Phase | What reports it | Section |
 | --- | --- | --- |
 | Build | The type checker: a type mismatch or a missing method | [Type errors](#type-errors) |
 | Build | The translator: `translation refused`, with a reason | [Refused translations](#refused-translations) |
 | Build | A check of the schema or the config: `compile time crash`, with a reason | [Schema and config checks](#schema-and-config-checks) |
-| Run | `Sql.Error` from `run!`, `connect!`, `transaction!`, `migrate!` | [Run-time errors](#run-time-errors) |
+| Run | `Db(e)`, `e : Sql.Error`, from `run!`, `connect!`, `transaction!`, `migrate!` | [Run-time errors](#run-time-errors) |
 
 Each row of the build tables has a program in `tests/must-not-compile/` (or `external/tests/must-not-compile/` for plugins). The test harness checks that the program fails with the text in the "Message" column, and that the same program without the mistake (in `tests/must-compile/`) compiles. So the messages here are the messages of the compiler that the tests run.
 
@@ -41,6 +41,7 @@ Each row of the build tables has a program in `tests/must-not-compile/` (or `ext
 | `prepare!` on a transaction | `The value's type, which does not have a method named prepare!, is: Sql.Tx(Pg)` | Call `prepare!` on the `Conn` before the transaction: a `Tx` of the prepared `Conn` uses its names | `tests/must-not-compile/prepare_on_tx.roc` |
 | A transaction inside a transaction | `does not have a method named transaction!, is: Sql.Tx(Lite)` | Use `tx.savepoint!` | `tests/must-not-compile/tx_nested_transaction.roc` |
 | A transaction body that returns its own error with no tag | `Try(Sql.Written, [App(_e), Db(Sql.Error)])` | Return `Err(App(..))` for your error and `Err(Db(..))` for a database error | `tests/must-not-compile/tx_body_bare_error.roc` |
+| A helper written for 0.0.2 that returns the result of `conn.run!` under the annotation `Try(a, Sql.Error)` | `type mismatch`, then `It has the type: Try(List(Str), [Db(Sql.Error)])` and `But the annotation says it should be: Try(List(Str), Sql.Error)` | Since 0.0.3 the error comes tagged: annotate `Try(a, [Db(Sql.Error)])`, or pass `result.map_err(\|Db(e)\| e)` where a bare `Sql.Error` is wanted ([Run-time errors](#run-time-errors)) | `tests/must-not-compile/conn_error_untagged.roc` |
 | A transaction body that tags the error of `tx.run!` again (code written for 0.0.1) | `type mismatch` with `Db([Db(Sql.Error), ..f])` | Drop `.map_err(\|e\| Db(e))`: `tx.run!` gives `[Db(Sql.Error)]` already, so `tx.run!(q)?` passes it on. A helper that takes a `Sql.Tx` returns `Try(a, [Db(Sql.Error)])` | `tests/must-not-compile/tx_run_tagged_twice.roc` |
 | A dialect type with no config | `does not have a method named sql_config` | Give the type `sql_config : {} -> Sql.Config` | `tests/must-not-compile/not_a_dialect.roc` |
 | A `Str` as a value of an unchecked statement (`${name}` in `Sql.Unchecked.query("..")`) | `type mismatch`, then `Str` and `But you are trying to use it as: Dialect.Param` | Say how the value binds: `${Text(name)}` ([queries](queries.md#raw-sql-sqlunchecked)) | `tests/must-not-compile/unchecked_text_value.roc` |
@@ -149,7 +150,16 @@ You can run the config checks from a test or a tool, with no schema list: `Sql.c
 
 ## Run-time errors
 
-`run!`, `connect!`, `transaction!` and `migrate!` give `Err(e)` with `e : Sql.Error`. A transaction gives `Db(e)`, `App(e)` (your error) or `TooManyRetries(e)`.
+Every function that can fail with a `Sql.Error` gives it tagged, `Err(Db(e))` with `e : Sql.Error` (03 R488): `Sql.connect!`, `conn.run!`, `ping!`, `prepare!`, `migrate!`, `adopt!`, `verify!`, `Sql.plan`, `Sql.check`, `Sql.migration`, `plan.renaming`, `plan.renaming_table`, and a statement's `to_sql`, `checked`, `params` and `params_with`, as `tx.run!` does. So `?` merges it with the platform's errors and your own in `main!` or a handler, with no `map_err`. A transaction gives `Db(e)`, `App(e)` (your error) or `TooManyRetries(e)`.
+
+| To | Write |
+| --- | --- |
+| Match one class | `Err(Db(Server(Unique({ constraint, .. })))) =>` |
+| Log any database error | `Err(Db(e)) => e.to_str()` |
+| Pass the result to a function that takes a bare `Sql.Error` (as `failed!` below) | `result.map_err(\|Db(e)\| e)` |
+| Compare in a test | `r == Err(Db(RolledBack))`. A comparison written for 0.0.2, `r == Err(RolledBack)`, still compiles and is never true |
+
+The table below names `e`, the error inside `Db(..)`.
 
 | Error | When it comes | What to do |
 | --- | --- | --- |

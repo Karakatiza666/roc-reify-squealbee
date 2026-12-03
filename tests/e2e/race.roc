@@ -69,7 +69,7 @@ Ms : Mssql.Db({})
 labels : List(Str)
 labels = ["0001/1", "0001/2", "0002/1", "0002/2"]
 
-pg_files : List(Try(Sql.Migration, Sql.Error))
+pg_files : List(Try(Sql.Migration, [Db(Sql.Error)]))
 pg_files = [
 	Sql.migration(
 		"0001_race",
@@ -100,7 +100,7 @@ pg_files = [
 ]
 
 # SQLite has no sleep: a recursive count of 300,000 keeps the write lock a while.
-lite_files : List(Try(Sql.Migration, Sql.Error))
+lite_files : List(Try(Sql.Migration, [Db(Sql.Error)]))
 lite_files = [
 	Sql.migration(
 		"0001_race",
@@ -131,7 +131,7 @@ lite_files = [
 
 # MySQL: each statement of a section runs on its own, with no transaction;
 # the runners' lock (GET_LOCK) is held around the whole section.
-my_files : List(Try(Sql.Migration, Sql.Error))
+my_files : List(Try(Sql.Migration, [Db(Sql.Error)]))
 my_files = [
 	Sql.migration(
 		"0001_race",
@@ -160,7 +160,7 @@ my_files = [
 ]
 
 # SQL Server: each section in a transaction, under the application lock.
-ms_files : List(Try(Sql.Migration, Sql.Error))
+ms_files : List(Try(Sql.Migration, [Db(Sql.Error)]))
 ms_files = [
 	Sql.migration(
 		"0001_race",

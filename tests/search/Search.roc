@@ -83,7 +83,7 @@ Search :: [].{
 	## Creates the table, writes the fixture rows, runs every search, and
 	## reports each one with `report!`. The result is the number of checks
 	## that failed.
-	run_all! : Sql.Conn(Search.Lite), (Search.Outcome => {}) => Try(U64, Sql.Error)
+	run_all! : Sql.Conn(Search.Lite), (Search.Outcome => {}) => Try(U64, [Db(Sql.Error)])
 	run_all! = |conn, report!| {
 		_ = conn.run!(Sql.create([items_def]))?
 		_ = conn.run!(Sql.insert_many(items, new_items).ready())?

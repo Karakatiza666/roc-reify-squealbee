@@ -283,19 +283,19 @@ sequence_of = |title, the_steps, versions| {
 	var $out = "######## ${title}\n"
 	for (schema, i) in versions.map_with_index(|v, i| (v, i)) {
 		step = the_steps.get(i) ?? { name: "?", mode: KeepData, renames: [], tables: [] }
-		planned = Sql.plan($snapshot, schema).map_err(Str.inspect)?
-		first = step.tables.fold_try(planned, |acc, (a, b)| acc.renaming_table(a, b)).map_err(Str.inspect)?
-		p = step.renames.fold_try(first, |acc, (t, a, b)| acc.renaming(t, a, b)).map_err(Str.inspect)?
+		planned = Sql.plan($snapshot, schema).map_err(|Db(e)| Str.inspect(e))?
+		first = step.tables.fold_try(planned, |acc, (a, b)| acc.renaming_table(a, b)).map_err(|Db(e)| Str.inspect(e))?
+		p = step.renames.fold_try(first, |acc, (t, a, b)| acc.renaming(t, a, b)).map_err(|Db(e)| Str.inspect(e))?
 		text = p.to_file(step.name, step.mode)
 		$snapshot = p.snapshot(step.mode)
 		checked = match Sql.check($snapshot, schema) {
 			Ok(r) => "ok, kept: ${Str.join_with(r.pending_drops, ", ")}"
-			Err(e) => "FAIL ${Str.inspect(e)}"
+			Err(Db(e)) => "FAIL ${Str.inspect(e)}"
 		}
 		parsed = match Sql.migration(step.name, text) {
 			Ok(m) => "parsed, ${m.sections().to_str()} sections"
-			Err(Migration({ problem: Edit, .. })) => "refused until edited"
-			Err(e) => "FAIL ${Str.inspect(e)}"
+			Err(Db(Migration({ problem: Edit, .. }))) => "refused until edited"
+			Err(Db(e)) => "FAIL ${Str.inspect(e)}"
 		}
 		$out = $out.concat("# ${step.name} (${Str.inspect(step.mode)}): ${parsed}; check after: ${checked}\n${text}# snapshot\n${$snapshot}")
 	}
@@ -413,9 +413,9 @@ fk_to_index_ms = [member11_def({}), handle_def({})]
 fk_to_index_pg : List(Sql.Defined(Pg))
 fk_to_index_pg = [member11_def({}), handle_def({})]
 
-refuses_fk_to_index : Try(List(Sql.Step), Sql.Error) -> Bool
+refuses_fk_to_index : Try(List(Sql.Step), [Db(Sql.Error)]) -> Bool
 refuses_fk_to_index = |t| match t {
-	Err(Unsupported(why)) => why.contains("references `phone` of `members`, which is a `unique_index`")
+	Err(Db(Unsupported(why))) => why.contains("references `phone` of `members`, which is a `unique_index`")
 	_ => Bool.False
 }
 
@@ -439,7 +439,7 @@ pg_v = |i| pg_versions.get(i) ?? []
 expect Sql.check(snap(pg_v(0)), pg_v(0)) == Ok({ pending_drops: [] })
 expect
 	match Sql.check(snap(pg_v(0)), pg_v(1)) {
-		Err(Migration({ name: "", problem: Unplanned(lines) })) => lines.contains("ALTER TABLE \"posts\" ADD COLUMN \"note\" TEXT")
+		Err(Db(Migration({ name: "", problem: Unplanned(lines) }))) => lines.contains("ALTER TABLE \"posts\" ADD COLUMN \"note\" TEXT")
 		_ => Bool.False
 	}
 
@@ -470,7 +470,7 @@ expect
 		Err(_) => Bool.False
 	}
 
-renames_of : Sql.Plan, List((Str, Str)) -> Try(Sql.Plan, Sql.Error)
+renames_of : Sql.Plan, List((Str, Str)) -> Try(Sql.Plan, [Db(Sql.Error)])
 renames_of = |p, pairs| pairs.fold_try(p, |acc, (a, b)| acc.renaming_table(a, b))
 
 # A table rename that a plan was not told about is a drop and a create: the
@@ -564,7 +564,7 @@ expect
 # A snapshot line the plan cannot read is an error that names it.
 expect
 	match Sql.check("CREATE VIEW \"v\" AS SELECT 1;\n", pg_v(0)) {
-		Err(Migration({ problem: Text(why), .. })) => why.contains("CREATE VIEW")
+		Err(Db(Migration({ problem: Text(why), .. }))) => why.contains("CREATE VIEW")
 		_ => Bool.False
 	}
 
@@ -857,7 +857,7 @@ duck_acct_def = |t| t.define().identity(|a| a.id).unique(|a| a.email).done()
 duck_moved : Str
 duck_moved = match Sql.plan(Sql.schema_text([duck_acct_def(duck_app_accts)]), [duck_acct_def(duck_audit_accts)]).map_ok(|p| p.renaming_table("app.accts", "audit.accts").map_ok(|q| q.statements(KeepData))) {
 	Ok(r) => Str.inspect(r)
-	Err(e) => Str.inspect(e)
+	Err(Db(e)) => Str.inspect(e)
 }
 
 expect

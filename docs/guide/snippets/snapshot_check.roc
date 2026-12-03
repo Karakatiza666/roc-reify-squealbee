@@ -12,7 +12,7 @@ import AppDb
 import "db/postgres/schema.sql" as snapshot : Str
 import "db/postgres/migrations/0001_init.sql" as m_0001_init : Str
 
-migrations : Try(List(Sql.Migration), Sql.Error)
+migrations : Try(List(Sql.Migration), [Db(Sql.Error)])
 migrations = [("0001_init", m_0001_init)].map_try(|(name, text)| Sql.migration(name, text))
 # snippet end: files
 
@@ -29,10 +29,10 @@ expect migrations.is_ok()
 ## database with the schema. Kept drift is printed; other drift stops the app.
 start! : Sql.Conn(AppDb.Pg), (Str => {}) => Try({}, [Db(Sql.Error), Drift(List(Sql.Drift))])
 start! = |conn, log!| {
-	list = migrations.map_err(|e| Db(e))?
-	_ = conn.migrate!(list).map_err(|e| Db(e))?
-	agreed = Sql.check(snapshot, AppDb.schema).map_err(|e| Db(e))?
-	drift = conn.verify!(AppDb.schema).map_err(|e| Db(e))?
+	list = migrations?
+	_ = conn.migrate!(list)?
+	agreed = Sql.check(snapshot, AppDb.schema)?
+	drift = conn.verify!(AppDb.schema)?
 	split = Sql.kept_drift(drift, agreed.pending_drops)
 	if !split.kept.is_empty() {
 		log!("kept, not in the schema: ${Str.inspect(split.kept)}")

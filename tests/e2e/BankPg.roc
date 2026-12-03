@@ -32,7 +32,7 @@ BankPg :: [].{
 	## Runs every check on `conn` (a fresh database) and `other` (a second
 	## session), and reports each one with `report!`. The result is the
 	## number of checks that failed.
-	run_all! : Sql.Conn(BankPg.Pg), Dialect.Connection, (BankPg.Outcome => {}) => Try(U64, Sql.Error)
+	run_all! : Sql.Conn(BankPg.Pg), Dialect.Connection, (BankPg.Outcome => {}) => Try(U64, [Db(Sql.Error)])
 	run_all! = |conn, other, report!| {
 		_ = conn.run!(Sql.create(schema))?
 		var $failed = 0
@@ -150,7 +150,7 @@ BankPg :: [].{
 			{},
 			|tx| {
 				_ = tx.run!(open("zed", 1))?
-				n = conn.run!(owners({})).map_err(|e| Db(e))?
+				n = conn.run!(owners({}))?
 				Err(App(n))
 			},
 		)
@@ -181,7 +181,7 @@ BankPg :: [].{
 	## and commits. The server must stop this session, not the second one: the
 	## app gives this database a short `deadlock_timeout` and the second session
 	## a long one. The result is the number of checks that failed.
-	deadlock! : Sql.Conn(BankPg.Pg), ({} => Try({}, Str)), ({} => Try({}, Str)), (BankPg.Outcome => {}) => Try(U64, Sql.Error)
+	deadlock! : Sql.Conn(BankPg.Pg), ({} => Try({}, Str)), ({} => Try({}, Str)), (BankPg.Outcome => {}) => Try(U64, [Db(Sql.Error)])
 	deadlock! = |conn, lock_both!, finish!, report!| {
 		_ = conn.run!(open("dan", 0))?
 		_ = conn.run!(open("lea", 0))?

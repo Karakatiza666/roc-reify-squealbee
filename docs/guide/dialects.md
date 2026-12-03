@@ -48,10 +48,10 @@ top_ms : I64 -> Sql.Prepared(Ms, List(Str))
 top_ms = |min| Sql.from(users({})).filter(|u| u.score >= min).order_by(|u| u.score, Desc).limit(10).select(|u| u.name).ready()
 
 ## The text of each statement, one to a line.
-text : Try(List(Sql.Step), Sql.Error) -> Str
+text : Try(List(Sql.Step), [Db(Sql.Error)]) -> Str
 text = |steps| match steps {
 	Ok(xs) => Str.join_with(xs.map(|x| x.sql), "\n")
-	Err(e) => "error: ${Str.inspect(e)}"
+	Err(Db(e)) => "error: ${Str.inspect(e)}"
 }
 
 expect text(top_duck(5).to_sql()) == "SELECT \"t1\".\"name\" AS \"value\" FROM \"users\" AS \"t1\" WHERE ($1::BIGINT <= \"t1\".\"score\") ORDER BY \"t1\".\"score\" DESC LIMIT 10"

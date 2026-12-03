@@ -58,11 +58,11 @@ init! = || {
 		password: env!("PGPASSWORD", ""),
 	}
 	conn : Sql.Conn(Shop.Pg)
-	conn = Sql.connect!(PgServer.driver(pg)) ? |e| Exit(say!("cannot connect: ${Str.inspect(e)}"))
-	files = Migrations.all ? |e| Exit(say!("a migration file: ${Str.inspect(e)}"))
-	applied = conn.migrate!(files) ? |e| Exit(say!("the migrations failed: ${Str.inspect(e)}"))
+	conn = Sql.connect!(PgServer.driver(pg)) ? |Db(e)| Exit(say!("cannot connect: ${Str.inspect(e)}"))
+	files = Migrations.all ? |Db(e)| Exit(say!("a migration file: ${Str.inspect(e)}"))
+	applied = conn.migrate!(files) ? |Db(e)| Exit(say!("the migrations failed: ${Str.inspect(e)}"))
 	# A default or check that `verify!` cannot read is not drift (`kept_drift`).
-	drift = conn.verify!(Shop.schema).map_ok(|ds| Sql.kept_drift(ds, []).other) ? |e| Exit(say!("cannot read the schema: ${Str.inspect(e)}"))
+	drift = conn.verify!(Shop.schema).map_ok(|ds| Sql.kept_drift(ds, []).other) ? |Db(e)| Exit(say!("cannot read the schema: ${Str.inspect(e)}"))
 	conn.close!()
 	if !drift.is_empty() {
 		return Err(Exit(say!("the database differs from the schema: ${Str.join_with(drift.map(Sql.drift_text), "; ")}")))
@@ -86,7 +86,7 @@ respond! = |request, context| {
 	body = request.body().with_limit(64 * 1024).read_all!() ?? []
 	conn = match Sql.connect!(PgServer.driver(context.pg)) {
 		Ok(c) => c
-		Err(e) => return reply(unavailable!(e))
+		Err(Db(e)) => return reply(unavailable!(e))
 	}
 	answered = route!(conn, request.method(), path, param(query), body)
 	conn.close!()
@@ -102,7 +102,7 @@ route! = |conn, method, path, arg, body| match (method, path) {
 			Ok(product) =>
 				match conn.run!(Shop.stock_product(product)) {
 					Ok(row) => (200, Json.to_str(row))
-					Err(e) => failed!(e)
+					Err(Db(e)) => failed!(e)
 				}
 			Err(why) => (400, problem(why))
 		}
@@ -115,7 +115,7 @@ route! = |conn, method, path, arg, body| match (method, path) {
 		match conn.run!(Shop.by_barcode(arg("code"))) {
 			Ok(Ok(product)) => (200, Json.to_str(product))
 			Ok(Err(NotFound)) => (404, problem("no product has that barcode"))
-			Err(e) => failed!(e)
+			Err(Db(e)) => failed!(e)
 		}
 	(POST, "/customers") =>
 		match parse(body) {
@@ -124,7 +124,7 @@ route! = |conn, method, path, arg, body| match (method, path) {
 					# `{ id: id }`, not `{ id }`: braces around one name are a block,
 					# whose value is `id`.
 					Ok(id) => (201, Json.to_str({ id: id }))
-					Err(e) => failed!(e)
+					Err(Db(e)) => failed!(e)
 				}
 			Err(why) => (400, problem(why))
 		}
@@ -189,10 +189,10 @@ parse = |bytes| match Str.from_utf8(bytes) {
 }
 
 ## A list of rows, or the error.
-answer! : Try(a, Sql.Error) => (U16, Str) where [a.Encoding.Json.Encodable([])]
+answer! : Try(a, [Db(Sql.Error)]) => (U16, Str) where [a.Encoding.Json.Encodable([])]
 answer! = |result| match result {
 	Ok(rows) => (200, Json.to_str(rows))
-	Err(e) => failed!(e)
+	Err(Db(e)) => failed!(e)
 }
 
 # snippet: unique

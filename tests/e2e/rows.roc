@@ -132,7 +132,7 @@ checks! = |conn, typed| {
 	raw = conn.run!(dump)
 	$out = $out.append(equal("raw rows: the columns", raw.map_ok(|r| r.columns), Ok(["k", "tag", "n"])))
 	$out = $out.append(equal("raw rows: the last row as text", raw.map_ok(|r| (r.rows.last() ?? []).map(|x| Sql.Unchecked.cell_text(x.cell))), Ok(["4", "b", ""])))
-	first : Try(Try(Tagged, Sql.Error), Sql.Error)
+	first : Try(Try(Tagged, Sql.Error), [Db(Sql.Error)])
 	first = raw.map_ok(|r| Sql.Unchecked.read(r.rows.first() ?? []))
 	$out = $out.append(equal("raw rows: a row read into a type", first, Ok(Ok({ k: 1, tag: "a" }))))
 	none : Sql.Prepared(Sql.Db(d, c), Sql.Unchecked.Rows)
@@ -146,13 +146,13 @@ checks! = |conn, typed| {
 	# The reply check: two columns of one name, on every driver.
 	two : Sql.Prepared(Sql.Db(d, c), List({ k : I64 }))
 	two = Sql.Unchecked.query("SELECT k, k FROM rw")
-	$out = $out.append(equal("two columns of one name", conn.run!(two), Err(Decode({ column: "k", expected: "one column of this name", found: "2 columns" }))))
+	$out = $out.append(equal("two columns of one name", conn.run!(two), Err(Db(Decode({ column: "k", expected: "one column of this name", found: "2 columns" })))))
 
 	# With no rows: refused where the driver gives the columns' types, else `Ok([])`.
 	empty : Sql.Prepared(Sql.Db(d, c), List({ k : Str }))
 	empty = Sql.Unchecked.query("SELECT k FROM rw WHERE k < 0")
 	want = match typed {
-		Typed(name) => Err(Decode({ column: "k", expected: "text", found: "a column of type ${name}" }))
+		Typed(name) => Err(Db(Decode({ column: "k", expected: "text", found: "a column of type ${name}" })))
 		Untyped => Ok([])
 	}
 	$out = $out.append(equal("an empty reply whose column has another type", conn.run!(empty), want))
