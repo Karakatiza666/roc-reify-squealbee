@@ -13,16 +13,20 @@
 # on the platforms' own SQLite (scripts/e2e.sh: they need the compiler and the
 # platforms), and on the other SQLite builds in scripts/ci_local.sh.
 #
-# PARTS="core apps mnc drivers e2e e2e-server e2e-uniques e2e-dialects docs" runs only the named parts (default: all
-# of them). Locally each part fits in one capped job of at most 600 s, where the
-# whole run does not.
+# PARTS="core apps mnc drivers e2e e2e-server e2e-uniques e2e-dialects docs-snippets docs-snapshot
+# docs-migrate-tool" runs only the named parts (default: all of them). `docs`
+# names the three docs parts. Locally each
+# part fits in one capped job of at most 600 s, where the whole run does not.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 cd "$REPO"
 # part NAME: true when the part NAME runs (PARTS unset runs every part).
+# The name `docs` stands for its three parts (docs-snippets, docs-snapshot,
+# docs-migrate-tool).
 part() {
 	[ -z "${PARTS:-}" ] && return 0
 	case " $PARTS " in *" $1 "*) return 0 ;; esac
+	case "$1" in docs-snippets | docs-snapshot | docs-migrate-tool) case " $PARTS " in *" docs "*) return 0 ;; esac ;; esac
 	return 1
 }
 
@@ -175,7 +179,7 @@ fi
 if part e2e-server; then
 E2E_PARTS=server scripts/e2e.sh
 fi
-if part docs; then
+if part docs-snippets; then
 # The user docs (05 §15.1, the snippet rule): each Roc block of README.md and
 # docs/guide/ is a file under docs/guide/snippets/ or a cut of one, and the
 # quoted messages of the error catalogue are those of the must-not-compile
@@ -192,9 +196,16 @@ for f in docs/guide/snippets/*.roc; do
 	fi
 done
 grep '\.sh$' "$TMPDIR/snippets.txt" | while read -r f; do bash -n "$f"; done
+fi
+if part docs-snapshot; then
 # The snapshot check (03 Q4): every app's `expect Sql.check(..)`, and a schema
 # change with no file must fail it.
-scripts/snapshot_check.sh
+SNAPSHOT_STEPS=checks scripts/snapshot_check.sh
+fi
+if part docs-migrate-tool; then
+# The migration tool of the adapters (MigrateCli) on a copy of examples/tasks/
+# (the second step of scripts/snapshot_check.sh).
+SNAPSHOT_STEPS=tool scripts/snapshot_check.sh
 fi
 # The release-build budget: slow, so only on request.
 if [ "${BUILD_BUDGET:-0}" = 1 ]; then
