@@ -808,3 +808,26 @@ K2 (R477 to R479) changed text only: the guide, the design docs and doc comments
 | `info` of a server error on SQLite, DuckDB, MySQL, SQL Server | Names `""` | Filled from the message; a full comparison of a `Server(..)` value must include them (F-15q.3) | R397 |
 | `CREATE SCHEMA` of `Sql.create` | PostgreSQL's text on every dialect | The dialect's form | R464 |
 | New API | | `schemas` on `Duckdb.Caps`, `Mysql.Caps`, `Mssql.Caps`; `Mysql.enum_type`; `Postgres.native_types` on DuckDB and MySQL; `Spec.refused_prims ?:`, `Spec.numeric_any ?:`, `Migrations.sequence_in_schema ?:`; `SqliteCli.script!`; `MigrateCli import` on four more dialects (J2) | R402, R417, R418, R430 to R433, R447 |
+| The `native_types` conflict on SQLite and other dialects | "is for PostgreSQL" | "is for PostgreSQL, DuckDB and MySQL" (F) | R484 |
+| `verify!` and plans on MySQL: a nullable column with a named check (`U8`, `I8`, `U16`, `U32`, `Bool`) | Drift "smallint, and the schema says smallint constraint .." | No drift; the type ends before `CONSTRAINT` (F) | R483 |
+
+## 23. The last follow-up of the dialects pass (F)
+
+F (R483 to R486) fixed F-15j2.1 and F-15l1.3 and split the import app (F-15j2.2).
+
+### 23.1 What was built
+
+| Part | Where |
+| --- | --- |
+| A top-level ` CONSTRAINT ` ends a snapshot column's type (R483); an expect of three column texts, and a MySQL `verify!` expect of a nullable `U8` against `COLUMN_TYPE` `smallint` | `src/Migrate.roc` (`column_of`), `src/Mysql.roc` |
+| SQLite's `native_types` conflict names PostgreSQL, DuckDB and MySQL (R484) | `src/Sql.roc`, `tests/must-not-compile/native_type_sqlite.expected`, `docs/guide/errors.md`, `sqlite.md`, `types.md` |
+| The import app, one per engine, with `ImportCommon.roc` (R485); MySQL's `level` nullable again (R486) | `tests/import/`, `scripts/e2e.sh` (part import), `scripts/all_tests.sh` (part drivers) |
+
+### 23.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15f.1 | The cause of F-15j2.1 was the shared snapshot reader: `Migrate.column_of` ended the type at ` GENERATED `, ` NOT NULL`, ` DEFAULT (` or ` CHECK (`, so a nullable column whose check has a name (MySQL, SQL Server) got the type `SMALLINT CONSTRAINT "t_c_check"`. SQL Server's `catalog_type` cut it with `bare_type`; MySQL's did not. PostgreSQL, SQLite and DuckDB write no name on a column constraint (`Dialect.column_def`), and their live types come from the catalog (`pragma_table_xinfo` on SQLite), so they did not meet it. Revert check: without the fix, `roc test src/internal.roc` fails the two new expects (586 passed, 2 failed), and `dialects_my` fails "after the fix-up, verify! finds no drift": ``the column `people.level` is smallint, and the schema says smallint constraint "people_level_check"`` |
+| F-15f.2 | Under an I/O pressure of 80 to 90 % (`/proc/pressure/io`, full avg60 78), the SQLite import run took 330 s, every commit waiting on the ext4 journal (state D, `jbd2_log_wait_commit`); `scripts/e2e.sh` kills it at its 60 s cap. J2's binary of the one app did the same. At a pressure of 2 % it passed within the cap. The MySQL suites timed out the same way (`relay_common.Timeout`, the relay's 20 s per request; a `DROP DATABASE` 36 s in "checking permissions"); each passed when the pressure fell. Caps and timeouts not changed |
+| F-15f.3 | The import builds after the split, under a load of 17 to 40: SQLite 289 s / 2.9 GB, DuckDB 135 s / 1.7 GB, MySQL 175 s / 1.8 GB, SQL Server 278 s / 2.2 GB (the one app: 449 to 467 s, 4.3 GB). SQLite's is the largest: it holds the whole `MigrateCli` tool and `SqliteCli` |
+| F-15f.4 | `tests/import/dialects.roc` had no `check` line in `all_tests.sh`; the four new apps have one each in part drivers (1 to 7 s each) |
