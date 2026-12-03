@@ -79,7 +79,7 @@ expect sqls(by_mood(NativeMood.from_tag(Calm))) == ["SELECT \"t1\".\"id\" AS \"v
 expect sqls(by_age(Ok(NativeAge.from_i32(3)))) == ["SELECT \"t1\".\"id\" AS \"value\" FROM \"feelings\" AS \"t1\" WHERE (\"t1\".\"age\" IS NOT DISTINCT FROM $1::app.positive_int)"]
 expect sqls(add_feeling(NativeMood.from_tag(Calm), NativeAge.from_i32(3))) == ["INSERT INTO \"feelings\" AS \"t1\" (\"age\", \"mood\", \"plain\") VALUES ($1::app.positive_int, $2::mood, $3::TEXT)"]
 expect sqls(native_setup) == ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')", "CREATE DOMAIN app.positive_int AS integer CHECK (VALUE > 0)"]
-expect Sql.conflicts({ ..Postgres.spec, name: "sqlite" }, [Postgres.native_types([], [])]) == ["the plugin native_types (`Postgres.native_types`) is for PostgreSQL; sqlite has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"]
+expect Sql.conflicts({ ..Postgres.spec, name: "sqlite" }, [Postgres.native_types([], [])]) == ["the plugin native_types (`Postgres.native_types`) is for PostgreSQL, DuckDB and MySQL; sqlite has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"]
 expect Sql.conflicts(Postgres.spec, [Postgres.native_types([], [])]) == []
 
 main! = |_args| Ok({})
