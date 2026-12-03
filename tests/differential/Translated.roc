@@ -463,7 +463,7 @@ lite_new_config = Sqlite.config([Sqlite.json1, Sqlite.right_join])
 LiteNew : Sql.Db(LiteNewApp, Sqlite.Caps({ json1 : {}, right_join : {} }))
 
 rendered : Str, Sql.Prepared(Sql.Db(d, c), out) -> Case.R where [d.Sql.Dialect]
-rendered = |target, p| { target, steps: p.to_sql(), inputs: p.inputs(), params: p.params() ?? [] }
+rendered = |target, p| { target, steps: p.to_sql().map_err(|Db(e)| e), inputs: p.inputs(), params: p.params() ?? [] }
 
 pg : Sql.Prepared(Pg, out) -> Case.R
 pg = |p| rendered("postgres", p)

@@ -492,7 +492,7 @@ q_check = |{}| Sql.from(members({})).select(view).ready()
 q_check_pairs = |{}| Sql.from(pairs({})).totals(|rows| { n: rows.len(), sum_a: rows.map(|p| p.a).sum(), sum_b: rows.map(|p| p.b).sum() }).ready()
 
 ## One statement for one target: its steps, and the values `run!` binds.
-R : { steps : Try(List(Sql.Step), Sql.Error), params : Try(List(List(Dialect.Param)), Sql.Error) }
+R : { steps : Try(List(Sql.Step), [Db(Sql.Error)]), params : Try(List(List(Dialect.Param)), [Db(Sql.Error)]) }
 
 pg : Sql.Prepared(Pg, out) -> R
 pg = |p| { steps: p.to_sql(), params: p.params() }
@@ -834,7 +834,7 @@ q_nan = |x| Sql.insert(nan_docs({}), { doc: Sql.JsonOf.of({ f: x }) }).ready()
 
 expect
 	match pg(q_nan(F64.nan)).params {
-		Err(Bind(b)) => b.message == "a `Sql.JsonOf` value that JSON cannot write (a NaN or an infinite float)"
+		Err(Db(Bind(b))) => b.message == "a `Sql.JsonOf` value that JSON cannot write (a NaN or an infinite float)"
 		_ => Bool.False
 	}
 
@@ -1044,14 +1044,14 @@ expect (pg(q_code_up_returning(distinct)).steps ?? []).len() == 1
 # The check runs before the split: a repeated key is refused on DuckDB, not on PostgreSQL.
 expect
 	match duck(q_code_up_returning(repeated)).steps {
-		Err(Unsupported(why)) => why == "reify: ON CONFLICT DO UPDATE would change one row twice"
+		Err(Db(Unsupported(why))) => why == "reify: ON CONFLICT DO UPDATE would change one row twice"
 		_ => Bool.False
 	}
 expect pg(q_code_up(repeated)).steps.is_ok()
 # Rendered rows of two shapes with `DO UPDATE` (03 R176): refused on SQLite, one statement on PostgreSQL.
 expect
 	match lite(Sql.from_ast(shapes_upsert(shapes_distinct), no_read)).steps {
-		Err(Unsupported(why)) => why == "an upsert whose rows become more than one statement; give the rows as a list has no form on sqlite"
+		Err(Db(Unsupported(why))) => why == "an upsert whose rows become more than one statement; give the rows as a list has no form on sqlite"
 		_ => Bool.False
 	}
 expect (pg(Sql.from_ast(shapes_upsert(shapes_repeated), no_read)).steps ?? []).len() == 1
@@ -1059,7 +1059,7 @@ expect (pg(Sql.from_ast(shapes_upsert(shapes_repeated), no_read)).steps ?? []).l
 expect (tiny_pg(q_code_up(split_distinct)).steps ?? []).len() == 2
 expect
 	match tiny_pg(q_code_up(split_repeated)).steps {
-		Err(Unsupported(why)) => why == "reify: ON CONFLICT DO UPDATE would change one row twice"
+		Err(Db(Unsupported(why))) => why == "reify: ON CONFLICT DO UPDATE would change one row twice"
 		_ => Bool.False
 	}
 
@@ -1413,7 +1413,7 @@ param_json = |p| match p {
 steps_json : R -> Str
 steps_json = |r| match (r.steps, r.params) {
 	(Ok(steps), Ok(params)) => json_list(steps.map_with_index(|s, i| "{\"sql\":${js(s.sql)},\"params\":${json_list((params.get(i) ?? []).map(param_json))}}"))
-	(Err(e), _) | (_, Err(e)) => json_list(["{\"sql\":${js("RENDER ERROR: ${Str.inspect(e)}")},\"params\":[]}"])
+	(Err(Db(e)), _) | (_, Err(Db(e))) => json_list(["{\"sql\":${js("RENDER ERROR: ${Str.inspect(e)}")},\"params\":[]}"])
 }
 
 line : C, Str, Bool -> Str

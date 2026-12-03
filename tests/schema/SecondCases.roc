@@ -71,7 +71,7 @@ My : Mysql.Db({})
 my_create : List(Sql.Defined(My)) -> List(Str)
 my_create = |defs| match Sql.create(defs).to_sql() {
 	Ok(steps) => steps.map(|x| x.sql)
-	Err(e) => ["ERROR ${Str.inspect(e)}"]
+	Err(Db(e)) => ["ERROR ${Str.inspect(e)}"]
 }
 
 my_prices : Sql.Table(My, { id : I64, v : Sql.Numeric, w : Sql.Numeric }, { v : Sql.Numeric, w : Sql.Numeric })
@@ -132,7 +132,7 @@ my_feelings_def = my_feelings.define().identity(|f| f.id).done()
 my_create_moods : List(Sql.Defined(MyEnum)) -> List(Str)
 my_create_moods = |defs| match Sql.create(defs).to_sql() {
 	Ok(steps) => steps.map(|x| x.sql)
-	Err(e) => ["ERROR ${Str.inspect(e)}"]
+	Err(Db(e)) => ["ERROR ${Str.inspect(e)}"]
 }
 
 # ---------------------------------------------------------------------------
@@ -231,10 +231,10 @@ Ms : Mssql.Db({})
 
 ## The SQL of the steps of a statement, or the render error as a step that
 ## the runner reports.
-ms_steps : Try(List(Sql.Step), Sql.Error) -> List(Str)
+ms_steps : Try(List(Sql.Step), [Db(Sql.Error)]) -> List(Str)
 ms_steps = |steps| match steps {
 	Ok(list) => list.map(|x| x.sql)
-	Err(e) => ["RENDER ERROR ${Str.inspect(e)}"]
+	Err(Db(e)) => ["RENDER ERROR ${Str.inspect(e)}"]
 }
 
 Item : { id : I64, name : Str }
@@ -268,7 +268,7 @@ ms_schema = [ms_app_items_def, ms_tags_def, ms_orders_def]
 ms_planned : List(Str)
 ms_planned = match Sql.plan("", ms_schema) {
 	Ok(p) => p.statements(KeepData).join()
-	Err(e) => ["RENDER ERROR ${Str.inspect(e)}"]
+	Err(Db(e)) => ["RENDER ERROR ${Str.inspect(e)}"]
 }
 
 ## An insert, an update and a delete in each schema.

@@ -16,7 +16,7 @@ import sql.Mssql
 SecondCases :: [].{
 
 	## One statement for one target: `{ steps: p.to_sql(), params: p.params() }`.
-	R : { steps : Try(List(Sql.Step), Sql.Error), params : Try(List(List(Dialect.Param)), Sql.Error) }
+	R : { steps : Try(List(Sql.Step), [Db(Sql.Error)]), params : Try(List(List(Dialect.Param)), [Db(Sql.Error)]) }
 
 	## One case on one target (`sqlite`, `duckdb`, `mysql`, `mssql`).
 	Case : {

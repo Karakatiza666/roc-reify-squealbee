@@ -445,9 +445,9 @@ toy_plan = match Sql.plan("", toy_schema) {
 	Ok(first) =>
 		match Sql.plan(first.snapshot(KeepData), toy_schema_v2) {
 			Ok(second) => lines(first.to_file("0001_init", KeepData)).concat(lines(second.to_file("0002_index", KeepData)))
-			Err(e) => ["PLAN ERROR: ${Str.inspect(e)}"]
+			Err(Db(e)) => ["PLAN ERROR: ${Str.inspect(e)}"]
 		}
-	Err(e) => ["PLAN ERROR: ${Str.inspect(e)}"]
+	Err(Db(e)) => ["PLAN ERROR: ${Str.inspect(e)}"]
 }
 
 toy_cases : List(C)
@@ -461,7 +461,7 @@ toy_cases = [
 # The lines.
 
 ## One statement: its steps, and the values `run!` binds.
-R : { steps : Try(List(Sql.Step), Sql.Error), params : Try(List(List(Dialect.Param)), Sql.Error) }
+R : { steps : Try(List(Sql.Step), [Db(Sql.Error)]), params : Try(List(List(Dialect.Param)), [Db(Sql.Error)]) }
 
 rep : Sql.Prepared(Sql.Db(d, c), out), List({ name : Str, value : Dialect.Param }) -> R where [d.Sql.Dialect]
 rep = |p, extras| { steps: p.to_sql(), params: p.params_with(extras) }
@@ -528,7 +528,7 @@ param_json = |p| match p {
 steps_json : R -> Str
 steps_json = |r| match (r.steps, r.params) {
 	(Ok(steps), Ok(params)) => json_list(steps.map_with_index(|s, i| "{\"sql\":${js(s.sql)},\"params\":${json_list((params.get(i) ?? []).map(param_json))}}"))
-	(Err(e), _) | (_, Err(e)) => json_list(["{\"sql\":${js("RENDER ERROR: ${Str.inspect(e)}")},\"params\":[]}"])
+	(Err(Db(e)), _) | (_, Err(Db(e))) => json_list(["{\"sql\":${js("RENDER ERROR: ${Str.inspect(e)}")},\"params\":[]}"])
 }
 
 line : C, Str -> Str

@@ -287,7 +287,7 @@ main! = |_args| {
 	fits = above(num("-12345678901234567890.500000000000000000")).params()
 	$all = check!("numeric_any, fits", fits == Ok([[Text("-12345678901234567890.500000000000000000")]]), Str.inspect(fits)) and $all
 	places = above(num("1.0000000000000000001")).params()
-	$all = check!("numeric_any, too many places", places == Err(Bind({ slot: 0, message: "the value 1.0000000000000000001 does not fit DECIMAL(38, 18), the form of a captured Sql.Numeric on this dialect; it is not rounded" })), Str.inspect(places)) and $all
+	$all = check!("numeric_any, too many places", places == Err(Db(Bind({ slot: 0, message: "the value 1.0000000000000000001 does not fit DECIMAL(38, 18), the form of a captured Sql.Numeric on this dialect; it is not rounded" }))), Str.inspect(places)) and $all
 	digits = above(num("123456789012345678901")).params().is_err()
 	$all = check!("numeric_any, too many integer digits", digits, Str.inspect(digits)) and $all
 	rows = add_orders([{ id: 1, total: num("2.5") }, { id: 2, total: num("0.0000000000000000001") }])

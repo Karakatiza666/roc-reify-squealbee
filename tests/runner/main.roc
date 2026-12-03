@@ -246,13 +246,13 @@ keys_on = |sql| if (sql == "PRAGMA foreign_keys") Ok(reply([[cell("foreign_keys"
 changed_file : Script
 changed_file = |sql| if (sql.starts_with("SELECT \"name\"")) Ok(reply([[cell("name", Text("0001_a")), cell("checksum", Text("other")), cell("sections", Int(1)), cell("done", Int(1))]])) else fresh(sql)
 
-pg_file : Try(Sql.Migration, Sql.Error)
+pg_file : Try(Sql.Migration, [Db(Sql.Error)])
 pg_file = Sql.migration("0001_a", "-- reify-sql migration 0001_a dialect postgres from x\nCREATE TABLE \"a\" (\"x\" BIGINT);\nALTER TABLE \"a\" ADD COLUMN \"y\" TEXT;\n")
 
-lite_file : Try(Sql.Migration, Sql.Error)
+lite_file : Try(Sql.Migration, [Db(Sql.Error)])
 lite_file = Sql.migration("0001_a", "-- reify-sql migration 0001_a dialect sqlite from x\nCREATE TABLE \"a\" (\"x\" INTEGER) STRICT;\n")
 
-lite_rebuild : Try(Sql.Migration, Sql.Error)
+lite_rebuild : Try(Sql.Migration, [Db(Sql.Error)])
 lite_rebuild = Sql.migration("0002_b", "-- reify-sql migration 0002_b dialect sqlite from y\n-- reify: sqlite-rebuild \"posts\"\nCREATE TABLE \"posts_reify_new\" (\"id\" INTEGER PRIMARY KEY) STRICT;\nINSERT INTO \"posts_reify_new\" (\"id\") SELECT \"id\" FROM \"posts\";\n")
 
 ## A driver that prints each request and answers it from the script.
@@ -424,10 +424,10 @@ check! = |name, ok, got| {
 	ok
 }
 
-lite! : Script => Try(Sql.Conn(Lite), Sql.Error)
+lite! : Script => Try(Sql.Conn(Lite), [Db(Sql.Error)])
 lite! = |answer| Sql.connect!(scripted(answer))
 
-pg! : Script => Try(Sql.Conn(Pg), Sql.Error)
+pg! : Script => Try(Sql.Conn(Pg), [Db(Sql.Error)])
 pg! = |answer| Sql.connect!(scripted(answer))
 
 date : I64, I64, I64 -> Sql.Date
@@ -456,34 +456,34 @@ main! = |_args| {
 
 	echo!("# a missing extra: nothing is sent\n")
 	missing = conn.run!(delete_tenant)
-	$all = check!("missing extra", missing == Err(Bind({ slot: 0, message: "the value `tenant` that a transform asked for was not supplied; add it to the connection with `with_extra`" })), Str.inspect(missing)) and $all
+	$all = check!("missing extra", missing == Err(Db(Bind({ slot: 0, message: "the value `tenant` that a transform asked for was not supplied; add it to the connection with `with_extra`" }))), Str.inspect(missing)) and $all
 
 	echo!("# a server error, classified\n")
 	u = lite!(unique) ? |_| Exit(2)
 	unique_err = u.run!(older_than(1))
-	$all = check!("unique", unique_err == Err(Server(Unique({ constraint: "people.name", info: { ..said("2067", "UNIQUE constraint failed: people.name"), table: "people", column: "name" } }))), Str.inspect(unique_err)) and $all
+	$all = check!("unique", unique_err == Err(Db(Server(Unique({ constraint: "people.name", info: { ..said("2067", "UNIQUE constraint failed: people.name"), table: "people", column: "name" } })))), Str.inspect(unique_err)) and $all
 
 	echo!("# a decode error names the column\n")
 	b = lite!(bad_date) ? |_| Exit(2)
 	decode_err = b.run!(older_than(1))
-	$all = check!("decode", decode_err == Err(Decode({ column: "born", expected: "a valid value", found: "the text \"17/05/1990\"" })), Str.inspect(decode_err)) and $all
+	$all = check!("decode", decode_err == Err(Db(Decode({ column: "born", expected: "a valid value", found: "the text \"17/05/1990\"" }))), Str.inspect(decode_err)) and $all
 
 	echo!("# a failed step inside atomic: ROLLBACK, and its error\n")
 	f = lite!(fail_second) ? |_| Exit(2)
 	failed = f.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic())
-	$all = check!("atomic failure", failed == Err(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") }))), Str.inspect(failed)) and $all
+	$all = check!("atomic failure", failed == Err(Db(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") })))), Str.inspect(failed)) and $all
 
 	echo!("# PostgreSQL: the session statement; a COMMIT answered with ROLLBACK\n")
 	p = pg!(rolled_back) ? |_| Exit(2)
 	rolled = p.run!(pg_names(1).atomic())
-	$all = check!("rolled back", rolled == Err(RolledBack), Str.inspect(rolled)) and $all
+	$all = check!("rolled back", rolled == Err(Db(RolledBack)), Str.inspect(rolled)) and $all
 
 	echo!("# a connection failure while opening\n")
 	opened = lite!(gone)
 	$all = check!(
 		"connection",
 		match opened {
-			Err(Connection(why)) => why == "the database file is gone"
+			Err(Db(Connection(why))) => why == "the database file is gone"
 			_ => Bool.False
 		},
 		"not a connection error",
@@ -491,7 +491,7 @@ main! = |_args| {
 
 	echo!("# a reply count the statement did not expect: two steps (two row shapes) read as rows\n")
 	short = conn.run!(two_shapes)
-	$all = check!("protocol", short == Err(Protocol("a read expects one reply, and the driver gave 2")), Str.inspect(short)) and $all
+	$all = check!("protocol", short == Err(Db(Protocol("a read expects one reply, and the driver gave 2"))), Str.inspect(short)) and $all
 
 	echo!("# insert_many of two row shapes: a statement per run of a shape, in one transaction; RETURNING rows in input order\n")
 	w = lite!(counted) ? |_| Exit(2)
@@ -513,7 +513,7 @@ main! = |_args| {
 	echo!("# the second statement of a split insert fails: ROLLBACK, and its error\n")
 	fs = lite!(fail_split) ? |_| Exit(2)
 	split_failed = fs.run!(add_notes([{ text: "g" }, { text: "h", tag: "q" }]))
-	$all = check!("split failure", split_failed == Err(Server(Unique({ constraint: "notes.text", info: { ..said("2067", "UNIQUE constraint failed: notes.text"), table: "notes", column: "text" } }))), Str.inspect(split_failed)) and $all
+	$all = check!("split failure", split_failed == Err(Db(Server(Unique({ constraint: "notes.text", info: { ..said("2067", "UNIQUE constraint failed: notes.text"), table: "notes", column: "text" } })))), Str.inspect(split_failed)) and $all
 
 	echo!("# ready_one: LIMIT 1, and the first row\n")
 	one_row = conn.run!(first_older(1))
@@ -551,7 +551,7 @@ main! = |_args| {
 
 	echo!("# ready_value whose reply has no row: a Protocol error\n")
 	no_value = empty.run!(people_count)
-	$all = check!("ready_value, no row", no_value == Err(Protocol("`ready_value` reads one row, and the driver gave 0")), Str.inspect(no_value)) and $all
+	$all = check!("ready_value, no row", no_value == Err(Db(Protocol("`ready_value` reads one row, and the driver gave 0"))), Str.inspect(no_value)) and $all
 
 	echo!("# returning_one: the one returned row, with no list\n")
 	new_id = w.run!(note_id({ text: "j" }))
@@ -656,7 +656,7 @@ main! = |_args| {
 		{},
 		|tx| {
 			_ = tx.run!(older_than(1))?
-			g.run!(older_than(2)).map_err(|e| Db(e))
+			g.run!(older_than(2))
 		},
 	)
 	$all = check!("busy guard", t12 == Err(Db(Busy(InTransaction))), Str.inspect(t12)) and $all
@@ -728,7 +728,7 @@ main! = |_args| {
 	echo!("# migrate! of a file whose text changed: refused, nothing runs\n")
 	m3 = lite!(changed_file) ? |_| Exit(2)
 	r3 = m3.migrate!(files([lite_file]))
-	$all = check!("changed", r3 == Err(Migration({ name: "0001_a", problem: Changed })), Str.inspect(r3)) and $all
+	$all = check!("changed", r3 == Err(Db(Migration({ name: "0001_a", problem: Changed }))), Str.inspect(r3)) and $all
 	echo!("# migrate! of a file of another dialect: refused\n")
 	r4 = m3.migrate!(files([pg_file]))
 	$all = check!("dialect", r4.is_err(), Str.inspect(r4)) and $all
@@ -739,7 +739,7 @@ main! = |_args| {
 	echo!("# a SQLite rebuild that breaks a key: ROLLBACK, then foreign keys on again\n")
 	m6 = lite!(broken_key) ? |_| Exit(2)
 	r6 = m6.migrate!(files([lite_rebuild]))
-	$all = check!("broken key", r6 == Err(Migration({ name: "0002_b", problem: ForeignKeyCheck("tags") })), Str.inspect(r6)) and $all
+	$all = check!("broken key", r6 == Err(Db(Migration({ name: "0002_b", problem: ForeignKeyCheck("tags") }))), Str.inspect(r6)) and $all
 	echo!("# a SQLite rebuild on a connection whose foreign keys are still on: refused before it changes anything\n")
 	m7 = lite!(keys_on) ? |_| Exit(2)
 	r7 = m7.migrate!(files([lite_rebuild]))
@@ -771,7 +771,7 @@ main! = |_args| {
 	pfl : Sql.Conn(Lite)
 	pfl = pf
 	f6 = pfl.with_extra("tenant", Int(7)).run!(older_than(1).then(delete_tenant).atomic())
-	$all = check!("atomic flight failure", f6 == Err(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") }))), Str.inspect(f6)) and $all
+	$all = check!("atomic flight failure", f6 == Err(Db(Server(ForeignKey({ constraint: "", info: said("787", "FOREIGN KEY constraint failed") })))), Str.inspect(f6)) and $all
 	echo!("# run_all!: a split insert is one flight\n")
 	pc = Sql.connect!(piped(counted, Idle)) ? |_| Exit(2)
 	pcl : Sql.Conn(Lite)
@@ -806,7 +806,7 @@ main! = |_args| {
 	$all = check!("script in a transaction", f13 == Ok({}), Str.inspect(f13)) and $all
 	echo!("# a driver with no script!: Unsupported, nothing is sent\n")
 	f14 = conn.run!(seed)
-	$all = check!("no script!", f14 == Err(Unsupported("this driver cannot run a script: its connection has no `script!`")), Str.inspect(f14)) and $all
+	$all = check!("no script!", f14 == Err(Db(Unsupported("this driver cannot run a script: its connection has no `script!`"))), Str.inspect(f14)) and $all
 	echo!("# ping!: status! when the driver has it, SELECT 1 when not; in a transaction Busy(InTransaction)\n")
 	f15 = pq.ping!()
 	$all = check!("ping, status!", f15 == Ok({}), Str.inspect(f15)) and $all
@@ -814,17 +814,17 @@ main! = |_args| {
 	bpl : Sql.Conn(Lite)
 	bpl = busy_ping
 	f16 = bpl.ping!()
-	$all = check!("ping, in a transaction", f16 == Err(Busy(InTransaction)), Str.inspect(f16)) and $all
+	$all = check!("ping, in a transaction", f16 == Err(Db(Busy(InTransaction))), Str.inspect(f16)) and $all
 	f17 = conn.ping!()
 	$all = check!("ping, SELECT 1", f17 == Ok({}), Str.inspect(f17)) and $all
 	f18 = g.ping!()
-	$all = check!("ping, SELECT 1 refused by the busy guard", f18 == Err(Busy(InTransaction)), Str.inspect(f18)) and $all
+	$all = check!("ping, SELECT 1 refused by the busy guard", f18 == Err(Db(Busy(InTransaction))), Str.inspect(f18)) and $all
 	gl = lite!(|sql| if (sql == "SELECT 1") Err(Connection("the connection was closed")) else normal(sql)) ? |_| Exit(2)
 	f19 = gl.ping!()
-	$all = check!("ping, connection lost", f19 == Err(Connection("the connection was closed")), Str.inspect(f19)) and $all
+	$all = check!("ping, connection lost", f19 == Err(Db(Connection("the connection was closed"))), Str.inspect(f19)) and $all
 	echo!("# a statement text with the byte 0: Unsupported, nothing is sent (03 R291)\n")
 	f20 = conn.run!(with_nul)
-	$all = check!("NUL in the text", f20 == Err(Unsupported("the statement text contains the byte 0")), Str.inspect(f20)) and $all
+	$all = check!("NUL in the text", f20 == Err(Db(Unsupported("the statement text contains the byte 0"))), Str.inspect(f20)) and $all
 
 	# Phase 15: named statements (03 R303) and the preset session statements (03 R376).
 	echo!("# preset: the driver's login already set the time zone, so connect! does not send SET TimeZone\n")
