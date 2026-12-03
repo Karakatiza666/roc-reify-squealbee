@@ -736,10 +736,11 @@ DuckDB 279/35/50 (was 267/30/48), golden files by additions; e2e `cli duck`, `un
 | F-15n.1 | The relay's container mount ran the side script of another checkout, not the worktree's (R458) |
 | F-15n.2 | Error 1062 names the table but not its database, so `unique_columns` cannot tell two tables of one name in two databases apart when their keys have one name |
 | F-15n.3 | An unqualified foreign key target is looked up in the referencing table's own database (1824), hence R459 |
-| F-15n.4 | A captured `Sql.Numeric` has scale 30 on MySQL, so arithmetic with it has 30 places |
+| F-15n.4 | `Sql.create` wrote PostgreSQL's `CREATE SCHEMA` on every dialect; the same as F-15o.2, fixed by `schema_create` (R464) |
+| F-15n.5 | A captured `Sql.Numeric` has scale 30 on MySQL (`numeric_any`), so arithmetic with it has 30 places |
 | F-15n.6 | The build of `tests/e2e/dialects.roc` was killed at 601 s under load, then took 505 s and 4.6 GB: the app must be split per engine (package S) |
 | F-15n.7 | The budget failed on the merged code under a load of 14 to 28 (`dynamic_dev` 37.7 s and a kill at 80 s; `static_speed` 35.6 s); the same rows passed before the merge (`dynamic_dev` 9 s), and `main` without N gave 30.4 s under the same load: the load, not the code. Rerun at low load |
-| F-15n.5, F-15n.8 | In N's report; not in its summary |
+| F-15n.8 | MySQL Shell names the type of `COUNT(*)` `INT`; the "schema refused" message shows the bare table name; `verify!` reads every database of a shared server, so `SecondMy` filters drift to its own databases |
 
 ### 20.3 Tests
 
@@ -792,7 +793,7 @@ K2 (R477 to R479) changed text only: the guide, the design docs and doc comments
 
 | # | Fact |
 | --- | --- |
-| F-15k2.1 | The full reports of the wave packages were not available to K2, only their summaries: the rows R437 to R439 have no text, R453 to R458 are read from the commits and the guide, and F-15n.5 and F-15n.8 are not recorded. The coordinator holds the reports |
+| F-15k2.1 | The full reports of the wave packages were not available to K2, only their summaries; the coordinator filled R437 to R439, R453 and F-15n.4, n.5, n.8 from the full reports |
 | F-15k2.2 | The anchor `#tables-of-schemas-postgresql` is gone (R479); a link of another package's branch to it fails the link check |
 
 ### 22.3 Breaks and additions for the 0.0.3 notes
