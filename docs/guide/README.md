@@ -39,7 +39,7 @@ The user guide of roc-reify-squealbee, page by page, with each section. The API 
 
 ## New after 0.0.1
 
-The sections for the work after release 0.0.1: PostgreSQL first (0.0.2), then the other dialects (0.0.3). [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect) has the whole matrix.
+The sections for the work of release 0.0.2: PostgreSQL first, then the other dialects. [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect) has the whole matrix.
 
 | Topic | Section |
 | --- | --- |

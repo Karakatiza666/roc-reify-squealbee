@@ -4,7 +4,7 @@ The dialect `Mssql` (Phase 12.4) writes SQL for SQL Server 2022 (T-SQL). Its dat
 
 Placeholders are `@p1`, `@p2`, ..; one value used twice is one placeholder. The driver declares each parameter from its `Param` (`Int` is `BIGINT`, `Real` is `FLOAT`, `Text` is `NVARCHAR(MAX)`, `Bool` is `BIT`, `Bytes` is `VARBINARY(MAX)`); the SQL casts a value whose type that does not give (a date, a time, a timestamp, a decimal, bytes). A session needs `QUOTED_IDENTIFIER ON` and `ANSI_NULLS ON`, the default of every current client.
 
-Each gap of releases 0.0.2 and 0.0.3 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
+Each gap of release 0.0.2 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
 
 ## What is different
 

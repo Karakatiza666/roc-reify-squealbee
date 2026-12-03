@@ -6,9 +6,9 @@ Phase 15 closes the gaps that a comparison with a fork of roc-pg found (gaps 1 t
 | --- | --- | --- | --- |
 | 1 | A error detail; B flights, scripts, `ping!`, NUL; C session config; D `Sql.Numeric` | 1; 2, 8, 13, 10; 3, 4a, 10, 12, 15; 6 | Built and merged (§1 to §5) |
 | 2 | E `ready_single`, raw rows, reply checks; G arrays read back; H schema-qualified tables; I named prepared statements | 5, 14, 16; 11; 4b; 9 | Built and merged (§8 to §13) |
-| 3 | J importer and native types; K API reference and the docs pass | 7; 17 | J built and merged (§14); K built (§15) |
+| 3 | J importer and native types; K API reference and the docs pass | 7; 17 | Built and merged (§14, §15; K at `d88be50`) |
 
-Decisions: 03 R282 to R310 (the plan), R311 to R349 (wave 1), R350 to R379 (wave 2: E R350 to R357, G R360 to R362, H R365 to R372, I R375 to R379), R380 to R394 (wave 3: J R380 to R388, K R390 to R394). §0 is the plan's probes and facts; §1 to §4 are the wave 1 packages; §5 is the merge and the pre-release suite; §6 is the list of breaks for the 0.0.2 notes; §7 is the new work; §8 to §11 are the wave 2 packages; §12 is their merge and budget; §13 is the list of wave 2 breaks; §14 and §15 are the wave 3 packages. §16 to §22 are the dialects pass (release 0.0.3, 03 R395 to R479): §16 its packages, merge and budget, §17 wave 1 (L1, L2), §18 to §21 the engine packages (Q, M, N, O), §22 the docs pass and the list of breaks and additions for the 0.0.3 notes.
+Decisions: 03 R282 to R310 (the plan), R311 to R349 (wave 1), R350 to R379 (wave 2: E R350 to R357, G R360 to R362, H R365 to R372, I R375 to R379), R380 to R394 (wave 3: J R380 to R388, K R390 to R394). §0 is the plan's probes and facts; §1 to §4 are the wave 1 packages; §5 is the merge and the pre-release suite; §6 is the list of breaks for the 0.0.2 notes; §7 is the new work; §8 to §11 are the wave 2 packages; §12 is their merge and budget; §13 is the list of wave 2 breaks; §14 and §15 are the wave 3 packages. §16 to §22 are the dialects pass (planned as release 0.0.3, 03 R395 to R479): §16 its packages, merge and budget, §17 wave 1 (L1, L2), §18 to §21 the engine packages (Q, M, N, O), §22 the docs pass and the list of breaks and additions for the 0.0.3 notes. §23 is package F, §24 the coordinator's facts after the error change (note 24). The user folded 0.0.3 into 0.0.2 (03 R498, 2026-12-03): where this file says 0.0.3, the release is 0.0.2, and §6, §13 and §22.3 are all rows of the 0.0.2 notes.
 
 ## 0. Probes and facts (the plan)
 
@@ -283,8 +283,8 @@ Wave 2's rows are in §13; wave 3 adds its own.
 | # | Item | Where |
 | --- | --- | --- |
 | N-15.1 | Wave 2: packages E, G, H, I (R297, R300 to R304) | Built and merged (§8 to §13) |
-| N-15.2 | Wave 3: packages J, K (R305 to R307) | J built and merged (§14); K built (§15) |
-| N-15.3 | The second pass for SQLite, DuckDB, MySQL and SQL Server (§7.1) | 05 §15 Later |
+| N-15.2 | Wave 3: packages J, K (R305 to R307) | Built and merged (§14, §15; K at `d88be50`) |
+| N-15.3 | The second pass for SQLite, DuckDB, MySQL and SQL Server (§7.1) | Done: §16 to §23, in 0.0.2 (03 R498) |
 | N-15.4 | Parse once for a text repeated inside one flight (named statements in `run_all!`) | 05 §15 Later (R303 gives named statements outside flights) |
 | N-15.5 | A step index in `Sql.Error` for a failed flight | 05 §15 Later (a new tag is a break for one number; `to_str` shows the statement's own error) |
 | N-15.6 | A video walkthrough and version badges, as roc-pg has | 05 §15 Later (not a library change) |
@@ -300,7 +300,7 @@ Wave 2's rows are in §13; wave 3 adds its own.
 | N-15.16 | Revert checks not run: the remaining error fields and classes, and the MySQL, SQL Server and DuckDB classifiers (A); `connect_timeout` against a real server (C) | When those parts are next touched |
 | N-15.17 | The compiler message for an interpolated `Script` does not mention interpolation (F-15b.2) | 05 §15 Later (fork) |
 | N-15.18 | Package docs that `roc docs` cannot build, if K finds any | None: `roc docs` builds all five packages (F-15k.1) |
-| N-15.19 | `scripts/ci_local.sh` and `scripts/bundle_test.sh` on the merged tree after each wave; the 0.0.2 tags of the package and roc-postgres-wire with the notes of §6 | Before the release |
+| N-15.19 | `scripts/ci_local.sh` and `scripts/bundle_test.sh` on the merged tree after each wave; the 0.0.2 tags of the package and roc-postgres-wire with the notes of §6 | Suite done: the full suite on the merged tree on reify `ca3c36c` (every `all_tests.sh` part, the five engines, the e2e apps, `bundle_test.sh` in three parts, the budget) passed 59 of 59 steps at `7636179`, and at `e198a37` after one rerun of `pg-e2e-cli` (F-15c.2; §24). Left: the user's push and the 0.0.2 tags of the package and roc-postgres-wire, with one set of notes (§6, §13, §22.3, note 24 §6; 03 R498) |
 | N-15.20 | The machine's inotify limit of 128 instances fails the docs part when many jobs run (F-15a.4, F-15b.6) | None (a machine setting; a rerun passes) |
 | N-15.21 | No test tells the one-write 26000 retry (R375) from a two-part retry: the pool check has only one free server connection (§11.2). A pool check with two or more server connections, where a two-part retry can land on a connection without the name | Before the 0.0.2 tag |
 | N-15.22 | `scripts/e2e.sh` builds the cli and search apps for every part unless `E2E_NO_BUILD=1` (F-15g.8): build cli only for the cli part | Scripts, when next touched (with N-15.11) |
@@ -503,7 +503,7 @@ Budget (seconds; limits of 05 §14.3), each package on its branch, under load:
 | `dynamic_dev` | 20 | 8.5 | 9.68 | 9.1 | 8.89 |
 | `runtime_one` | 30 | 12.16 | 14.03 | 14.6 | 13.74 |
 
-Every row passes. H's `dynamic_speed`, the row at risk, is the lowest of the four. This file does not yet record a suite or a budget on the merged tree after wave 2 (N-15.19).
+Every row passes. H's `dynamic_speed`, the row at risk, is the lowest of the four. This file did not record a suite or a budget on the merged tree after wave 2; the full suite on the final merged tree is in §24 and N-15.19.
 
 ## 13. Breaks and additions for the 0.0.2 notes (wave 2)
 
@@ -597,6 +597,8 @@ Agent K; decisions R307, R390 to R394. No `src/` change, so no budget run.
 | `scripts/all_tests.sh` `PARTS=docs` (with the link check, at `3248ddf`) | Pass, 418 s in one heavy job |
 
 ## 16. The dialects pass (0.0.3): packages, merge and budget
+
+Planned as 0.0.3; part of release 0.0.2 (03 R498).
 
 The second pass takes the 17 gaps to SQLite, DuckDB, MySQL and SQL Server (03 R395 to R429, the plan's matrix of 19 rows). Wave 1: L1 (shared mechanisms) and L2 (test hooks). Wave 2: one package per engine. Wave 3: J2 (the importer on four dialects), S (the split of the dialects tests) and K2 (the docs pass). The guide's matrix of what was built is `docs/guide/dialects.md`, "The gaps on each dialect" (03 R477).
 
@@ -797,6 +799,8 @@ K2 (R477 to R479) changed text only: the guide, the design docs and doc comments
 | F-15k2.2 | The anchor `#tables-of-schemas-postgresql` is gone (R479); a link of another package's branch to it fails the link check |
 
 ### 22.3 Breaks and additions for the 0.0.3 notes
+
+These rows go into the 0.0.2 notes, after the rows of §6 and §13 (03 R498).
 
 | Change | Old form | New form | Decision |
 | --- | --- | --- | --- |

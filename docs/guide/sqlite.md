@@ -2,7 +2,7 @@
 
 The dialect `Sqlite` writes SQL for SQLite 3.37 and newer. Its database type is `Sqlite.Db({})`. The drivers are `SqliteCli` (basic-cli) and `SqliteServer` (basic-webserver). Each session starts with `PRAGMA foreign_keys = ON`. Placeholders are `?1`, `?2`, ..; one value used twice is one placeholder.
 
-Each gap of releases 0.0.2 and 0.0.3 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
+Each gap of release 0.0.2 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
 
 ## What is different
 

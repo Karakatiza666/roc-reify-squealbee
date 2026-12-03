@@ -1,6 +1,6 @@
-# Must not compile (03 R488, R495): code written for 0.0.2 that still tags
+# Must not compile (03 R488, R495): code written for 0.0.1 that still tags
 # the error of `conn.run!` itself. `conn.run!` gives `[Db(Sql.Error)]` since
-# 0.0.3, so `.map_err(|e| Db(e))` makes `Db(Db(..))`. `Sql.Error` is a plain
+# 0.0.2, so `.map_err(|e| Db(e))` makes `Db(Db(..))`. `Sql.Error` is a plain
 # tag union (R495), so the leftover compiles while the error is only passed
 # on or printed; it is a type error where the code reads the error as a
 # `Sql.Error`, here `Sql.error_text(e)` (24 M6c).

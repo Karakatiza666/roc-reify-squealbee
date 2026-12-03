@@ -1,7 +1,7 @@
 # Design: `?` and `Sql.Error` in application code
 
 Status: design, written by the design agent on 2026-12-03 at `4e3fd2d`; second round (§10, option E2) the same day, after the user's review. Decisions R487 to R494 are in §5, R495 to R497 in §10.6; the implementation package (§8, and §10.5 for E2) copies them into [`03-decisions.md`](03-decisions.md).
-Binding input: the user's question. In their SurrealDB client, `Surreal.Error` was a nominal tag union; it did not merge with other errors through `?` in user code, and a plain (structural) tag union fixed that. Does this package have the same problem, and what should it do? A break is allowed in 0.0.3.
+Binding input: the user's question. In their SurrealDB client, `Surreal.Error` was a nominal tag union; it did not merge with other errors through `?` in user code, and a plain (structural) tag union fixed that. Does this package have the same problem, and what should it do? A break is allowed in 0.0.3 (folded into 0.0.2, 03 R498).
 Read with: 03 R43, R233 (`tx.run!` tagged `Db`), 05 §3.9, §6.3, §10.1, [`docs/guide/errors.md`](../guide/errors.md).
 
 ## How to read this document
@@ -153,7 +153,7 @@ E costs a rename and a silent hole (E5) and buys nothing that C lacks.
 
 ## 6. Text for the 0.0.3 notes
 
-Updated for E2 (§10, 03 R495 to R497).
+Updated for E2 (§10, 03 R495 to R497). 0.0.3 was folded into 0.0.2 (03 R498): this text goes into the 0.0.2 notes, with the table's columns headed 0.0.1 (the old form) and 0.0.2.
 
 > **Breaking: database errors come tagged `Db(..)`.** `Sql.connect!`, `conn.run!`, `ping!`, `prepare!`, `migrate!`, `adopt!`, `verify!`, `Sql.plan`, `Sql.check`, `Plan.renaming`, `Plan.renaming_table`, `Sql.migration`, `to_sql`, `checked`, `params` and `params_with` now return `Try(a, [Db(Sql.Error)])`, as `tx.run!` and `transaction!` already did. `?` now merges them with other errors in `main!`:
 >

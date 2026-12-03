@@ -72,7 +72,7 @@ A driver must give every error that the engine reports as `Server({ code, messag
 
 ## The gaps on each dialect
 
-Release 0.0.2 closed 17 gaps against another PostgreSQL client on PostgreSQL; release 0.0.3 takes each one to the other four dialects (03 R395 to R429). Gaps 4 and 7 have two rows each. A cell says what the package does on that engine, with the section that says more:
+Release 0.0.2 closed 17 gaps against another PostgreSQL client, on PostgreSQL (03 R282 to R394) and on the other four dialects (03 R395 to R429). Gaps 4 and 7 have two rows each. A cell says what the package does on that engine, with the section that says more:
 
 - **Yes**: the package does it on that engine (shared code, tested there).
 - **Driver**: the feature lives in a driver. The package ships drivers only for PostgreSQL and SQLite (03 R128); on DuckDB, MySQL and SQL Server the field of `Dialect.Connection` is open for an app's driver, and the dialect page says how the engine gives it. Without it the runner falls back.

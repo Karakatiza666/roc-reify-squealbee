@@ -882,7 +882,7 @@ For the user: the Pages setting (source: GitHub Actions) and the first deploy ar
 
 ## Phase 15, dialects pass (2026-12-03)
 
-The second pass takes the 17 gaps of Phase 15 to SQLite, DuckDB, MySQL and SQL Server, for release 0.0.3 (R426). The design agent's plan decided R395 to R429. Wave 1 built the shared mechanisms and the test hooks (agents L1, L2), wave 2 one package per engine (Q SQLite, M DuckDB, N MySQL, O SQL Server), all merged into `main` at `85d2469`; wave 3 is the importer on four dialects (J2, R469 to R476), the split of the dialects tests (S, R480 to R482) and the docs pass (K2, R477 to R479). The implementers decided the open details with the default most consistent with this file; the user can overrule any row. The rows of L1 to O are taken from the agents' summaries; where a summary gives only a range, the row says so. Findings: 23 §16 to §22.
+The second pass takes the 17 gaps of Phase 15 to SQLite, DuckDB, MySQL and SQL Server, for release 0.0.3 (R426; folded into 0.0.2 by R498). The design agent's plan decided R395 to R429. Wave 1 built the shared mechanisms and the test hooks (agents L1, L2), wave 2 one package per engine (Q SQLite, M DuckDB, N MySQL, O SQL Server), all merged into `main` at `85d2469`; wave 3 is the importer on four dialects (J2, R469 to R476), the split of the dialects tests (S, R480 to R482) and the docs pass (K2, R477 to R479). The implementers decided the open details with the default most consistent with this file; the user can overrule any row. The rows of L1 to O are taken from the agents' summaries; where a summary gives only a range, the row says so. Findings: 23 §16 to §22.
 
 | # | Question | Decision | Reason |
 | --- | --- | --- | --- |
@@ -1004,7 +1004,7 @@ The last follow-up of the dialects pass: F-15j2.1 (MySQL `verify!` and a nullabl
 
 ## Error merging (2026-12-03)
 
-`?` and `Sql.Error` in application code: the design is [24](24-error-merging.md), built by package E24. A break of 0.0.3.
+`?` and `Sql.Error` in application code: the design is [24](24-error-merging.md), built by package E24. A break of 0.0.3 (folded into 0.0.2 by R498).
 
 | # | Question | Decision | Reason |
 | --- | --- | --- | --- |
@@ -1019,3 +1019,9 @@ The last follow-up of the dialects pass: F-15j2.1 (MySQL `verify!` and a nullabl
 | R495 | The user's review (24 §10): `Sql.Error` structural inside `Db(..)` with a nominal `Dialect.ServerError` (option E2), or nominal (C)? | **E2, on the user's direction**: nominal only the payloads that need methods, a structural top union. `Sql.Error` is a plain tag union (`Error : [..]`, `==` derived); built by package E24b as 24 §10.5's delta on top of C. Supersedes R487's "`Sql.Error` stays a nominal type with `is_eq`, `to_str` and `info`"; R488 to R494 stand. The design agent's recommendation was C, narrowly; E2 was found acceptable | Six apps are the same code under both (24 §10.3). E2 meets the rule "nominal only where a method is needed" and hints a misspelled top tag (24 M3). Its costs: the rename of R496 and R497, longer messages at the top level (M3, M4), and a 0.0.2 leftover `\|e\| Db(e)` that compiles while the error is only passed on or printed and is a type error where the code reads it as a `Sql.Error` (M6b, M6c; case `conn_run_tagged_twice`) |
 | R496 | Under E2: where the text of an error lives | A function, `Sql.error_text : Sql.Error -> Str` (the text of R283's `to_str`, unchanged); no `to_str` on the payloads. The module helper is `error_text_of`. `e.to_str()` on a `Sql.Error` is "missing method" with the union spelled out and no pointer (24 M5): case `error_text_method`, quoted in the guide's catalogue with the fix | Static dispatch cannot reach a structural union (24 S1 to S3); the text needs the whole union; six payloads are a `Str` or nothing |
 | R497 | Under E2: which payloads become nominal | Only `Dialect.ServerError`: `ServerError := [..].{ is_eq : _, info : Dialect.ServerError -> Dialect.ServerInfo }`; `info` binds the field as `i` (24 F-24.8). `Sql.Error.info` (a `Try` with `Err(NotServer)`) is removed: `Err(Db(Server(s))) => s.info().code`. `Decode`, `Bind` and `Migration` stay records. The dialect classifiers build the classes unqualified, unchanged | Only the server error has a field that all its cases share (`info`); the records' fields are read directly |
+
+## Release 0.0.2 (2026-12-03)
+
+| # | Question | Decision | Reason |
+| --- | --- | --- | --- |
+| R498 | Release: 0.0.3 folded into 0.0.2 (the user, 2026-12-03) | Release 0.0.2 holds the PostgreSQL gap pass (R282 to R394), the dialects pass (R395 to R486), the error change (R487 to R497) and the compiler pin reify `ca3c36c`, with one set of notes. Supersedes R426 ("this pass is 0.0.3") and R494 ("a break of 0.0.3"), and the "in 0.0.3" of R233. The guide and 05 say 0.0.2; the history in 23 and 24 keeps its 0.0.3 with a pointer here | 0.0.2 was neither tagged nor published, so its breaks and those of 0.0.3 reach users together: one migration instead of two |

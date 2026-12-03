@@ -46,7 +46,7 @@ rolled = Db(RolledBack)
 bad_migration : Try(Sql.Migration, [Db(Sql.Error)])
 bad_migration = Sql.migration("x", "bad")
 
-# The text of 0.0.2, before the tag.
+# The text from before the tag (0.0.1).
 expect bad_migration.map_ok(|_| {}).map_err(|Db(e)| Sql.error_text(e)) == Err("migration x: the first line is not `-- reify-sql migration x dialect <dialect> from <hash>`")
 expect
 	match bad_migration {

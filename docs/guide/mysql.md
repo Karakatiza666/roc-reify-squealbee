@@ -4,7 +4,7 @@ The dialect `Mysql` (Phase 12.3) writes SQL for MySQL 8.4. Its database type is 
 
 Each session starts with `SET time_zone = '+00:00'` and `SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin`. Placeholders are `?`, one for each use of a value.
 
-Each gap of releases 0.0.2 and 0.0.3 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
+Each gap of release 0.0.2 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
 
 ## What is different
 

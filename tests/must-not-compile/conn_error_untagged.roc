@@ -1,6 +1,6 @@
-# Must not compile (03 R488): a helper written for 0.0.2, annotated with the
+# Must not compile (03 R488): a helper written for 0.0.1, annotated with the
 # bare `Sql.Error`, that returns the result of `conn.run!`, whose error is
-# tagged `[Db(Sql.Error)]` since 0.0.3 (24 C4).
+# tagged `[Db(Sql.Error)]` since 0.0.2 (24 C4).
 # Control: tests/must-compile/conn_error_untagged.roc.
 app [] { sql: "../../src/main.roc" }
 

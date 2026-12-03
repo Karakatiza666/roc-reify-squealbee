@@ -134,7 +134,7 @@ On basic-webserver, see [basic-webserver](basic-webserver.md).
 | --- | --- | --- |
 | `{ owner: owner }` | `{ owner }` | This compiler reads a one-field record that names only the field (`{ owner }`) as a block that returns `owner`, not as a record (fork issue [Karakatiza666/roc#14](https://github.com/Karakatiza666/roc/issues/14)). A record with two or more fields can use the short form: `{ user, database }` |
 | `.map_err(\|e\| Db(e))` | `.map_err(Db)` | A tag is not a function on this compiler |
-| `conn.run!(p)?` in `main!` | `conn.run!(p) ? \|e\| Db(e)` | Since 0.0.3 every function that can fail with a `Sql.Error` gives it tagged, `[Db(Sql.Error)]`, so `?` joins it to the other errors of `main!` as it is ([errors](errors.md#run-time-errors)). Do not tag it again |
+| `conn.run!(p)?` in `main!` | `conn.run!(p) ? \|e\| Db(e)` | Since 0.0.2 every function that can fail with a `Sql.Error` gives it tagged, `[Db(Sql.Error)]`, so `?` joins it to the other errors of `main!` as it is ([errors](errors.md#run-time-errors)). Do not tag it again |
 
 <!-- snippet: docs/guide/snippets/record_field.roc#field -->
 ```roc
