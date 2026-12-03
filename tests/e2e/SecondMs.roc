@@ -71,10 +71,10 @@ texts! = |conn, text| {
 
 ## A server error as one line: its class and payload, then the `info`
 ## fields the classifier and the relay fill.
-error_line : Try({}, Str), Try(a, Sql.Error) -> Str
+error_line : Try({}, Str), Try(a, [Db(Sql.Error)]) -> Str
 error_line = |_, result| match result {
 	Ok(_) => "no error"
-	Err(Server(e)) => {
+	Err(Db(Server(e))) => {
 		(class, i) = match e {
 			Unique({ constraint, info, .. }) => ("Unique ${constraint}", info)
 			ForeignKey({ constraint, info, .. }) => ("ForeignKey ${constraint}", info)
@@ -85,7 +85,7 @@ error_line = |_, result| match result {
 		}
 		"${class} | ${i.schema}.${i.table} | ${i.column} | ${i.constraint} | ${i.detail} | ${i.context}"
 	}
-	Err(other) => Str.inspect(other)
+	Err(Db(other)) => Str.inspect(other)
 }
 
 # ------------------------------------------------------------ server errors
@@ -178,7 +178,7 @@ schemas! = |conn| {
 	clean = drifts!(conn, schema)
 	# Two tables of one name: the error's schema tells them apart (03 R311).
 	keyed = |result| match result {
-		Err(e) => Sql.unique_columns(schema, e)
+		Err(Db(e)) => Sql.unique_columns(schema, e)
 		Ok(_) => Err(NotUnique)
 	}
 	in_app = keyed(conn.run!(Sql.insert(app_items, { id: 9, name: "pen" }).ready()))
@@ -256,7 +256,7 @@ decimals! = |conn| {
 	in_roc = read.map_ok(|xs| xs.map(|x| num(x).negate().to_str()))
 	# 19 places do not fit `DECIMAL(38, 18)`: a bind error, never rounded (03 R407).
 	too_fine = match conn.run!(at_least(num("0.0000000000000000001"))) {
-		Err(Bind({ message, .. })) => if (message.contains("DECIMAL(38, 18)")) "bind" else message
+		Err(Db(Bind({ message, .. }))) => if (message.contains("DECIMAL(38, 18)")) "bind" else message
 		other => Str.inspect(other)
 	}
 	equal("decimals: Sql.create with DECIMAL(30, 2)", made, Ok({}))
@@ -319,7 +319,7 @@ reply_check! = |conn| {
 	empty : Sql.Prepared(Ms, List({ b : I64 }))
 	empty = Sql.Unchecked.query("SELECT b FROM dl WHERE a < 0")
 	got = match conn.run!(empty) {
-		Err(Decode({ column, found, .. })) => "${column}: ${found}"
+		Err(Db(Decode({ column, found, .. }))) => "${column}: ${found}"
 		other => Str.inspect(other)
 	}
 	equal("reply check: an empty reply whose integer field is a text column", got, "b: a column of type nvarchar(20)")

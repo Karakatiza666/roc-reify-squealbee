@@ -35,7 +35,7 @@ Nested :: [].{
 
 	## Creates the tables, writes the rows and reads them back nested. The
 	## result is the number of checks that failed.
-	run_all! : Sql.Conn(db), Nested.Stmts(db), (Nested.Outcome => {}) => Try(U64, Sql.Error)
+	run_all! : Sql.Conn(db), Nested.Stmts(db), (Nested.Outcome => {}) => Try(U64, [Db(Sql.Error)])
 	run_all! = |conn, s, report!| {
 		_ = conn.run!(s.create)?
 		_ = conn.run!(s.authors)?

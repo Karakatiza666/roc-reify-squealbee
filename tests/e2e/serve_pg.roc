@@ -74,7 +74,7 @@ init! = || {
 	(admin.release!)({})
 	pg = { ..base, database: "sqlb_ws_http" }
 	conn : Sql.Conn(Pg)
-	conn = Sql.connect!(PgServer.driver(pg)) ? |e| Exit(say!("cannot connect: ${Str.inspect(e)}", 2))
+	conn = Sql.connect!(PgServer.driver(pg)) ? |Db(e)| Exit(say!("cannot connect: ${Str.inspect(e)}", 2))
 	_ = conn.run!(Sql.create(schema)) ? |e| Exit(say!("cannot create the table: ${Str.inspect(e)}", 2))
 	conn.close!()
 	port = U16.from_str(env!("HTTP_PORT", "55443")) ?? 55443
@@ -97,7 +97,7 @@ respond! = |request, context| {
 		"/close" => {
 			conn = match connect!(context.pg) {
 				Ok(c) => c
-				Err(e) => return refused(e)
+				Err(Db(e)) => return refused(e)
 			}
 			seen = conn.run!(owners({}))
 			conn.close!()
@@ -106,7 +106,7 @@ respond! = |request, context| {
 		"/early" => {
 			conn = match connect!(context.pg) {
 				Ok(c) => c
-				Err(e) => return refused(e)
+				Err(Db(e)) => return refused(e)
 			}
 			seen = conn.run!(owners({}))
 			# No close!: the Conn goes when the handler ends.
@@ -118,12 +118,12 @@ respond! = |request, context| {
 					conn.close!()
 					text(500, "a role that does not exist logged in")
 				}
-				Err(e) => text(200, "refused: ${Str.inspect(e)}")
+				Err(Db(e)) => text(200, "refused: ${Str.inspect(e)}")
 			}
 		"/txerr" => {
 			conn = match connect!(context.pg) {
 				Ok(c) => c
-				Err(e) => return refused(e)
+				Err(Db(e)) => return refused(e)
 			}
 			done = conn.transaction!(
 				{},
@@ -140,7 +140,7 @@ respond! = |request, context| {
 		"/crash" => {
 			conn = match connect!(context.pg) {
 				Ok(c) => c
-				Err(e) => return refused(e)
+				Err(Db(e)) => return refused(e)
 			}
 			seen = conn.run!(owners({}))
 			if seen.is_ok() {
@@ -151,7 +151,7 @@ respond! = |request, context| {
 		"/hold" => {
 			conn = match connect!(context.pg) {
 				Ok(c) => c
-				Err(e) => return refused(e)
+				Err(Db(e)) => return refused(e)
 			}
 			at = UnixTime.now!().nanos_since_epoch()
 			Sleep.millis!(U64.from_str(query) ?? 3000)
@@ -165,7 +165,7 @@ respond! = |request, context| {
 		"/pair" => {
 			conn = match connect!(context.pg) {
 				Ok(c) => c
-				Err(e) => return refused(e)
+				Err(Db(e)) => return refused(e)
 			}
 			# REPEATABLE READ: the snapshot is taken at the insert, so a row the
 			# other handler commits later is not seen.
@@ -190,7 +190,7 @@ respond! = |request, context| {
 	}
 }
 
-connect! : PgServer.Config => Try(Sql.Conn(Pg), Sql.Error)
+connect! : PgServer.Config => Try(Sql.Conn(Pg), [Db(Sql.Error)])
 connect! = |config| Sql.connect!(PgServer.driver(config))
 
 ## 503 when the platform's 64 streams are in use (03 R96), else 500.

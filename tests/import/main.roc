@@ -59,11 +59,11 @@ Outcome : { name : Str, problem : Try({}, Str) }
 equal : Str, a, a -> Outcome where [a.is_eq : a, a -> Bool]
 equal = |name, got, want| { name, problem: if (got == want) Ok({}) else Err("got ${Str.inspect(got)}, want ${Str.inspect(want)}") }
 
-server_code : Try(a, Sql.Error) -> Str
+server_code : Try(a, [Db(Sql.Error)]) -> Str
 server_code = |r| match r {
 	Ok(_) => "ok"
-	Err(Server(e)) => Sql.Error.info(Server(e)).map_ok(|i| i.code) ?? "?"
-	Err(e) => Str.inspect(e)
+	Err(Db(Server(e))) => Sql.Error.info(Server(e)).map_ok(|i| i.code) ?? "?"
+	Err(Db(e)) => Str.inspect(e)
 }
 
 main! : List(OsStr) => Try({}, [Exit(I32)])

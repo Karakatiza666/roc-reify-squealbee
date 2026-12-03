@@ -87,14 +87,14 @@ second = "reify_n_second"
 check : Str, a, a -> List(Str) where [a.is_eq : a, a -> Bool]
 check = |name, got, want| if (got == want) [] else ["${name}: got ${Str.inspect(got)}, want ${Str.inspect(want)}"]
 
-exec! : Sql.Conn(My), Str => Try({}, Sql.Error)
+exec! : Sql.Conn(My), Str => Try({}, [Db(Sql.Error)])
 exec! = |conn, text| {
 	p : Sql.Prepared(My, Sql.Written)
 	p = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text(text)]))
 	conn.run!(p).map_ok(|_| {})
 }
 
-texts! : Sql.Conn(My), Str => Try(List(List(Str)), Sql.Error)
+texts! : Sql.Conn(My), Str => Try(List(List(Str)), [Db(Sql.Error)])
 texts! = |conn, text| {
 	p : Sql.Prepared(My, Sql.Unchecked.Rows)
 	p = Sql.Unchecked.rows(Sql.Unchecked.pieces([Text(text)]))
@@ -103,7 +103,7 @@ texts! = |conn, text| {
 
 ## The drift that `verify!` finds, without the tables of the session's
 ## database that the other checks made (`dl`, `my_p`, ..).
-drift! : Sql.Conn(My), List(Sql.Defined(My)) => Try(List(Str), Sql.Error)
+drift! : Sql.Conn(My), List(Sql.Defined(My)) => Try(List(Str), [Db(Sql.Error)])
 drift! = |conn, ds| {
 	others = ["dl", "my_c", "my_p", "my_prices", "my_feelings", "my_s", "my_accts", "my_items", "my_moved"]
 	conn.verify!(ds).map_ok(|found| found.map(Sql.drift_text).drop_if(|line| others.any(|t| line == "the table `${t}` is not in the schema")))
@@ -113,12 +113,12 @@ drift! = |conn, ds| {
 ## message (03 R397).
 Seen : { class : Str, code : Str, schema : Str, table : Str, column : Str, constraint : Str, detail : Str }
 
-seen : Try({}, Sql.Error) -> Seen
+seen : Try({}, [Db(Sql.Error)]) -> Seen
 seen = |r| {
 	none = { class: "", code: "", schema: "", table: "", column: "", constraint: "", detail: "" }
 	match r {
 		Ok(_) => { ..none, class: "ran" }
-		Err(e) => {
+		Err(Db(e)) => {
 			class = match e {
 				Server(Unique({ constraint, .. })) => "Unique ${constraint}"
 				Server(ForeignKey({ constraint, .. })) => "ForeignKey ${constraint}"
@@ -203,7 +203,7 @@ notes_of : Sql.Prepared(My, List({ email : Str, text : Str }))
 notes_of = Sql.from(other_notes).join(other_accts, |n, a| n.acct == a.id).select(|(n, a)| { email: a.email, text: n.text }).ready()
 
 ## The statements of the move of `my_moved` to the second database.
-move_statements : {} -> Try(List(Str), Sql.Error)
+move_statements : {} -> Try(List(Str), [Db(Sql.Error)])
 move_statements = |{}| {
 	p = Sql.plan(Sql.schema_text([acct_def(moved_here)]), [acct_def(moved_there)])?
 	q = p.renaming_table("my_moved", "reify_n_second.my_moved")?
@@ -228,7 +228,7 @@ schemas! = |conn| {
 	ours = conn.run!(Sql.insert(accts, { email: "s@x" }).ready())
 	theirs = conn.run!(Sql.insert(other_accts, { email: "o@x" }).ready())
 	key_of = |r| match r {
-		Err(e) => Sql.unique_columns(defs, e).map_err(Str.inspect)
+		Err(Db(e)) => Sql.unique_columns(defs, e).map_err(Str.inspect)
 		Ok(_) => Err("no error")
 	}
 	# A drift in the second database is reported; a table of an unrelated one is not.
@@ -245,14 +245,14 @@ schemas! = |conn| {
 			for text in statements {
 				match exec!(conn, text) {
 					Ok(_) => {}
-					Err(e) => {
+					Err(Db(e)) => {
 						$failed = $failed.append(Str.inspect(e))
 					}
 				}
 			}
 			$failed
 		}
-		Err(e) => [Str.inspect(e)]
+		Err(Db(e)) => [Str.inspect(e)]
 	}
 	check("schemas: Sql.create with a second database", created, Ok({}))
 		.concat(check("schemas: writes to both databases", written, List.repeat(Ok({}), 4)))
@@ -302,7 +302,7 @@ decimals! = |conn| {
 	in_db = conn.run!(above(k)).map_ok(|rs| rs.map(|r| (r.id, r.s.to_str())))
 	# 31 places do not fit DECIMAL(65, 30): a bind error before anything is sent, never rounded.
 	too_fine = match conn.run!(above(num("0.0000000000000000000000000000001"))) {
-		Err(Bind({ message, .. })) => if (message.contains("does not fit DECIMAL(65, 30)")) "bind" else message
+		Err(Db(Bind({ message, .. }))) => if (message.contains("does not fit DECIMAL(65, 30)")) "bind" else message
 		other => Str.inspect(other)
 	}
 	verified = drift!(conn, [prices_def])
@@ -389,5 +389,5 @@ reply_check! : Sql.Conn(My) => List(Str)
 reply_check! = |conn| {
 	empty : Sql.Prepared(My, List({ b : I64 }))
 	empty = Sql.Unchecked.query("SELECT b FROM my_s WHERE a < 0")
-	check("reply check: an empty reply whose text column is read as an integer", conn.run!(empty), Err(Decode({ column: "b", expected: "an integer", found: "a column of type STRING" })))
+	check("reply check: an empty reply whose text column is read as an integer", conn.run!(empty), Err(Db(Decode({ column: "b", expected: "an integer", found: "a column of type STRING" }))))
 }

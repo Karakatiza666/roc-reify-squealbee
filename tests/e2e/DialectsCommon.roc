@@ -42,10 +42,10 @@ DialectsCommon :: [].{
 
 		# ping!: no `status!` in these drivers, so `SELECT 1` (03 R328).
 		$out = $out.append(pinged("ping!", conn.ping!(), select_one))
-		seen : Try(Try({}, Sql.Error), [Db(Sql.Error), App({}), TooManyRetries(Sql.Error)])
+		seen : Try(Try({}, [Db(Sql.Error)]), [Db(Sql.Error), App({}), TooManyRetries(Sql.Error)])
 		seen = conn.transaction!({}, |_tx| Ok(conn.ping!()))
 		want_seen = match captured {
-			Refused => Ok(Err(Busy(InTransaction)))
+			Refused => Ok(Err(Db(Busy(InTransaction))))
 			Inside => Ok(Ok({}))
 		}
 		$out = $out.append(equal("ping! of a Conn captured by a transaction's body (${Str.inspect(captured)})", seen, want_seen))
@@ -84,7 +84,7 @@ DialectsCommon :: [].{
 				# The relay's answer carries an optional field (`hint`), which
 				# the pipe driver reads into `Sql.Error.info`.
 				info = match ran {
-					Err(e) => Sql.Error.info(e).map_ok(|i| (i.code, i.hint)).map_err(|_| "not a server error: ${Str.inspect(e)}")
+					Err(Db(e)) => Sql.Error.info(e).map_ok(|i| (i.code, i.hint)).map_err(|_| "not a server error: ${Str.inspect(e)}")
 					Ok(_) => Err("the script ran")
 				}
 				$out
@@ -183,21 +183,21 @@ answer! = |line!, text| {
 
 ## A check of `ping!`'s result: `Ok({})`, or the server error of the code
 ## the transport is known to fail `SELECT 1` with.
-pinged : Str, Try({}, Sql.Error), [Answers, Fails(Str)] -> (Str, Try({}, Str))
+pinged : Str, Try({}, [Db(Sql.Error)]), [Answers, Fails(Str)] -> (Str, Try({}, Str))
 pinged = |name, got, select_one| match select_one {
 	Answers => equal(name, got, Ok({}))
 	Fails(code) => {
 		seen_code = match got {
-			Err(e) => Sql.Error.info(e).map_ok(|i| i.code) ?? ""
+			Err(Db(e)) => Sql.Error.info(e).map_ok(|i| i.code) ?? ""
 			Ok(_) => ""
 		}
 		("${name} (SELECT 1 fails through this transport with ${code})", if (seen_code == code) Ok({}) else Err("got ${Str.inspect(got)}"))
 	}
 }
 
-is_unsupported : Try({}, Sql.Error) -> Bool
+is_unsupported : Try({}, [Db(Sql.Error)]) -> Bool
 is_unsupported = |r| match r {
-	Err(Unsupported(_)) => Bool.True
+	Err(Db(Unsupported(_))) => Bool.True
 	_ => Bool.False
 }
 

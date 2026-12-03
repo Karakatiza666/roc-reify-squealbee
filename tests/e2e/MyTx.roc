@@ -20,7 +20,7 @@ MyTx :: [].{
 
 	## Runs every check on `conn` (a fresh database) and reports each one with
 	## `report!`. The result is the number of checks that failed.
-	run_all! : Sql.Conn(MyTx.My), (MyTx.Outcome => {}) => Try(U64, Sql.Error)
+	run_all! : Sql.Conn(MyTx.My), (MyTx.Outcome => {}) => Try(U64, [Db(Sql.Error)])
 	run_all! = |conn, report!| {
 		_ = conn.run!(Sql.create(schema))?
 		var $out = []
@@ -95,7 +95,7 @@ MyTx :: [].{
 			named(
 				"a key text longer than VARCHAR(255) is an error",
 				match long {
-					Err(Server(Other(f))) if f.code == "1406" => Ok({})
+					Err(Db(Server(Other(f)))) if f.code == "1406" => Ok({})
 					_ => Err("got ${Str.inspect(long.map_ok(|_| {}))}")
 				},
 			),

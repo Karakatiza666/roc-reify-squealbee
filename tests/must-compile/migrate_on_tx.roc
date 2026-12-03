@@ -7,7 +7,7 @@ import sql.Sqlite
 
 Lite : Sqlite.Db({})
 
-outside! : Sql.Conn(Lite), List(Sql.Migration) => Try(Sql.Applied, Sql.Error)
+outside! : Sql.Conn(Lite), List(Sql.Migration) => Try(Sql.Applied, [Db(Sql.Error)])
 outside! = |conn, files| conn.migrate!(files)
 
 main! = |_args| Ok({})

@@ -49,7 +49,7 @@ add_feeling = |m| Sql.insert(feelings, { mood: m, plain: Happy }).ready()
 sqls : Sql.Prepared(MyMoods, out) -> List(Str)
 sqls = |p| match p.to_sql() {
 	Ok(steps) => steps.map(|s| s.sql)
-	Err(e) => ["ERROR: ${Str.inspect(e)}"]
+	Err(Db(e)) => ["ERROR: ${Str.inspect(e)}"]
 }
 
 expect sqls(Sql.create([feelings_def])) == ["CREATE TABLE `feelings` (`id` BIGINT AUTO_INCREMENT NOT NULL, `mood` ENUM('Calm','Happy') NOT NULL, `plain` VARCHAR(5) COLLATE utf8mb4_0900_bin NOT NULL CONSTRAINT `feelings_plain_check` CHECK (`plain` IN ('Calm', 'Happy')), PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"]

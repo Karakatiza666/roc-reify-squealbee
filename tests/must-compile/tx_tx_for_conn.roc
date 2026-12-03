@@ -23,10 +23,10 @@ remove = |id| Sql.delete(people, |p| p.id == id).ready()
 pg_remove : I64 -> Sql.Prepared(Pg, Sql.Written)
 pg_remove = |id| Sql.delete(pg_people, |p| p.id == id).ready()
 
-on_conn! : Sql.Conn(Lite) => Try(Sql.Written, Sql.Error)
+on_conn! : Sql.Conn(Lite) => Try(Sql.Written, [Db(Sql.Error)])
 on_conn! = |conn| conn.run!(remove(1))
 
-inside! : Sql.Conn(Lite) => Try(Sql.Written, Sql.Error)
+inside! : Sql.Conn(Lite) => Try(Sql.Written, [Db(Sql.Error)])
 inside! = |conn| on_conn!(conn)
 
 main! = |_args| Ok({})

@@ -40,7 +40,7 @@ SecondLite :: [].{
 		$out = $out.concat(
 			same(
 				"a script whose second statement fails: the check's error",
-				broken.map_err(|e| Sql.Error.info(e).map_ok(|i| (i.code, i.constraint)) ?? ("", "")),
+				broken.map_err(|Db(e)| Sql.Error.info(e).map_ok(|i| (i.code, i.constraint)) ?? ("", "")),
 				Err(("275", "ea_age_check")),
 			),
 		)
@@ -66,7 +66,7 @@ SecondLite :: [].{
 }
 
 ## Runs one statement with no result.
-run! : Sql.Conn(Sqlite.Db({})), Str => Try({}, Sql.Error)
+run! : Sql.Conn(Sqlite.Db({})), Str => Try({}, [Db(Sql.Error)])
 run! = |conn, text| {
 	p : Sql.Prepared(Sqlite.Db({}), Sql.Written)
 	p = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text(text)]))
@@ -74,7 +74,7 @@ run! = |conn, text| {
 }
 
 ## Runs a script.
-run_script! : Sql.Conn(Sqlite.Db({})), Str => Try({}, Sql.Error)
+run_script! : Sql.Conn(Sqlite.Db({})), Str => Try({}, [Db(Sql.Error)])
 run_script! = |conn, text| {
 	p : Sql.Prepared(Sqlite.Db({}), {})
 	p = Sql.Unchecked.script(Sql.Unchecked.Script.from_text(text))
@@ -82,7 +82,7 @@ run_script! = |conn, text| {
 }
 
 ## The ids of `ea` from `first` to `first + 9`, as text.
-ids! : Sql.Conn(Sqlite.Db({})), I64 => Try(List(Str), Sql.Error)
+ids! : Sql.Conn(Sqlite.Db({})), I64 => Try(List(Str), [Db(Sql.Error)])
 ids! = |conn, first| {
 	p : Sql.Prepared(Sqlite.Db({}), Sql.Unchecked.Rows)
 	p = Sql.Unchecked.rows(Sql.Unchecked.pieces([Text("SELECT id FROM ea WHERE id >= ${first.to_str()} AND id < ${(first + 10).to_str()} ORDER BY id")]))
@@ -95,7 +95,7 @@ failed! : Sql.Conn(Sqlite.Db({})), Str, Str, (Str, Str, Str, Str, Str, Str) => L
 failed! = |conn, name, text, want| {
 	got = match run!(conn, text) {
 		Ok(_) => Err("the statement ran")
-		Err(e) =>
+		Err(Db(e)) =>
 			match Sql.Error.info(e) {
 				Ok(i) => {
 					(class, named) = class_of(e)

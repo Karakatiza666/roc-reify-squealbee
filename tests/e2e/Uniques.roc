@@ -48,7 +48,7 @@ Uniques :: [].{
 	run! = |conn, schema, keyed, report!| {
 		key! = |write| match conn.run!(write) {
 			Ok(_) => Err(NotInSchema("the write did not fail"))
-			Err(e) => Sql.unique_columns(schema, e)
+			Err(Db(e)) => Sql.unique_columns(schema, e)
 		}
 		want = |table, columns| if (keyed) Ok({ table, columns }) else Err(Unnamed)
 		made = conn.run!(Sql.create(schema)).map_ok(|_| {}).map_err(Str.inspect)
