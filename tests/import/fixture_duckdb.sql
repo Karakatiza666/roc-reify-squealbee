@@ -1,4 +1,4 @@
--- The database that tests/import/dialects.roc imports on DuckDB (03 R412 to
+-- The database that tests/import/dialects_duck.roc imports on DuckDB (03 R412 to
 -- R414): the package's forms of an identity (a sequence), each scalar type
 -- of the type map, a U8 (a SMALLINT with its check), a list, an enum type,
 -- `Dec` and a `Sql.Numeric` of `numeric(30, 2)`, literal defaults, a unique

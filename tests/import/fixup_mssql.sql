@@ -1,4 +1,4 @@
--- What a person does after `import` on SQL Server (tests/import/dialects.roc):
+-- What a person does after `import` on SQL Server (tests/import/dialects_ms.roc):
 -- make the database agree with the items the module lists as not written.
 DROP INDEX [people_name_idx] ON [people];
 DROP INDEX [people_name_desc] ON [people];

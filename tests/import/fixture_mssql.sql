@@ -1,4 +1,4 @@
--- The database that tests/import/dialects.roc imports on SQL Server (03
+-- The database that tests/import/dialects_ms.roc imports on SQL Server (03
 -- R412 to R414): the package's forms of an identity (a sequence and its
 -- default), a Bool (BIT), a U8 (a SMALLINT with its check), each scalar
 -- type of the type map, `Dec` and a `Sql.Numeric` of `numeric(30, 2)`, a

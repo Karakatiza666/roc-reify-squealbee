@@ -903,7 +903,9 @@ column_of = |text| {
 	head = ident_at(bytes, 0) ? |_| "a column with no quoted name"
 	flags = top_flags(bytes)
 	at = |pat| find_top(bytes, flags, pat, head.end)
-	ends = [" GENERATED ", " NOT NULL", " DEFAULT (", " CHECK ("].keep_oks(at)
+	# A named constraint (`SMALLINT CONSTRAINT "t_c_check" CHECK (..)` of MySQL and
+	# SQL Server) ends the type too (F-15j2.1).
+	ends = [" GENERATED ", " NOT NULL", " CONSTRAINT ", " DEFAULT (", " CHECK ("].keep_oks(at)
 	ty_end = ends.fold(bytes.len(), |m, i| if (i < m) i else m)
 	ty = sub(bytes, head.end + 1, ty_end)
 	default = match at(" DEFAULT (") {
@@ -1884,6 +1886,13 @@ pg_checks = [
 	{ name: "t_r_check", text: "(r = ANY (ARRAY['a'::text, 'b'::text]))" },
 	{ name: "t_r_named", text: "(NOT (r = ''::text))" },
 ]
+
+# A named column CHECK ends the type, with or without NOT NULL before it
+# (F-15j2.1): MySQL and SQL Server name their column checks.
+expect {
+	types = ["\"a\" SMALLINT CONSTRAINT \"t_a_check\" CHECK (\"a\" BETWEEN 0 AND 255)", "\"a\" SMALLINT NOT NULL CONSTRAINT \"t_a_check\" CHECK (\"a\" BETWEEN 0 AND 255)", "\"a\" INT CONSTRAINT \"t_a_default\" DEFAULT (1)"].map(|c| column_of(c).map_ok(|x| x.ty) ?? "")
+	types == ["SMALLINT", "SMALLINT", "INT"]
+}
 
 # The same defaults and checks, as the catalog writes them: no drift.
 expect expr_drift("0", "'a'::text", pg_checks) == []
