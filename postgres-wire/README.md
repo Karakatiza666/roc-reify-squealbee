@@ -10,7 +10,7 @@ Read these before you use the package.
 
 | Limit | What it means for you |
 | --- | --- |
-| Compiler | Tested only with the `reify` fork of Roc, `nightly-reify-2026-11-27-088b758` (the file `.roc-version`). Other compilers are not tested |
+| Compiler | Tested only with the `reify` fork of Roc, `nightly-reify-2026-11-30-ca3c36c` (the file `.roc-version`). Other compilers are not tested |
 | No TLS | Every byte is plain text on the network. Use it only on the same host, on a private network that you control, or through a local TLS tunnel (see "No TLS" below) |
 | Login methods | SCRAM-SHA-256 by default. `md5` and cleartext only when you name them in `allow` |
 | No SASLprep | With SCRAM, use an ASCII password (see "Login") |
