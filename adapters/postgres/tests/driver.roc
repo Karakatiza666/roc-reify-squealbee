@@ -442,7 +442,7 @@ flights! = |base| {
 			"an atomic flight of 3 inserts whose 3rd fails is the unique error",
 			atomic3.map_err(
 				|e| match e {
-					Server(Unique(_)) => "unique"
+					Db(Server(Unique(_))) => "unique"
 					other => Str.inspect(other)
 				},
 			),
@@ -472,7 +472,7 @@ flights! = |base| {
 			"a syntax error in a flight is that step's error",
 			broken.map_err(
 				|e| match e {
-					Server(Other(f)) => f.code
+					Db(Server(Other(f))) => f.code
 					other => Str.inspect(other)
 				},
 			),
@@ -513,7 +513,7 @@ flights! = |base| {
 			_ = one!(other, "SELECT pg_terminate_backend(${p.to_str()}, 5000)")
 			(other.release!)({})
 			lost = match conn.ping!() {
-				Err(Connection(_)) => Ok({})
+				Err(Db(Connection(_))) => Ok({})
 				other_result => Err(Str.inspect(other_result))
 			}
 			$out = $out.append(equal("ping! after pg_terminate_backend is Connection", lost, Ok({})))
@@ -728,16 +728,16 @@ shapes! = |base| {
 	$out = $out.append(equal("ready_single, three rows", conn.run!(single_tag("b")), Ok(Err(MoreThanOne))))
 
 	# The reply check: no rows, and still the column's type is refused.
-	$out = $out.append(equal("an empty reply whose column has the wrong type", conn.run!(wrong_kind), Err(Decode({ column: "k", expected: "an integer", found: "a column of type text" }))))
-	$out = $out.append(equal("an empty reply with no column for a field", conn.run!(no_column), Err(Decode({ column: "k", expected: "a column", found: "no column of that name" }))))
-	$out = $out.append(equal("two columns of one name", conn.run!(two_named), Err(Decode({ column: "a", expected: "one column of this name", found: "2 columns" }))))
+	$out = $out.append(equal("an empty reply whose column has the wrong type", conn.run!(wrong_kind), Err(Db(Decode({ column: "k", expected: "an integer", found: "a column of type text" })))))
+	$out = $out.append(equal("an empty reply with no column for a field", conn.run!(no_column), Err(Db(Decode({ column: "k", expected: "a column", found: "no column of that name" })))))
+	$out = $out.append(equal("two columns of one name", conn.run!(two_named), Err(Db(Decode({ column: "a", expected: "one column of this name", found: "2 columns" })))))
 	$out = $out.append(equal("an empty reply that fits", conn.run!(fitting), Ok([])))
 
 	# Raw rows: the columns in order, the cells as text, a row read into a type.
 	raw = conn.run!(dump)
 	$out = $out.append(equal("raw rows: the columns", raw.map_ok(|r| r.columns), Ok(["k", "tag", "n", "y", "m"])))
 	$out = $out.append(equal("raw rows: a row as text", raw.map_ok(|r| (r.rows.first() ?? []).map(|c| Sql.Unchecked.cell_text(c.cell))), Ok(["1", "a", "", "\\x01ff", "1.50"])))
-	first : Try(Try(Tagged, Sql.Error), Sql.Error)
+	first : Try(Try(Tagged, Sql.Error), [Db(Sql.Error)])
 	first = raw.map_ok(|r| Sql.Unchecked.read(r.rows.first() ?? []))
 	$out = $out.append(equal("raw rows: a row read into a type", first, Ok(Ok({ k: 1, tag: "a" }))))
 	$out = $out.append(equal("raw rows: a cell by name", raw.map_ok(|r| Sql.Unchecked.cell(r.rows.last() ?? [], "tag")), Ok(Ok(Text("b")))))
@@ -748,13 +748,13 @@ shapes! = |base| {
 ## A server error as `Postgres` classifies it: its class and key.
 classified : Dialect.DriverError -> Str
 classified = |e| match e {
-	Server(f) => class_key(Server(Dialect.postgres_classify(f)))
+	Server(f) => class_key(Db(Server(Dialect.postgres_classify(f))))
 	other => Str.inspect(other)
 }
 
 ## The class of an error and the name it carries.
-class_key : Sql.Error -> Str
-class_key = |e| match e {
+class_key : [Db(Sql.Error)] -> Str
+class_key = |Db(e)| match e {
 	Server(Unique({ constraint, .. })) => "Unique ${constraint}"
 	Server(ForeignKey({ constraint, .. })) => "ForeignKey ${constraint}"
 	Server(Check({ constraint, .. })) => "Check ${constraint}"
@@ -763,10 +763,10 @@ class_key = |e| match e {
 }
 
 ## What the server said about a failed run, or why there is nothing to read.
-said : Try(a, Sql.Error) -> Try(Dialect.ServerInfo, Str)
+said : Try(a, [Db(Sql.Error)]) -> Try(Dialect.ServerInfo, Str)
 said = |r| match r {
 	Ok(_) => Err("the statement did not fail")
-	Err(e) => e.info().map_err(|_| e.to_str())
+	Err(Db(e)) => e.info().map_err(|_| e.to_str())
 }
 
 message_of : Dialect.DriverError -> Str
@@ -782,7 +782,7 @@ error_checks! = |base| {
 	conn : Sql.Conn(Pg)
 	conn = match Sql.connect!(PgCli.driver(base)) {
 		Ok(x) => x
-		Err(e) => return [("connect for the error checks", Err(e.to_str()))]
+		Err(Db(e)) => return [("connect for the error checks", Err(e.to_str()))]
 	}
 	_ = conn.run!(Sql.Unchecked.execute("DROP TABLE IF EXISTS r282_books, r282_authors"))
 	_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE r282_authors (id int8 PRIMARY KEY, name text NOT NULL CONSTRAINT r282_name_short CHECK (length(name) < 10), email text CONSTRAINT r282_authors_email_unique UNIQUE)"))
@@ -805,7 +805,7 @@ error_checks! = |base| {
 		equal("a syntax error: its position", said(syntax).map_ok(|i| (i.code, i.position)), Ok(("42601", 15))),
 		equal(
 			"to_str of a unique violation",
-			unique.map_err(|e| e.to_str()),
+			unique.map_err(|Db(e)| e.to_str()),
 			Err("server error 23505 (unique key \"r282_authors_email_unique\"): duplicate key value violates unique constraint \"r282_authors_email_unique\"\ndetail: Key (email)=(a@b.c) already exists.\ntable: public.r282_authors"),
 		),
 	]
@@ -881,14 +881,14 @@ schemas! = |base| {
 	conn : Sql.Conn(Pg)
 	conn = match Sql.connect!(PgCli.driver({ ..base, settings: [("search_path", "r304_home")] })) {
 		Ok(x) => x
-		Err(e) => return [("connect for the schema checks", Err(e.to_str()))]
+		Err(Db(e)) => return [("connect for the schema checks", Err(e.to_str()))]
 	}
 	_ = conn.run!(Sql.Unchecked.execute("DROP SCHEMA IF EXISTS r304_app, r304_audit, r304_other, r304_home CASCADE"))
 	_ = conn.run!(Sql.Unchecked.execute("CREATE SCHEMA r304_home"))
 	_ = conn.run!(Sql.Unchecked.execute("CREATE SCHEMA r304_other"))
 	_ = conn.run!(Sql.Unchecked.execute("CREATE TABLE r304_other.stray (x int)"))
 	created = conn.run!(Sql.create(acct_schema))
-	added = [conn.run!(add_app("a@b.c")), conn.run!(add_audit("a@b.c")), conn.run!(add_app("d@e.f"))].map(|r| r.map_ok(|w| w.affected).map_err(|e| e.to_str()))
+	added = [conn.run!(add_app("a@b.c")), conn.run!(add_audit("a@b.c")), conn.run!(add_app("d@e.f"))].map(|r| r.map_ok(|w| w.affected).map_err(|Db(e)| e.to_str()))
 	updated = conn.run!(rename_app("d@e.f", "g@h.i"))
 	deleted = conn.run!(drop_app("zzz"))
 	read = conn.run!(app_emails)
@@ -900,14 +900,14 @@ schemas! = |base| {
 	drifted = conn.verify!(acct_schema)
 	_ = conn.run!(Sql.Unchecked.execute("DROP SCHEMA r304_app, r304_audit, r304_other, r304_home CASCADE"))
 	[
-		equal("schemas: Sql.create makes the schemas and the tables", created.map_err(|e| e.to_str()), Ok({})),
+		equal("schemas: Sql.create makes the schemas and the tables", created.map_err(|Db(e)| e.to_str()), Ok({})),
 		equal("schemas: inserts into two schemas", added, [Ok(1), Ok(1), Ok(1)]),
-		equal("schemas: an update and a delete", [updated, deleted].map(|r| r.map_ok(|w| w.affected).map_err(|e| e.to_str())), [Ok(1), Ok(0)]),
-		equal("schemas: a read of a table of a schema", read.map_err(|e| e.to_str()), Ok(["a@b.c", "g@h.i"])),
-		equal("schemas: a join across two schemas", joined.map_err(|e| e.to_str()), Ok([{ ours: "a@b.c", theirs: "a@b.c" }])),
-		equal("schemas: verify! is clean, and another schema is not drift", clean.map_err(|e| e.to_str()), Ok([])),
-		equal("schemas: verify! reports a drift in a schema the definitions name", drifted.map_err(|e| e.to_str()), Ok([ExtraColumn({ table: "r304_app.accts", column: "extra" })])),
-		equal("schemas: unique_columns tells apart two tables of one name (app)", app_dup.map_err(|e| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_app.accts", columns: ["email"] }))),
-		equal("schemas: unique_columns tells apart two tables of one name (audit)", audit_dup.map_err(|e| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_audit.accts", columns: ["email"] }))),
+		equal("schemas: an update and a delete", [updated, deleted].map(|r| r.map_ok(|w| w.affected).map_err(|Db(e)| e.to_str())), [Ok(1), Ok(0)]),
+		equal("schemas: a read of a table of a schema", read.map_err(|Db(e)| e.to_str()), Ok(["a@b.c", "g@h.i"])),
+		equal("schemas: a join across two schemas", joined.map_err(|Db(e)| e.to_str()), Ok([{ ours: "a@b.c", theirs: "a@b.c" }])),
+		equal("schemas: verify! is clean, and another schema is not drift", clean.map_err(|Db(e)| e.to_str()), Ok([])),
+		equal("schemas: verify! reports a drift in a schema the definitions name", drifted.map_err(|Db(e)| e.to_str()), Ok([ExtraColumn({ table: "r304_app.accts", column: "extra" })])),
+		equal("schemas: unique_columns tells apart two tables of one name (app)", app_dup.map_err(|Db(e)| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_app.accts", columns: ["email"] }))),
+		equal("schemas: unique_columns tells apart two tables of one name (audit)", audit_dup.map_err(|Db(e)| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_audit.accts", columns: ["email"] }))),
 	]
 }

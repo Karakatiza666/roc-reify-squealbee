@@ -182,11 +182,11 @@ latest_by_window = |{}|
 # ------------------------------------------------------------- printing
 
 ## The statements of one example, one to a line, under the dialect's name.
-show : Str, Try(List(Sql.Step), Sql.Error) -> Str
+show : Str, Try(List(Sql.Step), [Db(Sql.Error)]) -> Str
 show = |dialect, steps| {
 	text = match steps {
 		Ok(xs) => Str.join_with(xs.map(|x| if (x.sql.ends_with(";")) x.sql else "${x.sql};"), "\n")
-		Err(e) => "error: ${Str.inspect(e)}"
+		Err(Db(e)) => "error: ${Str.inspect(e)}"
 	}
 	"-- ${dialect}\n${text}\n"
 }
