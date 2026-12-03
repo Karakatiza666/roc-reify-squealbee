@@ -53,7 +53,7 @@ jobs:
         ports:
           - 127.0.0.1:5433:5432
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
@@ -76,7 +76,7 @@ jobs:
         run: |
           docker run --rm -d --name pg15 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_INITDB_ARGS="--locale=C --encoding=UTF8" postgres:15
           for _ in $(seq 150); do
-            docker exec pg15 pg_isready -U postgres -q && exit 0
+            docker exec pg15 pg_isready -h 127.0.0.1 -U postgres -q && exit 0
             sleep 0.2
           done
           docker logs pg15
@@ -110,7 +110,7 @@ jobs:
         run: |
           docker run --rm -d --name pg15 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_INITDB_ARGS="--locale=C --encoding=UTF8" postgres:15
           for _ in $(seq 150); do
-            docker exec pg15 pg_isready -U postgres -q && exit 0
+            docker exec pg15 pg_isready -h 127.0.0.1 -U postgres -q && exit 0
             sleep 0.2
           done
           docker logs pg15
@@ -256,7 +256,7 @@ jobs:
         run: |
           docker run --rm -d --name pg15 -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_INITDB_ARGS="--locale=C --encoding=UTF8" postgres:15
           for _ in $(seq 150); do
-            docker exec pg15 pg_isready -U postgres -q && exit 0
+            docker exec pg15 pg_isready -h 127.0.0.1 -U postgres -q && exit 0
             sleep 0.2
           done
           docker logs pg15
