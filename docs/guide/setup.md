@@ -58,10 +58,10 @@ main! : List(OsStr) => Try({}, _)
 main! = |_args| {
 	db = Sqlite.open_in_memory!()?
 	conn : Sql.Conn(Db)
-	conn = Sql.connect!(SqliteCli.driver(db)) ? |e| Db(e)
-	_ = conn.run!(Sql.create([notes.define().identity(|n| n.id).done()])) ? |e| Db(e)
-	_ = conn.run!(Sql.insert(notes, { body: "from the bundles" }).ready()) ? |e| Db(e)
-	bodies = conn.run!(Sql.from(notes).select(|n| n.body).ready()) ? |e| Db(e)
+	conn = Sql.connect!(SqliteCli.driver(db))?
+	_ = conn.run!(Sql.create([notes.define().identity(|n| n.id).done()]))?
+	_ = conn.run!(Sql.insert(notes, { body: "from the bundles" }).ready())?
+	bodies = conn.run!(Sql.from(notes).select(|n| n.body).ready())?
 	conn.close!()
 	Stdout.line!(Str.join_with(bodies, ", "))
 }
@@ -99,13 +99,13 @@ On basic-cli, open SQLite with the platform and give the database to `SqliteCli.
 
 <!-- snippet: docs/guide/snippets/connect_cli.roc#sqlite -->
 ```roc
-# Each `?` gives the error a tag: `Sql.Error` is not a tag union.
+# `?` merges the database's errors, tagged `Db(..)`, with the platform's.
 db = Sqlite.open_in_memory!()?
 lite : Sql.Conn(Db)
-lite = Sql.connect!(SqliteCli.driver(db)) ? |e| Db(e)
-_ = lite.run!(Sql.create([lite_notes.define().identity(|n| n.id).done()])) ? |e| Db(e)
-_ = lite.run!(Sql.insert(lite_notes, { body: "first" }).ready()) ? |e| Db(e)
-bodies = lite.run!(Sql.from(lite_notes).select(|n| n.body).ready()) ? |e| Db(e)
+lite = Sql.connect!(SqliteCli.driver(db))?
+_ = lite.run!(Sql.create([lite_notes.define().identity(|n| n.id).done()]))?
+_ = lite.run!(Sql.insert(lite_notes, { body: "first" }).ready())?
+bodies = lite.run!(Sql.from(lite_notes).select(|n| n.body).ready())?
 lite.close!()
 ```
 
@@ -116,8 +116,8 @@ PostgreSQL through `PgCli` (see [the PostgreSQL driver](postgres.md) for the lim
 password = Env.var_str!(OsStr.from_str("PGPASSWORD")) ?? ""
 # SCRAM-SHA-256 only: the default.
 pg : Sql.Conn(Pg)
-pg = Sql.connect!(PgCli.driver({ host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password })) ? |e| Db(e)
-count = pg.run!(Sql.from(pg_notes).totals(|n| n.len()).ready()) ? |e| Db(e)
+pg = Sql.connect!(PgCli.driver({ host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password }))?
+count = pg.run!(Sql.from(pg_notes).totals(|n| n.len()).ready())?
 pg.close!()
 # A server that still asks for md5: name it. Do not do this on a network you do not control.
 legacy : PgCli.Config
@@ -134,7 +134,7 @@ On basic-webserver, see [basic-webserver](basic-webserver.md).
 | --- | --- | --- |
 | `{ owner: owner }` | `{ owner }` | This compiler reads a one-field record that names only the field (`{ owner }`) as a block that returns `owner`, not as a record (fork issue [Karakatiza666/roc#14](https://github.com/Karakatiza666/roc/issues/14)). A record with two or more fields can use the short form: `{ user, database }` |
 | `.map_err(\|e\| Db(e))` | `.map_err(Db)` | A tag is not a function on this compiler |
-| `conn.run!(p) ? \|e\| Db(e)` | `conn.run!(p)?` in `main!` | `Sql.Error` is a nominal type, not a tag union, so `?` cannot join it to the other errors of `main!`. Give it a tag |
+| `conn.run!(p)?` in `main!` | `conn.run!(p) ? \|e\| Db(e)` | Since 0.0.3 every function that can fail with a `Sql.Error` gives it tagged, `[Db(Sql.Error)]`, so `?` joins it to the other errors of `main!` as it is ([errors](errors.md#run-time-errors)). Do not tag it again |
 
 <!-- snippet: docs/guide/snippets/record_field.roc#field -->
 ```roc

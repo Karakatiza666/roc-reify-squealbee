@@ -37,7 +37,7 @@ main! : List(OsStr) => Try({}, _)
 main! = |_args| {
 	db = Sqlite.open_in_memory!()?
 	conn : Sql.Conn(Db)
-	conn = Sql.connect!(with_sleep(SqliteCli.driver(db))) ? |e| Db(e)
+	conn = Sql.connect!(with_sleep(SqliteCli.driver(db)))?
 	conn.close!()
 	Stdout.line!("connected")
 }

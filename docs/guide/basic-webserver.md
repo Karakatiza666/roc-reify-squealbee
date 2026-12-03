@@ -20,7 +20,7 @@ Context : { pg : PgServer.Config }
 respond! = |_request, context| {
 	conn = match Sql.connect!(PgServer.driver(context.pg)) {
 		Ok(c) => c
-		Err(e) => return unavailable!(e)
+		Err(Db(e)) => return unavailable!(e)
 	}
 	seen = conn.run!(owners({}))
 	conn.close!()
@@ -28,7 +28,7 @@ respond! = |_request, context| {
 		Ok(names) => text(200, Str.join_with(names, "\n"))
 		# An error is a value: the server goes on. A `crash` would end the process.
 		# Its text is for the log: it can name tables and values.
-		Err(e) => {
+		Err(Db(e)) => {
 			_ = Stderr.line!("internal error: ${e.to_str()}")
 			text(500, "internal error")
 		}
@@ -60,13 +60,13 @@ health! = |config| {
 	conn : Sql.Conn(Pg)
 	conn = match Sql.connect!(PgServer.driver(config)) {
 		Ok(c) => c
-		Err(e) => return unavailable!(e)
+		Err(Db(e)) => return unavailable!(e)
 	}
 	alive = conn.ping!()
 	conn.close!()
 	match alive {
 		Ok({}) => text(200, "ok")
-		Err(e) => {
+		Err(Db(e)) => {
 			_ = Stderr.line!("health: ${e.to_str()}")
 			text(503, "unavailable")
 		}

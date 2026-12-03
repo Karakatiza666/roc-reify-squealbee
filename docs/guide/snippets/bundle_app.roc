@@ -28,10 +28,10 @@ main! : List(OsStr) => Try({}, _)
 main! = |_args| {
 	db = Sqlite.open_in_memory!()?
 	conn : Sql.Conn(Db)
-	conn = Sql.connect!(SqliteCli.driver(db)) ? |e| Db(e)
-	_ = conn.run!(Sql.create([notes.define().identity(|n| n.id).done()])) ? |e| Db(e)
-	_ = conn.run!(Sql.insert(notes, { body: "from the bundles" }).ready()) ? |e| Db(e)
-	bodies = conn.run!(Sql.from(notes).select(|n| n.body).ready()) ? |e| Db(e)
+	conn = Sql.connect!(SqliteCli.driver(db))?
+	_ = conn.run!(Sql.create([notes.define().identity(|n| n.id).done()]))?
+	_ = conn.run!(Sql.insert(notes, { body: "from the bundles" }).ready())?
+	bodies = conn.run!(Sql.from(notes).select(|n| n.body).ready())?
 	conn.close!()
 	Stdout.line!(Str.join_with(bodies, ", "))
 }

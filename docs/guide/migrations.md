@@ -31,7 +31,7 @@ main! = |args| MigrateCli.main!(
 		connect!: |rest| match rest {
 			[path] => {
 				db = Sqlite.open!(Path.unix(path), {}).map_err(Str.inspect)?
-				Sql.connect!(SqliteCli.driver(db)).map_err(Str.inspect)
+				Sql.connect!(SqliteCli.driver(db)).map_err(|Db(e)| Str.inspect(e))
 			}
 			_ => Err("`up` and `verify` take the database file: up tasks.sqlite")
 		},
@@ -109,7 +109,7 @@ The snapshot check is an `expect`. Put it in a file that CI runs with `roc test`
 import "db/postgres/schema.sql" as snapshot : Str
 import "db/postgres/migrations/0001_init.sql" as m_0001_init : Str
 
-migrations : Try(List(Sql.Migration), Sql.Error)
+migrations : Try(List(Sql.Migration), [Db(Sql.Error)])
 migrations = [("0001_init", m_0001_init)].map_try(|(name, text)| Sql.migration(name, text))
 ```
 
@@ -132,10 +132,10 @@ At start, the app applies the files and compares the database with the schema. P
 ## database with the schema. Kept drift is printed; other drift stops the app.
 start! : Sql.Conn(AppDb.Pg), (Str => {}) => Try({}, [Db(Sql.Error), Drift(List(Sql.Drift))])
 start! = |conn, log!| {
-	list = migrations.map_err(|e| Db(e))?
-	_ = conn.migrate!(list).map_err(|e| Db(e))?
-	agreed = Sql.check(snapshot, AppDb.schema).map_err(|e| Db(e))?
-	drift = conn.verify!(AppDb.schema).map_err(|e| Db(e))?
+	list = migrations?
+	_ = conn.migrate!(list)?
+	agreed = Sql.check(snapshot, AppDb.schema)?
+	drift = conn.verify!(AppDb.schema)?
 	split = Sql.kept_drift(drift, agreed.pending_drops)
 	if !split.kept.is_empty() {
 		log!("kept, not in the schema: ${Str.inspect(split.kept)}")

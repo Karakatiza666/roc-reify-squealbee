@@ -40,7 +40,7 @@ note_by_id : I64 -> Sql.Prepared(Pg, Try(Note, [NotFound]))
 note_by_id = |id| Sql.from(pg_notes).filter(|n| n.id == id).ready_one()
 
 ## A worker that reads many notes by id: the server parses the text once.
-bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), Sql.Error)
+bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), [Db(Sql.Error)])
 bodies_of! = |conn, ids| {
 	named = conn.prepare!(note_by_id(0))?
 	var $out = []
@@ -60,13 +60,13 @@ bodies_of! = |conn, ids| {
 main! : List(OsStr) => Try({}, _)
 main! = |_args| {
 	# snippet: sqlite
-	# Each `?` gives the error a tag: `Sql.Error` is not a tag union.
+	# `?` merges the database's errors, tagged `Db(..)`, with the platform's.
 	db = Sqlite.open_in_memory!()?
 	lite : Sql.Conn(Db)
-	lite = Sql.connect!(SqliteCli.driver(db)) ? |e| Db(e)
-	_ = lite.run!(Sql.create([lite_notes.define().identity(|n| n.id).done()])) ? |e| Db(e)
-	_ = lite.run!(Sql.insert(lite_notes, { body: "first" }).ready()) ? |e| Db(e)
-	bodies = lite.run!(Sql.from(lite_notes).select(|n| n.body).ready()) ? |e| Db(e)
+	lite = Sql.connect!(SqliteCli.driver(db))?
+	_ = lite.run!(Sql.create([lite_notes.define().identity(|n| n.id).done()]))?
+	_ = lite.run!(Sql.insert(lite_notes, { body: "first" }).ready())?
+	bodies = lite.run!(Sql.from(lite_notes).select(|n| n.body).ready())?
 	lite.close!()
 	# snippet end: sqlite
 	Stdout.line!(Str.join_with(bodies, ", "))?
@@ -74,8 +74,8 @@ main! = |_args| {
 	password = Env.var_str!(OsStr.from_str("PGPASSWORD")) ?? ""
 	# SCRAM-SHA-256 only: the default.
 	pg : Sql.Conn(Pg)
-	pg = Sql.connect!(PgCli.driver({ host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password })) ? |e| Db(e)
-	count = pg.run!(Sql.from(pg_notes).totals(|n| n.len()).ready()) ? |e| Db(e)
+	pg = Sql.connect!(PgCli.driver({ host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password }))?
+	count = pg.run!(Sql.from(pg_notes).totals(|n| n.len()).ready())?
 	pg.close!()
 	# A server that still asks for md5: name it. Do not do this on a network you do not control.
 	legacy : PgCli.Config

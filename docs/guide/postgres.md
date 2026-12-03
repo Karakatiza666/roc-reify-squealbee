@@ -54,8 +54,8 @@ Use `scram-sha-256` in `pg_hba.conf`; PostgreSQL deprecates `md5`. With no TLS, 
 password = Env.var_str!(OsStr.from_str("PGPASSWORD")) ?? ""
 # SCRAM-SHA-256 only: the default.
 pg : Sql.Conn(Pg)
-pg = Sql.connect!(PgCli.driver({ host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password })) ? |e| Db(e)
-count = pg.run!(Sql.from(pg_notes).totals(|n| n.len()).ready()) ? |e| Db(e)
+pg = Sql.connect!(PgCli.driver({ host: "127.0.0.1", port: 5432, user: "app", database: "app", password: password }))?
+count = pg.run!(Sql.from(pg_notes).totals(|n| n.len()).ready())?
 pg.close!()
 # A server that still asks for md5: name it. Do not do this on a network you do not control.
 legacy : PgCli.Config
@@ -176,7 +176,7 @@ note_by_id : I64 -> Sql.Prepared(Pg, Try(Note, [NotFound]))
 note_by_id = |id| Sql.from(pg_notes).filter(|n| n.id == id).ready_one()
 
 ## A worker that reads many notes by id: the server parses the text once.
-bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), Sql.Error)
+bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), [Db(Sql.Error)])
 bodies_of! = |conn, ids| {
 	named = conn.prepare!(note_by_id(0))?
 	var $out = []
@@ -256,7 +256,7 @@ There is one probe for each flight, not for each statement: an `atomic()` payloa
 
 ## `ping!`
 
-`conn.ping!()` checks that the session is alive and not inside a transaction: `Ok({})`, `Err(Busy(InTransaction))`, or the error of the stream (`Connection(..)` after the server ended the session). On these drivers it is one Sync, with no statement; on a driver without `status!` it runs `SELECT 1`. It is a method of `Conn` only, not of `Tx`. For a health endpoint, see [basic-webserver](basic-webserver.md#a-health-check).
+`conn.ping!()` checks that the session is alive and not inside a transaction: `Ok({})`, `Err(Db(Busy(InTransaction)))`, or the error of the stream (`Connection(..)` after the server ended the session). On these drivers it is one Sync, with no statement; on a driver without `status!` it runs `SELECT 1`. It is a method of `Conn` only, not of `Tx`. For a health endpoint, see [basic-webserver](basic-webserver.md#a-health-check).
 
 ## A driver of your own
 
