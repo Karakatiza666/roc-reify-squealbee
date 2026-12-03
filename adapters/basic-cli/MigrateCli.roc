@@ -2,7 +2,13 @@ import pf.OsStr
 import pf.Path
 import pf.Stdout
 import sql.Sql
+import sql.Dialect
+import Import
 import PgImport
+import SqliteImport
+import DuckImport
+import MyImport
+import MsImport
 
 ## The migration tool of an app (05 §9, 03 R275): the commands that plan,
 ## check and apply the migration files, for an app's `migrate.roc` on
@@ -125,6 +131,39 @@ MigrateCli :: [].{
 			_ => Bool.False
 		}
 		if (ok and base.ends_with(".roc")) Ok(name) else Err("`${path}`: the module is a `.roc` file whose name is a capital and then letters and digits, such as Schema.roc")
+	}
+
+	## The catalog requests of `import` (03 R412) on the dialect `dialect`
+	## (its spec's name: `postgres`, `sqlite`, `duckdb`, `mysql`, `mssql`),
+	## for the session's schema and the schemas `schemas` (`--schema`; none
+	## on SQLite). Each is a text that the app's driver runs as raw rows
+	## (`Sql.Unchecked.rows`); `import_module` reads their rows.
+	import_requests : Str, List(Str) -> Try(List(Str), Str)
+	import_requests = |dialect, schemas| match dialect {
+		"postgres" => PgImport.requests(schemas)
+		"sqlite" => SqliteImport.requests(schemas)
+		"duckdb" => DuckImport.requests(schemas)
+		"mysql" => MyImport.requests(schemas)
+		"mssql" => MsImport.requests(schemas)
+		_ => Err("`import` has no catalog reader for the dialect ${dialect}")
+	}
+
+	## The module `module_name` that `import` writes, from the rows of the
+	## replies to `import_requests(dialect, schemas)`, in order: its text,
+	## what it could not write (also listed at its top), and how many
+	## tables, enums and domains it read.
+	import_module : Str, Str, List(Str), List(List(Dialect.Row)) -> Try({ text : Str, unwritten : List(Str), tables : U64, enums : U64, domains : U64 }, Str)
+	import_module = |dialect, module_name, schemas, replies| {
+		(profile, catalog) = match dialect {
+			"postgres" => (PgImport.profile, PgImport.read(replies))
+			"sqlite" => (SqliteImport.profile, SqliteImport.read(schemas, replies)?)
+			"duckdb" => (DuckImport.profile, DuckImport.read(schemas, replies)?)
+			"mysql" => (MyImport.profile, MyImport.read(schemas, replies)?)
+			"mssql" => (MsImport.profile, MsImport.read(schemas, replies)?)
+			_ => return Err("`import` has no catalog reader for the dialect ${dialect}")
+		}
+		out = Import.module_text(profile, module_name, schemas, catalog)
+		Ok({ text: out.text, unwritten: out.unwritten, tables: catalog.tables.len(), enums: catalog.enums.len(), domains: catalog.domains.len() })
 	}
 
 	## The name of the next file: `name` when it starts with a digit, else
@@ -274,18 +313,18 @@ up! = |tool, rest, what| {
 	}
 }
 
-## Reads the catalog of a PostgreSQL database and writes the module `path`
-## (03 R306); prints what it could not write.
+## Reads the catalog of the database and writes the module `path` (03
+## R306, R412); prints what it could not write.
 import! : MigrateCli.Tool(Sql.Db(d, c)), Str, List(Str) => Try({}, Str) where [d.Sql.Dialect]
 import! = |tool, path, rest| {
 	D : d
-	postgres_only(D.sql_config({}).spec().name)?
+	dialect = D.sql_config({}).spec().name
 	module_name = MigrateCli.module_name_of(path)?
 	(schemas, args) = schema_options(rest)?
+	requests = MigrateCli.import_requests(dialect, schemas)?
 	if Path.unix(path).exists!().map_err(Str.inspect)? {
 		return Err("${path} exists: `import` writes a new module; remove it or name another")
 	}
-	requests = PgImport.requests(schemas)?
 	connect! = tool.connect!
 	conn = connect!(args)?
 	var $replies = []
@@ -302,18 +341,13 @@ import! = |tool, path, rest| {
 		}
 	}
 	conn.close!()
-	catalog = PgImport.read($replies)
-	out = PgImport.module_text(module_name, schemas, catalog)
+	out = MigrateCli.import_module(dialect, module_name, schemas, $replies)?
 	write!(path, out.text)?
 	for n in out.unwritten {
 		say!("not written: ${n}")?
 	}
-	say!("Wrote ${path}: ${catalog.tables.len().to_str()} tables, ${catalog.enums.len().to_str()} enums, ${catalog.domains.len().to_str()} domains; ${out.unwritten.len().to_str()} items not written (listed at its top). Next: `plan NAME`, then `adopt NAME`.")
+	say!("Wrote ${path}: ${out.tables.to_str()} tables, ${out.enums.to_str()} enums, ${out.domains.to_str()} domains; ${out.unwritten.len().to_str()} items not written (listed at its top). Next: `plan NAME`, then `adopt NAME`.")
 }
-
-## `import` reads PostgreSQL's catalog only.
-postgres_only : Str -> Try({}, Str)
-postgres_only = |dialect| if (dialect == "postgres") Ok({}) else Err("`import` reads the catalog of PostgreSQL; this app's database is ${dialect}")
 
 ## An unchecked statement of the importer's text, whose rows are read as they come.
 raw_rows : Str -> Sql.Prepared(Sql.Db(d, c), Sql.Unchecked.Rows) where [d.Sql.Dialect]
@@ -591,4 +625,5 @@ expect MigrateCli.module_name_of("schema.roc").is_err()
 expect MigrateCli.module_name_of("Schema").is_err()
 expect schema_options(["--schema", "app", "host", "--schema", "audit"]) == Ok((["app", "audit"], ["host"]))
 expect schema_options(["--schema"]).is_err()
-expect postgres_only("sqlite").is_err() and postgres_only("postgres") == Ok({})
+expect MigrateCli.import_requests("postgres", ["app"]).map_ok(|r| r.len()) == Ok(6)
+expect MigrateCli.import_requests("sqlite", ["app"]).is_err() and MigrateCli.import_requests("oracle", []).is_err()
