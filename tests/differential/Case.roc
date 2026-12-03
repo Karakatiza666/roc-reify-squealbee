@@ -50,7 +50,7 @@ Case :: {}.{
 	## (Phase 6) is built when the program runs, so its plan reads `Pre(k)`,
 	## values the runner takes from here. `steps` holds the error untagged
 	## (`p.to_sql().map_err(|Db(e)| e)`): with `[Db(Sql.Error)]` in this
-	## alias the compiler crashes (24 F-24.9).
+	## alias the compiler crashes (24 F-24.13).
 	R : { target : Str, steps : Try(List(Sql.Step), Sql.Error), inputs : List(Code.Value), params : List(List(Dialect.Param)) }
 
 	Tr : {
