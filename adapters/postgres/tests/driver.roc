@@ -827,7 +827,7 @@ hold! = |c| match (c.begin!)("BEGIN") {
 	Err(e) => Err(Str.inspect(e))
 }
 
-pinned_one! : Dialect.Pinned, Str =>Try(List(List(Dialect.Cell)), Dialect.DriverError)
+pinned_one! : Dialect.Pinned, Str => Try(List(List(Dialect.Cell)), Dialect.DriverError)
 pinned_one! = |p, text| (p.execute!)({ sql: text, params: [], columns: [], returns_rows: Bool.True }).map_ok(|r| r.rows.map(|row| row.map(|x| x.cell)))
 
 code_of : Dialect.DriverError -> Str
