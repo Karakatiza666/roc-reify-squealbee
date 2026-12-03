@@ -8,7 +8,7 @@ Phase 15 closes the gaps that a comparison with a fork of roc-pg found (gaps 1 t
 | 2 | E `ready_single`, raw rows, reply checks; G arrays read back; H schema-qualified tables; I named prepared statements | 5, 14, 16; 11; 4b; 9 | Built and merged (§8 to §13) |
 | 3 | J importer and native types; K API reference and the docs pass | 7; 17 | J built and merged (§14); K built (§15) |
 
-Decisions: 03 R282 to R310 (the plan), R311 to R349 (wave 1), R350 to R379 (wave 2: E R350 to R357, G R360 to R362, H R365 to R372, I R375 to R379), R380 to R394 (wave 3: J R380 to R388, K R390 to R394). §0 is the plan's probes and facts; §1 to §4 are the wave 1 packages; §5 is the merge and the pre-release suite; §6 is the list of breaks for the 0.0.2 notes; §7 is the new work; §8 to §11 are the wave 2 packages; §12 is their merge and budget; §13 is the list of wave 2 breaks; §14 and §15 are the wave 3 packages.
+Decisions: 03 R282 to R310 (the plan), R311 to R349 (wave 1), R350 to R379 (wave 2: E R350 to R357, G R360 to R362, H R365 to R372, I R375 to R379), R380 to R394 (wave 3: J R380 to R388, K R390 to R394). §0 is the plan's probes and facts; §1 to §4 are the wave 1 packages; §5 is the merge and the pre-release suite; §6 is the list of breaks for the 0.0.2 notes; §7 is the new work; §8 to §11 are the wave 2 packages; §12 is their merge and budget; §13 is the list of wave 2 breaks; §14 and §15 are the wave 3 packages. §16 to §22 are the dialects pass (release 0.0.3, 03 R395 to R479): §16 its packages, merge and budget, §17 wave 1 (L1, L2), §18 to §21 the engine packages (Q, M, N, O), §22 the docs pass and the list of breaks and additions for the 0.0.3 notes.
 
 ## 0. Probes and facts (the plan)
 
@@ -595,3 +595,215 @@ Agent K; decisions R307, R390 to R394. No `src/` change, so no budget run.
 | Revert check of the link check | The heading `` `ping!` `` renamed in a copy of the guide: 3 broken anchors reported (`basic-webserver.md`, twice in the guide index) |
 | `scripts/doc_snippets.py` | Pass (the new index page has no Roc block) |
 | `scripts/all_tests.sh` `PARTS=docs` (with the link check, at `3248ddf`) | Pass, 418 s in one heavy job |
+
+## 16. The dialects pass (0.0.3): packages, merge and budget
+
+The second pass takes the 17 gaps to SQLite, DuckDB, MySQL and SQL Server (03 R395 to R429, the plan's matrix of 19 rows). Wave 1: L1 (shared mechanisms) and L2 (test hooks). Wave 2: one package per engine. Wave 3: J2 (the importer on four dialects), S (the split of the dialects tests) and K2 (the docs pass). The guide's matrix of what was built is `docs/guide/dialects.md`, "The gaps on each dialect" (03 R477).
+
+| Package | Commits | Merged | Decisions |
+| --- | --- | --- | --- |
+| L1 shared mechanisms | `902989d`, `2905cbf`, `759485b` | `b48a905` | R430 to R434 |
+| L2 test hooks | `9850354`, `b89c72a`, `0285ab8` | `71177cf` | R435 to R439 |
+| Q SQLite | `ac40437`, `d072e8e`, `4cdf15a` | `eb3108d` | R440 to R444 |
+| O SQL Server | `426abd6`, `25e7afa`, `3860c2e`, `31bad26`, `adaf6ab`, `b215e54`, `850c3e2` | `d11747a` | R461 to R468 |
+| M DuckDB | `e0d67c4`, `e55f339`, `5902df9`, `1dab9ea`, `d6e7200`, `bb55562`, `9a5a216`, `e1eeb4a`, the merge `1268303` | `aa11b9c` | R445 to R452 |
+| N MySQL | `c1cb0a7` to `716fc80`, the merges `08a391c` and `3e6bd52` | `85d2469` | R453 to R460 |
+
+Budget (seconds; limits of 05 §14.3), each package on its branch, under load:
+
+| Row | Limit | L1 | Q | O | M | N |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `static_speed` | 30 | 23.98 | 13.21 | 16.73 | 15.4 | 35.6 (over, at load 14 to 28) |
+| `dynamic_speed` | 150 | 78.68 | 75.77 | 71.59 | 67.5 | |
+| `dynamic_dev` | 20 | 10.4 | 9.85 | 10.3 | 9.4 | 37.7 (over; 9 before the merge, F-15n.7) |
+| `runtime_one` | 30 | 15.63 | 14.17 | 18.51 | 13.6 | |
+
+N's rows passed before its merge and failed on the merged code under a load of 14 to 28; `main` at `aa11b9c`, without N, gave 30.4 s for `dynamic_dev` under the same load. The limits were not changed. A run at low load on the merged `main` is owed (F-15n.7).
+
+Engine suites after each package (checks, 0 failed):
+
+| Engine | Differential | Schema | Writes | e2e |
+| --- | ---: | ---: | ---: | --- |
+| SQLite (3.37.2 and 3.46.1) | 261 | 33 | 48 | `dialects lite` 10 of 10 |
+| DuckDB 2.0.1 | 279 (was 267) | 35 (was 30) | 50 (was 48) | cli, uniques, nested, dialects, rows |
+| MySQL 8.4 | 268 | 39 | 28 | cli, race, uniques, nested, rows, dialects |
+| SQL Server 2022 | 263 | 37 | 43 | `dialects ms` 10 of 10, rows |
+| PostgreSQL 15 (L1 only) | 288 | 38 | 51 | |
+
+The golden files changed by additions only.
+
+## 17. Wave 1: shared mechanisms and test hooks (L1, L2)
+
+### 17.1 What was built
+
+| Part | Where |
+| --- | --- |
+| `Spec.refused_prims ?:` (a lambda that calls a listed prim stops the build) and `Spec.numeric_any ?:` (the form of a captured `Sql.Numeric`), with the bind fit check (R430 to R432) | `src/Dialect.roc`, `src/Translate.roc`, `src/Render.roc`, `src/Bind.roc` |
+| The `native_types` allow-list (`postgres`, `duckdb`, `mysql`) and SQL Server's own text (R433) | `src/Sql.roc` |
+| The reply check's type names of the other engines (R434) | `src/Decode.roc` |
+| The dialects app `tests/e2e/dialects.roc` and one module per engine (`SecondLite`, `SecondDuck`, `SecondMy`, `SecondMs`), with `scripts : [Runs, Unsupported, RelayRefuses]` (R436); `rows.roc` under the relays; the relays' `script` line, `no_script()` and `server(..)`; one case list per engine in the differential, schema and writes suites; the e2e part `dialects` and `E2E_RELAY_PARTS` | `tests/`, `scripts/e2e.sh`, `scripts/all_tests.sh` |
+
+### 17.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15l1.1 | A captured `List(Sql.Numeric)` in `contains` is refused on every dialect |
+| F-15l1.2 | A row of `errors.md` that names a case must quote text that is in that case's `.expected` file, so the SQL Server `native_types` row had an empty case cell until package O added its case |
+| F-15l1.3 | SQLite's `native_types` conflict text says the plugin "is for PostgreSQL"; DuckDB and MySQL take it too. The text is code (`src/Sql.roc`) and the golden `native_type_sqlite.expected`: not changed yet; the guide says it (K2) |
+| F-15l2.1 | The SQL Server relay's `FOR JSON PATH` refused an unnamed column (13605), so `ping!`'s fallback `SELECT 1` failed there. Fixed by O (R466) |
+| F-15l2.2 | `rows.roc` in mode `ms`: "two columns of one name" failed with 13601, which stopped the whole SQL Server e2e. Fixed by O (R466) |
+| F-15l2.3 | A 13605 inside a transaction ended the transaction (`COMMIT` then gave 3902). Fixed with F-15l2.1 |
+| R435 probe | `Json.parse` fills a present `?:` field of a record; an absent one is `Err(MissingField)` when read |
+
+### 17.3 Tests
+
+| Test | Result |
+| --- | --- |
+| Every engine after L1 | Unchanged: SQLite 261/33/48 (both libraries), DuckDB 267/30/48, MySQL 256/33/28, SQL Server differential 253, PostgreSQL 288/38/51 |
+| L2's common checks | Pass on the four engines, but SQL Server's `SELECT 1` (expected to fail until O, F-15l2.1) |
+
+## 18. SQLite (Q)
+
+### 18.1 What was built
+
+| Part | Where |
+| --- | --- |
+| `sqlite_classify` fills `table`, `column` and `constraint` of `info` from SQLite's message (R440); the runner's unique errors carry them | `src/Dialect.roc` |
+| `Sqlite.numeric_refused`, a text of its own for `Sql.Numeric` (R441, N-15.13 closed) | `src/Sqlite.roc` |
+| `SqliteCli.script!` on `Connection` and `Pinned` (R442); `SqliteServer` unchanged | `adapters/basic-cli/SqliteCli.roc` |
+| "Server errors", "Scripts", "Exact decimals", "What a driver may add"; `errors.md` rows (R443) | `docs/guide/sqlite.md`, `errors.md` |
+
+### 18.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15q.1 | The text of `NoForm` was fixed in its wording |
+| F-15q.2 | `Def.numeric(c, 39, 18)` on SQLite gives `Dec`'s text: it is `Dec`'s AST value |
+| F-15q.3 | A comparison of a whole SQLite `Server(..)` error needs its table and column now, since `info` has them |
+| F-15q.4 | The `all_tests.sh` part `e2e` (the cli build and run) does not fit in 600 s under load |
+| F-15q.5 | The `native_types` text of SQLite was left to K2 (see F-15l1.3) |
+
+### 18.3 Tests
+
+SQLite 261/33/48 on both libraries, golden files unchanged; `dialects lite` 10 of 10. Budget in §16.
+
+## 19. DuckDB (M)
+
+### 19.1 What was built
+
+| Part | Where |
+| --- | --- |
+| The classifier fills `column`, `table` and `detail` (R445); `unique_columns` by key columns (R446) | `src/Duckdb.roc`, `src/Sql.roc` |
+| `schemas`: `"s"."t"`, `CREATE SCHEMA`, a sequence in its table's schema (`Migrations.sequence_in_schema ?:`), `SetSchema` and a foreign key to another schema refused, the catalog of every schema (R447) | `src/Duckdb.roc`, `src/Dialect.roc`, `src/Migrate.roc` |
+| `DECIMAL(p, s)` up to 38 (R448), `numeric_any` `{ 38, 18 }` (R449) | `src/Duckdb.roc` |
+| List slots through a JSON cast (R450); enums through `Postgres.native_types` (R451) | `src/Duckdb.roc`, `src/Postgres.roc` |
+| The relay: `script` (R452), reply `columns`, `LIST` cells as JSON, `DECIMAL`, `ENUM` and more types by chunks | `tests/relay_duckdb.py` |
+| The guide page's sections; must-not-compile `duckdb_fk_other_schema` with its control | `docs/guide/duckdb.md`, `tests/` |
+
+### 19.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15m.1 | Arithmetic with a captured `Sql.Numeric` has 18 more places of scale (`price * k` is `1.650000000000000000000`, Roc `1.65000`): an equal value, another text |
+| F-15m.2 | An alias type loses its alias in DuckDB's catalog (`CREATE TYPE pos AS INTEGER` reads back as `INTEGER`), hence enums only |
+| F-15m.3 | DuckDB 2.0's catalog queries need its lambda syntax (`lambda x: ..`) |
+| F-15m.4 | A NULL `ENUM` came as `""` through the relay's value path (fixed: enums by chunks, `e1eeb4a`) |
+| F-15m.5 | A cast to `VARCHAR[]` of a list text mangles elements with `,` or quotes (hence the JSON cast) |
+| F-15m.6 | The build of `tests/e2e/dialects.roc` took 562 s and 4.67 GB under load |
+| F-15m.7 | A sequence's name with its schema is opt-in (`sequence_in_schema`), so the other dialects keep theirs |
+
+### 19.3 Tests
+
+DuckDB 279/35/50 (was 267/30/48), golden files by additions; e2e `cli duck`, `uniques`, `nested`, `dialects`, `rows` pass. Budget in §16.
+
+## 20. MySQL (N)
+
+### 20.1 What was built
+
+| Part | Where |
+| --- | --- |
+| The classifier fills `info` from the message (R453) | `src/Mysql.roc` |
+| `schemas` as databases: `CREATE DATABASE`, `RENAME TABLE`, the catalog of every database (R454); a foreign key from `Sql.table_in` to `Sql.table` refused (R459) | `src/Mysql.roc` |
+| `DECIMAL(p, s)` up to 65 and 30, `numeric_any` `{ 65, 30 }`, `*` refused (R455); `round_to` with captured places refused (R460) | `src/Mysql.roc` |
+| `Mysql.enum_type` (R456) | `src/Mysql.roc` |
+| The relay: scripts through MySQL Shell's splitter (R457), reply `columns`, its own side script (R458) | `tests/relay_mysql.py`, `tests/relay/mysqlsh_side.py` |
+| The guide page's sections; must-not-compile `numeric_times_mysql`, `schema_array_mysql`, `mysql_enum_empty`, `mysql_fk_to_session`, `numeric_precision_mysql`, each with its control | `docs/guide/mysql.md`, `tests/` |
+
+### 20.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15n.1 | The relay's container mount ran the side script of another checkout, not the worktree's (R458) |
+| F-15n.2 | Error 1062 names the table but not its database, so `unique_columns` cannot tell two tables of one name in two databases apart when their keys have one name |
+| F-15n.3 | An unqualified foreign key target is looked up in the referencing table's own database (1824), hence R459 |
+| F-15n.4 | A captured `Sql.Numeric` has scale 30 on MySQL, so arithmetic with it has 30 places |
+| F-15n.6 | The build of `tests/e2e/dialects.roc` was killed at 601 s under load, then took 505 s and 4.6 GB: the app must be split per engine (package S) |
+| F-15n.7 | The budget failed on the merged code under a load of 14 to 28 (`dynamic_dev` 37.7 s and a kill at 80 s; `static_speed` 35.6 s); the same rows passed before the merge (`dynamic_dev` 9 s), and `main` without N gave 30.4 s under the same load: the load, not the code. Rerun at low load |
+| F-15n.5, F-15n.8 | In N's report; not in its summary |
+
+### 20.3 Tests
+
+MySQL differential 268, schema 39, writes 28, 0 failed; golden files by additions (differential +12, schema +6); e2e cli, race, uniques, nested, rows, dialects pass; `all_tests.sh` parts pass. Budget in §16.
+
+## 21. SQL Server (O)
+
+### 21.1 What was built
+
+| Part | Where |
+| --- | --- |
+| The classifier fills `info` from 2627, 2601, 547 and 515 (R461) | `src/Mssql.roc` |
+| `schemas`: `[s].[t]`, `CREATE SCHEMA` through `EXEC`, `ALTER SCHEMA .. TRANSFER`, qualified `sp_rename`, the catalog of every schema (R463, R468); `Sql.create` writes each schema in the dialect's form (`Schema.Table.schema_create`, R464) | `src/Mssql.roc`, `src/Schema.roc`, `src/Sql.roc` |
+| `DECIMAL(p, s)` up to 38, `numeric_any` `{ 38, 18 }`, `+`, `-`, `*`, `round_to` refused, unary `-` kept (R462, R467) | `src/Mssql.roc` |
+| The relay: each read described first, unnamed or repeated columns through `#reify_r` (R466), reply `columns`, scripts through `EXEC (@s)`, the error's `context` | `tests/relay_mssql.py` |
+| The guide page's sections; must-not-compile `numeric_plus_mssql`, `numeric_precision_mssql`, `schema_array_mssql`, `native_type_mssql`, each with its control | `docs/guide/mssql.md`, `tests/` |
+
+### 21.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15o.1 | The build of `tests/e2e/dialects.roc` took 599 s, 505 s and 463 s under load, 4 GB: it passes 600 s once M and N add checks, so it must be split per engine (package S) |
+| F-15o.2 | `Sql.create` wrote PostgreSQL's `CREATE SCHEMA` on every dialect (fixed by R464; MySQL needs `CREATE DATABASE`) |
+| F-15o.3 | Two tables of one name in two schemas, each with an identity column, collide on `<t>_id_seq` in the session's schema (R465) |
+| F-15o.4 | A captured `Sql.Numeric` with more than 20 integer digits cannot bind on SQL Server (`DECIMAL(38, 18)`): the bind error of R407 |
+| F-15o.5 | A script whose `EXEC` leaves a transaction open is error 266, and the transaction stays open |
+| F-15o.6 | The doc comments of `Sql.table_in` and `Sql.Numeric` and the `errors.md` row of `Sql.Numeric` were out of date (fixed by K2, §22) |
+
+### 21.3 Tests
+
+SQL Server differential 263, schema 37, writes 43, 0 failed; golden files by additions (differential +10, schema +5, writes +1); `dialects ms` 10 of 10; `rows` in mode `ms` passes. Not run again: the `all_tests.sh` parts `e2e` and `e2e-server`. Budget in §16.
+
+## 22. The docs pass (K2) and the 0.0.3 notes
+
+K2 (R477 to R479) changed text only: the guide, the design docs and doc comments in `src/` (no code).
+
+### 22.1 What was built
+
+| Part | Where |
+| --- | --- |
+| "The gaps on each dialect": the 19 rows on five dialects, each cell linked (R477) | `docs/guide/dialects.md` |
+| The type table's rows for native types, `Sql.Numeric` and lists on each dialect; "Exact decimals on the other dialects"; a table of native types on five dialects; the rows of what differs (R478) | `docs/guide/types.md` |
+| The scripts of five engines in one table | `docs/guide/queries.md` |
+| "Tables of schemas" for four dialects, and the plan rows of DuckDB, MySQL and SQL Server (R479) | `docs/guide/migrations.md` |
+| Outdated texts fixed: `errors.md` (`table_in`, `Sql.Numeric`, the reply check); `sqlite.md` (native types, schemas, lists); the guide index and the README rows; links from each dialect page to the matrix and the scripts table | `docs/guide/`, `README.md` |
+| Doc comments: `Sql.Numeric`, `Def.numeric`, `table_in`, `unique_columns`, `Unchecked.query`, `Rows`, `script`, `Numeric.encoder_for`, `Dialect.ServerError`, `Postgres.native_types`, `Decode.parse_decimal_text` | `src/` |
+| Decisions R395 to R468 and R477 to R479 | `docs/design/03-decisions.md` |
+
+### 22.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15k2.1 | The full reports of the wave packages were not available to K2, only their summaries: the rows R437 to R439 have no text, R453 to R458 are read from the commits and the guide, and F-15n.5 and F-15n.8 are not recorded. The coordinator holds the reports |
+| F-15k2.2 | The anchor `#tables-of-schemas-postgresql` is gone (R479); a link of another package's branch to it fails the link check |
+
+### 22.3 Breaks and additions for the 0.0.3 notes
+
+| Change | Old form | New form | Decision |
+| --- | --- | --- | --- |
+| `Def.numeric` above precision 38 on DuckDB and SQL Server | Clamped to `DECIMAL(38, s)` | Refused at build time; `(39, 18)` stays `DECIMAL(38, 18)` | R406 |
+| `Sql.Numeric` on DuckDB, MySQL, SQL Server | Refused without `Def.numeric`; a captured value refused | A captured value binds in the widest `DECIMAL`, checked, never rounded; arithmetic where exact | R407, R408 |
+| `sp_rename` paths on SQL Server | Always unqualified | Qualified for a table of `Sql.table_in` (new) | R405 |
+| The `native_types` conflict on SQL Server | "is for PostgreSQL" | Its own text | R415 |
+| DuckDB list cells | A cell no app could read | The text of a JSON array (R300) | R420 |
+| `info` of a server error on SQLite, DuckDB, MySQL, SQL Server | Names `""` | Filled from the message; a full comparison of a `Server(..)` value must include them (F-15q.3) | R397 |
+| `CREATE SCHEMA` of `Sql.create` | PostgreSQL's text on every dialect | The dialect's form | R464 |
+| New API | | `schemas` on `Duckdb.Caps`, `Mysql.Caps`, `Mssql.Caps`; `Mysql.enum_type`; `Postgres.native_types` on DuckDB and MySQL; `Spec.refused_prims ?:`, `Spec.numeric_any ?:`, `Migrations.sequence_in_schema ?:`; `SqliteCli.script!`; `MigrateCli import` on four more dialects (J2) | R402, R417, R418, R430 to R433, R447 |
