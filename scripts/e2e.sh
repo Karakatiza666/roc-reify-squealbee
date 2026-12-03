@@ -30,12 +30,14 @@
 # of tests/relay/mssql_contend.sql (a real deadlock, 1205), then two
 # migration runners at once (scripts/race.sh mssql). It needs the container
 # of scripts/mssql_local.sh.
-# With the LIBRARY duckdb, mysql or mssql, E2E_RELAY_PARTS="cli uniques
+# With the LIBRARY duckdb, mysql or mssql, E2E_RELAY_PARTS="cli uniques import
 # nested race dialects rows" (default all) splits the run the same way:
 # dialects runs tests/e2e/dialects.roc (the common checks and the engine's
 # module, 03 R422, R423) and rows runs tests/e2e/rows.roc through the relay.
 # Without LIBRARY, the part dialects runs tests/e2e/dialects.roc on
-# basic-cli's SQLite (`dialects lite FILE`).
+# basic-cli's SQLite (`dialects lite FILE`). The part import runs
+# `MigrateCli import` (tests/import/dialects.roc, 03 R414) on basic-cli's
+# SQLite without LIBRARY, and through the relay with duckdb, mysql or mssql.
 #
 # Each build and run is capped (scripts/capped.sh); the binaries and the
 # server's database file stay under .tmp/e2e/.
@@ -54,7 +56,7 @@ build_nested() {
 	}
 	nested_built=1
 }
-# E2E_PARTS="cli server uniques" (default all) splits the run without LIBRARY:
+# E2E_PARTS="cli server uniques dialects import" (default all) splits the run without LIBRARY:
 # cli (the basic-cli and search checks), server (basic-webserver, the race)
 # and uniques (tests/e2e/uniques.roc, which key a unique violation names,
 # 03 R270: a small app of its own, built and run with each LIBRARY too).
@@ -141,6 +143,19 @@ if [ "$#" = 0 ] && e2e_part dialects; then
 	echo "# the common checks and SQLite's own (tests/e2e/dialects.roc), basic-cli's SQLite"
 	rm -f "$out/dialects.sqlite"
 	"$CAPPED" 2G 60 "$out/dialects" lite "$out/dialects.sqlite"
+fi
+# `MigrateCli import` on the four other engines (03 R412 to R414;
+# tests/import/dialects.roc, an app of its own). Each run makes its module
+# and plan under $out/import-<engine>/.
+import_dir() {
+	rm -rf "$out/import-$1"
+	mkdir -p "$out/import-$1"
+	echo "$out/import-$1"
+}
+if [ "$#" = 0 ] && e2e_part import; then
+	build_one import_dialects tests/import/dialects.roc
+	echo "# import, plan, adopt, basic-cli's SQLite"
+	"$CAPPED" 2G 60 "$out/import_dialects" lite "$(import_dir lite)"
 fi
 build_app cli tests/e2e/cli.roc "$@"
 build_app search tests/search/cli.roc "$@"
@@ -284,6 +299,11 @@ else
 			echo "# one row, raw rows, the reply check, DuckDB"
 			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/rows" duck
 			fi
+			if relay_part import; then
+			build_one import_dialects tests/import/dialects.roc
+			echo "# import, adopt!, DuckDB (tests/import/dialects.roc)"
+			"$CAPPED" 2G 120 python3 -I -u tests/relay_duckdb.py --lib "$out/import_dialects" duck "$(import_dir duck)"
+			fi
 			continue
 		fi
 		if [ "$lib" = mysql ]; then
@@ -310,6 +330,11 @@ else
 			build_one rows tests/e2e/rows.roc
 			echo "# one row, raw rows, the reply check, MySQL"
 			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/rows" my
+			fi
+			if relay_part import; then
+			build_one import_dialects tests/import/dialects.roc
+			echo "# import, adopt!, MySQL (tests/import/dialects.roc)"
+			"$CAPPED" 2G 300 python3 -I -u tests/relay_mysql.py "$out/import_dialects" my "$(import_dir my)"
 			fi
 			if relay_part race; then
 			echo "# two migration runners at once, MySQL"
@@ -343,6 +368,11 @@ else
 			build_one rows tests/e2e/rows.roc
 			echo "# one row, raw rows, the reply check, SQL Server"
 			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/rows" ms
+			fi
+			if relay_part import; then
+			build_one import_dialects tests/import/dialects.roc
+			echo "# import, adopt!, SQL Server (tests/import/dialects.roc)"
+			"$CAPPED" 2G 300 python3 -I -u tests/relay_mssql.py "$out/import_dialects" ms "$(import_dir ms)"
 			fi
 			if relay_part race; then
 			echo "# two concurrent MERGE upserts, SQL Server (and the mutant without HOLDLOCK)"

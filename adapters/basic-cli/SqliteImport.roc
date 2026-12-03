@@ -69,7 +69,7 @@ table_of = |t, index_rows| {
 		},
 	)
 	notes = if (t.strict) [] else ["the table is not STRICT: the package writes STRICT tables, so `verify!` reports it; each column's type is read from its declared type"]
-	{ schema: "main", name: t.name, current: Bool.True, columns, keys: Import.live_keys(t, |_| ""), indexes: Import.indexes_of(index_rows, "main", t.name), notes }
+	{ schema: "main", name: t.name, current: Bool.True, columns, keys: Import.live_keys(t, |_| "").map(|k| if (k.kind == "f") { ..k, ref_schema: "main" } else k), indexes: Import.indexes_of(index_rows, "main", t.name), notes }
 }
 
 ## The Roc type of a declared type (03 R413).
@@ -92,3 +92,11 @@ expect scalar("INTEGER") == { roc: "I64", numeric: "", note: "" }
 expect scalar("varchar(40)").note == "varchar(40) is not a type of a STRICT table; written `Str`, whose column is TEXT"
 expect SqliteImport.requests([]).map_ok(|r| r.len()) == Ok(6)
 expect SqliteImport.requests(["app"]).is_err()
+
+# A table that is not STRICT is listed; an INTEGER primary key alone is the identity.
+expect {
+	live : Dialect.LiveTable
+	live = { schema: "", current: Bool.True, name: "t", strict: Bool.False, columns: [{ name: "id", ty: "INTEGER", not_null: Bool.False, identity: Bool.False, default: "" }, { name: "v", ty: "varchar(9)", not_null: Bool.True, identity: Bool.False, default: "'x'" }], keys: [{ kind: PrimaryKey, columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" }], indexes: [], checks: [] }
+	t = table_of(live, [])
+	t.notes.len() == 1 and t.columns.map(|c| (c.identity, c.not_null, c.default)) == [(Bool.True, Bool.True, ""), (Bool.False, Bool.True, "'x'")]
+}

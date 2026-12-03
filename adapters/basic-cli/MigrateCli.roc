@@ -33,7 +33,7 @@ import MsImport
 ## | `squash NAME` | One file in the place of all of them, planned from an empty database, whose header names the files it replaces; removes those files and writes the module again |
 ## | `up ARGS..` | Connects with `connect!(ARGS)`, applies the files the database does not have, then compares the database with the schema (`verify!`) |
 ## | `verify ARGS..` | Connects and compares, and applies nothing |
-## | `import NAME ARGS..` (`--schema S`, repeatable) | PostgreSQL: reads the catalog of the session's schema and of each `S`, and writes the Roc module `NAME` (a path such as `Schema.roc`, which must not exist): per table a row type, an insert type and a `define()` chain; per enum and domain a type and `Postgres.native_types`. What it cannot write is listed at the top of the module and printed |
+## | `import NAME ARGS..` (`--schema S`, repeatable; not on SQLite) | Reads the catalog of the session's schema and of each `S` (every dialect, 03 R412), and writes the Roc module `NAME` (a path such as `Schema.roc`, which must not exist): per table a row type, an insert type and a `define()` chain; per enum and domain a type and `Postgres.native_types` (MySQL: `Mysql.enum_type`). What it cannot write is listed at the top of the module and printed |
 ## | `adopt NAME ARGS..` (`--accept-drift`) | Records the file `<folder>/migrations/NAME.sql` in the history without running it (`conn.adopt!`), after `verify!` finds the database equal to the schema; with drift it prints it and refuses, unless `--accept-drift` |
 ##
 ## The module (`module_file`, such as `Migrations.roc`) is written by the tool:

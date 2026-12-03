@@ -95,7 +95,7 @@ table_of = |t, key_rows, index_rows| {
 			$notes = $notes.append("${c.name}: a TINYINT without the package's check IN (0, 1); written `Bool`, whose column has that check")
 		}
 		(kind, base) = if (ty.starts_with("enum(")) ("e", ty) else ("b", "")
-		$columns = $columns.append({ name: c.name, ty, kind, base, not_null: c.not_null, identity: c.identity, default: if (c.identity) "" else Import.literal(c.default) })
+		$columns = $columns.append({ name: c.name, ty, kind, base, not_null: c.not_null, identity: c.identity, default: if (c.identity) "" else Import.literal(unintroduced(c.default)) })
 	}
 	kind_word = |k| match k {
 		PrimaryKey => "PRIMARY KEY"
@@ -150,3 +150,13 @@ scalar = |ty| {
 expect scalar("decimal(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", note: "" }
 expect scalar("varchar(40)").note == "varchar(40) is written `Str`, whose column is LONGTEXT"
 expect MyImport.requests(["audit"]).map_ok(|r| r.len()) == Ok(6)
+
+## A string default without MySQL's character set introducer:
+## `_utf8mb4'untitled'` is `'untitled'`.
+unintroduced : Str -> Str
+unintroduced = |text| match text.split_first("'") {
+	Ok(x) if x.before.starts_with("_") and x.before.to_utf8().all(|b| b == '_' or (b >= 'a' and b <= 'z') or (b >= '0' and b <= '9')) => "'${x.after}"
+	_ => text
+}
+
+expect unintroduced("_utf8mb4'untitled'") == "'untitled'" and unintroduced("'a'") == "'a'" and unintroduced("1") == "1"

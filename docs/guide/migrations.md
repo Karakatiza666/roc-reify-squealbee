@@ -47,25 +47,58 @@ main! = |args| MigrateCli.main!(
 | `squash NAME` | One file in the place of all of them: planned from an empty database, its header names the files it replaces, and they are removed. A database that applied all of them records it and does not run it; an empty database runs it. It refuses while the snapshot is not the schema, or while a `KeepData` file kept a table or a column (plan a `--drop` file first). Statements written by hand in the old files (a plugin's setup, an edit) are not in it: copy them over before you commit |
 | `up ARGS..` | `connect!(ARGS)`, then the files the database does not have, then `verify!`: what a `KeepData` file kept and what `verify!` cannot compare are printed, other drift exits 1 |
 | `verify ARGS..` | The same, without applying a file |
-| `import NAME ARGS..` (`--schema S`, repeatable) | PostgreSQL: reads the catalog of the session's schema and of each `S`, and writes the Roc module `NAME` (such as `db/Schema.roc`) ([below](#start-from-an-existing-database)) |
+| `import NAME ARGS..` (`--schema S`, repeatable; not on SQLite) | Reads the catalog of the session's schema and of each `S`, and writes the Roc module `NAME` (such as `db/Schema.roc`), on every dialect ([below](#start-from-an-existing-database)) |
 | `adopt NAME ARGS..` (`--accept-drift`) | Records `<folder>/migrations/NAME.sql` in the history without running it, after `verify!` finds the database equal to the schema |
 
 Roc reads no folder at build time (a file import names one file), so the list of files is code: `Migrations.roc` imports the snapshot and each file, and gives `snapshot`, `files` and `all` (the files parsed), which the app applies at start. The tool writes it; do not edit it. It imports the package as `sql`, and `folder` is inside the module's folder. To start an app, make an empty `db/schema.sql` and a `Migrations.roc` as the tool writes it with no file (`files = []`), then run `plan init`.
 
 ## Start from an existing database
 
-A database made by hand, or by another tool, can come under the package's migrations (PostgreSQL). The tool writes the Roc schema from the catalog, and the first plan is recorded as applied, not run:
+A database made by hand, or by another tool, can come under the package's migrations, on every dialect. The tool writes the Roc schema from the catalog, and the first plan is recorded as applied, not run:
 
 | Step | Command | What happens |
 | --- | --- | --- |
-| Import | `roc tools/migrate.roc -- import db/Schema.roc --schema app ARGS..` | Reads the catalog of the session's schema (`current_schema()`) and of `app`, and writes `db/Schema.roc`: per table a row type, an insert type (`?:` for an identity, a column with a default the module writes, a nullable column), `Sql.table` or `Sql.table_in`, and a `define()` chain (`identity`, `primary_key`, `unique`, `unique_index`, `references` with its action, `index` of columns, `numeric` ([types](types.md#exact-decimals-of-any-size)), `default` of a literal); per enum a tag union (labels that are tag names) or an opaque `Str`; per domain over a type of the package a wrapper type; `Postgres.native_types` with the `CREATE TYPE` and `CREATE DOMAIN` statements ([types](types.md#native-enum-and-domain-columns)); and `schema` |
-| Read the list | The top of the module, and the tool's output | Each line is something it did not write as it is in the database: a `CHECK`, a default that is not a literal, an index of an expression, a key or index whose name differs from the package's name, a type with no Roc form (written `Str`), `VARCHAR(n)` (written `Str`, a `TEXT` column) |
+| Import | `roc tools/migrate.roc -- import db/Schema.roc --schema app ARGS..` | Reads the catalog of the session's schema (PostgreSQL and DuckDB `current_schema()`, MySQL `DATABASE()`, SQL Server `SCHEMA_NAME()`; SQLite: the database, and `--schema` is refused) and of `app`, and writes `db/Schema.roc`: per table a row type, an insert type (`?:` for an identity, a column with a default the module writes, a nullable column), `Sql.table` or `Sql.table_in`, and a `define()` chain (`identity`, `primary_key`, `unique`, `unique_index`, `references` with its action, `index` of columns, `numeric` ([types](types.md#exact-decimals-of-any-size)), `default` of a literal); per enum a tag union (labels that are tag names) or an opaque `Str`; per domain over a type of the package a wrapper type; `Postgres.native_types` with the `CREATE TYPE` and `CREATE DOMAIN` statements, or MySQL's `Mysql.enum_type` ([types](types.md#native-enum-and-domain-columns)); and `schema` |
+| Read the list | The top of the module, and the tool's output | Each line is something it did not write as it is in the database (the table below) |
 | Make them agree | Edit the module, or the database | Rename the keys and indexes to the package's names, add a `check`, or change the column; until then `verify!` reports them |
 | Plan | `plan init`, then write the `native_types` setup statements at the top of the file | The first file, `0001_init.sql`, from an empty snapshot. The setup statements are not in a plan; an empty database needs them before its tables. Edit the file before `adopt`: the history keeps its checksum, and a later change is `Changed` |
 | Adopt | `adopt 0001_init ARGS..` | `verify!` first: with drift it prints it and records nothing (`--accept-drift` records anyway); then `conn.adopt!` writes the history row of `0001_init` and runs none of its statements |
 | Deploy | As before | `migrate!` skips `0001_init` on that database, and runs it on an empty one |
 
-Use the module as the app's schema module from then on; `import` refuses to write over a file.
+Use the module as the app's schema module from then on; `import` refuses to write over a file. The importer runs its catalog queries through the app's driver as raw rows, so an app driver of DuckDB, MySQL or SQL Server needs nothing more; an app that cannot print on stdout (a pipe driver) calls `MigrateCli.import_requests` and `MigrateCli.import_module` itself.
+
+The type a column gets is the type the package writes for it, read back from the catalog, so that `verify!` finds the database equal to the module (texts as each catalog writes them):
+
+| Roc | PostgreSQL | SQLite (`STRICT`) | DuckDB | MySQL | SQL Server |
+| --- | --- | --- | --- | --- | --- |
+| `I64` | `bigint` | `INTEGER` | `BIGINT` | `bigint` | `bigint` |
+| `I32` | `integer` | `INTEGER` with its check (below) | `INTEGER` | `int` | `int` |
+| `I16` | `smallint` | `INTEGER` with its check | `SMALLINT` | `smallint` | `smallint` |
+| `I8`, `U8`, `U16`, `U32` | (the check is listed) | `INTEGER` with its check | `SMALLINT`, `SMALLINT`, `INTEGER`, `BIGINT` with its check | `smallint`, `smallint`, `int`, `bigint` with its check | as MySQL |
+| `Bool` | `boolean` | `INTEGER` with the check `IN (0, 1)` | `BOOLEAN` | `tinyint` with the check `IN (0, 1)` | `bit` |
+| `F64` | `double precision` | `REAL` | `DOUBLE` | `double` | `float` |
+| `F32` | `real` | (`REAL` is `F64`) | `FLOAT` | `float` | `real` |
+| `Str` | `text` | `TEXT` | `VARCHAR` | `longtext`; `varchar(255)` in a key or an index | `nvarchar(max)`; `nvarchar(450)` in a key or an index |
+| `List(U8)` | `bytea` | `BLOB` | `BLOB` | `longblob`; `varbinary(255)` in a key or an index | `varbinary(max)`; `varbinary(900)` in a key or an index |
+| `Sql.Date`, `Sql.Time`, `Sql.Timestamp` | `date`, `time without time zone`, `timestamp without time zone` | (`TEXT`: `Str`) | `DATE`, `TIME`, `TIMESTAMP` | `date`, `time(6)`, `datetime(6)` | `date`, `time(6)`, `datetime2(6)` |
+| `Postgres.Timestamptz` | `timestamp with time zone` | | `TIMESTAMP WITH TIME ZONE` | | |
+| `Sql.Uuid` | `uuid` | (`TEXT`: `Str`) | `UUID` | `char(36)` | `char(36)` |
+| `Dec` | `numeric(39,18)` | | `DECIMAL(38,18)` | `decimal(39,18)` | `decimal(38,18)` |
+| `Sql.Numeric` with `numeric(p, s)` | `numeric(p,s)` (`numeric`: no `numeric` call) | | `DECIMAL(p,s)` | `decimal(p,s)` | `decimal(p,s)` |
+| `List(T)` | `T[]` | | `T[]` | | |
+| An enum | an enum type | | an enum type (`ENUM(..)`) | each `enum(..)` type, named after its first column | |
+| `identity` | `GENERATED .. AS IDENTITY` | `INTEGER PRIMARY KEY` alone | a default `nextval('<t>_<c>_seq')` | `AUTO_INCREMENT` | a default `NEXT VALUE FOR [<t>_<c>_seq]` |
+
+A check counts as the package's own, and is not listed, when it is the one the package writes for that Roc type: named `<table>_<column>_check`, `IN (0, 1)` or `BETWEEN` the type's range. Any other type is written `Str` and listed. What each dialect lists:
+
+| Dialect | Listed |
+| --- | --- |
+| Every dialect | A `CHECK` that is not the package's, a default that is not a literal, an index of an expression (or with an order, a prefix, `INCLUDE` or a `WHERE`), an index whose name differs from the package's name, a foreign key to a table not read (`--schema`), a type with no Roc form (written `Str`) |
+| PostgreSQL | A key whose name differs from the package's name; `VARCHAR(n)` (written `Str`, a `TEXT` column); `json`; a domain over a type with no Roc form; `ON UPDATE` other than `NO ACTION` |
+| SQLite | A table that is not `STRICT` (each column's type is read from its declared type); a type that is not `STRICT`'s (`INT`, `VARCHAR(n)`). SQLite keeps no name of a key, so a key's name is never listed |
+| DuckDB | An identity whose sequence has another name. DuckDB keeps no name of a key, so the module's keys get the package's names |
+| MySQL | A unique key whose name differs; `varchar(n)` other than a key's `varchar(255)` (written `Str`, a `LONGTEXT` column); a `tinyint` without the package's check (written `Bool`); `json` |
+| SQL Server | A key whose name differs; `nvarchar(n)` other than a key's `nvarchar(450)`; an `IDENTITY` column (written `identity`, which the package writes as a sequence default); a column of an alias type (read as its base type); `uniqueidentifier` (written `Str`) |
 
 ## The CI snapshot check
 
