@@ -2,7 +2,8 @@ import sql.Sql
 
 ## `Sql.Unchecked` (05 §2.2, §3.13) on a real engine, for every dialect: the
 ## same SQL text, with its values bound as the dialect's placeholders. Run on
-## each engine by tests/e2e/cli.roc (SQLite, `pg`, `duck`, `my`, `ms`).
+## each engine by the cli apps (tests/e2e/cli_lite.roc, cli_pg.roc,
+## cli_duck.roc, cli_my.roc, cli_ms.roc).
 ##
 ## Checks: DDL with no rows (`execute`); an insert whose values hold a quote
 ## and a `NULL`, and its count; typed rows (`query`), with a nullable column;

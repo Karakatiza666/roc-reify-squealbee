@@ -110,7 +110,7 @@ fail! = |why| {
 	1
 }
 
-## A driver over stdin and stdout, as in tests/e2e/cli.roc: each request is
+## A driver over stdin and stdout, as in tests/e2e/CliPipe.roc: each request is
 ## one line of JSON out, each reply one line of JSON in.
 pipe_driver : U64 -> Dialect.Driver
 pipe_driver = |id| {

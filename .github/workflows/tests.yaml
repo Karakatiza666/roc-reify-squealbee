@@ -245,7 +245,7 @@ jobs:
           scripts/mysql_local.sh start
           scripts/e2e.sh mysql
       # The transactions of Phase 7, a deadlock and the migrations of Phase 8 on
-      # PostgreSQL 15 through the Roc driver of Phase 10 (postgres-wire/, `cli pg`),
+      # PostgreSQL 15 through the Roc driver of Phase 10 (postgres-wire/, `cli_pg`),
       # the same checks through the basic-webserver driver (Phase 10b,
       # tests/e2e/server_pg.roc), a running basic-webserver app over HTTP (Phase 11,
       # 03 R101: tests/e2e/serve_pg.roc, tests/http_pg.py), two migration runners at once and two that

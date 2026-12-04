@@ -15,8 +15,8 @@
 #      external/ (the plugins and the toy dialect): check, the engine cases
 #        and the runner against their golden files;
 #      postgres-wire/tests/wire.roc (check; on PGHOST also run);
-#      tests/e2e/cli.roc (SqliteCli, PgCli) on SQLite, and on PGHOST
-#        `cli pg`; tests/e2e/server_pg.roc (PgServer): check, and on
+#      tests/e2e/cli_lite.roc (SqliteCli) on SQLite, and on PGHOST
+#        tests/e2e/cli_pg.roc (PgCli); tests/e2e/server_pg.roc (PgServer): check, and on
 #        PGHOST also run;
 #      examples/tasks/ and examples/shop/ (the apps and their migration
 #        tools): check;
@@ -102,8 +102,9 @@ web_dep=(
 bin="$base/bin"
 mkdir -p "$bin"
 # BUNDLE_STEPS="external wire cli server examples docs" (default all) runs a
-# part of step 3, so that each part fits in a job of 600 s: without a warm
-# cache, the build of tests/e2e/cli.roc alone takes most of one.
+# part of step 3, so that each part fits in a job of 600 s. The cli checks are
+# one app per platform adapter (23 §27): tests/e2e/cli.roc, one app, did not
+# build in 600 s with a cold cache.
 bstep() {
 	[ -z "${BUNDLE_STEPS:-}" ] && return 0
 	case " $BUNDLE_STEPS " in *" $1 "*) return 0 ;; esac
@@ -141,18 +142,27 @@ fi
 
 if bstep cli; then
 echo "# apps with SqliteCli, PgCli and PgServer against the bundles"
-roc_capped build tests/e2e/cli.roc "${cli_dep[@]}" --output="$bin/cli" >"$base/cli.build.log" 2>&1 || {
-	cat "$base/cli.build.log"
+# cli_lite.roc names no postgres-wire of its own: its adapter's bundle does.
+lite_cli_dep=(
+	--replace-dep "$REPO/src/main.roc" "$SQL"
+	--replace-dep "$REPO/adapters/basic-cli/main.roc" "$CLI"
+)
+roc_capped build tests/e2e/cli_lite.roc "${lite_cli_dep[@]}" --output="$bin/cli_lite" >"$base/cli_lite.build.log" 2>&1 || {
+	cat "$base/cli_lite.build.log"
 	exit 1
 }
 mkdir -p "$base/run"
 find "$base/run" -mindepth 1 -maxdepth 1 -name '*.sqlite*' -delete
-(cd "$base/run" && "$CAPPED" 4G 120 "$bin/cli" >"$base/cli.txt")
-echo "ok    tests/e2e/cli.roc, SqliteCli"
+(cd "$base/run" && "$CAPPED" 4G 120 "$bin/cli_lite" >"$base/cli.txt")
+echo "ok    tests/e2e/cli_lite.roc, SqliteCli"
 roc_capped check tests/e2e/server_pg.roc "${web_dep[@]}"
 if [ -n "${PGHOST:-}" ]; then
-	"$CAPPED" 4G 120 "$bin/cli" pg >"$base/cli_pg.txt"
-	echo "ok    tests/e2e/cli.roc pg, PgCli"
+	roc_capped build tests/e2e/cli_pg.roc "${cli_dep[@]}" --output="$bin/cli_pg" >"$base/cli_pg.build.log" 2>&1 || {
+		cat "$base/cli_pg.build.log"
+		exit 1
+	}
+	"$CAPPED" 4G 120 "$bin/cli_pg" >"$base/cli_pg.txt"
+	echo "ok    tests/e2e/cli_pg.roc, PgCli"
 fi
 fi
 if bstep server && [ -n "${PGHOST:-}" ]; then

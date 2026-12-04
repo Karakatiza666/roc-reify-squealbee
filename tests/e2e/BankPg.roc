@@ -3,7 +3,7 @@ import sql.Sql
 import sql.Postgres
 
 ## The transactions of Phase 7 on PostgreSQL 15 (05 §6.3, §15), through the
-## PostgreSQL driver of Phase 10 (`cli.roc pg`: `PgCli` of adapters/basic-cli
+## PostgreSQL driver of Phase 10 (tests/e2e/cli_pg.roc: `PgCli` of adapters/basic-cli
 ## over postgres-wire/), on a real server.
 ##
 ## Checks: a commit, logic between statements, a rollback on the

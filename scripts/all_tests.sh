@@ -144,7 +144,9 @@ done
 # The end-to-end reads, writes and transactions on basic-cli and basic-webserver (tests/e2e/),
 # the migrations of Phase 8 on basic-cli (tests/e2e/Migrations.roc), and the search
 # checks of Phase 6 (tests/search/).
-roc_capped check tests/e2e/cli.roc
+for engine in lite pg duck my ms; do
+	roc_capped check "tests/e2e/cli_$engine.roc"
+done
 roc_capped check tests/e2e/server.roc
 roc_capped check tests/e2e/server_pg.roc
 roc_capped check tests/e2e/serve_pg.roc

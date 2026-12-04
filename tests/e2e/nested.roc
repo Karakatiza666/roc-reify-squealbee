@@ -81,7 +81,7 @@ fail! = |why| {
 }
 
 ## A driver over stdin and stdout: each request is one line of JSON out, each
-## reply one line of JSON in (as tests/e2e/cli.roc's pipe mode).
+## reply one line of JSON in (as tests/e2e/CliPipe.roc).
 pipe_driver : U64 -> Dialect.Driver
 pipe_driver = |id| {
 	acquire!: |{}| Ok(pipe_connection(id)),
