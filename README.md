@@ -10,7 +10,7 @@ Read these before you use the package.
 
 | Limit | What it means for you | More |
 | --- | --- | --- |
-| Needs the `reify` fork of Roc | The upstream compiler cannot build the package. Use the pinned fork nightly, `nightly-reify-2026-11-30-ca3c36c` (`.roc-version`) | [Setup](docs/guide/setup.md) |
+| Needs the `reify` fork of Roc | The upstream compiler cannot build the package. Use the pinned fork nightly, `nightly-reify-2026-11-30-dcc7c46` (`.roc-version`) | [Setup](docs/guide/setup.md) |
 | No TLS for PostgreSQL | Every byte to PostgreSQL is plain text. Use the driver only on the same host, on a private network that you control, or through a local TLS tunnel (`stunnel`, `ssh -L`, a cloud SQL proxy). Services that require TLS refuse the connection | [PostgreSQL driver](docs/guide/postgres.md#no-tls) |
 | No PostgreSQL pool on basic-webserver | Each request makes its own `Conn`: one login per request (about 5 ms on localhost). At most 64 open streams per process: the 65th connect is a `CapacityExhausted` error, which you answer with HTTP 503 | [basic-webserver](docs/guide/basic-webserver.md) |
 | A handler crash ends the basic-webserver process | A Roc `crash` in any handler stops the whole server. Return errors as values, and run the server under a supervisor that restarts it | [basic-webserver](docs/guide/basic-webserver.md#a-crash-ends-the-whole-server) |
@@ -66,7 +66,7 @@ Each Roc block in this README and in the guide is a file under `docs/guide/snipp
 
 | Item | Value |
 | --- | --- |
-| Compiler | the `reify` branch of [Karakatiza666/roc](https://github.com/Karakatiza666/roc) at `ca3c36c996` (`nightly-reify-2026-11-30-ca3c36c`), pinned in `.roc-version` |
+| Compiler | the `reify` branch of [Karakatiza666/roc](https://github.com/Karakatiza666/roc) at `dcc7c46b52` (`nightly-reify-2026-11-30-dcc7c46`), pinned in `.roc-version` |
 | Engines in CI | PostgreSQL 15; PostgreSQL 15 with pgvector; SQLite 3.37.2 built without JSON1; the current SQLite; the SQLite of basic-cli 0.28.1 and basic-webserver 0.22.0; DuckDB 2.0.1; MySQL 8.4. SQL Server 2022 runs in `scripts/ci_local.sh` only |
 | Tests | `scripts/all_tests.sh`; the CI steps on this machine: `scripts/ci_local.sh [--budget]` |
 | API reference | `scripts/api_docs.sh [OUT]`: `roc docs` for each of the five packages, and an index page |
