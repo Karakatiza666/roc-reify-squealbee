@@ -10,6 +10,7 @@ import Sql
 import Dialect
 import Ast
 import Canon
+import Sort
 
 Sqlite :: {}.{
 
@@ -306,7 +307,8 @@ live_tables = |replies| {
 			name = Dialect.cell_text(tr, "table")
 			mine = |list| list.keep_if(|r| Dialect.cell_text(r, "table") == name)
 			cols = mine(columns)
-			pk_cols = cols.keep_if(|r| Dialect.cell_int(r, "pk") > 0).sort_with(|a, b| if (Dialect.cell_int(a, "pk") < Dialect.cell_int(b, "pk")) Before else After).map(|r| Dialect.cell_text(r, "column"))
+			pk_rows = cols.keep_if(|r| Dialect.cell_int(r, "pk") > 0)
+			pk_cols = Sort.by_int(pk_rows, pk_rows.map(|r| Dialect.cell_int(r, "pk"))).map(|r| Dialect.cell_text(r, "column"))
 			pk = if (pk_cols.is_empty()) [] else [{ kind: PrimaryKey, columns: pk_cols, ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" }]
 			index_rows = mine(indexes)
 			index_names = distinct(index_rows.map(|r| Dialect.cell_text(r, "name")))

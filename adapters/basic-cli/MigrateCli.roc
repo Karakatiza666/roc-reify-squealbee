@@ -431,7 +431,7 @@ listed! = |tool| {
 			_ => Err(NotSql)
 		},
 	)
-	Ok(names.sort_with(order))
+	Ok(sorted_names(names))
 }
 
 ## Writes the module for the files `names`.
@@ -494,6 +494,29 @@ padded = |n| {
 	digits = n.to_str()
 	width = digits.count_utf8_bytes()
 	if (width >= 4) digits else "0".repeat(4 - width).concat(digits)
+}
+
+## The names in byte order, stable: an insertion sort written as loops, since a
+## `List.sort_with` brings the builtin sort into the tool (08 §7 item 5).
+sorted_names : List(Str) -> List(Str)
+sorted_names = |names| {
+	var $out = []
+	for name in names {
+		var $next = []
+		var $placed = Bool.False
+		for x in $out {
+			if !$placed and before(name, x) {
+				$next = $next.append(name)
+				$placed = Bool.True
+			}
+			$next = $next.append(x)
+		}
+		if !$placed {
+			$next = $next.append(name)
+		}
+		$out = $next
+	}
+	$out
 }
 
 ## Byte order: the order of the runner.
@@ -594,6 +617,14 @@ expect relative("app/Migrations.roc", "db").is_err()
 expect alias_of("0002_tags-and.refs") == Ok("m_0002_tags_and_refs")
 expect alias_of("a b").is_err()
 expect ["0010_b", "0002_a", "0002"].sort_with(order) == ["0002", "0002_a", "0010_b"]
+expect sorted_names(["0010_b", "0002_a", "0002"]) == ["0002", "0002_a", "0010_b"]
+expect sorted_names([]) == []
+expect sorted_names(["b", "a", "B", "", "ab", "a"]) == ["", "B", "a", "a", "ab", "b"]
+# The order of `List.sort_with(order)`, ties included.
+expect {
+	names = ["0003", "0001_x", "0002", "0001", "0003", "0010", "0002_b", "0002_a"]
+	sorted_names(names) == names.sort_with(order)
+}
 expect
 	MigrateCli.module_text("Migrations", "db", ["0001_init", "0002_x"])
 		== Ok(

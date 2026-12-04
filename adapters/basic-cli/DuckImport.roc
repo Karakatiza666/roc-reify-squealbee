@@ -82,7 +82,13 @@ table_of = |t, index_rows, enums| {
 			}
 		}
 		# `verify!`'s catalog writes an enum column with its type's name.
-		enum = enums.keep_if(|e| e.name == c.ty).sort_with(|a, b| if (a.schema == t.schema and b.schema != t.schema) Before else if (a.schema != t.schema and b.schema == t.schema) After else Same).first()
+		# The first enum of the table's schema, else the first of another
+		# (a loop, not a `List.sort_with`: 08 §7 item 5).
+		named = enums.keep_if(|e| e.name == c.ty)
+		enum = match named.find_first(|e| e.schema == t.schema) {
+			Ok(e) => Ok(e)
+			Err(_) => named.first()
+		}
 		(kind, base) = match enum {
 			Ok(e) => ("e", e.shown)
 			Err(_) => ("b", "")

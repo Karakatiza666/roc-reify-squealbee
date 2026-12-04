@@ -21,6 +21,7 @@
 ## - `TableName`, `Witness`, `OverV`, `TagV`: values that only steer translation.
 import Ast
 import Builtins
+import Sort
 
 Translate :: {}.{
 
@@ -147,7 +148,7 @@ Translate :: {}.{
 	## (`name`, `0.name`, `author.id`), sorted by name so that two arms of a set
 	## operation line up. An outer-joined row adds a `__present` marker column.
 	outputs : Translate.Ev, Code.Ty -> Try(List({ alias : Str, value : Ast.Expr }), Str)
-	outputs = |ev, ty| outputs_at(ev, ty, "").map_ok(|os| os.sort_with(|a, b| bytes_cmp(a.alias.to_utf8(), b.alias.to_utf8(), 0)))
+	outputs = |ev, ty| outputs_at(ev, ty, "").map_ok(|os| by_alias(os))
 
 	## The expressions of a group key: a column, or a record or tuple of them.
 	keys : Translate.Ev -> Try(List(Ast.Expr), Str)
@@ -1135,7 +1136,7 @@ nested_list = |l, item, name| match l.kind {
 	Sub(table) => {
 		element_ok(item)?
 		cols = outputs_at(l.item, item, "")?
-		inner = Select({ ..Ast.select, outputs: cols.sort_with(|a, b| bytes_cmp(a.alias.to_utf8(), b.alias.to_utf8(), 0)), source: Ok(Table({ schema: table.schema, name: table.name, alias: l.alias })), filter: conj(l.filters), order_by: l.order })
+		inner = Select({ ..Ast.select, outputs: by_alias(cols), source: Ok(Table({ schema: table.schema, name: table.name, alias: l.alias })), filter: conj(l.filters), order_by: l.order })
 		Ok([{ alias: name, value: Call({ name: "json_list", args: [Scalar(inner)], distinct: Bool.False }) }])
 	}
 }
@@ -1166,13 +1167,9 @@ element_ok = |ty| match ty {
 	_ => Err("the type ${ty.name()} has no form in a nested list")
 }
 
-bytes_cmp : List(U8), List(U8), U64 -> [Before, Same, After]
-bytes_cmp = |x, y, i| match (x.get(i), y.get(i)) {
-	(Err(_), Err(_)) => Same
-	(Err(_), Ok(_)) => Before
-	(Ok(_), Err(_)) => After
-	(Ok(p), Ok(q)) => if (p < q) Before else if (q < p) After else bytes_cmp(x, y, i + 1)
-}
+## Output columns sorted by their alias, in byte order (a loop sort, 08 §7 item 5).
+by_alias : List({ alias : Str, value : Ast.Expr }) -> List({ alias : Str, value : Ast.Expr })
+by_alias = |cols| Sort.by_text(cols, cols.map(|c| c.alias))
 
 # ---------------------------------------------------------------------------
 # Alias renumbering. First-order walks: no function is passed down (08 §7).
