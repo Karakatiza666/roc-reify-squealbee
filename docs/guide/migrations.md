@@ -8,7 +8,7 @@ The Roc schema is the source of truth. Each dialect of an app has a folder (`db/
 | Plan | `roc tools/migrate.roc -- plan add_tags` (`--drop`, `--rename posts.title=headline`, `--rename-table posts=articles`) | `Sql.plan(snapshot, schema)`: the next file (`0002_add_tags.sql`), the new snapshot, and `Migrations.roc` written again with the file in it |
 | Review | Read the `-- warning:` lines; give each value that a `-- reify: edit` line asks for, and remove the line | `Sql.migration(name, text)` refuses a file that still has an edit line |
 | CI | `roc test` of the snapshot check (below) | Fails when the schema has a change that no file has |
-| Deploy | At start: `conn.migrate!(files)`, then `conn.verify!(schema)` | The files that the database does not have, in order, each section in one transaction, with a checksummed history in `_reify_sql_migration` |
+| Deploy | Before the app starts: the tool's `up`. At start the app may apply the files too, `conn.migrate!(files)`; `conn.verify!(schema)` there is optional ([at start](#at-start)) | The files that the database does not have, in order, each section in one transaction, with a checksummed history in `_reify_sql_migration`; then `up` compares the database with the schema (`verify!`) |
 
 ## The migration tool
 
@@ -124,7 +124,9 @@ expect migrations.is_ok()
 
 `Sql.check(snapshot, schema)` passes when the snapshot is the schema. A column or table that a `KeepData` file kept (it is in the database and in the snapshot, but no longer in the schema) is not drift: `check` gives it in `pending_drops`, and the next `--drop` plan removes it. Any other difference fails the check and names the statements.
 
-At start, the app applies the files and compares the database with the schema. Print what `KeepData` kept and what `verify!` could not compare; stop on other drift:
+### At start
+
+An app can also apply the files at start, and compare the database with the schema there. The comparison is optional: the tool's `up` makes it at deploy, and `verify!` brings the catalog readers into the app's binary (about 0.65 MB in the shop example, whose server leaves it out). To compare at start, print what `KeepData` kept and what `verify!` could not compare, and stop on other drift:
 
 <!-- snippet: docs/guide/snippets/snapshot_check.roc#start -->
 ```roc

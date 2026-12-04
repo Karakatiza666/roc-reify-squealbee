@@ -42,7 +42,7 @@ roc examples/shop/server.roc
 docker stop shop-pg
 ```
 
-The server reads the same variables, and `HTTP_PORT` (default 8000). It also applies the migrations at start, so `up` is the step of a deploy that stops before the server when a file fails. The driver sends no TLS: use it on the same host or a private network (see the [PostgreSQL driver](../docs/guide/postgres.md)).
+The server reads the same variables, and `HTTP_PORT` (default 8000). It also applies the migrations at start, so `up` is the step of a deploy that stops before the server when a file fails. Only `up` compares the database with the schema (`verify!`): the server leaves that check out, which keeps about 0.65 MB of code out of its binary. The driver sends no TLS: use it on the same host or a private network (see the [PostgreSQL driver](../docs/guide/postgres.md)).
 
 ## How the apps are tested
 
