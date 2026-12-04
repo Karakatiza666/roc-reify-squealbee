@@ -1,6 +1,6 @@
 # `MigrateCli import` and `adopt`, and native enum and domain columns, on
 # PostgreSQL through the driver of basic-cli (03 R305, R306). An app of its
-# own, so that its build stays short next to tests/e2e/cli.roc.
+# own, so that its build stays short next to the cli apps (tests/e2e/cli_*.roc).
 #
 #   main DIR   PostgreSQL at PGHOST:PGPORT (PGUSER, PGPASSWORD): the database
 #              sqlb_import, made again from tests/import/fixture.sql; the

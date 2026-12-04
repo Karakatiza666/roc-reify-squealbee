@@ -1,6 +1,6 @@
 # Which key of the schema a unique violation names, on each engine (03 R270,
 # R271; tests/e2e/Uniques.roc). A small app of its own, so that its build
-# stays short next to tests/e2e/cli.roc.
+# stays short next to the cli apps (tests/e2e/cli_*.roc).
 #
 #   uniques lite    SQLite in memory (basic-cli's)
 #   uniques pg      PostgreSQL at PGHOST:PGPORT (PGUSER, PGPASSWORD): the
@@ -110,7 +110,7 @@ fail! = |why| {
 	1
 }
 
-## A driver over stdin and stdout, as in tests/e2e/cli.roc: each request is
+## A driver over stdin and stdout, as in tests/e2e/CliPipe.roc: each request is
 ## one line of JSON out, each reply one line of JSON in.
 pipe_driver : U64 -> Dialect.Driver
 pipe_driver = |id| {

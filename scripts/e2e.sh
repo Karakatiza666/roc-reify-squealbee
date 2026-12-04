@@ -4,29 +4,31 @@
 # search example of Phase 6 (tests/search/) through the real platforms.
 # Usage: ROC=/path/to/roc scripts/e2e.sh [LIBRARY...]
 #
-# Without LIBRARY: builds tests/e2e/cli.roc and tests/search/cli.roc
+# The checks of tests/e2e/cli*.roc are one app per engine (23 §27), each
+# built in its own job: cli_lite (SQLite), cli_pg, cli_duck, cli_my, cli_ms.
+# Without LIBRARY: builds tests/e2e/cli_lite.roc and tests/search/cli.roc
 # (basic-cli 0.28.1) and tests/e2e/server.roc (basic-webserver 0.22.0) and
 # runs each on the SQLite that its platform bundles (3.49).
-# With LIBRARY (a libsqlite3 shared library, or `system`): builds both cli.roc
-# apps and runs each in pipe mode against each LIBRARY (tests/e2e.py), such as
+# With LIBRARY (a libsqlite3 shared library, or `system`): builds cli_lite.roc
+# and tests/search/cli.roc and runs each in pipe mode against each LIBRARY (tests/e2e.py), such as
 # SQLite 3.37.2 without JSON1, which neither platform can load. The LIBRARY
 # `postgres` instead runs the transaction checks of Phase 7 and the migrations
 # of Phase 8 on the PostgreSQL server at PGHOST:PGPORT through the PostgreSQL
-# driver of Phase 10 (`cli pg`), then through the basic-webserver driver
+# driver of Phase 10 (`cli_pg`), then through the basic-webserver driver
 # (tests/e2e/server_pg.roc, Phase 10b), a running basic-webserver app over
 # HTTP (tests/e2e/serve_pg.roc, tests/http_pg.py, Phase 11), and two migration runners at once
 # (scripts/race.sh postgres, then postgres-interleave). Without LIBRARY, the
 # race also runs on SQLite. The LIBRARY `duckdb` runs the DuckDB transactions
-# and migrations of Phase 12.2 (`cli duck`) through tests/relay_duckdb.py
+# and migrations of Phase 12.2 (`cli_duck`) through tests/relay_duckdb.py
 # --lib (LIBDUCKDB) with the second session of tests/relay/duckdb_contend.sql.
 # The LIBRARY `mysql` runs the MySQL transactions and migrations of Phase 12.3
-# (`cli my`) through tests/relay_mysql.py with the second session of
+# (`cli_my`) through tests/relay_mysql.py with the second session of
 # tests/relay/mysql_contend.sql (a real deadlock), then two migration runners
 # at once (scripts/race.sh mysql), and two that interleave sections
 # (scripts/race.sh mysql-interleave, 03 R165). It needs the container of
 # scripts/mysql_local.sh.
 # The LIBRARY `mssql` runs the SQL Server transactions and migrations of
-# Phase 12.4 (`cli ms`) through tests/relay_mssql.py with the second session
+# Phase 12.4 (`cli_ms`) through tests/relay_mssql.py with the second session
 # of tests/relay/mssql_contend.sql (a real deadlock, 1205), then two
 # migration runners at once (scripts/race.sh mssql). It needs the container
 # of scripts/mssql_local.sh.
@@ -72,14 +74,14 @@ build_nested() {
 # rows and the reply check, 03 R297, R301, R302) on basic-cli's SQLite. The
 # part dialects builds and runs tests/e2e/dialects_lite.roc (03 R422, R480);
 # with a SQLite LIBRARY, E2E_PARTS="cli dialects" (default all) splits the
-# run too: cli runs cli and search through tests/e2e.py, dialects runs
+# run too: cli runs cli_lite and search through tests/e2e.py, dialects runs
 # dialects_lite through it.
 e2e_part() {
 	[ -z "${E2E_PARTS:-}" ] && return 0
 	case " $E2E_PARTS " in *" $1 "*) return 0 ;; esac
 	return 1
 }
-# E2E_NO_BUILD=1 reuses the cli and search binaries already in .tmp/e2e/, so
+# E2E_NO_BUILD=1 reuses the cli_* and search binaries already in .tmp/e2e/, so
 # that one job builds them (`E2E_BUILD_ONLY=1 scripts/e2e.sh x`) and each
 # engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric arrays rows import
 # server http race" (default all) splits the LIBRARY `postgres` the same way.
@@ -120,28 +122,34 @@ run_dialects() {
 	}
 }
 
-# Whether the selected parts run the app $1 (cli, search or uniques), so that
-# a run builds only what it runs (N-15.22): `E2E_PG_PARTS=numeric` builds
-# neither cli nor search. E2E_BUILD_ONLY=1 with a LIBRARY builds all three.
+# Whether the selected parts run the app $1 (cli_lite, cli_pg, cli_duck,
+# cli_my, cli_ms, search or uniques), so that a run builds only what it runs
+# (N-15.22): `E2E_PG_PARTS=numeric` builds none of them. The cli checks are
+# one app per engine (23 §27): cli_lite (basic-cli's SQLite, and a SQLite
+# LIBRARY through tests/e2e.py), cli_pg, cli_duck, cli_my and cli_ms.
+# E2E_BUILD_ONLY=1 with a LIBRARY builds every app that the LIBRARY runs.
 runs_app() {
 	local app="$1" lib
 	shift
 	if [ "$#" = 0 ]; then
 		case "$app" in
-		cli | search) e2e_part cli ;;
-		*) e2e_part uniques ;;
+		cli_lite | search) e2e_part cli ;;
+		uniques) e2e_part uniques ;;
+		*) return 1 ;;
 		esac
 		return
 	fi
-	[ -n "${E2E_BUILD_ONLY:-}" ] && return 0
 	for lib in "$@"; do
-		case "$lib" in
-		# cli pg, uniques pg: the part cli.
-		postgres) [ "$app" != search ] && pg_part cli && return 0 ;;
-		duckdb | mysql | mssql) [ "$app" != search ] && relay_part "$app" && return 0 ;;
-		# A SQLite library: tests/e2e.py runs cli and search (the part cli).
-		*) [ "$app" != uniques ] && e2e_part cli && return 0 ;;
-		esac
+		case "$lib:$app" in
+		# cli_pg, uniques pg: the part cli.
+		postgres:cli_pg | postgres:uniques) [ -n "${E2E_BUILD_ONLY:-}" ] || pg_part cli ;;
+		duckdb:cli_duck | mysql:cli_my | mssql:cli_ms) [ -n "${E2E_BUILD_ONLY:-}" ] || relay_part cli ;;
+		duckdb:uniques | mysql:uniques | mssql:uniques) [ -n "${E2E_BUILD_ONLY:-}" ] || relay_part uniques ;;
+		postgres:* | duckdb:* | mysql:* | mssql:*) false ;;
+		# A SQLite library: tests/e2e.py runs cli_lite and search (the part cli).
+		*:cli_lite | *:search) [ -n "${E2E_BUILD_ONLY:-}" ] || e2e_part cli ;;
+		*) false ;;
+		esac && return 0
 	done
 	return 1
 }
@@ -181,7 +189,9 @@ if [ "$#" = 0 ] && e2e_part import; then
 	echo "# import, plan, adopt, basic-cli's SQLite (tests/import/dialects_lite.roc)"
 	"$CAPPED" 2G 60 "$out/import_lite" lite "$(import_dir lite)"
 fi
-build_app cli tests/e2e/cli.roc "$@"
+for engine in lite pg duck my ms; do
+	build_app "cli_$engine" "tests/e2e/cli_$engine.roc" "$@"
+done
 build_app search tests/search/cli.roc "$@"
 if [ -n "${E2E_BUILD_ONLY:-}" ]; then
 	build_nested
@@ -191,7 +201,7 @@ if [ "$#" = 0 ]; then
 	if e2e_part cli; then
 	echo "# basic-cli 0.28.1"
 	# Its transaction checks make a database file in the current directory.
-	(cd "$out" && "$CAPPED" 4G 120 ./cli)
+	(cd "$out" && "$CAPPED" 4G 120 ./cli_lite)
 	echo "# search, basic-cli 0.28.1"
 	"$CAPPED" 4G 120 "$out/search"
 	fi
@@ -212,7 +222,7 @@ else
 			# and the migrations of Phase 8 (tests/e2e/Migrations.roc) on
 			# PostgreSQL through the driver of Phase 10, then two runners at once.
 			if pg_part cli; then
-			"$CAPPED" 4G 120 "$out/cli" pg
+			"$CAPPED" 4G 120 "$out/cli_pg"
 			echo "# unique keys, PostgreSQL"
 			"$CAPPED" 2G 60 "$out/uniques" pg
 			fi
@@ -302,7 +312,7 @@ else
 			# second session that makes a real write-write conflict.
 			if relay_part cli; then
 			echo "# DuckDB, transactions and migrations"
-			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib --contend tests/relay/duckdb_contend.sql "$out/cli" duck
+			"$CAPPED" 4G 180 python3 -I tests/relay_duckdb.py --lib --contend tests/relay/duckdb_contend.sql "$out/cli_duck" duck
 			fi
 			if relay_part uniques; then
 			echo "# unique keys, DuckDB"
@@ -334,7 +344,7 @@ else
 			# 03 R135: a second session that makes a real deadlock (1213).
 			if relay_part cli; then
 			echo "# MySQL, transactions and migrations"
-			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py --contend tests/relay/mysql_contend.sql "$out/cli" my
+			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py --contend tests/relay/mysql_contend.sql "$out/cli_my" my
 			fi
 			if relay_part uniques; then
 			echo "# unique keys, MySQL"
@@ -372,7 +382,7 @@ else
 			# 03 R135: a second session with DEADLOCK_PRIORITY HIGH makes a real deadlock (1205).
 			if relay_part cli; then
 			echo "# SQL Server, transactions and migrations"
-			"$CAPPED" 4G 600 python3 -I tests/relay_mssql.py --contend tests/relay/mssql_contend.sql "$out/cli" ms
+			"$CAPPED" 4G 600 python3 -I tests/relay_mssql.py --contend tests/relay/mssql_contend.sql "$out/cli_ms" ms
 			fi
 			if relay_part uniques; then
 			echo "# unique keys, SQL Server"
@@ -408,7 +418,7 @@ else
 			continue
 		fi
 		if e2e_part cli; then
-		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/cli" "$lib"
+		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/cli_lite" "$lib"
 		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/search" "$lib"
 		fi
 		if e2e_part dialects; then

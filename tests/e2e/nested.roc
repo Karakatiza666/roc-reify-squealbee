@@ -5,7 +5,7 @@
 #   python3 -I tests/relay_mysql.py BINARY my
 #   python3 -I tests/relay_mssql.py BINARY ms
 #
-# An app of its own, not a mode of tests/e2e/cli.roc: four more dialects'
+# An app of its own, not a mode of the cli apps (tests/e2e/cli_*.roc): four more dialects'
 # statements there push that build past the 600 s cap of one local job.
 # PostgreSQL reads a nested list through its own driver in the shop example
 # (`Shop.orders_of`, tests/shop_http.py).
@@ -81,7 +81,7 @@ fail! = |why| {
 }
 
 ## A driver over stdin and stdout: each request is one line of JSON out, each
-## reply one line of JSON in (as tests/e2e/cli.roc's pipe mode).
+## reply one line of JSON in (as tests/e2e/CliPipe.roc).
 pipe_driver : U64 -> Dialect.Driver
 pipe_driver = |id| {
 	acquire!: |{}| Ok(pipe_connection(id)),
