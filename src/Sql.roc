@@ -4828,7 +4828,7 @@ run_payload! = |c, p, inputs| {
 
 ## The payload without its decoder. The code that expands, binds and sends a
 ## statement takes this, so a program holds one copy of it for all its result
-## types, not one per type (03 R171, 23 §E-size).
+## types, not one per type (03 R171, 23 §26).
 core_of : Sql.Payload(out) -> Sql.Payload({})
 core_of = |p| { steps: p.steps, pre: p.pre, read: |_, _| Ok({}), nullable: p.nullable, atomic: p.atomic, batches: p.batches }
 
