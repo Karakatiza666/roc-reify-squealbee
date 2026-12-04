@@ -1081,8 +1081,10 @@ Sql :: {}.{
 	## transaction (`atomic()`), and the steps whose text depends on rows that
 	## exist only when the program runs (`batches`: an insert of a captured
 	## record or list, by step index; 12 F-5.2). Such a step becomes one or more
-	## statements when the statement runs, and their replies one reply.
-	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Str), List(Dialect.Reply) -> Try(out, Sql.Error), nullable : List(Str), atomic : Bool, batches : List({ step : U64, template : Batch.Template }) }
+	## statements when the statement runs, and their replies one reply; its
+	## `expand` writes it out, so only a program with such a step holds that
+	## code (03 R166).
+	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Str), List(Dialect.Reply) -> Try(out, Sql.Error), nullable : List(Str), atomic : Bool, batches : List({ step : U64, template : Batch.Template, expand : Batch.Expander }) }
 
 	## What a result type provides so that its rows decode (03 R15): the derived
 	## `parser_for` of the row format, which every record, tuple, `Try(a, [Null])`,
@@ -4321,7 +4323,7 @@ write_ready = |w, nullable, read| match w.err {
 				match Render.template(w.cfg.spec(), w.cfg.plugins(), w.cfg.tables(), x, { source: Input(c.source), many: c.many, fields: c.fields }) {
 					Ok(t) => {
 						step = { sql: "", plan: [], columns: t.result_columns, kind: Write }
-						Prepared.(Code.Bound.of(Box.box(Ok({ steps: [step], pre: [], read, nullable, atomic: Bool.False, batches: [{ step: 0, template: t }] }))))
+						Prepared.(Code.Bound.of(Box.box(Ok({ steps: [step], pre: [], read, nullable, atomic: Bool.False, batches: [{ step: 0, template: t, expand: Batch.expander }] }))))
 					}
 					Err(e) => crash "translation refused: ${e.message()}"
 				}
@@ -4583,7 +4585,7 @@ sequenced = |p, p_inputs, q, q_inputs, combine| {
 		steps: first.steps.concat(second.steps.map(|step| rebased(step, offset, 0))),
 		pre: first.pre.concat(second.pre),
 		atomic: first.atomic or second.atomic,
-		batches: first.batches.concat(second.batches.map(|b| { step: n + b.step, template: Batch.rebased(b.template, offset, 0) })),
+		batches: first.batches.concat(second.batches.map(|b| { ..b, step: n + b.step, template: Batch.rebased(b.template, offset, 0) })),
 		read: |_, replies| {
 			a = read_first(first.nullable, replies.take_first(n))?
 			b = read_second(second.nullable, replies.drop_first(n))?
@@ -4999,7 +5001,7 @@ expanded = |p, inputs| match p.batches {
 							}
 						_ => given
 					}
-					match Batch.expand(b.template, value, $pre.len()) {
+					match b.expand.run(b.template, value, $pre.len()) {
 						Ok(x) => {
 							$steps = $steps.concat(x.steps)
 							$pre = $pre.concat(x.cells)
