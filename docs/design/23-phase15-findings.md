@@ -912,3 +912,55 @@ The budget's bytes (R175, this tree against the reference `ca40c72`, built by th
 | e2e apps | PostgreSQL cli, server, http, race, numeric, arrays, rows, import; SQLite 3.37.2 and system; DuckDB, MySQL, SQL Server: all passed |
 | Examples | shop on PostgreSQL (`tests/shop_http.py`, 30 ok), tasks on SQLite: passed |
 | `pg-wire` | wire and driver checks passed |
+
+## 27. The cli app split (package E-split)
+
+`tests/e2e/cli.roc` (SqliteCli and PgCli; five modes: SQLite native and `pipe`, `pg`, `duck`, `my`, `ms`) took about 530 s warm and over 600 s cold, so the capped job killed it (F-15q.9; `bundle_test.sh` step `cli` timed out at 600 s twice at a load of 7). It is now five apps, one per engine, as the import apps were split (F-15f.3). On reify `dcc7c46`.
+
+### 27.1 What was built
+
+| Part | Where |
+| --- | --- |
+| One app per engine: `cli_lite.roc` (SqliteCli, native and `pipe`: Club, Raw, Bank, Migrations on SQLite, the R488 merge check), `cli_pg.roc` (PgCli: BankPg, the deadlock, Raw, Migrations on PostgreSQL), `cli_duck.roc`, `cli_my.roc`, `cli_ms.roc` (pipe: the engine's Tx module, Raw, its Migrations run). `tests/e2e/cli.roc` removed | `tests/e2e/` |
+| The pipe driver of the old app (`{ conn, pinned, request }` lines, no script lines) and the report line, shared; the app passes its line exchange, as `DialectsCommon.pipe_driver` does | `tests/e2e/CliPipe.roc` |
+| Each engine's run uses its app: `.tmp/e2e/cli_lite` (no LIBRARY, a SQLite LIBRARY through `tests/e2e.py`), `cli_pg` (`postgres`, part cli), `cli_duck`, `cli_my`, `cli_ms` (relay part cli). A run builds only the app it runs; `E2E_BUILD_ONLY=1` with a LIBRARY builds the apps of that LIBRARY | `scripts/e2e.sh` |
+| `roc check` of the five apps (part drivers) | `scripts/all_tests.sh` |
+| Step `cli` builds and runs `cli_lite` (and checks `server_pg.roc`); a new step `cli-pg` builds and runs `cli_pg` on PGHOST. Both together did not fit one cold job (F-15r.3) | `scripts/bundle_test.sh` |
+| Comments that named `cli.roc` and its modes | `tests/e2e.py`, `tests/e2e/*.roc`, `tests/import/main.roc`, `.github/workflows/tests.yaml` |
+
+The CI workflow runs `scripts/e2e.sh` and `scripts/bundle_test.sh` with no parts, so it builds the five apps and runs both bundle steps with no change but a comment.
+
+### 27.2 Facts
+
+| # | Fact |
+| --- | --- |
+| F-15r.1 | The cause is LLVM, not compile-time evaluation. `roc build --timings` of `cli_ms` with an empty cache: type checking 1.1 s, shared lowering and compile-time evaluation 17.8 s, specializing 3.4 s, LLVM optimize and emit 309 s of 333 s (one thread; InstCombine 45 s, X86 instruction selection 32 s). The old app gave LLVM one module with the code of all five engines' runs: five `Raw.run_all!` instances, `Migrations.run_all!` for SQLite and PostgreSQL, `run_duck!`, `run_my!`, `run_ms!`, five `exprs!` instances, Club, Bank, BankPg, DuckTx, MyTx, MsTx, and both SqliteCli and PgCli (with postgres-wire). Each mode ran one engine's share. One app per engine gives LLVM one engine's share |
+| F-15r.2 | Cold builds (empty `ROC_CACHE_DIR`), each alone in one `job.sh heavy --peak` job, at a load of 7 to 18: see 27.3. The largest is `cli_ms` (333 s): SQL Server's migrations run all ten generic versions and two of its own, and MsTx |
+| F-15r.3 | `BUNDLE_STEPS=cli` with `cli_lite` and `cli_pg` in one part, cold, at a load rising to 62: `cli_lite` built, ran and passed, `server_pg.roc` checked, and the job was killed at 600 s while building `cli_pg` (exit 124). The bundle steps rebuild with `--replace-dep`, so their cache is cold whenever the bundles change. `cli_pg` is now its own part `cli-pg` |
+| F-15r.4 | The outputs are byte for byte those of the old app, compared with a binary of `tests/e2e/cli.roc` built from the same sources (the E-size tree at c08cf1a; afb62b7 differs from it only in a doc comment of `src/Sql.roc`). Native SQLite: stdout 149 lines, stderr empty, identical. `tests/e2e.py` with SQLite 3.37.2 and with the system SQLite: 149 lines each, identical. PostgreSQL (`cli pg` against `cli_pg`): stderr 111 lines, stdout empty, identical. Through the relays with their contend sessions: DuckDB 82 lines, MySQL 85, SQL Server 114, identical. The bundle step's `cli.txt` (`cli_lite` built against the bundles) equals the old native stdout |
+
+### 27.3 Build times
+
+| App | Engines and modules | Cold build (s) | memory.peak | Load (1 min) |
+| --- | --- | ---: | ---: | ---: |
+| old `cli.roc` | all five | over 600 (F-15q.9: 641 with `--long`) | 4.1 GB | |
+| `cli_lite` | SqliteCli; Club, Bank, Raw, Migrations (SQLite) | 273 | 2.3 GB | 7 to 16 |
+| `cli_pg` | PgCli, postgres-wire; BankPg, Raw, Migrations (PostgreSQL) | 195 | 1.8 GB | 10 to 18 |
+| `cli_duck` | pipe; DuckTx, Raw, Migrations (DuckDB) | 179 | 1.7 GB | 16 |
+| `cli_my` | pipe; MyTx, Raw, Migrations (MySQL) | 190 | 1.7 GB | 11 |
+| `cli_ms` | pipe; MsTx, Raw, Migrations (SQL Server) | 333 | 2.3 GB | 9 to 11 |
+
+`cli_ms` is over the 300 s aim and under the 600 s cap by 1.8 times; it is CPU-bound in one LLVM thread, so a load above the core count (24) slows it. If it nears the cap, its migrations can be an app of their own (the relay's connection 3).
+
+### 27.4 Tests
+
+| Test | Result |
+| --- | --- |
+| `all_tests.sh` part core | passed, 54 s |
+| `all_tests.sh` part drivers (the five `roc check` lines) | passed, 32 s |
+| `all_tests.sh` part e2e (`E2E_NO_BUILD=1`, `cli_lite` and search) | passed, 380 s (search built cold) |
+| PostgreSQL e2e (`E2E_NO_BUILD=1 E2E_PG_PARTS=cli scripts/e2e.sh postgres`, `pg15_local.sh` inside the job) | passed: 114 ok lines (cli_pg and uniques) |
+| `scripts/e2e.sh duckdb`, `mysql`, `mssql` with `E2E_RELAY_PARTS=cli` | passed |
+| `tests/e2e.py` with SQLite 3.37.2 and the system SQLite | passed |
+| `BUNDLE_STEPS=cli scripts/bundle_test.sh` (cold, `pg15_local.sh auth` in the job) | passed, 273 s at a load of 8 to 16 (`cli.txt` equals the old native stdout) |
+| `BUNDLE_STEPS=cli-pg scripts/bundle_test.sh` (cold, the same) | passed, 223 s at a load of 16 |
