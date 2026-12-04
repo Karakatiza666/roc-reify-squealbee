@@ -45,8 +45,10 @@ Context : { pg : PgServer.Config }
 
 program = { init!, respond!, shutdown! }
 
-## At start: apply the migration files that the database does not have,
-## check that the database is the schema, then listen.
+## At start: apply the migration files that the database does not have, then
+## listen. The deploy step `migrate.roc -- up` also checks that the database is
+## the schema (`verify!`); the server does not, which keeps that code (about
+## 0.65 MB) out of its binary (03 R499).
 init! = || {
 	env! = |name, default| Env.var_str!(OsStr.from_str(name)) ?? default
 	pg : PgServer.Config
@@ -58,15 +60,10 @@ init! = || {
 		password: env!("PGPASSWORD", ""),
 	}
 	conn : Sql.Conn(Shop.Pg)
-	conn = Sql.connect!(PgServer.driver(pg)) ? |Db(e)| Exit(say!("cannot connect: ${Str.inspect(e)}"))
-	files = Migrations.all ? |Db(e)| Exit(say!("a migration file: ${Str.inspect(e)}"))
-	applied = conn.migrate!(files) ? |Db(e)| Exit(say!("the migrations failed: ${Str.inspect(e)}"))
-	# A default or check that `verify!` cannot read is not drift (`kept_drift`).
-	drift = conn.verify!(Shop.schema).map_ok(|ds| Sql.kept_drift(ds, []).other) ? |Db(e)| Exit(say!("cannot read the schema: ${Str.inspect(e)}"))
+	conn = Sql.connect!(PgServer.driver(pg)) ? |Db(e)| Exit(say!("cannot connect: ${Sql.error_text(e)}"))
+	files = Migrations.all ? |Db(e)| Exit(say!("a migration file: ${Sql.error_text(e)}"))
+	applied = conn.migrate!(files) ? |Db(e)| Exit(say!("the migrations failed: ${Sql.error_text(e)}"))
 	conn.close!()
-	if !drift.is_empty() {
-		return Err(Exit(say!("the database differs from the schema: ${Str.join_with(drift.map(Sql.drift_text), "; ")}")))
-	}
 	port = U16.from_str(env!("HTTP_PORT", "8000")) ?? 8000
 	config =
 		Server.default_config
@@ -228,7 +225,10 @@ client_fault = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 unavailable! : Sql.Error => (U16, Str)
 unavailable! = |e| {
 	_ = Stderr.line!("cannot connect: ${Sql.error_text(e)}")
-	if (Str.inspect(e).contains("CapacityExhausted")) (503, problem("busy, try again")) else (500, problem("internal error"))
+	match e {
+		Connection(why) if why.contains("CapacityExhausted") => (503, problem("busy, try again"))
+		_ => (500, problem("internal error"))
+	}
 }
 
 problem : Str -> Str

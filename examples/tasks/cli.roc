@@ -128,7 +128,7 @@ new_task = |project, a| match (a.due, a.ref) {
 add_command! : Sql.Conn(Tasks.Lite), Str, List(Str) => Try({}, Str)
 add_command! = |conn, title, rest| {
 	a = adding(title, rest)?
-	id = add!(conn, a).map_err(Str.inspect)?
+	id = add!(conn, a).map_err(add_text)?
 	say!("task #${id.to_str()}")
 }
 
@@ -319,15 +319,15 @@ check! = |conn| {
 	next = conn.run!(Tasks.next_per_project({}))
 	counts = conn.run!(Tasks.stats({}))
 	results = [
-		equal("add: five tasks in two new projects, one transaction each", added.map(|r| r.map_err(Str.inspect)), [Ok(1), Ok(2), Ok(3), Ok(4), Ok(5)]),
-		equal("add with a ref again: an upsert, the same task", again.map_err(Str.inspect), Ok(5)),
+		equal("add: five tasks in two new projects, one transaction each", added.map(|r| r.map_err(add_text)), [Ok(1), Ok(2), Ok(3), Ok(4), Ok(5)]),
+		equal("add with a ref again: an upsert, the same task", again.map_err(add_text), Ok(5)),
 		equal("a ref is unique (unique_index)", twice.map_err(|Db(e)| class_of(e)), Err("Unique tasks.ref")),
 		equal(
 			"a failed step rolls the transaction back",
 			bad.map_err(
 				|e| match e {
 					Db(d) => "Db ${class_of(d)}"
-					_ => Str.inspect(e)
+					_ => add_text(e)
 				},
 			),
 			Err("Db Check tasks_priority_range"),
@@ -392,4 +392,12 @@ class_of = |e| match e {
 
 ## A database error as text, without its tag (03 R488).
 db_text : [Db(Sql.Error)] -> Str
-db_text = |Db(e)| Str.inspect(e)
+db_text = |Db(e)| Sql.error_text(e)
+
+## An error of `add!` as text.
+add_text : [Db(Sql.Error), App([NoProject]), TooManyRetries(Sql.Error)] -> Str
+add_text = |e| match e {
+	Db(d) => Sql.error_text(d)
+	App(NoProject) => "the project was not written"
+	TooManyRetries(d) => "too many retries; the last error: ${Sql.error_text(d)}"
+}

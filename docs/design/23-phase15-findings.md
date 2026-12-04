@@ -863,3 +863,52 @@ The PgBouncer pool check of R375 (`named!` in `adapters/postgres/tests/driver.ro
 | Test | Result |
 | --- | --- |
 | `pg_driver.sh` (`PG_AUTH=1`, PgBouncer at 0 and at 200) | 124 driver checks each, 0 failed; differential 288 of 288 each (60 to 64 s per job) |
+
+## 26. App size (package E-size)
+
+From a size analysis of the apps on `ca3c36c` (an internal report; its measure is R175's, `.text + .rodata + .data.rel.ro`). Five changes, one commit each, on reify `dcc7c46`. The programs: `shop` (examples/shop/server.roc), `tasks` (examples/tasks/cli.roc), `sq_pg8` and `sq_lite8` (basic-cli apps that run the 8 static budget shapes through `PgCli` and `SqliteCli`), and `sq_pg7` (the first 7 shapes: no captured insert).
+
+| Step | Change | shop | tasks | sq_pg8 | sq_lite8 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| before | `ca40c72` | 7,381,517 | 5,885,278 | 3,015,038 | 2,670,918 |
+| 1 | Loop sorts in place of `List.sort_with` (`Sort.by_text`, `Sort.by_int`; `Canon.sorted`, the SQLite catalog's key order, `Translate`'s output order, `MigrateCli`, `DuckImport`) | -209,392 | -798,784 | 0 | +304 |
+| 2 | One send path for all result types: `run_core!` and `tx_core!` over `Payload({})` (`core_of`); `expanded` and `requests_of` monomorphic | -47,712 | -120,352 | +1,728 | -10,896 |
+| 3 | `Batch.expand` only through `Batch.expander`, which a captured insert's payload holds (the R166 pattern) | -8,728 | -8,976 | -9,232 | -8,360 |
+| 4 | `Sql.error_text` in place of `Str.inspect` of a `Sql.Error` (examples, guide, `MigrateCli`) | -3,952 | -71,872 | 0 | 0 |
+| 5 | The shop's server runs `migrate!` alone at start; `verify!` is the tool's `up` (R499) | -657,984 | | | |
+| after | | 6,453,749 | 4,885,294 | 3,007,534 | 2,651,966 |
+| total | | -927,768 (-12.6 %) | -999,984 (-17.0 %) | -7,504 | -18,952 |
+
+Step 3 on an app without a captured insert: `sq_pg7` 3,012,574 to 2,960,830 (-51,744); the text of `Batch.expand`'s errors is gone from its binary. `sq_pg8`'s eighth shape is a captured insert, so it keeps `expand`.
+
+The budget's bytes (R175, this tree against the reference `ca40c72`, built by the same script):
+
+| Row | reference sum | sum | delta | time (s), reference / this tree |
+| --- | ---: | ---: | ---: | --- |
+| static_speed | 944,734 | 936,910 | -7,824 | 18.95 / 19.17 |
+| dynamic_speed | 3,233,486 | 2,516,358 | -717,128 | 118.06 / 42.56 |
+| dynamic_dev | 9,688 | 9,688 | 0 | 17.82 / 17.80 |
+| runtime_one | 1,071,190 | 1,009,854 | -61,336 | 23.18 / 22.60 |
+
+| # | Fact |
+| --- | --- |
+| F-15q.1 | The builtin sort is the largest single cost that the analysis named: 209 KB in the shop (`Canon.sorted` of `verify!`), 799 KB in tasks (the translator's output order and the SQLite catalog) and 717 KB in `dynamic_speed`, which also builds 2.8 times faster without it (118 s to 43 s on a quiet machine). The loop sort `Sort` orders by keys (`List(Str)` or `List(I64)`), not by a comparator, so no function is passed down (08 §7 item 2). It is stable; a mutant that takes the right item on a tie fails 5 of its 10 expects, among them the one that compares it with `List.sort_with` on ties, so the builtin is stable too and the order is unchanged |
+| F-15q.2 | The monomorphic send path saves where an app has many result types and a transaction path (tasks -120 KB, shop -48 KB); in `sq_pg8` it is +1.7 KB (LLVM inlined the core back into each caller), under R175's +16 KB for a row that is not `static_speed`. `static_speed` is -7.8 KB over steps 1 to 4 |
+| F-15q.3 | The analysis counted 50 KB for `Batch.expand` in every app; that is so only in an app without a captured insert (`sq_pg7` -52 KB). The shop, tasks and `sq_pg8` have one, so they keep it; their 9 KB is the call that no longer inlines `expand` into the send path |
+| F-15q.4 | In tasks, the derived `Str.inspect` of `Sql.Error` was 72 KB; the shop already printed with `error_text`, and its `CapacityExhausted` test (`Str.inspect(e).contains(..)`) brought the inspect back in: it is now a match on `Connection(why)`, as in the guide's `unavailable!` |
+| F-15q.5 | After step 1, `verify!` is 658 KB of the shop (9.3 %; 867 KB before step 1). R499 moves it to the tool's `up`, which the examples' deploy already ran before the server |
+| F-15q.6 | `Str.inspect` stays where the text is not a `Sql.Error` or a golden depends on it: `MigrateCli`'s `ran [..], recorded [..], newer [..]` (matched by `scripts/snapshot_check.sh`) and its platform errors (`Path`, `Stdout`); the shop's `migrations: ran [..]` (matched by `scripts/examples.sh`) and its JSON error; `PgCli` and `PgServer` (TCP errors); `SqliteServer` and `PgSession` (platform and URL errors); the tests (`tests/`, `adapters/postgres/tests/`: their goldens). The guide's `Str.inspect(top_ms(5).params())` (dialects.md) prints parameters, not an error, and stays |
+| F-15q.7 | The `docs` part of `scripts/all_tests.sh` (its three parts in one job) reached 600 s at a load of about 55 (24 cores) in the snapshot check's teeth step, and was killed: not a failure of a check. Its parts ran one per job |
+| F-15q.9 | `tests/e2e/cli.roc` did not build in 600 s on this tree or on the reference tree (load 10 to 60, a cold cache); it built in one job of three heavy slots with `--long` (641 s, peak 4.1 GB). Its sum is 25,583,662 (26,785,998 in the analysis, on `ca3c36c`). `e2e-build-dialects_my` failed once with `rcrt1.o` missing from basic-cli's package in the home cache, while another session unpacked it again (the suite's build steps set no `XDG_CACHE_HOME`); it built on a rerun with the worktree's cache |
+| F-15q.8 | All four budget rows are within their limits (17.8 s of 20, 22.6 s of 30 on a load of about 11). The first runs of `dynamic_dev` and `runtime_one` were over (24.2 s, 49.2 s) at a load of about 60 from other sessions, and so were the reference tree's (23.2 s, 46.8 s) |
+
+| Test | Result |
+| --- | --- |
+| `scripts/all_tests.sh`, one part per job | core, apps, mnc, drivers, docs-snippets, docs-snapshot, docs-migrate-tool, e2e, e2e-server, e2e-uniques, e2e-dialects: all passed (docs-migrate-tool on a rerun, F-15q.7) |
+| `src/internal.roc` expects | 598 passed; the stable-tie mutant of `Sort` fails 5 |
+| `adapters/basic-cli` expects | 803 passed |
+| Differential | PostgreSQL 288, through the driver 288, SQLite 3.37.2 261, 3.46.1 261, DuckDB 279, MySQL 268, SQL Server 263: 0 failed |
+| Schema, writes | 0 failed on all five engines |
+| e2e apps | PostgreSQL cli, server, http, race, numeric, arrays, rows, import; SQLite 3.37.2 and system; DuckDB, MySQL, SQL Server: all passed |
+| Examples | shop on PostgreSQL (`tests/shop_http.py`, 30 ok), tasks on SQLite: passed |
+| `pg-wire` | wire and driver checks passed |

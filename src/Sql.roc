@@ -1081,8 +1081,10 @@ Sql :: {}.{
 	## transaction (`atomic()`), and the steps whose text depends on rows that
 	## exist only when the program runs (`batches`: an insert of a captured
 	## record or list, by step index; 12 F-5.2). Such a step becomes one or more
-	## statements when the statement runs, and their replies one reply.
-	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Str), List(Dialect.Reply) -> Try(out, Sql.Error), nullable : List(Str), atomic : Bool, batches : List({ step : U64, template : Batch.Template }) }
+	## statements when the statement runs, and their replies one reply; its
+	## `expand` writes it out, so only a program with such a step holds that
+	## code (03 R166).
+	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Str), List(Dialect.Reply) -> Try(out, Sql.Error), nullable : List(Str), atomic : Bool, batches : List({ step : U64, template : Batch.Template, expand : Batch.Expander }) }
 
 	## What a result type provides so that its rows decode (03 R15): the derived
 	## `parser_for` of the row format, which every record, tuple, `Try(a, [Null])`,
@@ -1102,7 +1104,7 @@ Sql :: {}.{
 		to_sql : Prepared(db, out) -> Try(List(Sql.Step), [Db(Sql.Error)])
 		to_sql = |Prepared.(b)| {
 			steps = match Box.unbox(b.value()) {
-				Ok(p) => expanded(p, b.inputs()).map_ok(|x| x.payload.steps)
+				Ok(p) => expanded(core_of(p), b.inputs()).map_ok(|x| x.payload.steps)
 				Err(e) => Err(e)
 			}
 			steps.map_err(|e| Db(e))
@@ -1117,7 +1119,7 @@ Sql :: {}.{
 		checked = |p| {
 			Prepared.(b) = p
 			found = match Box.unbox(b.value()) {
-				Ok(payload) => expanded(payload, b.inputs()).map_ok(|_| p)
+				Ok(payload) => expanded(core_of(payload), b.inputs()).map_ok(|_| p)
 				Err(e) => Err(e)
 			}
 			found.map_err(|e| Db(e))
@@ -1138,7 +1140,7 @@ Sql :: {}.{
 			lists = D.sql_config({}).spec().adapter.list_param
 			bound = match Box.unbox(b.value()) {
 				Ok(p) =>
-					match expanded(p, b.inputs()) {
+					match expanded(core_of(p), b.inputs()) {
 						Ok(x) => x.payload.steps.map_try(|step| Bind.plan(step.plan, { inputs: x.inputs, pre: x.payload.pre, extras, lists }).map_err(|e| Bind(e)))
 						Err(e) => Err(e)
 					}
@@ -4321,7 +4323,7 @@ write_ready = |w, nullable, read| match w.err {
 				match Render.template(w.cfg.spec(), w.cfg.plugins(), w.cfg.tables(), x, { source: Input(c.source), many: c.many, fields: c.fields }) {
 					Ok(t) => {
 						step = { sql: "", plan: [], columns: t.result_columns, kind: Write }
-						Prepared.(Code.Bound.of(Box.box(Ok({ steps: [step], pre: [], read, nullable, atomic: Bool.False, batches: [{ step: 0, template: t }] }))))
+						Prepared.(Code.Bound.of(Box.box(Ok({ steps: [step], pre: [], read, nullable, atomic: Bool.False, batches: [{ step: 0, template: t, expand: Batch.expander }] }))))
 					}
 					Err(e) => crash "translation refused: ${e.message()}"
 				}
@@ -4583,7 +4585,7 @@ sequenced = |p, p_inputs, q, q_inputs, combine| {
 		steps: first.steps.concat(second.steps.map(|step| rebased(step, offset, 0))),
 		pre: first.pre.concat(second.pre),
 		atomic: first.atomic or second.atomic,
-		batches: first.batches.concat(second.batches.map(|b| { step: n + b.step, template: Batch.rebased(b.template, offset, 0) })),
+		batches: first.batches.concat(second.batches.map(|b| { ..b, step: n + b.step, template: Batch.rebased(b.template, offset, 0) })),
 		read: |_, replies| {
 			a = read_first(first.nullable, replies.take_first(n))?
 			b = read_second(second.nullable, replies.drop_first(n))?
@@ -4800,7 +4802,7 @@ error_text_of = |e| match e {
 }
 
 ## The requests of a payload: each step with its parameters bound.
-requests_of : List({ name : Str, value : Dialect.Param }), Facts, Sql.Payload(out), List(Code.Value) -> Try(List(Dialect.Request), Sql.Error)
+requests_of : List({ name : Str, value : Dialect.Param }), Facts, Sql.Payload({}), List(Code.Value) -> Try(List(Dialect.Request), Sql.Error)
 requests_of = |extras, facts, p, inputs| {
 	var $out = []
 	for step in p.steps {
@@ -4820,6 +4822,19 @@ requests_of = |extras, facts, p, inputs| {
 
 run_payload! : ConnState, Sql.Payload(out), List(Code.Value) => Try(out, Sql.Error)
 run_payload! = |c, p, inputs| {
+	replies = run_core!(c, core_of(p), inputs)?
+	(p.read)(p.nullable, replies)
+}
+
+## The payload without its decoder. The code that expands, binds and sends a
+## statement takes this, so a program holds one copy of it for all its result
+## types, not one per type (03 R171, 23 §26).
+core_of : Sql.Payload(out) -> Sql.Payload({})
+core_of = |p| { steps: p.steps, pre: p.pre, read: |_, _| Ok({}), nullable: p.nullable, atomic: p.atomic, batches: p.batches }
+
+## `run_payload!` up to the replies, one reply per step of the payload.
+run_core! : ConnState, Sql.Payload({}), List(Code.Value) => Try(List(Dialect.Reply), Sql.Error)
+run_core! = |c, p, inputs| {
 	x = expanded(p, inputs)?
 	requests = requests_of(c.extras, c.facts, x.payload, x.inputs)?
 	# A step that became several statements (an insert split by row shape or by
@@ -4828,7 +4843,7 @@ run_payload! = |c, p, inputs| {
 	split = x.counts.any(|n| n > 1)
 	kinds = x.payload.steps.map(|step| step.kind)
 	replies = if (x.payload.atomic or split) run_atomic!(c, requests, kinds)? else run_sequence!(c, requests, kinds)?
-	(p.read)(p.nullable, regrouped(rows_transformed(replies, c.facts.rows), x.counts))
+	Ok(regrouped(rows_transformed(replies, c.facts.rows), x.counts))
 }
 
 ## `Conn.ping!`: the driver's `status!`, else `SELECT 1`.
@@ -4850,7 +4865,7 @@ conn_ping! = |c| match c.connection.?status! {
 ## send them, prepared by the driver. A script step is not prepared.
 prepare_payload! : ConnState, Sql.Payload(out), List(Code.Value) => Try(ConnState, Sql.Error)
 prepare_payload! = |c, p, inputs| {
-	x = expanded(p, inputs)?
+	x = expanded(core_of(p), inputs)?
 	requests = requests_of(c.extras, c.facts, x.payload, x.inputs)?
 	conn_prepare!(c, prepared_texts(requests, x.payload.steps.map(|step| step.kind)))
 }
@@ -4919,12 +4934,19 @@ named_execute = |execute!, named, prepared| match named {
 ## a savepoint instead of a second `BEGIN` (14 F-7.5).
 tx_payload! : TxState, Sql.Payload(out), List(Code.Value) => Try(out, Sql.Error)
 tx_payload! = |t, p, inputs| {
+	replies = tx_core!(t, core_of(p), inputs)?
+	(p.read)(p.nullable, replies)
+}
+
+## `tx_payload!` up to the replies (`run_core!`).
+tx_core! : TxState, Sql.Payload({}), List(Code.Value) => Try(List(Dialect.Reply), Sql.Error)
+tx_core! = |t, p, inputs| {
 	x = expanded(p, inputs)?
 	requests = requests_of(t.extras, t.facts, x.payload, x.inputs)?
 	split = x.counts.any(|n| n > 1)
 	kinds = x.payload.steps.map(|step| step.kind)
 	replies = if (x.payload.atomic or split) sp_run!(t, requests, kinds)? else tx_sequence!(t, requests, kinds)?
-	(p.read)(p.nullable, regrouped(rows_transformed(replies, t.facts.rows), x.counts))
+	Ok(regrouped(rows_transformed(replies, t.facts.rows), x.counts))
 }
 
 ## The replies of the statements a payload became, as one reply per step of
@@ -4953,7 +4975,7 @@ regrouped = |replies, counts|
 ## A payload ready to bind: each batch step written out for its rows (`Batch`),
 ## with the row values appended to `pre`, and how many statements each step of
 ## `p` became. A payload with no batch step is unchanged.
-expanded : Sql.Payload(out), List(Code.Value) -> Try({ payload : Sql.Payload(out), inputs : List(Code.Value), counts : List(U64) }, Sql.Error)
+expanded : Sql.Payload({}), List(Code.Value) -> Try({ payload : Sql.Payload({}), inputs : List(Code.Value), counts : List(U64) }, Sql.Error)
 expanded = |p, inputs| match p.batches {
 	[] => Ok({ payload: p, inputs, counts: p.steps.map(|_| 1) })
 	_ => {
@@ -4979,7 +5001,7 @@ expanded = |p, inputs| match p.batches {
 							}
 						_ => given
 					}
-					match Batch.expand(b.template, value, $pre.len()) {
+					match b.expand.run(b.template, value, $pre.len()) {
 						Ok(x) => {
 							$steps = $steps.concat(x.steps)
 							$pre = $pre.concat(x.cells)

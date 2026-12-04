@@ -64,6 +64,19 @@ Batch :: {}.{
 	key_check : Batch.KeyCheck
 	key_check = KeyCheck.({ run: repeats })
 
+	## `expand`, reached only through a value that the payload of a captured
+	## insert holds (`Sql.write_ready` writes it while the compiler runs), so a
+	## program without one does not hold its code (03 R166, R171; 08 §7 item 5).
+	## Nominal, as `KeyCheck`.
+	Expander :: { run : Batch.Template, Code.Value, U64 -> Try({ steps : List(Batch.Step), cells : List(Code.Value) }, Str) }.{
+		run : Batch.Expander, Batch.Template, Code.Value, U64 -> Try({ steps : List(Batch.Step), cells : List(Code.Value) }, Str)
+		run = |Expander.(e), t, value, cells_at| (e.run)(t, value, cells_at)
+	}
+
+	## The one value of `Expander`: `expand`.
+	expander : Batch.Expander
+	expander = Expander.({ run: Batch.expand })
+
 	## Everything `expand` needs, as data: no functions (05 §14.2), except the
 	## key check of a captured list upsert (03 R166).
 	##

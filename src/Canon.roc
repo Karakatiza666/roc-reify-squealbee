@@ -13,6 +13,8 @@
 ## equalities of one name as `IN`, numbers without a trailing `.0` or `e0`.
 ## A text outside that language is `Err(Unread)`: `verify!` says that it did
 ## not compare it, and never reports it as drift.
+import Sort
+
 Canon :: [].{
 
 	## The canonical text of an expression, or `Err(Unread)`.
@@ -818,7 +820,7 @@ opposite = |op| match op {
 }
 
 sorted : List(Canon.Node) -> List(Canon.Node)
-sorted = |nodes| nodes.sort_with(|a, b| text_order(show(a), show(b)))
+sorted = |nodes| Sort.by_text(nodes, nodes.map(show))
 
 text_order : Str, Str -> [Before, Same, After]
 text_order = |a, b| {

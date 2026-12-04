@@ -77,7 +77,10 @@ respond! = |_request, context| {
 unavailable! : Sql.Error => Try(Server.Outcome, _)
 unavailable! = |e| {
 	_ = Stderr.line!("cannot connect: ${Sql.error_text(e)}")
-	if (Str.inspect(e).contains("CapacityExhausted")) text(503, "busy, try again") else text(500, "internal error")
+	match e {
+		Connection(why) if why.contains("CapacityExhausted") => text(503, "busy, try again")
+		_ => text(500, "internal error")
+	}
 }
 
 # snippet end: respond

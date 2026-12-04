@@ -65,7 +65,7 @@ main! = |args| MigrateCli.main!(
 				database: env!("PGDATABASE", "shop"),
 				password: env!("PGPASSWORD", ""),
 			}
-			Sql.connect!(PgCli.driver(config)).map_err(|Db(e)| Str.inspect(e))
+			Sql.connect!(PgCli.driver(config)).map_err(|Db(e)| Sql.error_text(e))
 		},
 	},
 )

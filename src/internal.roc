@@ -19,6 +19,7 @@ package
 		Render,
 		Schema,
 		Shift,
+		Sort,
 		Sql,
 		Sqlite,
 		Translate,
