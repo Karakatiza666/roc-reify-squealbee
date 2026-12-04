@@ -5,7 +5,7 @@
 #   python3 -I tests/relay_mysql.py BINARY my
 #   python3 -I tests/relay_mssql.py BINARY ms
 #
-# An app of its own, not a mode of tests/e2e/cli.roc: four more dialects'
+# An app of its own, not a mode of the cli apps (tests/e2e/cli_*.roc): four more dialects'
 # statements there push that build past the 600 s cap of one local job.
 # PostgreSQL reads a nested list through its own driver in the shop example
 # (`Shop.orders_of`, tests/shop_http.py).

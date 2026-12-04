@@ -1,6 +1,6 @@
 # List columns (PostgreSQL arrays) read back through the driver of basic-cli
 # (`PgCli`), 03 R300. A small app of its own, so that its build stays short
-# next to tests/e2e/cli.roc.
+# next to the cli apps (tests/e2e/cli_*.roc).
 #
 #   arrays     PostgreSQL at PGHOST:PGPORT (PGUSER, PGPASSWORD): the
 #              database sqlb_arrays, made again

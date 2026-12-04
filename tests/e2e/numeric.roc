@@ -1,6 +1,6 @@
 # `Sql.Numeric` on PostgreSQL through the driver of basic-cli (`PgCli`), 03
 # R298, R299. A small app of its own, so that its build stays short next to
-# tests/e2e/cli.roc.
+# the cli apps (tests/e2e/cli_*.roc).
 #
 #   numeric    PostgreSQL at PGHOST:PGPORT (PGUSER, PGPASSWORD): the
 #              database sqlb_numeric, made again

@@ -1,7 +1,7 @@
 # At most one row (`ready_single`, 03 R297), raw rows (`Sql.Unchecked.rows`,
 # R301) and the reply check of `Sql.Unchecked.query` (R302) on a real engine.
 # A small app of its own, so that its build stays short next to
-# tests/e2e/cli.roc.
+# the cli apps (tests/e2e/cli_*.roc).
 #
 #   rows lite    SQLite in memory (basic-cli's): no reply columns, so only
 #                duplicate names are checked, and an empty reply has no columns

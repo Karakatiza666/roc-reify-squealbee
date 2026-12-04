@@ -1,6 +1,6 @@
 # Which key of the schema a unique violation names, on each engine (03 R270,
 # R271; tests/e2e/Uniques.roc). A small app of its own, so that its build
-# stays short next to tests/e2e/cli.roc.
+# stays short next to the cli apps (tests/e2e/cli_*.roc).
 #
 #   uniques lite    SQLite in memory (basic-cli's)
 #   uniques pg      PostgreSQL at PGHOST:PGPORT (PGUSER, PGPASSWORD): the
