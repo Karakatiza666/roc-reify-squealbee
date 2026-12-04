@@ -463,7 +463,7 @@ lite_new_config = Sqlite.config([Sqlite.json1, Sqlite.right_join])
 LiteNew : Sql.Db(LiteNewApp, Sqlite.Caps({ json1 : {}, right_join : {} }))
 
 rendered : Str, Sql.Prepared(Sql.Db(d, c), out) -> Case.R where [d.Sql.Dialect]
-rendered = |target, p| { target, steps: p.to_sql().map_err(|Db(e)| e), inputs: p.inputs(), params: p.params() ?? [] }
+rendered = |target, p| { target, steps: p.to_sql(), inputs: p.inputs(), params: p.params() ?? [] }
 
 pg : Sql.Prepared(Pg, out) -> Case.R
 pg = |p| rendered("postgres", p)
@@ -1814,7 +1814,7 @@ same = |a, b| match (a.steps, b.steps) {
 sql_text : Case.R -> Str
 sql_text = |r| match r.steps {
 	Ok(xs) => Str.join_with(xs.map(|s| s.sql), "; ")
-	Err(e) => "ERROR ${Str.inspect(e)}"
+	Err(Db(e)) => "ERROR ${Str.inspect(e)}"
 }
 
 # `a > b` and `b < a`.
@@ -1959,13 +1959,13 @@ expect match pg(joined_search_all({}).filter(titled_red({})).ready()).steps {
 joined_min = |m| Sql.from(people({})).left_join(teams({}), |p, t| p.?team == Ok(t.id)).select(|(p, _)| card(p)).clause(|c| keep_min(c, m))
 
 expect match pg(cards({}).dynamic().filter(joined_min(3)).ready()).steps {
-	Err(Unsupported(why)) => why.contains("another query")
+	Err(Db(Unsupported(why))) => why.contains("another query")
 	_ => Bool.False
 }
 
 # A limit that the engines cannot bind (above the largest I64) is a bind error.
 expect match pg(cards({}).dynamic().limit(18_446_744_073_709_551_615).ready()).steps {
-	Err(Bind(_)) => Bool.True
+	Err(Db(Bind(_))) => Bool.True
 	_ => Bool.False
 }
 
