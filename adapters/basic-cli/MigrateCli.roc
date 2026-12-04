@@ -221,9 +221,9 @@ renamed = |planned, options| {
 	options.renames.fold_try(tabled, |acc, (table, from, to)| acc.renaming(table, from, to)).map_err(db_text)
 }
 
-## The text of a database error, as the tool printed it before the tag (03 R492).
+## The text of a database error (`Sql.error_text`, 03 R496).
 db_text : [Db(Sql.Error)] -> Str
-db_text = |Db(e)| Str.inspect(e)
+db_text = |Db(e)| Sql.error_text(e)
 
 ## Whether the snapshot is the schema, and the module lists the folder's files.
 check! : MigrateCli.Tool(Sql.Db(d, c)) => Try({}, Str) where [d.Sql.Dialect]
@@ -242,7 +242,7 @@ checked = |result| match result {
 	Ok(agreed) if agreed.pending_drops.is_empty() => Ok("ok: the snapshot is the schema")
 	Ok(agreed) => Ok("ok: the snapshot is the schema; kept and not in the schema: ${Str.join_with(agreed.pending_drops, ", ")}")
 	Err(Db(Migration({ problem: Unplanned(statements), .. }))) => Err("the schema has changes that no file has; run `plan`:\n${Str.join_with(statements, "\n")}")
-	Err(Db(e)) => Err(Str.inspect(e))
+	Err(Db(e)) => Err(Sql.error_text(e))
 }
 
 ## Writes the module again from the folder's files.
@@ -340,7 +340,7 @@ import! = |tool, path, rest| {
 			}
 			Err(Db(e)) => {
 				conn.close!()
-				return Err("the catalog: ${Str.inspect(e)}")
+				return Err("the catalog: ${Sql.error_text(e)}")
 			}
 		}
 	}
@@ -397,7 +397,7 @@ adopt! = |tool, name, rest| {
 		Ok(d) => d
 		Err(Db(e)) => {
 			conn.close!()
-			return Err(Str.inspect(e))
+			return Err(Sql.error_text(e))
 		}
 	}
 	split = Sql.kept_drift(drift, [])

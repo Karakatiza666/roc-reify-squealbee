@@ -58,11 +58,11 @@ init! = || {
 		password: env!("PGPASSWORD", ""),
 	}
 	conn : Sql.Conn(Shop.Pg)
-	conn = Sql.connect!(PgServer.driver(pg)) ? |Db(e)| Exit(say!("cannot connect: ${Str.inspect(e)}"))
-	files = Migrations.all ? |Db(e)| Exit(say!("a migration file: ${Str.inspect(e)}"))
-	applied = conn.migrate!(files) ? |Db(e)| Exit(say!("the migrations failed: ${Str.inspect(e)}"))
+	conn = Sql.connect!(PgServer.driver(pg)) ? |Db(e)| Exit(say!("cannot connect: ${Sql.error_text(e)}"))
+	files = Migrations.all ? |Db(e)| Exit(say!("a migration file: ${Sql.error_text(e)}"))
+	applied = conn.migrate!(files) ? |Db(e)| Exit(say!("the migrations failed: ${Sql.error_text(e)}"))
 	# A default or check that `verify!` cannot read is not drift (`kept_drift`).
-	drift = conn.verify!(Shop.schema).map_ok(|ds| Sql.kept_drift(ds, []).other) ? |Db(e)| Exit(say!("cannot read the schema: ${Str.inspect(e)}"))
+	drift = conn.verify!(Shop.schema).map_ok(|ds| Sql.kept_drift(ds, []).other) ? |Db(e)| Exit(say!("cannot read the schema: ${Sql.error_text(e)}"))
 	conn.close!()
 	if !drift.is_empty() {
 		return Err(Exit(say!("the database differs from the schema: ${Str.join_with(drift.map(Sql.drift_text), "; ")}")))
@@ -228,7 +228,10 @@ client_fault = |e| match (Sql.unique_columns(Shop.schema, e), e) {
 unavailable! : Sql.Error => (U16, Str)
 unavailable! = |e| {
 	_ = Stderr.line!("cannot connect: ${Sql.error_text(e)}")
-	if (Str.inspect(e).contains("CapacityExhausted")) (503, problem("busy, try again")) else (500, problem("internal error"))
+	match e {
+		Connection(why) if why.contains("CapacityExhausted") => (503, problem("busy, try again"))
+		_ => (500, problem("internal error"))
+	}
 }
 
 problem : Str -> Str

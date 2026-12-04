@@ -42,7 +42,7 @@ top_ms = |min| Sql.from(users({})).filter(|u| u.score >= min).order_by(|u| u.sco
 text : Try(List(Sql.Step), [Db(Sql.Error)]) -> Str
 text = |steps| match steps {
 	Ok(xs) => Str.join_with(xs.map(|x| x.sql), "\n")
-	Err(Db(e)) => "error: ${Str.inspect(e)}"
+	Err(Db(e)) => "error: ${Sql.error_text(e)}"
 }
 
 expect text(top_duck(5).to_sql()) == "SELECT \"t1\".\"name\" AS \"value\" FROM \"users\" AS \"t1\" WHERE ($1::BIGINT <= \"t1\".\"score\") ORDER BY \"t1\".\"score\" DESC LIMIT 10"

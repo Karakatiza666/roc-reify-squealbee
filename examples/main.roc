@@ -186,7 +186,7 @@ show : Str, Try(List(Sql.Step), [Db(Sql.Error)]) -> Str
 show = |dialect, steps| {
 	text = match steps {
 		Ok(xs) => Str.join_with(xs.map(|x| if (x.sql.ends_with(";")) x.sql else "${x.sql};"), "\n")
-		Err(Db(e)) => "error: ${Str.inspect(e)}"
+		Err(Db(e)) => "error: ${Sql.error_text(e)}"
 	}
 	"-- ${dialect}\n${text}\n"
 }
