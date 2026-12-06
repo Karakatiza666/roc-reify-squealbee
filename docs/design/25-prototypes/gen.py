@@ -528,6 +528,190 @@ main! = |_| {
 	Ok({})
 }
 '''),
+    'p24_nested_reflection': ('''# P24 (positive, a finding): `Code.proxy` of the inferred `new` one call
+# deeper. `outer` binds `new` by rule B and passes it to `inner`, a generic
+# function of today's shape that reflects its own `new`. p20 showed the
+# package's `Sql.insert`, called this way, write the column `id` as
+# `DEFAULT`: its reflected insert type had `id`.
+# Expected: prints what each level reflects.''', '''
+Table3(db, row, new) :: { name : Str }
+
+inner : Table3(db, row, new), Code(new) -> Str
+inner = |Table3.(t), _code| {
+	p : Code.Proxy(new)
+	p = Code.proxy()
+	"${t.name} inner: ${shown(Code.ty_of(p))}"
+}
+
+outer : Table(db, { id : k, ..new }), Code(new) -> Str
+outer = |Table.(t), code| {
+	p : Code.Proxy(new)
+	p = Code.proxy()
+	same : Table3(db, { id : k, ..new }, new)
+	same = Table3.({ name: t.name })
+	"outer: ${shown(Code.ty_of(p))}; ${inner(same, code)}"
+}
+
+## The same, with the type of `new` passed down as a proxy value.
+inner_p : Code.Proxy(new) -> Str
+inner_p = |p| "inner_p: ${shown(Code.ty_of(p))}"
+
+outer_p : Table(db, { id : k, ..new }), Code(new) -> Str
+outer_p = |Table.(_t), _code| {
+	p : Code.Proxy(new)
+	p = Code.proxy()
+	inner_p(p)
+}
+
+## The fix that needs no `new` reflection: the row's type, less `id`.
+outer_row : Table(db, { id : k, ..new }), Code(new) -> Str
+outer_row = |Table.(_t), _code| {
+	p : Code.Proxy({ id : k, ..new })
+	p = Code.proxy()
+	kept = fields(Code.ty_of(p)).drop_if(|f| f.name == "id").map(|f| f.shown)
+	"outer_row: { ${Str.join_with(kept, ", ")} }"
+}
+
+Order : { id : I64, customer : I64, qty : I64, note ?: Str }
+
+orders : Table(Pg, Order)
+orders = Table.({ name: "orders" })
+
+main! = |_| {
+	echo!("${outer(orders, { customer: 1, qty: 2 })}\\n")
+	echo!("${outer_p(orders, { customer: 1, qty: 2 })}\\n")
+	echo!("${outer_row(orders, { customer: 1, qty: 2 })}\\n")
+	Ok({})
+}
+'''),
+    'p25_reflection_method_or_function': ('''# P25 (positive, a finding): what `Code.proxy` of the rule-B `new` reflects,
+# by the form of the call. The method `insert_new` of the prelude, called as
+# a method and as `Table.insert_new(..)`, and a top-level function with the
+# same type and body, called as a function. p24 and p19 (top-level
+# functions) reflected the whole row, `id` too; p01 and p02 (the method)
+# reflected the row without `id`.
+# Expected: prints what each form reflects.''', '''
+insert_new_fn : Table(db, { id : k, ..new }), Code(new) -> Str
+insert_new_fn = |Table.(t), _code| {
+	p : Code.Proxy(new)
+	p = Code.proxy()
+	"${t.name} insert_new_fn: ${shown(Code.ty_of(p))}"
+}
+
+Order : { id : I64, customer : I64, qty : I64, note ?: Str }
+
+orders : Table(Pg, Order)
+orders = Table.({ name: "orders" })
+
+main! = |_| {
+	echo!("method call:    ${orders.insert_new({ customer: 1, qty: 2 })}\\n")
+	echo!("qualified call: ${Table.insert_new(orders, { customer: 1, qty: 2 })}\\n")
+	echo!("function call:  ${insert_new_fn(orders, { customer: 1, qty: 2 })}\\n")
+	Ok({})
+}
+'''),
+    'p26_reflection_function_only': ('''# P26 (positive, a finding): p25's top-level function alone in its file,
+# with no method `insert_new` called anywhere (the specialization of one
+# cannot be shared with the other).
+# Expected: prints what the function reflects.''', '''
+insert_new_fn : Table(db, { id : k, ..new }), Code(new) -> Str
+insert_new_fn = |Table.(t), _code| {
+	p : Code.Proxy(new)
+	p = Code.proxy()
+	"${t.name} insert_new_fn: ${shown(Code.ty_of(p))}"
+}
+
+Order : { id : I64, customer : I64, qty : I64, note ?: Str }
+
+orders : Table(Pg, Order)
+orders = Table.({ name: "orders" })
+
+main! = |_| {
+	echo!("function call:  ${insert_new_fn(orders, { customer: 1, qty: 2 })}\\n")
+	Ok({})
+}
+'''),
+    'p27_remover_reflection_forms': ('''# P27 (positive, a finding): p25's question for the remover lambda. The
+# methods `insert_without` and `keyed` of the prelude, each called as a
+# method and as a qualified function (`Table.insert_without(..)`).
+# Expected: prints what each form reflects.''', '''
+Order : { order_id : I64, customer : I64, qty : I64, note ?: Str }
+
+orders : Table(Pg, Order)
+orders = Table.({ name: "orders" })
+
+by_method = orders.keyed(|{ order_id: _, ..r }| r)
+
+by_function = Table.keyed(orders, |{ order_id: _, ..r }| r)
+
+main! = |_| {
+	echo!("method call:    ${orders.insert_without(|{ order_id: _, ..r }| r, { customer: 1, qty: 2, note: "n" })}\\n")
+	echo!("qualified call: ${Table.insert_without(orders, |{ order_id: _, ..r }| r, { customer: 1, qty: 2, note: "n" })}\\n")
+	echo!("keyed, method:   ${by_method.insert({ customer: 1, qty: 2 })}\\n")
+	echo!("keyed, function: ${by_function.insert({ customer: 1, qty: 2 })}\\n")
+	echo!("keyed, qualified insert: ${Keyed.insert(by_method, { customer: 1, qty: 2 })}\\n")
+	Ok({})
+}
+'''),
+    'p28_no_id_function_form': ('''# P28 (negative): p06 in the form of a function call, as `Sql.insert_new(t, x)`
+# would be: a composite-key table with no `id`.
+# Expected: a type error at the call.''', '''
+insert_new_fn : Table(db, { id : k, ..new }), Code(new) -> Str
+insert_new_fn = |Table.(t), _code| t.name
+
+Line : { order : I64, line : I64, qty : I64 }
+
+lines : Table(Pg, Line)
+lines = Table.({ name: "lines" })
+
+main! = |_| {
+	echo!(insert_new_fn(lines, { order: 1, line: 1, qty: 2 }))
+	Ok({})
+}
+'''),
+    'p29_missing_function_form': ('''# P29 (negative): p03 in the form of a function call.
+# Expected: a type error at the record.''', '''
+insert_new_fn : Table(db, { id : k, ..new }), Code(new) -> Str
+insert_new_fn = |Table.(t), _code| t.name
+
+Order : { id : I64, customer : I64, qty : I64, note ?: Str }
+
+orders : Table(Pg, Order)
+orders = Table.({ name: "orders" })
+
+main! = |_| {
+	echo!(insert_new_fn(orders, { customer: 1 }))
+	Ok({})
+}
+'''),
+    'p30_value_of_new': ('''# P30 (positive, a check of p25's finding): does the function form also
+# get the value of `new` wrong, or only its reflection? A rule-B function
+# that reads its `new` value (`Str.inspect`), called as a function and as
+# a method; and `Code.proxy` beside it.
+# Expected: the same text from both forms.''', '''
+inspect_new : Table(db, { id : k, ..new }), new -> Str
+inspect_new = |Table.(_t), value| {
+	p : Code.Proxy(new)
+	p = Code.proxy()
+	"${Str.inspect(value)} reflected as ${shown(Code.ty_of(p))}"
+}
+
+Holder := [Holder].{
+	inspect_new_m : Holder, Table(db, { id : k, ..new }), new -> Str
+	inspect_new_m = |_, t, value| inspect_new(t, value)
+}
+
+Order : { id : I64, customer : I64, qty : I64, note ?: Str }
+
+orders : Table(Pg, Order)
+orders = Table.({ name: "orders" })
+
+main! = |_| {
+	echo!("function: ${inspect_new(orders, { customer: 1, qty: 2, note: "n" })}\\n")
+	echo!("method:   ${Holder.Holder.inspect_new_m(orders, { customer: 3, qty: 4, note: "m" })}\\n")
+	Ok({})
+}
+'''),
 }
 
 for name, (comment, body) in CASES.items():
