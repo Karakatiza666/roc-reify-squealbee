@@ -2,12 +2,12 @@
 # Builds the release bundle: OUT/<hash>.tar.zst (default OUT: .tmp/bundle).
 # The package has no dependencies, so its bundle needs no URL. Prints the
 # bundle's path and its release URL under URL_BASE (default: the GitHub
-# release of VERSION, 0.0.2).
+# release of VERSION, 0.0.3).
 # Usage, from anywhere: ROC=/path/to/roc scripts/bundle.sh [OUT]
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 cd "$ROOT"
-VERSION="${VERSION:-0.0.2}"
+VERSION="${VERSION:-0.0.3}"
 URL_BASE="${URL_BASE:-https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$VERSION}"
 out="$(mkdir -p "${1:-$ROOT/.tmp/bundle}" && cd "${1:-$ROOT/.tmp/bundle}" && pwd)"
 find "$out" -maxdepth 1 -name '*.tar.zst' -delete

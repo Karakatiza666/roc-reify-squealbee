@@ -1,5 +1,5 @@
 app [main!] {
-	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.2/basic-cli-6HRLWbT9b963PMLEKA7gDXF2vEAHeyeLpkNLDztwr6a9.tar.zst",
+	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.3/basic-cli-EfTwpvenPsez96EZXfkWAEvcC2ZgHx4gu36WJEa3vzFE.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.2/squealbee-A9wZBkVR37LPdLDbXgwpjGSkx285pmR9ZNpJefZaVUp8.tar.zst",
+	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.3/squealbee-9UUuDjyRByeuM2LSeZvj5U3iKhUZq9FD7rps96LKuiyu.tar.zst",
 }
