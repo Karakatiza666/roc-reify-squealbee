@@ -2,7 +2,7 @@
 
 PostgreSQL's frontend/backend protocol (version 3) in pure Roc. The package imports no platform: your code gives it a byte stream (a TCP connection of basic-cli, basic-webserver or another platform), and the package logs in, sends statements and reads their results.
 
-Version 0.0.3.
+Version 0.0.4.
 
 ## Known limits
 
@@ -147,7 +147,7 @@ Set `ROC` to the compiler. Each compiler run is capped (`scripts/capped.sh`: 16 
 
 ## Release bundle
 
-`scripts/bundle.sh [OUT]` writes `OUT/<hash>.tar.zst` (default `.tmp/bundle/`) and prints its URL under `URL_BASE` (default `https://github.com/Karakatiza666/roc-postgres-wire/releases/download/0.0.3`). Upload the file to that release. The package has no dependencies, so its bundle names no other URL.
+`scripts/bundle.sh [OUT]` writes `OUT/<hash>.tar.zst` (default `.tmp/bundle/`) and prints its URL under `URL_BASE` (default `https://github.com/Karakatiza666/roc-postgres-wire/releases/download/0.0.4`). Upload the file to that release. The package has no dependencies, so its bundle names no other URL.
 
 ## License
 
