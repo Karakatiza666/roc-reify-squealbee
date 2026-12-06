@@ -16,7 +16,7 @@ Db : Sql.Db(Exact, Postgres.Caps({}))
 
 Order : { id : I64, price : Sql.Numeric, count : Sql.Numeric }
 
-orders : Sql.Table(Db, Order, { price : Sql.Numeric, count : Sql.Numeric })
+orders : Sql.Table(Db, Order)
 orders = Sql.table("orders")
 
 above : Sql.Numeric -> Sql.Prepared(Db, List(I64))

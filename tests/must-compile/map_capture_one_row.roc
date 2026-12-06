@@ -8,9 +8,7 @@ Pg : Postgres.Db({})
 
 Post : { id : I64, author : I64, title : Str, score : I32 }
 
-NewPost : { author : I64, title : Str, score : I32 }
-
-posts : Sql.Table(Pg, Post, NewPost)
+posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
 by_id : I64 -> Sql.Prepared(Pg, Try(Post, [NotFound]))

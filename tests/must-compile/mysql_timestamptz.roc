@@ -9,7 +9,7 @@ My : Mysql.Db({})
 
 Item : { id : I64, at : Sql.Timestamp }
 
-items : Sql.Table(My, Item, { at : Sql.Timestamp })
+items : Sql.Table(My, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(My)

@@ -9,12 +9,12 @@ Pg : Postgres.Db({})
 
 Post : { id : I64, author : I64, title : Str, score : I32 }
 
-NewPost : { author : I64, title : Str, score : I32 }
-
-posts : Sql.Table(Pg, Post, NewPost)
+posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
+post_new = posts.without(|{ id: _, ..r }| r)
+
 copy : Sql.Prepared(Pg, I64)
-copy = Sql.insert_from(posts, Sql.from(posts).select(|p| { author: p.author, title: p.title, score: p.score })).returning_one(|r| r.id).ready()
+copy = post_new.insert_from(Sql.from(posts).select(|p| { author: p.author, title: p.title, score: p.score })).returning_one(|r| r.id).ready()
 
 main! = |_args| Ok({})

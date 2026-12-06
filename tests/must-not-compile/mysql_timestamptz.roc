@@ -10,7 +10,7 @@ My : Mysql.Db({})
 
 Item : { id : I64, at : Postgres.Timestamptz }
 
-items : Sql.Table(My, Item, { at : Postgres.Timestamptz })
+items : Sql.Table(My, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(My)

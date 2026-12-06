@@ -1,4 +1,4 @@
-no_on_conflict.roc:20:10
+no_on_conflict.roc:18:10
 type mismatch
 on_conflict: {}
-Sql.Insert(Sql.Db(Sqlite.Plain, { returning: {}, savepoints: {}, sqlite: {} }), Person)
+Sql.Insert(Sql.Db(Sqlite.Plain, { returning: {}, savepoints: {}, sqlite: {} }), { id: I64, name: Str })

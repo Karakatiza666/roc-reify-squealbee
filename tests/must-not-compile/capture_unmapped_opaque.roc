@@ -20,7 +20,7 @@ Cents :: { n : I64 }.{
 
 Order : { id : I64, total : I64 }
 
-orders : Sql.Table(Pg, Order, Order)
+orders : Sql.Table(Pg, Order)
 orders = Sql.table("orders")
 
 q : Cents -> Sql.Prepared(Pg, List({ id : I64, least : Cents }))

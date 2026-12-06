@@ -10,13 +10,13 @@ Post : { id : I64, author : I64, title : Str, score : I32 }
 
 NewPost : { author : I64, title : Str, score : I32 }
 
-posts : Sql.Table(Pg, Post, NewPost)
+posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
 add : NewPost -> Sql.Prepared(Pg, I64)
-add = |p| Sql.insert(posts, p).on_conflict(|r| r.title, |old, new| { ..old, score: new.score }).returning_one(|r| r.id).ready()
+add = |p| Sql.insert_new(posts, p).on_conflict(|r| r.title, |old, new| { ..old, score: new.score }).returning_one(|r| r.id).ready()
 
 add_new : NewPost -> Sql.Prepared(Pg, List(I64))
-add_new = |p| Sql.insert(posts, p).on_conflict_ignore(|r| r.title).returning(|r| r.id).ready()
+add_new = |p| Sql.insert_new(posts, p).on_conflict_ignore(|r| r.title).returning(|r| r.id).ready()
 
 main! = |_args| Ok({})

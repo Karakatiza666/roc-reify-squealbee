@@ -34,7 +34,7 @@ MyMoods : Sql.Db(MoodDialect, Mysql.Caps({ native_types : {} }))
 
 Feeling : { id : I64, mood : Mood, plain : [Calm, Happy] }
 
-feelings : Sql.Table(MyMoods, Feeling, { mood : Mood, plain : [Calm, Happy] })
+feelings : Sql.Table(MyMoods, Feeling)
 feelings = Sql.table("feelings")
 
 feelings_def : Sql.Defined(MyMoods)
@@ -44,7 +44,7 @@ by_mood : Mood -> Sql.Prepared(MyMoods, List(I64))
 by_mood = |m| Sql.from(feelings).filter(|f| f.mood == m).select(|f| f.id).ready()
 
 add_feeling : Mood -> Sql.Prepared(MyMoods, Sql.Written)
-add_feeling = |m| Sql.insert(feelings, { mood: m, plain: Happy }).ready()
+add_feeling = |m| Sql.insert_new(feelings, { mood: m, plain: Happy }).ready()
 
 sqls : Sql.Prepared(MyMoods, out) -> List(Str)
 sqls = |p| match p.to_sql() {

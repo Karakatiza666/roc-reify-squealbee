@@ -13,10 +13,10 @@ Account : { id : I64, email : Str }
 
 Entry : { id : I64, account : I64 }
 
-accounts : Sql.Table(Duck, Account, { email : Str })
+accounts : Sql.Table(Duck, Account)
 accounts = Sql.table("accounts")
 
-entries : Sql.Table(Duck, Entry, { account : I64 })
+entries : Sql.Table(Duck, Entry)
 entries = Sql.table_in("app", "entries")
 
 schema : List(Sql.Defined(Duck))

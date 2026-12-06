@@ -14,10 +14,10 @@ User : { id : I64, name : Str, pinned ?: I64 }
 
 Post : { id : I64, author : I64 }
 
-users : Sql.Table(Pg, User, { name : Str })
+users : Sql.Table(Pg, User)
 users = Sql.table("users")
 
-posts : Sql.Table(Pg, Post, { author : I64 })
+posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
 snapshot : Str

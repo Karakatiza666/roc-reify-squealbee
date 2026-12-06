@@ -1,3 +1,0 @@
-schema_new_not_in_row.roc:19:1
-compile time crash
-schema refused: the table `items`: the insert type has the field `nick`, which is not a column of the row type

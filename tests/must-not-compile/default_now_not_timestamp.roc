@@ -9,9 +9,7 @@ Pg : Postgres.Db({})
 
 Event : { id : I64, name : Str, at : Sql.Timestamp }
 
-NewEvent : { name : Str, at ?: Sql.Timestamp }
-
-events : Sql.Table(Pg, Event, NewEvent)
+events : Sql.Table(Pg, Event)
 events = Sql.table("events")
 
 schema : List(Sql.Defined(Pg))

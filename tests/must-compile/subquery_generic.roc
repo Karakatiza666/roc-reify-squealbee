@@ -15,10 +15,10 @@ Person : { id : I64, name : Str, team : I64, score : I64 }
 
 Team : { id : I64, title : Str }
 
-people : {} -> Sql.Table(db, Person, Person)
+people : {} -> Sql.Table(db, Person)
 people = |{}| Sql.table("people")
 
-teams : {} -> Sql.Table(db, Team, Team)
+teams : {} -> Sql.Table(db, Team)
 teams = |{}| Sql.table("teams")
 
 busy = |min| Sql.from(teams({})).filter_with(|s, t| people({}).rows(s).any(|p| p.team == t.id and p.score > min)).select(|t| { title: t.title }).ready()

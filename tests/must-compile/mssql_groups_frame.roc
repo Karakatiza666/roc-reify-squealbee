@@ -8,9 +8,7 @@ Ms : Mssql.Db({})
 
 Person : { id : I64, name : Str, team : Try(I64, [Null]) }
 
-NewPerson : { name : Str, team : Try(I64, [Null]) }
-
-people : Sql.Table(Ms, Person, NewPerson)
+people : Sql.Table(Ms, Person)
 people = Sql.table("people")
 
 q : {} -> Sql.Prepared(Ms, List({ id : I64, ties : I64 }))

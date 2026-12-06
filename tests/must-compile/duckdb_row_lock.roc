@@ -9,7 +9,7 @@ Duck : Duckdb.Db({})
 
 Person : { id : I64, name : Str }
 
-people : Sql.Table(Duck, Person, Person)
+people : Sql.Table(Duck, Person)
 people = Sql.table("people")
 
 unlocked : Sql.Prepared(Duck, List(Person))

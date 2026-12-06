@@ -12,7 +12,7 @@ Lite : Sqlite.Db({})
 
 Order : { id : I64, total : Sql.Numeric }
 
-orders : Sql.Table(Pg, Order, { total : Sql.Numeric })
+orders : Sql.Table(Pg, Order)
 orders = Sql.table("orders")
 
 above : Sql.Numeric -> Sql.Prepared(Pg, List(I64))

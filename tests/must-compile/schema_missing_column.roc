@@ -3,18 +3,18 @@ app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres
-import sql.Sqlite
 
 Pg : Postgres.Db({})
 
-Lite : Sqlite.Db({})
-
 Item : { id : I64, name : Str, active : Bool }
 
-items : Sql.Table(Pg, Item, { name : Str })
+items : Sql.Table(Pg, Item)
 items = Sql.table("items")
 
+item_new : Sql.Into(Pg, Item, { name : Str })
+item_new = items.into()
+
 items_def : Sql.Defined(Pg)
-items_def = items.define().identity(|i| i.id).default(|i| i.active, Bool.True).done()
+items_def = items.define().identity(|i| i.id).default(|i| i.active, Bool.True).insert_type(item_new).done()
 
 main! = |_args| Ok({})

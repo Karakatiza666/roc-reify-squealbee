@@ -36,7 +36,7 @@ app_config = Mssql.config([Postgres.native_types([Postgres.native_type(mood_type
 
 Ms : Sql.Db(App, Mssql.Caps({ native_types : {} }))
 
-feelings : Sql.Table(Ms, { id : I64, mood : Mood }, { mood : Mood })
+feelings : Sql.Table(Ms, { id : I64, mood : Mood })
 feelings = Sql.table("feelings")
 
 expect Sql.config_of(feelings).capabilities().contains("native_types")

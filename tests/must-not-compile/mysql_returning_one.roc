@@ -9,12 +9,10 @@ My : Mysql.Db({})
 
 Post : { id : I64, author : I64, title : Str, score : I32 }
 
-NewPost : { author : I64, title : Str, score : I32 }
-
-posts : Sql.Table(My, Post, NewPost)
+posts : Sql.Table(My, Post)
 posts = Sql.table("posts")
 
 add : Sql.Prepared(My, I64)
-add = Sql.insert(posts, { author: 1, title: "a", score: 0 }).returning_one(|p| p.id).ready()
+add = Sql.insert_new(posts, { author: 1, title: "a", score: 0 }).returning_one(|p| p.id).ready()
 
 main! = |_args| Ok({})

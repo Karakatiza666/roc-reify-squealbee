@@ -10,7 +10,7 @@ Ms : Mssql.Db({})
 
 Order : { id : I64, total : Sql.Numeric }
 
-orders : Sql.Table(Ms, Order, { total : Sql.Numeric })
+orders : Sql.Table(Ms, Order)
 orders = Sql.table("orders")
 
 orders_def : Sql.Defined(Ms)

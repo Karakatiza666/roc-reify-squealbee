@@ -10,13 +10,16 @@ Code : { id : I64, code : Str, n : I64 }
 
 NewCode : { code : Str, n ?: I64 }
 
-codes : Sql.Table(Duck, Code, NewCode)
+codes : Sql.Table(Duck, Code)
 codes = Sql.table("codes")
+
+code_new : Sql.Into(Duck, Code, NewCode)
+code_new = codes.into()
 
 rows : List(NewCode)
 rows = [{ code: "a", n: 1 }, { code: "b", n: 2 }]
 
 q : {} -> Sql.Prepared(Duck, Sql.Written)
-q = |{}| Sql.insert_many(codes, rows).on_conflict(|c| c.code, |old, new| { ..old, n: old.n + new.n }).ready()
+q = |{}| code_new.insert_many(rows).on_conflict(|c| c.code, |old, new| { ..old, n: old.n + new.n }).ready()
 
 main! = |_args| Ok({})

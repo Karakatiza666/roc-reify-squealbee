@@ -11,7 +11,7 @@ Pg : Postgres.Db({})
 
 Item : { id : I64, name : Str }
 
-items : Sql.Table(Pg, Item, Item)
+items : Sql.Table(Pg, Item)
 items = Sql.table("items")
 
 by_id : I64 -> Sql.Prepared(Pg, List(Item))

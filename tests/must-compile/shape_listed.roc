@@ -20,10 +20,10 @@ app_config = Postgres.config_with([audit], [Sql.shape(users), Sql.shape(posts)])
 
 Pg : Sql.Db(App, Postgres.Caps({ audit : {} }))
 
-users : Sql.Table(Pg, { id : I64, name : Str }, { name : Str })
+users : Sql.Table(Pg, { id : I64, name : Str })
 users = Sql.table("users")
 
-posts : Sql.Table(Pg, { id : I64, title : Str }, { title : Str })
+posts : Sql.Table(Pg, { id : I64, title : Str })
 posts = Sql.table("posts")
 
 schema : List(Sql.Defined(Pg))

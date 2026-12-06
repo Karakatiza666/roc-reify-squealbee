@@ -1,0 +1,4 @@
+insert_new_missing_field.roc:16:33
+type mismatch
+{ customer: I64, note ?: Str, qty: I64 }
+This record is missing these fields:

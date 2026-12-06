@@ -13,7 +13,7 @@ Ms : Mssql.Db({})
 
 Item : { id : I64, tags : List(Str) }
 
-items : Sql.Table(Ms, Item, { tags : List(Str) })
+items : Sql.Table(Ms, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(Ms)

@@ -13,7 +13,7 @@ Pg : Postgres.Db({})
 
 Post : { id : I64, author : I64, title : Str, score : I32 }
 
-posts : Sql.Table(Pg, Post, Post)
+posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
 mine : Sql.Query(Pg, Post), I64 -> Sql.Query(Pg, Post)

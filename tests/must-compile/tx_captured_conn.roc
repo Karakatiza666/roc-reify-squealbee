@@ -11,7 +11,7 @@ Lite : Sqlite.Db({})
 
 Person : { id : I64, name : Str }
 
-people : Sql.Table(Lite, Person, Person)
+people : Sql.Table(Lite, Person)
 people = Sql.table("people")
 
 remove : I64 -> Sql.Prepared(Lite, Sql.Written)

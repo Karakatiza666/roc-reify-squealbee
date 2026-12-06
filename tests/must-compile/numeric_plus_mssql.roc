@@ -10,7 +10,7 @@ Ms : Mssql.Db({})
 
 Order : { id : I64, price : Sql.Numeric, fee : Sql.Numeric }
 
-orders : Sql.Table(Ms, Order, { price : Sql.Numeric, fee : Sql.Numeric })
+orders : Sql.Table(Ms, Order)
 orders = Sql.table("orders")
 
 above : Sql.Numeric -> Sql.Prepared(Ms, List(I64))

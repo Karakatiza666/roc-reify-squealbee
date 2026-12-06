@@ -12,12 +12,10 @@ Lite : Sqlite.Db({})
 
 Person : { id : I64, name : Str, score : I64, team ?: I64 }
 
-NewPerson : { name : Str, score : I64, team ?: I64 }
-
-people : Sql.Table(Pg, Person, NewPerson)
+people : Sql.Table(Pg, Person)
 people = Sql.table("people")
 
 q : {} -> Sql.Prepared(Pg, Sql.Written)
-q = |{}| Sql.insert(people, { name: "x" }).ready()
+q = |{}| Sql.insert_new(people, { name: "x" }).ready()
 
 main! = |_args| Ok({})

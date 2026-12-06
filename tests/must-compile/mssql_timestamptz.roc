@@ -9,7 +9,7 @@ Ms : Mssql.Db({})
 
 Item : { id : I64, at : Sql.Timestamp }
 
-items : Sql.Table(Ms, Item, { at : Sql.Timestamp })
+items : Sql.Table(Ms, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(Ms)

@@ -9,7 +9,7 @@ Pg : Postgres.Db({})
 
 Person : { id : I64, score : I64 }
 
-people : {} -> Sql.Table(db, Person, Person)
+people : {} -> Sql.Table(db, Person)
 people = |{}| Sql.table("people")
 
 halves = |n| Sql.from(people({})).filter(|p| p.score > n).select(|p| p.id).ready()

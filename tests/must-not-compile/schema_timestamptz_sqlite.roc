@@ -12,7 +12,7 @@ Lite : Sqlite.Db({})
 
 Item : { id : I64, at : Postgres.Timestamptz }
 
-items : Sql.Table(Lite, Item, { at : Postgres.Timestamptz })
+items : Sql.Table(Lite, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(Lite)

@@ -1,0 +1,3 @@
+old_table_three_args.roc:17:14
+too many args
+The type Sql.Table expects 2 arguments, but got 3 instead.
