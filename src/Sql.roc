@@ -2249,8 +2249,9 @@ Sql :: {}.{
 
 	# -----------------------------------------------------------------------
 	# Writes (05 §3.7, §4.3, §5.5). A write starts at `Sql.insert`,
-	# `insert_many`, `insert_from`, `update`, `update_from`, `delete` or
-	# `delete_using`, and ends in `ready()`, rendered while the compiler runs
+	# `insert_new`, `insert_many`, `insert_from`, a target's (`Sql.Into`)
+	# `insert`, `insert_many` or `insert_from`, `update`, `update_from`,
+	# `delete` or `delete_using`, and ends in `ready()`, rendered while the compiler runs
 	# as a read is. The rows of an insert, when they exist only when the
 	# program runs, are written out then (`Batch`).
 
