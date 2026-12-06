@@ -1,0 +1,45 @@
+# The README example (the cut `example`), with a use site. Run: roc docs/guide/snippets/readme_example.roc
+app [] { sql: "../../../src/main.roc" }
+
+import sql.Sql
+import sql.Postgres
+
+# snippet: example
+# Type annotations are optional: the commented ones can be left out.
+Pg : Postgres.Db({})
+
+Author : { id : I64, name : Str }
+
+Post : { id : I64, author : I64, title : Str, score : I32 }
+
+# authors : Sql.Table(Pg, Author)
+authors = Sql.table("authors")
+
+posts : Sql.Table(Pg, Post)
+posts = Sql.table("posts")
+
+# top_posts : I32, U64 -> Sql.Prepared(Pg, List({ title : Str, by : Str }))
+top_posts = |min, n|
+	Sql.from(posts)
+		.join(authors, |p, a| p.author == a.id)
+		.filter(|(p, _)| p.score >= min)
+		.order_by(|(p, _)| p.score, Desc)
+		.limit(n)
+		.select(|(p, a)| { title: p.title, by: a.name })
+		.ready()
+
+# snippet end: example
+
+# The use site fixes the result type.
+query : Sql.Prepared(Pg, List({ title : Str, by : Str }))
+query = top_posts(10, 5)
+
+main! = |_args| {
+	match query.to_sql() {
+		Ok(steps) => for step in steps {
+			echo!(step.sql)
+		}
+		Err(_) => echo!("error")
+	}
+	Ok({})
+}
