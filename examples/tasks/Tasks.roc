@@ -19,12 +19,13 @@ Tasks :: [].{
 
 	Project : { id : I64, name : Str }
 
-	NewProject : { name : Str }
-
 	## `ref` is the key of the task in an outside tracker (an issue number):
 	## most tasks have none, and no two tasks have the same one.
 	Task : { id : I64, project : I64, title : Str, done : Bool, priority : I32, due ?: Sql.Date, ref ?: Str }
 
+	## A new task: the row less its key `id`, which the database makes, and
+	## with `?:` on `done` and `priority`, which an insert may leave to their
+	## defaults (`task_new`, `Def.insert_type`).
 	NewTask : { project : I64, title : Str, done ?: Bool, priority ?: I32, due ?: Sql.Date, ref ?: Str }
 
 	Tag : { task : I64, label : Str }
@@ -36,7 +37,7 @@ Tasks :: [].{
 	## The project's id, after an insert that does nothing when the name is taken.
 	ensure_project : Str -> Sql.Prepared(Tasks.Lite, (Sql.Written, Try(I64, [NotFound])))
 	ensure_project = |name|
-		Sql.insert(projects, { name: name })
+		Sql.insert_new(projects, { name: name })
 			.on_conflict_ignore(|p| p.name)
 			.ready()
 			.then(Sql.from(projects).filter(|p| p.name == name).select(|p| p.id).ready_one())
@@ -47,13 +48,13 @@ Tasks :: [].{
 
 	## A new task; its id comes back from `RETURNING`.
 	add_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, I64)
-	add_task = |task| Sql.insert(tasks, task).returning_one(|t| t.id).ready()
+	add_task = |task| task_new.insert(task).returning_one(|t| t.id).ready()
 
 	## A task from an outside tracker: a new row, or, when a task has the same
 	## `ref`, a new title and priority for it. An upsert on the `unique_index`.
 	import_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, I64)
 	import_task = |task|
-		Sql.insert(tasks, task)
+		task_new.insert(task)
 			.on_conflict(|t| t.?ref, |old, new| { ..old, title: new.title })
 			.returning_one(|t| t.id)
 			.ready()
@@ -142,13 +143,16 @@ Tasks :: [].{
 	project_count = Sql.from(projects).totals(|rows| rows.len()).ready_value()
 }
 
-projects : Sql.Table(Tasks.Lite, Tasks.Project, Tasks.NewProject)
+projects : Sql.Table(Tasks.Lite, Tasks.Project)
 projects = Sql.table("projects")
 
-tasks : Sql.Table(Tasks.Lite, Tasks.Task, Tasks.NewTask)
+tasks : Sql.Table(Tasks.Lite, Tasks.Task)
 tasks = Sql.table("tasks")
 
-tags : Sql.Table(Tasks.Lite, Tasks.Tag, Tasks.Tag)
+task_new : Sql.Into(Tasks.Lite, Tasks.Task, Tasks.NewTask)
+task_new = tasks.into()
+
+tags : Sql.Table(Tasks.Lite, Tasks.Tag)
 tags = Sql.table("tags")
 
 projects_def = projects.define().identity(|p| p.id).unique(|p| p.name).done()
@@ -163,6 +167,7 @@ tasks_def =
 		# Unique among the tasks that have a `ref`; many tasks have none.
 		.unique_index(|t| t.?ref)
 		.index(|t| (t.project, t.done))
+		.insert_type(task_new)
 		.done()
 
 tags_def =

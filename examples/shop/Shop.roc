@@ -21,6 +21,8 @@ Shop :: [].{
 
 	Customer : { id : I64, email : Str, name : Str }
 
+	## The body of a request that adds a customer: the row less its key
+	## `id`, which the database makes (`Sql.insert_new`).
 	NewCustomer : { email : Str, name : Str }
 
 	## Not every product has a barcode; no two products have the same one.
@@ -45,7 +47,7 @@ Shop :: [].{
 	## gives the row as it is now: one row, inserted or updated.
 	stock_product : Shop.NewProduct -> Sql.Prepared(Shop.Pg, { id : I64, stock : I64 })
 	stock_product = |p|
-		Sql.insert(products, p)
+		Sql.insert_new(products, p)
 			.on_conflict(|r| r.sku, |old, new| { ..old, name: new.name, price: new.price, stock: old.stock + new.stock })
 			.returning_one(|r| { id: r.id, stock: r.stock })
 			.ready()
@@ -69,7 +71,7 @@ Shop :: [].{
 	# ----------------------------------------------------------- customers
 
 	add_customer : Shop.NewCustomer -> Sql.Prepared(Shop.Pg, I64)
-	add_customer = |c| Sql.insert(customers, c).returning_one(|r| r.id).ready()
+	add_customer = |c| Sql.insert_new(customers, c).returning_one(|r| r.id).ready()
 
 	# ----------------------------------------------------------- orders
 
@@ -84,7 +86,7 @@ Shop :: [].{
 			.ready()
 
 	add_order : Shop.NewOrder -> Sql.Prepared(Shop.Pg, I64)
-	add_order = |o| Sql.insert(orders, o).returning_one(|r| r.id).ready()
+	add_order = |o| Sql.insert_new(orders, o).returning_one(|r| r.id).ready()
 
 	add_lines : List(Shop.Line) -> Sql.Prepared(Shop.Pg, Sql.Written)
 	add_lines = |ls| Sql.insert_many(lines, ls).ready()
@@ -136,16 +138,16 @@ Shop :: [].{
 			.ready()
 }
 
-customers : Sql.Table(Shop.Pg, Shop.Customer, Shop.NewCustomer)
+customers : Sql.Table(Shop.Pg, Shop.Customer)
 customers = Sql.table("customers")
 
-products : Sql.Table(Shop.Pg, Shop.Product, Shop.NewProduct)
+products : Sql.Table(Shop.Pg, Shop.Product)
 products = Sql.table("products")
 
-orders : Sql.Table(Shop.Pg, Shop.Order, Shop.NewOrder)
+orders : Sql.Table(Shop.Pg, Shop.Order)
 orders = Sql.table("orders")
 
-lines : Sql.Table(Shop.Pg, Shop.Line, Shop.Line)
+lines : Sql.Table(Shop.Pg, Shop.Line)
 lines = Sql.table("order_lines")
 
 customers_def = customers.define().identity(|c| c.id).unique(|c| c.email).done()
