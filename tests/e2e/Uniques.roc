@@ -77,14 +77,12 @@ equal = |name, got, want| { name, problem: if (got == want) Ok({}) else Err("got
 
 UqPerson : { id : I64, email : Str, badge ?: Str }
 
-NewUqPerson : { email : Str, badge ?: Str }
-
 UqPair : { a : I64, b : I64, x : Str, y : Str }
 
-uq_people : {} -> Sql.Table(db, UqPerson, NewUqPerson)
+uq_people : {} -> Sql.Table(db, UqPerson)
 uq_people = |{}| Sql.table("uq_people")
 
-uq_pairs : {} -> Sql.Table(db, UqPair, UqPair)
+uq_pairs : {} -> Sql.Table(db, UqPair)
 uq_pairs = |{}| Sql.table("uq_pairs")
 
 uq_person_def = |{}| uq_people({}).define().identity(|p| p.id).unique(|p| p.email).unique_index(|p| p.?badge).done()
@@ -92,7 +90,7 @@ uq_person_def = |{}| uq_people({}).define().identity(|p| p.id).unique(|p| p.emai
 uq_pair_def = |{}| uq_pairs({}).define().primary_key(|p| (p.a, p.b)).unique(|p| (p.y, p.x)).done()
 
 uq_add_person : Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-uq_add_person = |email, badge| Sql.insert(uq_people({}), { email, badge }).ready()
+uq_add_person = |email, badge| Sql.insert_new(uq_people({}), { email, badge }).ready()
 
 uq_add_pair : I64, I64, Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
 uq_add_pair = |a, b, x, y| Sql.insert(uq_pairs({}), { a, b, x, y }).ready()

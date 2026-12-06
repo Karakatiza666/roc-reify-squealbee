@@ -74,16 +74,16 @@ my_create = |defs| match Sql.create(defs).to_sql() {
 	Err(Db(e)) => ["ERROR ${Str.inspect(e)}"]
 }
 
-my_prices : Sql.Table(My, { id : I64, v : Sql.Numeric, w : Sql.Numeric }, { v : Sql.Numeric, w : Sql.Numeric })
+my_prices : Sql.Table(My, { id : I64, v : Sql.Numeric, w : Sql.Numeric })
 my_prices = Sql.table("my_prices")
 
 my_prices_def : Sql.Defined(My)
 my_prices_def = my_prices.define().identity(|p| p.id).numeric(|p| p.v, 65, 30).numeric(|p| p.w, 30, 2).done()
 
-my_accts : Sql.Table(My, { id : I64, email : Str }, { email : Str })
+my_accts : Sql.Table(My, { id : I64, email : Str })
 my_accts = Sql.table_in("reify_sch_second", "my_accts")
 
-my_items : Sql.Table(My, { id : I64, acct : I64 }, { acct : I64 })
+my_items : Sql.Table(My, { id : I64, acct : I64 })
 my_items = Sql.table("my_items")
 
 ## A table of a second database, and one of the session's that references it.
@@ -123,7 +123,7 @@ MyMoods :: {}.{
 
 MyEnum : Sql.Db(MyMoods, Mysql.Caps({ native_types : {} }))
 
-my_feelings : Sql.Table(MyEnum, { id : I64, mood : SchemaMood }, { mood : SchemaMood })
+my_feelings : Sql.Table(MyEnum, { id : I64, mood : SchemaMood })
 my_feelings = Sql.table("my_feelings")
 
 my_feelings_def : Sql.Defined(MyEnum)
@@ -150,10 +150,10 @@ Entry : { id : I64, code : Str, acct : I64 }
 
 ## Tables of two schemas (03 R402): `CREATE SCHEMA IF NOT EXISTS`, and the
 ## sequence of each identity in its table's schema.
-duck_accts : Sql.Table(Duck, Acct, { email : Str })
+duck_accts : Sql.Table(Duck, Acct)
 duck_accts = Sql.table_in("app", "accts")
 
-duck_entries : Sql.Table(Duck, Entry, { code : Str, acct : I64 })
+duck_entries : Sql.Table(Duck, Entry)
 duck_entries = Sql.table_in("audit", "entries")
 
 duck_schemas : List(Sql.Defined(Duck))
@@ -168,7 +168,7 @@ duck_schemas_create = Sql.create(duck_schemas)
 DuckPrice : { id : I64, p : Sql.Numeric }
 
 ## `Def.numeric(c, 30, 2)` (03 R406).
-duck_price_table : Sql.Table(Duck, DuckPrice, DuckPrice)
+duck_price_table : Sql.Table(Duck, DuckPrice)
 duck_price_table = Sql.table("prices")
 
 duck_prices : List(Sql.Defined(Duck))
@@ -239,7 +239,7 @@ ms_steps = |steps| match steps {
 
 Item : { id : I64, name : Str }
 
-ms_app_items : Sql.Table(Ms, Item, Item)
+ms_app_items : Sql.Table(Ms, Item)
 ms_app_items = Sql.table_in("ms_app", "items")
 
 ms_app_items_def : Sql.Defined(Ms)
@@ -247,7 +247,7 @@ ms_app_items_def = ms_app_items.define().primary_key(|i| i.id).unique(|i| i.name
 
 Tag : { id : I64, label : Str }
 
-ms_tags : Sql.Table(Ms, Tag, Tag)
+ms_tags : Sql.Table(Ms, Tag)
 ms_tags = Sql.table_in("ms_lab", "tags")
 
 ms_tags_def : Sql.Defined(Ms)
@@ -255,7 +255,7 @@ ms_tags_def = ms_tags.define().primary_key(|t| t.id).done()
 
 Order : { id : I64, item : I64, tag : I64, count : I64 }
 
-ms_orders : Sql.Table(Ms, Order, { item : I64, tag : I64, count : I64 })
+ms_orders : Sql.Table(Ms, Order)
 ms_orders = Sql.table("orders")
 
 ms_orders_def : Sql.Defined(Ms)
@@ -291,7 +291,7 @@ ms_joined_rows = ["{\"count\":3,\"label\":\"blue\",\"name\":\"pen\"}", "{\"count
 
 Price : { id : I64, amount : Sql.Numeric, rate : Dec }
 
-ms_prices : Sql.Table(Ms, Price, { amount : Sql.Numeric, rate : Dec })
+ms_prices : Sql.Table(Ms, Price)
 ms_prices = Sql.table("prices")
 
 ms_prices_def : Sql.Defined(Ms)

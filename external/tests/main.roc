@@ -38,28 +38,26 @@ Lite : Sqlite.Db({})
 
 User : { id : I64, name : Str, deleted_at ?: Sql.Timestamp }
 
-NewUser : { id ?: I64, name : Str, deleted_at ?: Sql.Timestamp }
-
 Post : { id : I64, author : I64, title : Str, deleted_at ?: Sql.Timestamp }
 
 Tag : { id : I64, name : Str }
 
-users : {} -> Sql.Table(db, User, NewUser)
+users : {} -> Sql.Table(db, User)
 users = |{}| Sql.table("users")
 
-posts : {} -> Sql.Table(db, Post, Post)
+posts : {} -> Sql.Table(db, Post)
 posts = |{}| Sql.table("posts")
 
-tags : {} -> Sql.Table(db, Tag, Tag)
+tags : {} -> Sql.Table(db, Tag)
 tags = |{}| Sql.table("tags")
 
-shape_users : Sql.Table(Pg, User, NewUser)
+shape_users : Sql.Table(Pg, User)
 shape_users = users({})
 
-shape_posts : Sql.Table(Pg, Post, Post)
+shape_posts : Sql.Table(Pg, Post)
 shape_posts = posts({})
 
-shape_tags : Sql.Table(Pg, Tag, Tag)
+shape_tags : Sql.Table(Pg, Tag)
 shape_tags = tags({})
 
 soft_shapes : List(Dialect.TableShape)
@@ -138,10 +136,13 @@ Note : { id : I64, tenant_id : I64, body : Str }
 
 NewNote : { id ?: I64, body : Str }
 
-notes : {} -> Sql.Table(db, Note, NewNote)
+notes : {} -> Sql.Table(db, Note)
 notes = |{}| Sql.table("notes")
 
-shape_notes : Sql.Table(Pg, Note, NewNote)
+note_new : {} -> Sql.Into(db, Note, NewNote)
+note_new = |{}| notes({}).into()
+
+shape_notes : Sql.Table(Pg, Note)
 shape_notes = notes({})
 
 TenantPgT :: {}.{
@@ -182,7 +183,7 @@ q_bodies = |{}| Sql.from(notes({})).select(|n| { body: n.body }).ready()
 
 q_all_notes = |{}| Sql.from(notes({})).select(|n| { id: n.id, tenant_id: n.tenant_id, body: n.body }).ready()
 
-q_add_note = |body| Sql.insert(notes({}), { body: body }).ready()
+q_add_note = |body| note_new({}).insert({ body: body }).ready()
 
 q_clear = |{}| Sql.delete(notes({}), |n| n.id > 0).ready()
 
@@ -190,7 +191,7 @@ q_clear = |{}| Sql.delete(notes({}), |n| n.id > 0).ready()
 copy_note : Note -> NewNote
 copy_note = |n| { body: n.body }
 
-q_copy_notes = |{}| Sql.insert_from(notes({}), Sql.from(notes({})).select(copy_note)).ready()
+q_copy_notes = |{}| note_new({}).insert_from(Sql.from(notes({})).select(copy_note)).ready()
 
 tenant_pg : Sql.Prepared(TenantPg, out) -> R
 tenant_pg = |p| rep(p, Tenancy.extras(7))
@@ -217,7 +218,7 @@ q_bodies_pg = q_bodies({})
 
 Member : { userId : I64, displayName : Str }
 
-members : {} -> Sql.Table(db, Member, Member)
+members : {} -> Sql.Table(db, Member)
 members = |{}| Sql.table("camel_users")
 
 CamelPgT :: {}.{
@@ -227,7 +228,7 @@ CamelPgT :: {}.{
 
 ## camelCase reads no shape, but a plugin with transforms needs the shape of
 ## every table of the schema list (03 R61).
-shape_members : Sql.Table(Pg, Member, Member)
+shape_members : Sql.Table(Pg, Member)
 shape_members = members({})
 
 camel_pg_config : Sql.Config
@@ -282,10 +283,10 @@ camel_cases = [
 
 Doc : { title : Str, body : Str }
 
-docs : {} -> Sql.Table(db, Doc, Doc)
+docs : {} -> Sql.Table(db, Doc)
 docs = |{}| Sql.table("docs")
 
-shape_docs : Sql.Table(Lite, Doc, Doc)
+shape_docs : Sql.Table(Lite, Doc)
 shape_docs = docs({})
 
 FtsT :: {}.{
@@ -329,7 +330,7 @@ fts_cases = [
 
 Item : { id : I64, embedding : Pgvector.Vector }
 
-items : {} -> Sql.Table(db, Item, Item)
+items : {} -> Sql.Table(db, Item)
 items = |{}| Sql.table("items")
 
 VecT :: {}.{
@@ -354,7 +355,7 @@ vec_lite_config = Sqlite.config([Pgvector.plugin])
 
 VecLite : Sql.Db(VecLiteT, Sqlite.Caps({ pgvector : {} }))
 
-vec_items : Sql.Table(Vec, Item, Item)
+vec_items : Sql.Table(Vec, Item)
 vec_items = items({})
 
 q_knn = |probe, k| Sql.from(vec_items).select_with(|s, i| { id: i.id, dist: Pgvector.cosine_distance(s, i.embedding, probe) }).order_by(|r| r.dist, Asc).limit(k).ready()
@@ -414,8 +415,11 @@ Score : { id : I64, player : Str, points : I64, bonus : Try(I64, [Null]) }
 
 NewScore : { id ?: I64, player : Str, points ?: I64, bonus : Try(I64, [Null]) }
 
-scores : {} -> Sql.Table(db, Score, NewScore)
+scores : {} -> Sql.Table(db, Score)
 scores = |{}| Sql.table("scores")
+
+score_new : {} -> Sql.Into(db, Score, NewScore)
+score_new = |{}| scores({}).into()
 
 score_def = |{}| scores({}).define().identity(|s| s.id).default(|s| s.points, 0).done()
 
@@ -430,7 +434,7 @@ toy_setup = { pg: [], lite: lines(Sql.schema_text(toy_schema)) }
 
 q_high = |min| Sql.from(scores({})).filter(|s| s.points >= min and (s.bonus == Ok(min) or s.points > min)).select(|s| { player: s.player }).ready()
 
-q_add_scores = |rows| Sql.insert_many(scores({}), rows).ready()
+q_add_scores = |rows| score_new({}).insert_many(rows).ready()
 
 new_scores : List(NewScore)
 new_scores = [{ player: "ann", points: 5, bonus: Err(Null) }, { player: "bob", bonus: Ok(2) }, { player: "cy", points: 9, bonus: Ok(1) }]

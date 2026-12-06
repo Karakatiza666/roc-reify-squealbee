@@ -16,7 +16,7 @@ import ext.Toy
 
 Note : { id : I64, tenant_id : I64, body : Str }
 
-notes : Sql.Table(App, Note, Note)
+notes : Sql.Table(App, Note)
 notes = Sql.table("notes")
 
 ## Upper-cases each text cell of a result: a row transform, and a session statement.

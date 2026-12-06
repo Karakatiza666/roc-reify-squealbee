@@ -20,7 +20,7 @@ Pg : Sql.Db(App, Postgres.Caps({ broken : {} }))
 
 Item : { id : I64, embedding : Pgvector.Vector }
 
-items : Sql.Table(Pg, Item, Item)
+items : Sql.Table(Pg, Item)
 items = Sql.table("items")
 
 all_ids : Sql.Prepared(Pg, List({ id : I64 }))

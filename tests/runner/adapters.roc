@@ -105,11 +105,13 @@ Note : { id : I64, text : Str, tag ?: Str }
 
 NewNote : { text : Str, tag ?: Str }
 
-notes : Sql.Table(NoSpDb, Note, NewNote)
+notes : Sql.Table(NoSpDb, Note)
 notes = Sql.table("notes")
 
+note_new = notes.without(|{ id: _, ..r }| r)
+
 two_shapes : List(NewNote) -> Sql.Prepared(NoSpDb, List({ id : I64 }))
-two_shapes = |ns| Sql.insert_many(notes, ns).returning(|n| { id: n.id }).ready()
+two_shapes = |ns| note_new.insert_many(ns).returning(|n| { id: n.id }).ready()
 
 ## Three rows of one shape, with `RETURNING`.
 three_rows : Sql.Prepared(UnorderedDb, List({ id : I64 }))
@@ -119,7 +121,7 @@ three_rows = Sql.from_ast(Insert({ ctes: [], schema: "", table: "people", alias:
 ## one row per step; without, one statement.
 Person : { id : I64 }
 
-people : Sql.Table(UnorderedDb, Person, Person)
+people : Sql.Table(UnorderedDb, Person)
 people = Sql.table("people")
 
 captured_returning : List(Person) -> Sql.Prepared(UnorderedDb, List({ id : I64 }))
@@ -151,7 +153,7 @@ twice = Sql.from_ast(
 ## A captured `Sql.Numeric` in a filter, and captured rows that hold one.
 Order : { id : I64, total : Sql.Numeric }
 
-orders : Sql.Table(ExactDb, Order, Order)
+orders : Sql.Table(ExactDb, Order)
 orders = Sql.table("orders")
 
 above : Sql.Numeric -> Sql.Prepared(ExactDb, List(I64))

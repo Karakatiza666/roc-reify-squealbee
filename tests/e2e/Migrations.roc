@@ -676,34 +676,31 @@ duck_steps = [
 
 DUser2 : { id : I64, name : Str, email : Str, nick : Try(Str, [Null]) }
 
-NewDUser2 : { name : Str, email : Str, nick : Try(Str, [Null]) }
-
 DUser9 : { id : I64, name : Str, email : Str, nick : Try(Str, [Null]), rank : I64 }
 
-NewDUser9 : { name : Str, email : Str, nick : Try(Str, [Null]), rank : I64 }
-
 DPost5 : { id : I64, author : I64, headline : Str, score : I64, rank : I64 }
-
-NewDPost5 : { author : I64, headline : Str, score : I64, rank : I64 }
 
 DTag6 : { post : I64, label : Str, weight : I64 }
 
 NewDTag6 : { post : I64, label : Str, weight ?: I64 }
 
-dusers2 : {} -> Sql.Table(db, DUser2, NewDUser2)
+dusers2 : {} -> Sql.Table(db, DUser2)
 dusers2 = |{}| Sql.table("users")
 
-dusers9 : {} -> Sql.Table(db, DUser9, NewDUser9)
+dusers9 : {} -> Sql.Table(db, DUser9)
 dusers9 = |{}| Sql.table("users")
 
-dposts5 : {} -> Sql.Table(db, DPost5, NewDPost5)
+dposts5 : {} -> Sql.Table(db, DPost5)
 dposts5 = |{}| Sql.table("posts")
 
-dtags1 : {} -> Sql.Table(db, Tag, Tag)
+dtags1 : {} -> Sql.Table(db, Tag)
 dtags1 = |{}| Sql.table("tags")
 
-dtags6 : {} -> Sql.Table(db, DTag6, NewDTag6)
+dtags6 : {} -> Sql.Table(db, DTag6)
 dtags6 = |{}| Sql.table("tags")
+
+dtags6_new : {} -> Sql.Into(db, DTag6, NewDTag6)
+dtags6_new = |{}| dtags6({}).into()
 
 duser1_def = |{}| users1({}).define().identity(|u| u.id).unique(|u| u.email).done()
 
@@ -749,16 +746,16 @@ duck_ranks : Sql.Prepared(Migrations.Duck, List(I64))
 duck_ranks = Sql.from(dposts5({})).select(|p| { id: p.id, rank: p.rank }).order_by(|r| r.id, Asc).ready().map(|rows| rows.map(|r| r.rank))
 
 duck_add_tag : Sql.Prepared(Migrations.Duck, Sql.Written)
-duck_add_tag = Sql.insert(dtags6({}), { post: 2, label: "z" }).ready()
+duck_add_tag = dtags6_new({}).insert({ post: 2, label: "z" }).ready()
 
 duck_weights : Sql.Prepared(Migrations.Duck, List((Str, I64)))
 duck_weights = Sql.from(dtags6({})).select(|t| { label: t.label, weight: t.weight }).order_by(|r| r.label, Asc).ready().map(|rows| rows.map(|r| (r.label, r.weight)))
 
 duck_add_post : Sql.Prepared(Migrations.Duck, Sql.Written)
-duck_add_post = Sql.insert(dposts5({}), { author: 1, headline: "again", score: 3, rank: 1 }).ready()
+duck_add_post = Sql.insert_new(dposts5({}), { author: 1, headline: "again", score: 3, rank: 1 }).ready()
 
 duck_add_big : Sql.Prepared(Migrations.Duck, Sql.Written)
-duck_add_big = Sql.insert(dposts5({}), { author: 1, headline: "big", score: 2000000, rank: 1 }).ready()
+duck_add_big = Sql.insert_new(dposts5({}), { author: 1, headline: "big", score: 2000000, rank: 1 }).ready()
 
 duck_posts : Sql.Prepared(Migrations.Duck, List((I64, Str)))
 duck_posts = Sql.from(dposts5({})).select(|p| { id: p.id, headline: p.headline }).order_by(|r| r.id, Asc).ready().map(|rows| rows.map(|r| (r.id, r.headline)))
@@ -882,8 +879,6 @@ equal = |name, got, want| { name, problem: if (got == want) Ok({}) else Err("got
 
 User1 : { id : I64, name : Str, email : Str }
 
-NewUser1 : { name : Str, email : Str }
-
 User2 : { id : I64, name : Str, email : Str, active : Bool }
 
 NewUser2 : { name : Str, email : Str, active ?: Bool }
@@ -894,72 +889,66 @@ Member11 : { id : I64, name : Str, email : Str, active : Bool, phone ?: Str }
 
 NewMember11 : { name : Str, email : Str, active ?: Bool, phone ?: Str }
 
-NewUser7 : { name : Str, email : Str, active ?: Bool, rank : I64 }
-
 Post1 : { id : I64, author : I64, title : Str, score : I32 }
-
-NewPost1 : { author : I64, title : Str, score : I32 }
 
 Post2 : { id : I64, author : I64, title : Str, score : I32, note ?: Str }
 
-NewPost2 : { author : I64, title : Str, score : I32, note ?: Str }
-
 Post3 : { id : I64, author : I64, headline : Str, score : I32 }
-
-NewPost3 : { author : I64, headline : Str, score : I32 }
 
 Post4 : { id : I64, author : I64, headline : Str, score : I64 }
 
-NewPost4 : { author : I64, headline : Str, score : I64 }
-
 Post6 : { id : I64, author : I64, headline : Str, score : I64, reviewer ?: I64 }
-
-NewPost6 : { author : I64, headline : Str, score : I64, reviewer ?: I64 }
 
 Tag : { post : I64, label : Str }
 
 History : { name : Str, checksum : Str, sections : I64, done : I64, kind : Str, applied_at ?: Str }
 
-users1 : {} -> Sql.Table(db, User1, NewUser1)
+users1 : {} -> Sql.Table(db, User1)
 users1 = |{}| Sql.table("users")
 
-users2 : {} -> Sql.Table(db, User2, NewUser2)
+users2 : {} -> Sql.Table(db, User2)
 users2 = |{}| Sql.table("users")
 
-users7 : {} -> Sql.Table(db, User7, NewUser7)
+users7 : {} -> Sql.Table(db, User7)
 users7 = |{}| Sql.table("users")
 
-posts1 : {} -> Sql.Table(db, Post1, NewPost1)
+posts1 : {} -> Sql.Table(db, Post1)
 posts1 = |{}| Sql.table("posts")
 
-posts2 : {} -> Sql.Table(db, Post2, NewPost2)
+posts2 : {} -> Sql.Table(db, Post2)
 posts2 = |{}| Sql.table("posts")
 
-posts3 : {} -> Sql.Table(db, Post3, NewPost3)
+posts3 : {} -> Sql.Table(db, Post3)
 posts3 = |{}| Sql.table("posts")
 
-posts4 : {} -> Sql.Table(db, Post4, NewPost4)
+posts4 : {} -> Sql.Table(db, Post4)
 posts4 = |{}| Sql.table("posts")
 
-posts6 : {} -> Sql.Table(db, Post6, NewPost6)
+posts6 : {} -> Sql.Table(db, Post6)
 posts6 = |{}| Sql.table("posts")
 
-tags : {} -> Sql.Table(db, Tag, Tag)
+tags : {} -> Sql.Table(db, Tag)
 tags = |{}| Sql.table("tags")
 
-members9 : {} -> Sql.Table(db, User7, NewUser7)
+members9 : {} -> Sql.Table(db, User7)
 members9 = |{}| Sql.table("members")
 
-members10 : {} -> Sql.Table(db, User2, NewUser2)
+members10 : {} -> Sql.Table(db, User2)
 members10 = |{}| Sql.table("members")
 
-members11 : {} -> Sql.Table(db, Member11, NewMember11)
+members10_new : {} -> Sql.Into(db, User2, NewUser2)
+members10_new = |{}| members10({}).into()
+
+members11 : {} -> Sql.Table(db, Member11)
 members11 = |{}| Sql.table("members")
 
-articles9 : {} -> Sql.Table(db, Post6, NewPost6)
+members11_new : {} -> Sql.Into(db, Member11, NewMember11)
+members11_new = |{}| members11({}).into()
+
+articles9 : {} -> Sql.Table(db, Post6)
 articles9 = |{}| Sql.table("articles")
 
-history_table : {} -> Sql.Table(db, History, History)
+history_table : {} -> Sql.Table(db, History)
 history_table = |{}| Sql.table("_reify_sql_migration")
 
 user1_def = |{}| users1({}).define().identity(|u| u.id).unique(|u| u.email).done()
@@ -1010,13 +999,13 @@ tag_def = |{}| tags({}).define().primary_key(|t| (t.post, t.label)).references(|
 # The statements, generic over the database.
 
 add_user : Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-add_user = |name, email| Sql.insert(users1({}), { name, email }).ready()
+add_user = |name, email| Sql.insert_new(users1({}), { name, email }).ready()
 
 add_post : I64, Str, I32 -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-add_post = |author, title, score| Sql.insert(posts1({}), { author, title, score }).ready()
+add_post = |author, title, score| Sql.insert_new(posts1({}), { author, title, score }).ready()
 
 add_headline : I64, Str, I64 -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-add_headline = |author, headline, score| Sql.insert(posts4({}), { author, headline, score }).ready()
+add_headline = |author, headline, score| Sql.insert_new(posts4({}), { author, headline, score }).ready()
 
 add_tag : I64, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
 add_tag = |post, label| Sql.insert(tags({}), { post, label }).ready()
@@ -1049,10 +1038,10 @@ history_rows : {} -> Sql.Prepared(Sql.Db(d, c), List({ name : Str, checksum : St
 history_rows = |{}| Sql.from(history_table({})).select(|h| { name: h.name, checksum: h.checksum, sections: h.sections, done: h.done }).order_by(|r| r.name, Asc).ready()
 
 add_member : Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-add_member = |name, email| Sql.insert(members10({}), { name, email }).ready()
+add_member = |name, email| members10_new({}).insert({ name, email }).ready()
 
 add_member_phone : Str, Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-add_member_phone = |name, email, phone| Sql.insert(members11({}), { name, email, phone }).ready()
+add_member_phone = |name, email, phone| members11_new({}).insert({ name, email, phone }).ready()
 
 delete_member : Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
 delete_member = |name| Sql.delete(members10({}), |u| u.name == name).ready()
@@ -1070,27 +1059,19 @@ ShapeRank : [Gold, Silver]
 
 ShapeTeam : { id : I64, name : Str, active : Bool, rank : ShapeRank }
 
-NewShapeTeam : { name : Str, active ?: Bool, rank ?: ShapeRank }
-
 ShapeKinds : { id : I64, b : Bool, i8 : I8, u8 : U8, i16 : I16, u16 : U16, i32 : I32, u32 : U32, i64 : I64, f64 : F64, s : Str }
-
-NewShapeKinds : { b : Bool, i8 : I8, u8 : U8, i16 : I16, u16 : U16, i32 : I32, u32 : U32, i64 : I64, f64 : F64, s : Str }
 
 Gauge : { id : I64, label : Str, level : I64, ratio : F64, on : Bool, kind : [Low, High], note ?: Str }
 
-NewGauge : { label ?: Str, level ?: I64, ratio ?: F64, on ?: Bool, kind ?: [Low, High], note ?: Str }
-
 ShapeDoc : { id : I64, body : Sql.JsonOf(List(I64)) }
 
-NewShapeDoc : { body : Sql.JsonOf(List(I64)) }
-
-shape_teams : {} -> Sql.Table(db, ShapeTeam, NewShapeTeam)
+shape_teams : {} -> Sql.Table(db, ShapeTeam)
 shape_teams = |{}| Sql.table("shape_teams")
 
-shape_kinds : {} -> Sql.Table(db, ShapeKinds, NewShapeKinds)
+shape_kinds : {} -> Sql.Table(db, ShapeKinds)
 shape_kinds = |{}| Sql.table("shape_kinds")
 
-gauges : {} -> Sql.Table(db, Gauge, NewGauge)
+gauges : {} -> Sql.Table(db, Gauge)
 gauges = |{}| Sql.table("gauges")
 
 ## A column with the clock as its default (`Def.default_now`, G4): each
@@ -1098,14 +1079,12 @@ gauges = |{}| Sql.table("gauges")
 ## all as the clock.
 ShapeStamp : { id : I64, at : Sql.Timestamp }
 
-NewShapeStamp : { at ?: Sql.Timestamp }
-
-shape_stamps : {} -> Sql.Table(db, ShapeStamp, NewShapeStamp)
+shape_stamps : {} -> Sql.Table(db, ShapeStamp)
 shape_stamps = |{}| Sql.table("shape_stamps")
 
 shape_stamp_def = |{}| shape_stamps({}).define().identity(|x| x.id).default_now(|x| x.at).done()
 
-shape_docs : {} -> Sql.Table(db, ShapeDoc, NewShapeDoc)
+shape_docs : {} -> Sql.Table(db, ShapeDoc)
 shape_docs = |{}| Sql.table("shape_docs")
 
 shape_team_def = |{}| shape_teams({}).define().identity(|t| t.id).unique(|t| t.name).default(|t| t.active, Bool.True).default(|t| t.rank, Silver).done()

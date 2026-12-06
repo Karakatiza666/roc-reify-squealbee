@@ -39,27 +39,15 @@ Rank : [Gold, Silver]
 
 Team : { id : I64, name : Str, active : Bool, rank : Rank }
 
-NewTeam : { name : Str, active ?: Bool, rank ?: Rank }
-
 Member : { team : I64, person : Str, role : [Lead, Member], age ?: U8 }
-
-NewMember : { team : I64, person : Str, role ?: [Lead, Member], age ?: U8 }
 
 Post : { id : I64, team : I64, editor ?: I64, title : Str, score : I32 }
 
-NewPost : { team : I64, editor ?: I64, title : Str, score : I32 }
-
 Kinds : { id : I64, b : Bool, i8 : I8, u8 : U8, i16 : I16, u16 : U16, i32 : I32, u32 : U32, i64 : I64, f32 : F32, f64 : F64, s : Str, bytes : List(U8), opt ?: Str, nul : Try(I64, [Null]) }
-
-NewKinds : { b : Bool, i8 : I8, u8 : U8, i16 : I16, u16 : U16, i32 : I32, u32 : U32, i64 : I64, f32 : F32, f64 : F64, s : Str, bytes : List(U8), opt ?: Str, nul : Try(I64, [Null]) }
 
 Dates : { id : I64, day : Sql.Date, at : Sql.Timestamp, clock : Sql.Time, key : Sql.Uuid }
 
-NewDates : { day : Sql.Date, at : Sql.Timestamp, clock : Sql.Time, key : Sql.Uuid }
-
 Money : { id : I64, amount : Dec, tags : List(Str), at : Postgres.Timestamptz, due : Try(Postgres.Timestamptz, [Null]) }
-
-NewMoney : { amount : Dec, tags : List(Str), at : Postgres.Timestamptz, due : Try(Postgres.Timestamptz, [Null]) }
 
 Doc : { id : I64, body : Sql.JsonOf(List(I64)) }
 
@@ -67,53 +55,45 @@ Doc : { id : I64, body : Sql.JsonOf(List(I64)) }
 ## nullable columns (03 R192).
 Contact : { id : I64, name : Str, phone ?: Str, area ?: I64, ext ?: I64 }
 
-NewContact : { name : Str, phone ?: Str, area ?: I64, ext ?: I64 }
-
-NewDoc : { body : Sql.JsonOf(List(I64)) }
-
 ## The table `stamps` before and after a column with the clock as its
 ## default (`Def.default_now`), for the schema `Stamps`.
 Stamp0 : { id : I64, note : Str }
 
 Stamp : { id : I64, note : Str, at : Sql.Timestamp }
 
-NewStamp : { note : Str, at ?: Sql.Timestamp }
-
-teams : {} -> Sql.Table(db, Team, NewTeam)
+teams : {} -> Sql.Table(db, Team)
 teams = |{}| Sql.table("teams")
 
-members : {} -> Sql.Table(db, Member, NewMember)
+members : {} -> Sql.Table(db, Member)
 members = |{}| Sql.table("members")
 
-posts : {} -> Sql.Table(db, Post, NewPost)
+posts : {} -> Sql.Table(db, Post)
 posts = |{}| Sql.table("posts")
 
-kinds : {} -> Sql.Table(db, Kinds, NewKinds)
+kinds : {} -> Sql.Table(db, Kinds)
 kinds = |{}| Sql.table("kinds")
 
-dates : {} -> Sql.Table(db, Dates, NewDates)
+dates : {} -> Sql.Table(db, Dates)
 dates = |{}| Sql.table("dates")
 
-money : Sql.Table(Pg, Money, NewMoney)
+money : Sql.Table(Pg, Money)
 money = Sql.table("money")
 
 Ledger : { id : I64, amount : Sql.Numeric, fee : Sql.Numeric, note : Try(Sql.Numeric, [Null]) }
 
-NewLedger : { amount : Sql.Numeric, fee : Sql.Numeric, note : Try(Sql.Numeric, [Null]) }
-
-ledger : Sql.Table(Pg, Ledger, NewLedger)
+ledger : Sql.Table(Pg, Ledger)
 ledger = Sql.table("ledger")
 
-docs : {} -> Sql.Table(db, Doc, NewDoc)
+docs : {} -> Sql.Table(db, Doc)
 docs = |{}| Sql.table("docs")
 
-contacts : {} -> Sql.Table(db, Contact, NewContact)
+contacts : {} -> Sql.Table(db, Contact)
 contacts = |{}| Sql.table("contacts")
 
-stamps0 : {} -> Sql.Table(db, Stamp0, { note : Str })
+stamps0 : {} -> Sql.Table(db, Stamp0)
 stamps0 = |{}| Sql.table("stamps")
 
-stamps : {} -> Sql.Table(db, Stamp, NewStamp)
+stamps : {} -> Sql.Table(db, Stamp)
 stamps = |{}| Sql.table("stamps")
 
 team_def = |{}|

@@ -86,7 +86,7 @@ Search :: [].{
 	run_all! : Sql.Conn(Search.Lite), (Search.Outcome => {}) => Try(U64, [Db(Sql.Error)])
 	run_all! = |conn, report!| {
 		_ = conn.run!(Sql.create([items_def]))?
-		_ = conn.run!(Sql.insert_many(items, new_items).ready())?
+		_ = conn.run!(item_new.insert_many(new_items).ready())?
 		var $failed = 0
 		for (name, form) in forms {
 			got = conn.run!(Search.search(form).ready_paged())
@@ -117,8 +117,11 @@ Search :: [].{
 # ---------------------------------------------------------------------------
 # The table and its rows.
 
-items : Sql.Table(Search.Lite, Search.Item, Search.NewItem)
+items : Sql.Table(Search.Lite, Search.Item)
 items = Sql.table("items")
+
+item_new : Sql.Into(Search.Lite, Search.Item, Search.NewItem)
+item_new = items.into()
 
 items_def : Sql.Defined(Search.Lite)
 items_def = items.define().identity(|i| i.id).done()

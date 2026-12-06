@@ -38,8 +38,6 @@ Club :: [].{
 
 	Team : { id : I64, name : Str, founded : Sql.Date }
 
-	NewTeam : { name : Str, founded : Sql.Date }
-
 	Level : [Junior, Senior]
 
 	Person : {
@@ -82,8 +80,6 @@ Club :: [].{
 	NewScore : { name : Str, points ?: I64, note ?: Str }
 
 	Pair : { a : I64, b : I64 }
-
-	NewPost : { author : I64, title : Str, likes : I32, published ?: Sql.Date }
 
 	Stamp : { id : I64, day : Sql.Date, clock : Sql.Time, at : Sql.Timestamp, key : Sql.Uuid, seen : Try(Sql.Date, [Null]) }
 
@@ -178,18 +174,18 @@ same = |name, got, test| {
 # ---------------------------------------------------------------------------
 # The schema.
 
-teams : Sql.Table(Club.Lite, Club.Team, Club.NewTeam)
+teams : Sql.Table(Club.Lite, Club.Team)
 teams = Sql.table("teams")
 
-people : Sql.Table(Club.Lite, Club.Person, Club.NewPerson)
+people : Sql.Table(Club.Lite, Club.Person)
 people = Sql.table("people")
 
-posts : Sql.Table(Club.Lite, Club.Post, Club.NewPost)
+posts : Sql.Table(Club.Lite, Club.Post)
 posts = Sql.table("posts")
 
 Note : { id : I64, day : Sql.Date }
 
-notes_table : Sql.Table(Club.Lite, Note, Note)
+notes_table : Sql.Table(Club.Lite, Note)
 notes_table = Sql.table("notes")
 
 ## Listed with `posts` first: `Sql.create` writes each table after the tables
@@ -390,7 +386,7 @@ in_teams = |min| Sql.from(people).where_in(team0, Sql.from(teams).filter(|t| t.i
 
 TeamTotal : { team : I64, total : I64 }
 
-team_totals : Sql.Table(Club.Lite, TeamTotal, TeamTotal)
+team_totals : Sql.Table(Club.Lite, TeamTotal)
 team_totals = Sql.table("team_totals")
 
 big_teams : I64 -> Sql.Prepared(Club.Lite, List({ name : Str, total : I64 }))
@@ -420,17 +416,20 @@ notes = |{}| Sql.from(notes_table).ready()
 # ---------------------------------------------------------------------------
 # The writes of Phase 5, with the rows they must give.
 
-scores : Sql.Table(Club.Lite, Club.Score, Club.NewScore)
+scores : Sql.Table(Club.Lite, Club.Score)
 scores = Sql.table("scores")
 
-pairs_table : Sql.Table(Club.Lite, Club.Pair, Club.Pair)
+score_new : Sql.Into(Club.Lite, Club.Score, Club.NewScore)
+score_new = scores.into()
+
+pairs_table : Sql.Table(Club.Lite, Club.Pair)
 pairs_table = Sql.table("pairs")
 
 add_score : Club.NewScore -> Sql.Prepared(Club.Lite, List({ id : I64, name : Str, points : I64 }))
-add_score = |n| Sql.insert(scores, n).returning(|x| { id: x.id, name: x.name, points: x.points }).ready()
+add_score = |n| score_new.insert(n).returning(|x| { id: x.id, name: x.name, points: x.points }).ready()
 
 add_scores : List(Club.NewScore) -> Sql.Prepared(Club.Lite, List({ id : I64, name : Str, points : I64 }))
-add_scores = |ns| Sql.insert_many(scores, ns).returning(|x| { id: x.id, name: x.name, points: x.points }).ready()
+add_scores = |ns| score_new.insert_many(ns).returning(|x| { id: x.id, name: x.name, points: x.points }).ready()
 
 ## Three shapes, the first and last the same: three statements on SQLite.
 new_scores : List(Club.NewScore)
@@ -443,10 +442,10 @@ raise : Str, I64 -> Sql.Prepared(Club.Lite, List({ name : Str, points : I64 }))
 raise = |who, by| Sql.update(scores, |x| x.name == who, |x| { ..x, points: x.points + by }).returning(|x| { name: x.name, points: x.points }).ready()
 
 merge : List(Club.NewScore) -> Sql.Prepared(Club.Lite, List({ name : Str, points : I64 }))
-merge = |ns| Sql.insert_many(scores, ns).on_conflict(|x| x.name, |old, new| { ..old, points: old.points + new.points }).returning(|x| { name: x.name, points: x.points }).ready()
+merge = |ns| score_new.insert_many(ns).on_conflict(|x| x.name, |old, new| { ..old, points: old.points + new.points }).returning(|x| { name: x.name, points: x.points }).ready()
 
 add_if_new : List(Club.NewScore) -> Sql.Prepared(Club.Lite, List({ name : Str }))
-add_if_new = |ns| Sql.insert_many(scores, ns).on_conflict_ignore(|x| x.name).returning(|x| { name: x.name }).ready()
+add_if_new = |ns| score_new.insert_many(ns).on_conflict_ignore(|x| x.name).returning(|x| { name: x.name }).ready()
 
 drop_below : I64 -> Sql.Prepared(Club.Lite, List({ name : Str }))
 drop_below = |min| Sql.delete(scores, |x| x.points < min).returning(|x| { name: x.name }).ready()
@@ -466,8 +465,11 @@ pair_count = Sql.from(pairs_table).totals(|rows| { n: rows.len() }).ready()
 # ---------------------------------------------------------------------------
 # Captured values of the package's column types (12 F-5.9).
 
-stamps : Sql.Table(Club.Lite, Club.Stamp, Club.NewStamp)
+stamps : Sql.Table(Club.Lite, Club.Stamp)
 stamps = Sql.table("stamps")
+
+stamp_new : Sql.Into(Club.Lite, Club.Stamp, Club.NewStamp)
+stamp_new = stamps.into()
 
 new_stamps : List(Club.NewStamp)
 new_stamps = [
@@ -483,7 +485,7 @@ new_key : Sql.Uuid
 new_key = uuid("12345678-9abc-4def-8123-456789abcdef")
 
 add_stamps : List(Club.NewStamp) -> Sql.Prepared(Club.Lite, Sql.Written)
-add_stamps = |ns| Sql.insert_many(stamps, ns).ready()
+add_stamps = |ns| stamp_new.insert_many(ns).ready()
 
 all_stamps : {} -> Sql.Prepared(Club.Lite, List(Club.Stamp))
 all_stamps = |{}| Sql.from(stamps).order_by(|t| t.id, Asc).ready()
@@ -497,8 +499,11 @@ stamp_at = |when, key| Sql.from(stamps).filter(|t| t.at == when and t.key == key
 rekey : I64, Sql.Uuid -> Sql.Prepared(Club.Lite, Sql.Written)
 rekey = |id, key| Sql.update(stamps, |t| t.id == id, |t| { ..t, key }).ready()
 
-docs : Sql.Table(Club.Lite, Club.Doc, Club.NewDoc)
+docs : Sql.Table(Club.Lite, Club.Doc)
 docs = Sql.table("docs")
+
+doc_new : Sql.Into(Club.Lite, Club.Doc, Club.NewDoc)
+doc_new = docs.into()
 
 ## A `TEXT` column, not the package's JSON column (see `Club`).
 make_docs : Sql.Prepared(Club.Lite, {})
@@ -517,7 +522,7 @@ doc_bodies : List(Club.NewDoc)
 doc_bodies = doc_bodies_values.map(|b| { doc: Sql.JsonOf.of(b) })
 
 add_docs : List(Club.NewDoc) -> Sql.Prepared(Club.Lite, Sql.Written)
-add_docs = |ns| Sql.insert_many(docs, ns).ready()
+add_docs = |ns| doc_new.insert_many(ns).ready()
 
 all_docs : {} -> Sql.Prepared(Club.Lite, List(Club.Doc))
 all_docs = |{}| Sql.from(docs).order_by(|d| d.id, Asc).ready()

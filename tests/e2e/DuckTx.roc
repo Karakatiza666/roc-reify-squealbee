@@ -142,14 +142,20 @@ equal = |name, got, want| { name, problem: if (got == want) Ok({}) else Err("got
 named : Str, Try({}, Str) -> DuckTx.Outcome
 named = |name, problem| { name, problem }
 
-accounts : Sql.Table(DuckTx.Duck, DuckTx.Account, DuckTx.NewAccount)
+accounts : Sql.Table(DuckTx.Duck, DuckTx.Account)
 accounts = Sql.table("accounts")
 
-counters : Sql.Table(DuckTx.Duck, DuckTx.Counter, DuckTx.Counter)
+account_new : Sql.Into(DuckTx.Duck, DuckTx.Account, DuckTx.NewAccount)
+account_new = accounts.into()
+
+counters : Sql.Table(DuckTx.Duck, DuckTx.Counter)
 counters = Sql.table("counters")
 
-moments : Sql.Table(DuckTx.Duck, DuckTx.Moment, DuckTx.NewMoment)
+moments : Sql.Table(DuckTx.Duck, DuckTx.Moment)
 moments = Sql.table("moments")
+
+moment_new : Sql.Into(DuckTx.Duck, DuckTx.Moment, DuckTx.NewMoment)
+moment_new = moments.into()
 
 schema : List(Sql.Defined(DuckTx.Duck))
 schema = [
@@ -163,7 +169,7 @@ extra_param : Sql.Prepared(DuckTx.Duck, Sql.Written)
 extra_param = Sql.from_ast(Select({ ..Ast.select, outputs: [{ alias: DuckTx.extra_marker, value: Literal(Int(1)) }] }), Sql.read_written)
 
 open : Str, I64 -> Sql.Prepared(DuckTx.Duck, Sql.Written)
-open = |owner, balance| Sql.insert(accounts, { owner, balance }).ready()
+open = |owner, balance| account_new.insert({ owner, balance }).ready()
 
 owners : {} -> Sql.Prepared(DuckTx.Duck, List(Str))
 owners = |{}| Sql.from(accounts).select(|a| { owner: a.owner }).order_by(|r| r.owner, Asc).ready().map(|rows| rows.map(|r| r.owner))
@@ -190,7 +196,7 @@ new_moments : List(DuckTx.NewMoment)
 new_moments = [{ at: tz("2024-02-29T05:30:00+05:30") }, { at: tz("1969-12-31T23:59:59.999999-01:00") }]
 
 add_moments : List(DuckTx.NewMoment) -> Sql.Prepared(DuckTx.Duck, Sql.Written)
-add_moments = |ns| Sql.insert_many(moments, ns).ready()
+add_moments = |ns| moment_new.insert_many(ns).ready()
 
 all_moments : {} -> Sql.Prepared(DuckTx.Duck, List(DuckTx.Moment))
 all_moments = |{}| Sql.from(moments).order_by(|m| m.id, Asc).ready()
