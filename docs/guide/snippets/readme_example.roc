@@ -5,14 +5,14 @@ import sql.Sql
 import sql.Postgres
 
 # snippet: example
-# Type annotations are optional: the commented ones can be left out.
+# A function's type annotation is optional: the commented one can be left out.
 Pg : Postgres.Db({})
 
 Author : { id : I64, name : Str }
 
 Post : { id : I64, author : I64, title : Str, score : I32 }
 
-# authors : Sql.Table(Pg, Author)
+authors : Sql.Table(Pg, Author)
 authors = Sql.table("authors")
 
 posts : Sql.Table(Pg, Post)

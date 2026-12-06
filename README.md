@@ -4,34 +4,18 @@ A typed query builder for PostgreSQL (15 and newer) and SQLite (3.37 and newer),
 
 Version 0.0.3.
 
-## Known limits
-
-Read these before you use the package.
-
-| Limit | What it means for you | More |
-| --- | --- | --- |
-| Needs the `reify` fork of Roc | The upstream compiler cannot build the package. Use the pinned fork nightly, `nightly-reify-2026-11-30-dcc7c46` (`.roc-version`) | [Setup](docs/guide/setup.md) |
-| No TLS for PostgreSQL | Every byte to PostgreSQL is plain text. Use the driver only on the same host, on a private network that you control, or through a local TLS tunnel (`stunnel`, `ssh -L`, a cloud SQL proxy). Services that require TLS refuse the connection | [PostgreSQL driver](docs/guide/postgres.md#no-tls) |
-| No PostgreSQL pool on basic-webserver | Each request makes its own `Conn`: one login per request (about 5 ms on localhost). At most 64 open streams per process: the 65th connect is a `CapacityExhausted` error, which you answer with HTTP 503 | [basic-webserver](docs/guide/basic-webserver.md) |
-| A handler crash ends the basic-webserver process | A Roc `crash` in any handler stops the whole server. Return errors as values, and run the server under a supervisor that restarts it | [basic-webserver](docs/guide/basic-webserver.md#a-crash-ends-the-whole-server) |
-| No busy guard on the platforms' SQLite drivers | A transaction body that uses the outer `Conn` is refused on PostgreSQL (`Busy(InTransaction)`), but not yet on `SqliteCli` and `SqliteServer`. It waits for platform changes (basic-cli #560, basic-webserver #272) | [Transactions](docs/guide/transactions.md#do-not-use-the-outer-conn-in-the-body) |
-| SQLite rebuild migrations on basic-webserver | The pool keeps foreign keys on, so a migration that rebuilds a table is refused there. Apply SQLite migrations with the basic-cli tool before the server starts | [Migrations](docs/guide/migrations.md#sqlite-on-basic-webserver) |
-| PostgreSQL on basic-webserver: the driver's own wait is 30 s | The driver sends a cancel request when a read waits the platform's fixed 30 s. Give the config a `statement_timeout` under 30 s, so that the server ends a long statement first | [PostgreSQL driver](docs/guide/postgres.md#statement-timeouts-and-cancel-requests) |
-| PostgreSQL text order follows the database's locale | `ORDER BY` and `<` on text sort as in Roc (by bytes) only in a database made with the `C` locale. Equality is exact on any default collation | [PostgreSQL driver](docs/guide/postgres.md#text-order-follows-the-databases-collation) |
-| SCRAM without SASLprep | Use an ASCII password for PostgreSQL logins | [PostgreSQL driver](docs/guide/postgres.md#scram-passwords) |
-
 ## Example
 
 <!-- snippet: docs/guide/snippets/readme_example.roc#example -->
 ```roc
-# Type annotations are optional: the commented ones can be left out.
+# A function's type annotation is optional: the commented one can be left out.
 Pg : Postgres.Db({})
 
 Author : { id : I64, name : Str }
 
 Post : { id : I64, author : I64, title : Str, score : I32 }
 
-# authors : Sql.Table(Pg, Author)
+authors : Sql.Table(Pg, Author)
 authors = Sql.table("authors")
 
 posts : Sql.Table(Pg, Post)
@@ -72,6 +56,23 @@ The [guide index](docs/guide/README.md) lists every section of every page. The [
 | [Errors](docs/guide/errors.md) | Every build-time error with its message and fix; the run-time errors |
 
 Each Roc block in this README and in the guide is a file under `docs/guide/snippets/` (or a cut of one). `scripts/all_tests.sh` compiles each file and fails when the text here differs from it.
+
+## Known limits
+
+Read these before you use the package.
+
+| Limit | What it means for you | More |
+| --- | --- | --- |
+| Needs the `reify` fork of Roc | The upstream compiler cannot build the package. Use the pinned fork nightly, `nightly-reify-2026-11-30-dcc7c46` (`.roc-version`) | [Setup](docs/guide/setup.md) |
+| No TLS for PostgreSQL | Every byte to PostgreSQL is plain text. Use the driver only on the same host, on a private network that you control, or through a local TLS tunnel (`stunnel`, `ssh -L`, a cloud SQL proxy). Services that require TLS refuse the connection | [PostgreSQL driver](docs/guide/postgres.md#no-tls) |
+| No PostgreSQL pool on basic-webserver | Each request makes its own `Conn`: one login per request (about 5 ms on localhost). At most 64 open streams per process: the 65th connect is a `CapacityExhausted` error, which you answer with HTTP 503 | [basic-webserver](docs/guide/basic-webserver.md) |
+| A handler crash ends the basic-webserver process | A Roc `crash` in any handler stops the whole server. Return errors as values, and run the server under a supervisor that restarts it | [basic-webserver](docs/guide/basic-webserver.md#a-crash-ends-the-whole-server) |
+| No busy guard on the platforms' SQLite drivers | A transaction body that uses the outer `Conn` is refused on PostgreSQL (`Busy(InTransaction)`), but not yet on `SqliteCli` and `SqliteServer`. It waits for platform changes (basic-cli #560, basic-webserver #272) | [Transactions](docs/guide/transactions.md#do-not-use-the-outer-conn-in-the-body) |
+| SQLite rebuild migrations on basic-webserver | The pool keeps foreign keys on, so a migration that rebuilds a table is refused there. Apply SQLite migrations with the basic-cli tool before the server starts | [Migrations](docs/guide/migrations.md#sqlite-on-basic-webserver) |
+| PostgreSQL on basic-webserver: the driver's own wait is 30 s | The driver sends a cancel request when a read waits the platform's fixed 30 s. Give the config a `statement_timeout` under 30 s, so that the server ends a long statement first | [PostgreSQL driver](docs/guide/postgres.md#statement-timeouts-and-cancel-requests) |
+| PostgreSQL text order follows the database's locale | `ORDER BY` and `<` on text sort as in Roc (by bytes) only in a database made with the `C` locale. Equality is exact on any default collation | [PostgreSQL driver](docs/guide/postgres.md#text-order-follows-the-databases-collation) |
+| SCRAM without SASLprep | Use an ASCII password for PostgreSQL logins | [PostgreSQL driver](docs/guide/postgres.md#scram-passwords) |
+
 
 ## Development
 
