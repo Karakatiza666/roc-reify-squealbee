@@ -22,11 +22,22 @@ Read these before you use the package.
 
 ## Example
 
-<!-- snippet: docs/guide/snippets/queries.roc#read -->
+<!-- snippet: docs/guide/snippets/readme_example.roc#example -->
 ```roc
-## The run-time values (`min`, `n`) are captures of the lambdas, or the
-## value of `limit`: each one becomes a bound parameter.
-top_posts : I32, U64 -> Sql.Prepared(Pg, List({ title : Str, by : Str }))
+# Type annotations are optional: the commented ones can be left out.
+Pg : Postgres.Db({})
+
+Author : { id : I64, name : Str }
+
+Post : { id : I64, author : I64, title : Str, score : I32 }
+
+# authors : Sql.Table(Pg, Author)
+authors = Sql.table("authors")
+
+posts : Sql.Table(Pg, Post)
+posts = Sql.table("posts")
+
+# top_posts : I32, U64 -> Sql.Prepared(Pg, List({ title : Str, by : Str }))
 top_posts = |min, n|
 	Sql.from(posts)
 		.join(authors, |p, a| p.author == a.id)
