@@ -1,4 +1,4 @@
-mysql_on_conflict.roc:18:10
+mysql_on_conflict.roc:16:10
 type mismatch
 on_conflict: {}
 Mysql.Caps({})

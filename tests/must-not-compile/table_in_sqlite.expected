@@ -1,4 +1,4 @@
 table_in_sqlite.roc:17:9
 type mismatch
 schemas: {}
-Sql.Table(Lite, User, { name: Str })
+Sql.Table(Lite, User)

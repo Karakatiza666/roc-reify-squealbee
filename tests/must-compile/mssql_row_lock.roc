@@ -9,7 +9,7 @@ Ms : Mssql.Db({})
 
 Person : { id : I64, name : Str }
 
-people : Sql.Table(Ms, Person, Person)
+people : Sql.Table(Ms, Person)
 people = Sql.table("people")
 
 unlocked : Sql.Prepared(Ms, List(Person))

@@ -381,7 +381,7 @@ timeouts! = |base| {
 
 Item : { k : I64 }
 
-items : Sql.Table(Pg, Item, Item)
+items : Sql.Table(Pg, Item)
 items = Sql.table("pl")
 
 paged_items : Sql.Prepared(Pg, Sql.Page(Item))
@@ -688,7 +688,7 @@ named! = |base, prefix, direct| {
 
 Tagged : { k : I64, tag : Str }
 
-tagged : Sql.Table(Pg, Tagged, Tagged)
+tagged : Sql.Table(Pg, Tagged)
 tagged = Sql.table("sg")
 
 single_tag : Str -> Sql.Prepared(Pg, Try(Tagged, [NotFound, MoreThanOne]))
@@ -859,10 +859,10 @@ config! = |{}| {
 ## that tables of other checks are not in the drift.
 Acct : { id : I64, email : Str }
 
-app_accts : Sql.Table(Pg, Acct, { email : Str })
+app_accts : Sql.Table(Pg, Acct)
 app_accts = Sql.table_in("r304_app", "accts")
 
-audit_accts : Sql.Table(Pg, Acct, { email : Str })
+audit_accts : Sql.Table(Pg, Acct)
 audit_accts = Sql.table_in("r304_audit", "accts")
 
 acct_schema : List(Sql.Defined(Pg))
@@ -872,10 +872,10 @@ acct_schema = [
 ]
 
 add_app : Str -> Sql.Prepared(Pg, Sql.Written)
-add_app = |email| Sql.insert(app_accts, { email: email }).ready()
+add_app = |email| Sql.insert_new(app_accts, { email: email }).ready()
 
 add_audit : Str -> Sql.Prepared(Pg, Sql.Written)
-add_audit = |email| Sql.insert(audit_accts, { email: email }).ready()
+add_audit = |email| Sql.insert_new(audit_accts, { email: email }).ready()
 
 app_emails : Sql.Prepared(Pg, List(Str))
 app_emails = Sql.from(app_accts).order_by(|a| a.email, Asc).select(|a| a.email).ready()

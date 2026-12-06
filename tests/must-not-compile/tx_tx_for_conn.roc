@@ -12,10 +12,10 @@ Lite : Sqlite.Db({})
 
 Person : { id : I64, name : Str }
 
-people : Sql.Table(Lite, Person, Person)
+people : Sql.Table(Lite, Person)
 people = Sql.table("people")
 
-pg_people : Sql.Table(Pg, Person, Person)
+pg_people : Sql.Table(Pg, Person)
 pg_people = Sql.table("people")
 
 remove : I64 -> Sql.Prepared(Lite, Sql.Written)

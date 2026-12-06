@@ -12,9 +12,7 @@ Lite : Sqlite.Db({})
 
 Person : { id : I64, name : Str, score : I64, team ?: I64 }
 
-NewPerson : { name : Str, score : I64, team ?: I64 }
-
-people : Sql.Table(_, Person, NewPerson)
+people : Sql.Table(_, Person)
 people = Sql.table("people")
 
 q : I64 -> Sql.Prepared(Pg, Sql.Written)

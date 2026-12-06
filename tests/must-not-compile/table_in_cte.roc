@@ -10,10 +10,10 @@ Pg : Postgres.Db({})
 
 User : { id : I64, name : Str }
 
-users : Sql.Table(Pg, User, { name : Str })
+users : Sql.Table(Pg, User)
 users = Sql.table_in("app", "users")
 
-big : Sql.Table(Pg, User, User)
+big : Sql.Table(Pg, User)
 big = Sql.table_in("app", "big")
 
 bigs : Sql.Prepared(Pg, List(Str))

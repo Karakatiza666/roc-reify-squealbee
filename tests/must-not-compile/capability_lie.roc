@@ -18,7 +18,7 @@ app_config = Postgres.config([])
 
 Pg : Sql.Db(App, Postgres.Caps({ tenancy : {} }))
 
-users : Sql.Table(Pg, { id : I64, name : Str }, { name : Str })
+users : Sql.Table(Pg, { id : I64, name : Str })
 users = Sql.table("users")
 
 schema : List(Sql.Defined(Pg))

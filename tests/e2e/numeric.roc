@@ -28,9 +28,7 @@ Pg : Postgres.Db({})
 
 Ledger : { id : I64, amount : Sql.Numeric, fee : Sql.Numeric, note : Try(Sql.Numeric, [Null]) }
 
-NewLedger : { amount : Sql.Numeric, fee : Sql.Numeric, note : Try(Sql.Numeric, [Null]) }
-
-ledger : Sql.Table(Pg, Ledger, NewLedger)
+ledger : Sql.Table(Pg, Ledger)
 ledger = Sql.table("ledger")
 
 ledger_def : Sql.Defined(Pg)
@@ -57,7 +55,7 @@ num : Str -> Sql.Numeric
 num = |text| Sql.Numeric.from_str(text) ?? crash "a numeric: ${text}"
 
 add : Sql.Numeric, Sql.Numeric, Try(Sql.Numeric, [Null]) -> Sql.Prepared(Pg, Sql.Written)
-add = |amount, fee, note| Sql.insert(ledger, { amount, fee, note }).ready()
+add = |amount, fee, note| Sql.insert_new(ledger, { amount, fee, note }).ready()
 
 all_rows : Sql.Prepared(Pg, List(Ledger))
 all_rows = Sql.from(ledger).order_by(|l| l.id, Asc).ready()

@@ -517,7 +517,7 @@ catalog_type = |ty| match ty {
 
 Duck : Duckdb.Db({})
 
-users : Sql.Table(Duck, { id : I64 }, { id : I64 })
+users : Sql.Table(Duck, { id : I64 })
 users = Sql.table("users")
 
 ## The finished text of one statement, or the error's message.

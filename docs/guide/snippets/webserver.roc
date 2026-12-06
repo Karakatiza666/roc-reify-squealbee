@@ -20,9 +20,7 @@ Pg : Postgres.Db({})
 
 Visit : { id : I64, owner : Str }
 
-NewVisit : { owner : Str }
-
-visits : Sql.Table(Pg, Visit, NewVisit)
+visits : Sql.Table(Pg, Visit)
 visits = Sql.table("visits")
 
 owners : {} -> Sql.Prepared(Pg, List(Str))

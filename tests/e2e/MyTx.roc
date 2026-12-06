@@ -120,14 +120,12 @@ named = |name, problem| { name, problem }
 
 Account : { id : I64, owner : Str, balance : I64 }
 
-NewAccount : { owner : Str, balance : I64 }
-
 Counter : { name : Str, n : I64 }
 
-accounts : Sql.Table(MyTx.My, Account, NewAccount)
+accounts : Sql.Table(MyTx.My, Account)
 accounts = Sql.table("accounts")
 
-counters : Sql.Table(MyTx.My, Counter, Counter)
+counters : Sql.Table(MyTx.My, Counter)
 counters = Sql.table("counters")
 
 schema : List(Sql.Defined(MyTx.My))
@@ -137,7 +135,7 @@ schema = [
 ]
 
 open : Str, I64 -> Sql.Prepared(MyTx.My, Sql.Written)
-open = |owner, balance| Sql.insert(accounts, { owner, balance }).ready()
+open = |owner, balance| Sql.insert_new(accounts, { owner, balance }).ready()
 
 owners : {} -> Sql.Prepared(MyTx.My, List(Str))
 owners = |{}| Sql.from(accounts).select(|a| { owner: a.owner }).order_by(|r| r.owner, Asc).ready().map(|rows| rows.map(|r| r.owner))

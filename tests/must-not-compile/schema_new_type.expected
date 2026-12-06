@@ -1,3 +1,0 @@
-schema_new_type.roc:19:1
-compile time crash
-schema refused: the table `items`: the field `price` has the type I64 in the row type and I32 in the insert type

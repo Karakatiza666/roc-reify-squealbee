@@ -12,10 +12,10 @@ User : { id : I64, name : Str }
 
 Post : { id : I64, author : I64 }
 
-users : Sql.Table(Duck, User, { name : Str })
+users : Sql.Table(Duck, User)
 users = Sql.table("users")
 
-posts : Sql.Table(Duck, Post, { author : I64 })
+posts : Sql.Table(Duck, Post)
 posts = Sql.table("posts")
 
 posts_def : Sql.Defined(Duck)

@@ -44,80 +44,62 @@ Ms : Mssql.Db({})
 
 User1 : { id : I64, name : Str, email : Str }
 
-NewUser1 : { name : Str, email : Str }
-
 User2 : { id : I64, name : Str, email : Str, active : Bool }
 
-NewUser2 : { name : Str, email : Str, active ?: Bool }
-
 User7 : { id : I64, name : Str, email : Str, active : Bool, rank : I64 }
-
-NewUser7 : { name : Str, email : Str, active ?: Bool, rank : I64 }
 
 ## v11 and v12: a nullable column with a `unique_index` (03 R192).
 Member11 : { id : I64, name : Str, email : Str, active : Bool, phone ?: Str }
 
-NewMember11 : { name : Str, email : Str, active ?: Bool, phone ?: Str }
-
 Post1 : { id : I64, author : I64, title : Str, score : I32 }
-
-NewPost1 : { author : I64, title : Str, score : I32 }
 
 Post2 : { id : I64, author : I64, title : Str, score : I32, note ?: Str }
 
-NewPost2 : { author : I64, title : Str, score : I32, note ?: Str }
-
 Post3 : { id : I64, author : I64, headline : Str, score : I32 }
-
-NewPost3 : { author : I64, headline : Str, score : I32 }
 
 Post4 : { id : I64, author : I64, headline : Str, score : I64 }
 
-NewPost4 : { author : I64, headline : Str, score : I64 }
-
 Post6 : { id : I64, author : I64, headline : Str, score : I64, reviewer ?: I64 }
-
-NewPost6 : { author : I64, headline : Str, score : I64, reviewer ?: I64 }
 
 Tag : { post : I64, label : Str }
 
-users1 : {} -> Sql.Table(db, User1, NewUser1)
+users1 : {} -> Sql.Table(db, User1)
 users1 = |{}| Sql.table("users")
 
-users2 : {} -> Sql.Table(db, User2, NewUser2)
+users2 : {} -> Sql.Table(db, User2)
 users2 = |{}| Sql.table("users")
 
-users7 : {} -> Sql.Table(db, User7, NewUser7)
+users7 : {} -> Sql.Table(db, User7)
 users7 = |{}| Sql.table("users")
 
-posts1 : {} -> Sql.Table(db, Post1, NewPost1)
+posts1 : {} -> Sql.Table(db, Post1)
 posts1 = |{}| Sql.table("posts")
 
-posts2 : {} -> Sql.Table(db, Post2, NewPost2)
+posts2 : {} -> Sql.Table(db, Post2)
 posts2 = |{}| Sql.table("posts")
 
-posts3 : {} -> Sql.Table(db, Post3, NewPost3)
+posts3 : {} -> Sql.Table(db, Post3)
 posts3 = |{}| Sql.table("posts")
 
-posts4 : {} -> Sql.Table(db, Post4, NewPost4)
+posts4 : {} -> Sql.Table(db, Post4)
 posts4 = |{}| Sql.table("posts")
 
-posts6 : {} -> Sql.Table(db, Post6, NewPost6)
+posts6 : {} -> Sql.Table(db, Post6)
 posts6 = |{}| Sql.table("posts")
 
-tags : {} -> Sql.Table(db, Tag, Tag)
+tags : {} -> Sql.Table(db, Tag)
 tags = |{}| Sql.table("tags")
 
-members9 : {} -> Sql.Table(db, User7, NewUser7)
+members9 : {} -> Sql.Table(db, User7)
 members9 = |{}| Sql.table("members")
 
-members10 : {} -> Sql.Table(db, User2, NewUser2)
+members10 : {} -> Sql.Table(db, User2)
 members10 = |{}| Sql.table("members")
 
-members11 : {} -> Sql.Table(db, Member11, NewMember11)
+members11 : {} -> Sql.Table(db, Member11)
 members11 = |{}| Sql.table("members")
 
-articles9 : {} -> Sql.Table(db, Post6, NewPost6)
+articles9 : {} -> Sql.Table(db, Post6)
 articles9 = |{}| Sql.table("articles")
 
 ## The foreign key actions of the versions. DuckDB has only `NO ACTION` and
@@ -312,10 +294,10 @@ Stamp0 : { id : I64, note : Str }
 
 Stamp : { id : I64, note : Str, at : Sql.Timestamp }
 
-stamps0 : {} -> Sql.Table(db, Stamp0, { note : Str })
+stamps0 : {} -> Sql.Table(db, Stamp0)
 stamps0 = |{}| Sql.table("stamps")
 
-stamps : {} -> Sql.Table(db, Stamp, { note : Str, at ?: Sql.Timestamp })
+stamps : {} -> Sql.Table(db, Stamp)
 stamps = |{}| Sql.table("stamps")
 
 clock_versions = |{}| [[stamps0({}).define().identity(|x| x.id).done()], [stamps({}).define().identity(|x| x.id).default_now(|x| x.at).done()]]
@@ -402,7 +384,7 @@ main! = |_args| {
 # dialect; `Sql.create` runs the checks of `schema_text`, so it refuses too.
 Handle : { id : I64, phone : Str }
 
-handles : {} -> Sql.Table(db, Handle, { phone : Str })
+handles : {} -> Sql.Table(db, Handle)
 handles = |{}| Sql.table("handles")
 
 handle_def = |{}| handles({}).define().identity(|h| h.id).references(|h| h.phone, members11({}), |u| u.?phone, Restrict).done()
@@ -509,10 +491,10 @@ One : { id : I64, n : I8 }
 
 Two : { id : I64, m : I8 }
 
-ones : {} -> Sql.Table(db, One, { n : I8 })
+ones : {} -> Sql.Table(db, One)
 ones = |{}| Sql.table("ones")
 
-twos : {} -> Sql.Table(db, Two, { m : I8 })
+twos : {} -> Sql.Table(db, Two)
 twos = |{}| Sql.table("twos")
 
 # PostgreSQL: a table rename renames the column checks after the table
@@ -663,16 +645,11 @@ expect Migrate.mark(file("a", 3, []), 3, Ok(1)) != Skip
 # foreign key or an index is keyed; the others are not.
 KeyedRow : { id : I64, email : Str, team : I64, note : Str }
 
-NewKeyedRow : { email : Str, team : I64, note : Str }
-
 keyed_row : Code.Proxy(KeyedRow)
 keyed_row = Code.proxy()
 
-new_keyed_row : Code.Proxy(NewKeyedRow)
-new_keyed_row = Code.proxy()
-
 expect {
-	draft = { ..Schema.draft("", "k", Code.ty_of(keyed_row), Code.ty_of(new_keyed_row)), identity: ["id"], uniques: [["email"]], indexes: [[Column({ source: "", name: "team" })]] }
+	draft = { ..Schema.draft("", "k", Code.ty_of(keyed_row)), identity: ["id"], uniques: [["email"]], indexes: [[Column({ source: "", name: "team" })]] }
 	keyed = match Schema.table(draft, [], Postgres.spec, []) {
 		Ok({ create: CreateTable(x), .. }) => x.columns.keep_if(|c| c.keyed).map(|c| c.name)
 		_ => []
@@ -684,14 +661,12 @@ expect {
 # engines' names for the package's keys map to the table and its columns.
 UqPerson : { id : I64, email : Str, badge ?: Str }
 
-NewUqPerson : { email : Str, badge ?: Str }
-
 UqPair : { a : I64, b : I64, x : Str, y : Str }
 
-uq_people : {} -> Sql.Table(db, UqPerson, NewUqPerson)
+uq_people : {} -> Sql.Table(db, UqPerson)
 uq_people = |{}| Sql.table("uq_people")
 
-uq_pairs : {} -> Sql.Table(db, UqPair, UqPair)
+uq_pairs : {} -> Sql.Table(db, UqPair)
 uq_pairs = |{}| Sql.table("uq_pairs")
 
 uq_person_def = |{}| uq_people({}).define().identity(|p| p.id).unique(|p| p.email).unique_index(|p| p.?badge).done()
@@ -767,22 +742,22 @@ Acct : { id : I64, email : Str }
 
 Note : { id : I64, acct : I64, text : Str }
 
-app_accts : Sql.Table(Pg, Acct, { email : Str })
+app_accts : Sql.Table(Pg, Acct)
 app_accts = Sql.table_in("app", "accts")
 
-audit_accts : Sql.Table(Pg, Acct, { email : Str })
+audit_accts : Sql.Table(Pg, Acct)
 audit_accts = Sql.table_in("audit", "accts")
 
-audit_people : Sql.Table(Pg, Acct, { email : Str })
+audit_people : Sql.Table(Pg, Acct)
 audit_people = Sql.table_in("audit", "people")
 
-plain_accts : Sql.Table(Pg, Acct, { email : Str })
+plain_accts : Sql.Table(Pg, Acct)
 plain_accts = Sql.table("accts")
 
-audit_notes : Sql.Table(Pg, Note, { acct : I64, text : Str })
+audit_notes : Sql.Table(Pg, Note)
 audit_notes = Sql.table_in("audit", "notes")
 
-acct_def : Sql.Table(Pg, Acct, { email : Str }) -> Sql.Defined(Pg)
+acct_def : Sql.Table(Pg, Acct) -> Sql.Defined(Pg)
 acct_def = |t| t.define().identity(|a| a.id).unique(|a| a.email).done()
 
 in_app : List(Sql.Defined(Pg))
@@ -845,13 +820,13 @@ expect
 # DuckDB (03 R402, R403): a plan from nothing makes the schema, the
 # identity's sequence in it, and the table; a move between schemas with
 # `renaming_table` fails with the renderer's text (no SET SCHEMA on DuckDB).
-duck_app_accts : Sql.Table(Duck, Acct, { email : Str })
+duck_app_accts : Sql.Table(Duck, Acct)
 duck_app_accts = Sql.table_in("app", "accts")
 
-duck_audit_accts : Sql.Table(Duck, Acct, { email : Str })
+duck_audit_accts : Sql.Table(Duck, Acct)
 duck_audit_accts = Sql.table_in("audit", "accts")
 
-duck_acct_def : Sql.Table(Duck, Acct, { email : Str }) -> Sql.Defined(Duck)
+duck_acct_def : Sql.Table(Duck, Acct) -> Sql.Defined(Duck)
 duck_acct_def = |t| t.define().identity(|a| a.id).unique(|a| a.email).done()
 
 duck_moved : Str

@@ -1,3 +1,3 @@
-write_patch_unmapped.roc:21:64
+write_patch_unmapped.roc:19:64
 translation refused
 `Num.I64.div_trunc_by` has no SQL form

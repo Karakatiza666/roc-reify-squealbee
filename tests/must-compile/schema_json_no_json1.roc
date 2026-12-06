@@ -13,7 +13,7 @@ LiteJson : Sql.Db(Sqlite.Json1, Sqlite.Caps({ json1 : {} }))
 
 Item : { id : I64, doc : Sql.JsonOf(List(I64)) }
 
-items : Sql.Table(LiteJson, Item, { doc : Sql.JsonOf(List(I64)) })
+items : Sql.Table(LiteJson, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(LiteJson)

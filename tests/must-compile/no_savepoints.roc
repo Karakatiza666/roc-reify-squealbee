@@ -9,7 +9,7 @@ Sp : Sql.Db(Sqlite.Plain, { sqlite : {}, returning : {}, on_conflict : {}, savep
 
 Person : { id : I64, name : Str }
 
-people : Sql.Table(Sp, Person, Person)
+people : Sql.Table(Sp, Person)
 people = Sql.table("people")
 
 remove : I64 -> Sql.Prepared(Sp, Sql.Written)

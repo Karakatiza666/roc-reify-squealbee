@@ -11,12 +11,10 @@ NoUpsert : Sql.Db(Sqlite.Plain, { sqlite : {}, returning : {}, savepoints : {} }
 
 Person : { id : I64, name : Str }
 
-NewPerson : { name : Str }
-
-people : Sql.Table(NoUpsert, Person, NewPerson)
+people : Sql.Table(NoUpsert, Person)
 people = Sql.table("people")
 
 q : {} -> Sql.Prepared(NoUpsert, Sql.Written)
-q = |{}| Sql.insert(people, { name: "ann" }).on_conflict_ignore(|p| p.name).ready()
+q = |{}| Sql.insert_new(people, { name: "ann" }).on_conflict_ignore(|p| p.name).ready()
 
 main! = |_args| Ok({})

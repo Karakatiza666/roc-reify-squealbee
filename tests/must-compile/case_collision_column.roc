@@ -9,7 +9,7 @@ Pg : Postgres.Db({})
 
 User : { id : I64, userName : Str, login : Str }
 
-users : Sql.Table(Pg, User, { userName : Str, login : Str })
+users : Sql.Table(Pg, User)
 users = Sql.table("users")
 
 snapshot : Str

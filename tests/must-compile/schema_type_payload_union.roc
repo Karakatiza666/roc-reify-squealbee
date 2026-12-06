@@ -11,7 +11,7 @@ Lite : Sqlite.Db({})
 
 Item : { id : I64, shape : [Circle, Square] }
 
-items : Sql.Table(Pg, Item, { shape : [Circle, Square] })
+items : Sql.Table(Pg, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(Pg)

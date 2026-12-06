@@ -13,10 +13,12 @@ Code : { id : I64, code : Str, n : I64 }
 
 NewCode : { code : Str, n : I64 }
 
-codes : Sql.Table(Ms, Code, NewCode)
+codes : Sql.Table(Ms, Code)
 codes = Sql.table("codes")
 
+code_new = codes.without(|{ id: _, ..r }| r)
+
 q : List(NewCode), I64 -> Sql.Prepared(Ms, List({ id : I64, more : I64 }))
-q = |ns, k| Sql.insert_many(codes, ns).returning(|c| { id: c.id, more: c.n + k }).ready()
+q = |ns, k| code_new.insert_many(ns).returning(|c| { id: c.id, more: c.n + k }).ready()
 
 main! = |_args| Ok({})

@@ -49,7 +49,7 @@ Ms : Mssql.Db({})
 
 Tagged : { k : I64, tag : Str }
 
-tagged : {} -> Sql.Table(db, Tagged, Tagged)
+tagged : {} -> Sql.Table(db, Tagged)
 tagged = |{}| Sql.table("rw")
 
 single_tag = |t| Sql.from(tagged({})).filter(|x| x.tag == t).ready_single()

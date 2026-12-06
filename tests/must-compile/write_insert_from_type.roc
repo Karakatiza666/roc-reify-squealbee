@@ -13,13 +13,15 @@ Person : { id : I64, name : Str, score : I64, team ?: I64 }
 
 NewPerson : { name : Str, score : I64, team ?: I64 }
 
-people : Sql.Table(Pg, Person, NewPerson)
+people : Sql.Table(Pg, Person)
 people = Sql.table("people")
+
+people_new = people.without(|{ id: _, ..r }| r)
 
 as_new : Person -> NewPerson
 as_new = |p| { name: p.name, score: p.score }
 
 q : {} -> Sql.Prepared(Pg, Sql.Written)
-q = |{}| Sql.insert_from(people, Sql.from(people).select(as_new)).ready()
+q = |{}| people_new.insert_from(Sql.from(people).select(as_new)).ready()
 
 main! = |_args| Ok({})

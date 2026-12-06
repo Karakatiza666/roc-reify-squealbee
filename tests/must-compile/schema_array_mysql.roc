@@ -9,7 +9,7 @@ My : Mysql.Db({})
 
 Item : { id : I64, tags : Sql.JsonOf(List(Str)) }
 
-items : Sql.Table(My, Item, { tags : Sql.JsonOf(List(Str)) })
+items : Sql.Table(My, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(My)

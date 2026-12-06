@@ -62,13 +62,13 @@ Post : { id : I64, author : I64, title : Str }
 
 Comment : { id : I64, post : I64, body : Str, note ?: Str, ok : Bool }
 
-authors : {} -> Sql.Table(db, Author, Author)
+authors : {} -> Sql.Table(db, Author)
 authors = |{}| Sql.table("nested_authors")
 
-posts : {} -> Sql.Table(db, Post, Post)
+posts : {} -> Sql.Table(db, Post)
 posts = |{}| Sql.table("nested_posts")
 
-comments : {} -> Sql.Table(db, Comment, Comment)
+comments : {} -> Sql.Table(db, Comment)
 comments = |{}| Sql.table("nested_comments")
 
 author_rows : List(Author)

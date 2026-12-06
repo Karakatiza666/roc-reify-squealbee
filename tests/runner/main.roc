@@ -36,10 +36,10 @@ Pg : Postgres.Db({})
 
 Person : { id : I64, name : Str, team ?: I64, born : Sql.Date }
 
-people : Sql.Table(Lite, Person, Person)
+people : Sql.Table(Lite, Person)
 people = Sql.table("people")
 
-pg_people : Sql.Table(Pg, Person, Person)
+pg_people : Sql.Table(Pg, Person)
 pg_people = Sql.table("people")
 
 Named : { name : Str, team : Try(I64, [Null]), born : Sql.Date }
@@ -74,14 +74,16 @@ Note : { id : I64, text : Str, tag ?: Str }
 
 NewNote : { text : Str, tag ?: Str }
 
-notes : Sql.Table(Lite, Note, NewNote)
+notes : Sql.Table(Lite, Note)
 notes = Sql.table("notes")
 
+note_new = notes.without(|{ id: _, ..r }| r)
+
 add_notes : List(NewNote) -> Sql.Prepared(Lite, List({ id : I64 }))
-add_notes = |ns| Sql.insert_many(notes, ns).returning(|n| { id: n.id }).ready()
+add_notes = |ns| note_new.insert_many(ns).returning(|n| { id: n.id }).ready()
 
 add_note : NewNote -> Sql.Prepared(Lite, Sql.Written)
-add_note = |n| Sql.insert(notes, n).ready()
+add_note = |n| Sql.insert_new(notes, n).ready()
 
 ## One row and one value (03 R230 to R232): each is its own decoder given to
 ## the read, so a chain whose lambda captures a value is bound as `ready()`'s.
@@ -119,7 +121,7 @@ with_nul : Sql.Prepared(Lite, Sql.Written)
 with_nul = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text("DELETE FROM people WHERE name = 'a\u(0)b'")]))
 
 note_id : NewNote -> Sql.Prepared(Lite, { id : I64 })
-note_id = |n| Sql.insert(notes, n).returning_one(|x| { id: x.id }).ready()
+note_id = |n| Sql.insert_new(notes, n).returning_one(|x| { id: x.id }).ready()
 
 # ---------------------------------------------------------------------------
 # The scripted driver.

@@ -13,7 +13,7 @@ Lite : Sqlite.Db({})
 
 Note : { id : I64, body : Str }
 
-notes : Sql.Table(Lite, Note, { body : Str })
+notes : Sql.Table(Lite, Note)
 notes = Sql.table("notes")
 
 schema : List(Sql.Defined(Lite))
@@ -23,7 +23,7 @@ bodies : Sql.Prepared(Lite, List(Str))
 bodies = Sql.from(notes).select(|n| n.body).ready()
 
 add : Str -> Sql.Prepared(Lite, Sql.Written)
-add = |text| Sql.insert(notes, { body: text }).ready()
+add = |text| Sql.insert_new(notes, { body: text }).ready()
 
 ## An effect with the shape of a platform's error (basic-cli's `Stdout.line!`).
 say! : Str => Try({}, [Interrupted, StdoutErr(Str)])

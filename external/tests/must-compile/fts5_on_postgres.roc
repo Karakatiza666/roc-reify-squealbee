@@ -17,7 +17,7 @@ Db : Sql.Db(App, Sqlite.Caps({ fts5 : {} }))
 
 Doc : { title : Str, body : Str }
 
-docs : Sql.Table(Db, Doc, Doc)
+docs : Sql.Table(Db, Doc)
 docs = Sql.table("docs")
 
 found : Str -> Sql.Prepared(Db, List({ title : Str }))

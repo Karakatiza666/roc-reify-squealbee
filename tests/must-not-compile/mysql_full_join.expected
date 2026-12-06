@@ -1,4 +1,4 @@
-mysql_full_join.roc:23:10
+mysql_full_join.roc:21:10
 errors: 2
 type mismatch
 right_join: {}

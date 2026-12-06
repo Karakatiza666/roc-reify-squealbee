@@ -9,7 +9,7 @@ My : Mysql.Db({})
 
 Order : { id : I64, price : Sql.Numeric, count : Sql.Numeric }
 
-orders : Sql.Table(My, Order, { price : Sql.Numeric, count : Sql.Numeric })
+orders : Sql.Table(My, Order)
 orders = Sql.table("orders")
 
 above : Sql.Numeric -> Sql.Prepared(My, List(I64))

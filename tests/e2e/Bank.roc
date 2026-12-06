@@ -261,18 +261,21 @@ hold! = |other, body!| match (other.begin!)("BEGIN IMMEDIATE") {
 # ---------------------------------------------------------------------------
 # The table and its statements.
 
-accounts : Sql.Table(Bank.Lite, Bank.Account, Bank.NewAccount)
+accounts : Sql.Table(Bank.Lite, Bank.Account)
 accounts = Sql.table("accounts")
 
+account_new : Sql.Into(Bank.Lite, Bank.Account, Bank.NewAccount)
+account_new = accounts.into()
+
 schema : List(Sql.Defined(Bank.Lite))
-schema = [accounts.define().identity(|a| a.id).unique(|a| a.owner).done()]
+schema = [accounts.define().identity(|a| a.id).unique(|a| a.owner).insert_type(account_new).done()]
 
 open : Str, I64 -> Sql.Prepared(Bank.Lite, Sql.Written)
-open = |owner, balance| Sql.insert(accounts, { owner, balance }).ready()
+open = |owner, balance| account_new.insert({ owner, balance }).ready()
 
 ## Rows of two shapes (with and without `note`): two statements on SQLite.
 open_many : List(Bank.NewAccount) -> Sql.Prepared(Bank.Lite, Sql.Written)
-open_many = |rows| Sql.insert_many(accounts, rows).ready()
+open_many = |rows| account_new.insert_many(rows).ready()
 
 add_to : Str, I64 -> Sql.Prepared(Bank.Lite, Sql.Written)
 add_to = |owner, amount| Sql.update(accounts, |a| a.owner == owner, |a| { ..a, balance: a.balance + amount }).ready()

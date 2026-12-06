@@ -18,7 +18,7 @@ Pg : Sql.Db(App, Postgres.Caps({ tenancy : {} }))
 
 Note : { id : I64, tenant_id : I64, body : Str }
 
-notes : Sql.Table(Pg, Note, { body : Str })
+notes : Sql.Table(Pg, Note)
 notes = Sql.table("notes")
 
 schema : List(Sql.Defined(Pg))

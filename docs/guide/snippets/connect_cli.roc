@@ -25,12 +25,10 @@ Db : Lite.Db({})
 
 Note : { id : I64, body : Str }
 
-NewNote : { body : Str }
-
-pg_notes : Sql.Table(Pg, Note, NewNote)
+pg_notes : Sql.Table(Pg, Note)
 pg_notes = Sql.table("notes")
 
-lite_notes : Sql.Table(Db, Note, NewNote)
+lite_notes : Sql.Table(Db, Note)
 lite_notes = Sql.table("notes")
 
 # snippet end: types
@@ -65,7 +63,7 @@ main! = |_args| {
 	lite : Sql.Conn(Db)
 	lite = Sql.connect!(SqliteCli.driver(db))?
 	_ = lite.run!(Sql.create([lite_notes.define().identity(|n| n.id).done()]))?
-	_ = lite.run!(Sql.insert(lite_notes, { body: "first" }).ready())?
+	_ = lite.run!(Sql.insert_new(lite_notes, { body: "first" }).ready())?
 	bodies = lite.run!(Sql.from(lite_notes).select(|n| n.body).ready())?
 	lite.close!()
 	# snippet end: sqlite

@@ -14,13 +14,13 @@ Post : { id : I64, author : I64 }
 
 Tag : { id : I64, label : Str }
 
-users : Sql.Table(Pg, User, { name : Str })
+users : Sql.Table(Pg, User)
 users = Sql.table("users")
 
-posts : Sql.Table(Pg, Post, { author : I64 })
+posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
-tags : Sql.Table(Pg, Tag, { label : Str })
+tags : Sql.Table(Pg, Tag)
 tags = Sql.table("tags")
 
 snapshot : Str

@@ -1,0 +1,4 @@
+old_insert_without_key.roc:16:29
+type mismatch
+This record is missing these fields:
+- id

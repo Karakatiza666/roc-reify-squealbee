@@ -7,8 +7,9 @@ import sql.Dialect
 ## its catalog requests, reads their rows into an `Import.Catalog`, and
 ## gives its profile. Pure, so its expects run without a database.
 ##
-## The module has, per table, a row type, an insert type and a `define()`
-## chain; per enum a tag union (labels that are tag names) or an opaque
+## The module has, per table, a row type and a `define()` chain, and for a
+## table with a column that the database fills other than an identity `id`
+## an insert type and its target (25 §4.4, 03 R509); per enum a tag union (labels that are tag names) or an opaque
 ## `Str`; per domain over a type of the package a wrapper type; and the
 ## `Postgres.native_types` plugin with the types. What it cannot write is
 ## in `unwritten`, one line per item.
@@ -292,6 +293,7 @@ Import :: [].{
 			name = shown_table(t)
 			var $row_fields = []
 			var $new_fields = []
+			var $made = Bool.False
 			var $chain = []
 			var $roc_of = []
 			var $used_checks = []
@@ -336,6 +338,7 @@ Import :: [].{
 				match default {
 					Ok(code) => {
 						$chain = $chain.append(".default(|r| r.${c.name}, ${code})")
+						$made = Bool.True
 					}
 					Err(_) => {}
 				}
@@ -343,7 +346,9 @@ Import :: [].{
 					$notes = $notes.append("${name}.${c.name}: an identity column that is not a BIGINT primary key alone; written as a column the insert gives")
 				}
 				if c.identity and identity_pk {
-					{}
+					if c.name != "id" {
+						$made = Bool.True
+					}
 				} else if !c.not_null or default != Err(None) {
 					$new_fields = $new_fields.append("${c.name} ?: ${m.roc}")
 				} else {
@@ -422,9 +427,20 @@ Import :: [].{
 				}
 			}
 			handle = if (t.current) "Sql.table(\"${t.name}\")" else "Sql.table_in(\"${t.schema}\", \"${t.name}\")"
-			$blocks = $blocks.append("\t${w.value} : Sql.Table(${module_name}.Db, ${module_name}.${w.row}, ${module_name}.New${w.row})\n\t${w.value} = ${handle}\n")
-			$rows = $rows.append("\t## A row of ${name}.\n\t${w.row} : { ${Str.join_with($row_fields, ", ")} }\n\n\t## An insert into ${name}.\n\tNew${w.row} : { ${Str.join_with($new_fields, ", ")} }\n")
-			$defs = $defs.append("\t\t${w.value}.define()${Str.join_with($chain, "")}.done(),\n")
+			table_block = "\t${w.value} : Sql.Table(${module_name}.Db, ${module_name}.${w.row})\n\t${w.value} = ${handle}\n"
+			row_block = "\t## A row of ${name}.\n\t${w.row} : { ${Str.join_with($row_fields, ", ")} }\n"
+			if $made {
+				# An insert type and its target: the columns that the database
+				# fills may be left out (25 §4.4, 03 R509).
+				target = "${w.value}_new"
+				$blocks = $blocks.append("${table_block}\n\t## Inserts into ${name} that leave out the columns the database fills.\n\t${target} : Sql.Into(${module_name}.Db, ${module_name}.${w.row}, ${module_name}.New${w.row})\n\t${target} = ${w.value}.into()\n")
+				$rows = $rows.append("${row_block}\n\t## An insert into ${name}.\n\tNew${w.row} : { ${Str.join_with($new_fields, ", ")} }\n")
+				$defs = $defs.append("\t\t${w.value}.define()${Str.join_with($chain, "")}.insert_type(${target}).done(),\n")
+			} else {
+				$blocks = $blocks.append(table_block)
+				$rows = $rows.append(row_block)
+				$defs = $defs.append("\t\t${w.value}.define()${Str.join_with($chain, "")}.done(),\n")
+			}
 		}
 
 		notes = $notes

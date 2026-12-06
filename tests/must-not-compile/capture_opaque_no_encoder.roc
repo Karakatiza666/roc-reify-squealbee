@@ -18,7 +18,7 @@ Secret :: { text : Str }.{
 
 Login : { id : I64, name : Str }
 
-logins : Sql.Table(Pg, Login, Login)
+logins : Sql.Table(Pg, Login)
 logins = Sql.table("logins")
 
 q : Secret -> Sql.Prepared(Pg, List({ id : I64 }))

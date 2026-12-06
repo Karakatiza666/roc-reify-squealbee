@@ -82,7 +82,7 @@ Duck : Duckdb.Db({})
 ## newline, booleans, floats, dates, and a nullable list.
 Lists : { id : I64, ns : List(I64), ss : List(Str), bs : List(Bool), fs : List(F64), ds : List(Sql.Date), maybe : Try(List(I64), [Null]) }
 
-lists : {} -> Sql.Table(Duck, Lists, Lists)
+lists : {} -> Sql.Table(Duck, Lists)
 lists = |{}| Sql.table("lists")
 
 list_schema : List(Sql.Defined(Duck))
@@ -145,7 +145,7 @@ Ms : Mssql.Db({})
 
 MsItem : { id : I64, name : Str }
 
-ms_items : Sql.Table(Ms, MsItem, MsItem)
+ms_items : Sql.Table(Ms, MsItem)
 ms_items = Sql.table_in("ms_w", "items")
 
 ms_items_def : Sql.Defined(Ms)

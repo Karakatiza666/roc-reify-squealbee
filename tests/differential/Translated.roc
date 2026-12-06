@@ -508,7 +508,7 @@ Card : { id : I64, name : Str, score : I64, team : Try(I64, [Null]) }
 ## The table `people` read as cards. Unannotated uses only: an annotated
 ## function whose chain reads a table from a call like this, with a
 ## `Try(_, [Null])` field in the row, is refused by the fork (13 F-6.1).
-cards : {} -> Sql.Table(db, Card, Card)
+cards : {} -> Sql.Table(db, Card)
 cards = |{}| Sql.table("people")
 
 card : Person -> Card
@@ -760,7 +760,7 @@ nested_dynamic_rows = team_rows.keep_if(|t| t.id > 1).map(team_members)
 
 Note : { id : I64, person : I64, body : Str, prio ?: I64, done : Bool, weight : F64 }
 
-notes : {} -> Sql.Table(db, Note, Note)
+notes : {} -> Sql.Table(db, Note)
 notes = |{}| Sql.table("notes")
 
 ## The same rows as the table `notes` of the fixture `roc`: quotes, a tab,
@@ -782,7 +782,7 @@ note_rows = [
 ## the package binds (on SQLite) or as the engine's own type (PostgreSQL).
 Dated : { id : I64, day : Sql.Date, clock : Sql.Time, at : Sql.Timestamp, key : Sql.Uuid, seen : Try(Sql.Date, [Null]) }
 
-dated : {} -> Sql.Table(db, Dated, Dated)
+dated : {} -> Sql.Table(db, Dated)
 dated = |{}| Sql.table("dated")
 
 day : I64, I64, I64 -> Sql.Date
@@ -838,7 +838,7 @@ q_later = |d| Sql.from(dated({})).select(|r| later_out(r, d)).ready()
 ## and ties of rounding with both signs.
 Amount : { id : I64, a : Sql.Numeric, b : Sql.Numeric, c : Try(Sql.Numeric, [Null]) }
 
-amounts : {} -> Sql.Table(db, Amount, Amount)
+amounts : {} -> Sql.Table(db, Amount)
 amounts = |{}| Sql.table("amounts")
 
 dn : Str -> Sql.Numeric
@@ -911,7 +911,7 @@ q_num_c = |k| Sql.from(amounts({})).filter(|r| r.c == Ok(k)).select(|r| { id: r.
 ## with several offsets; rows 1 and 2 are one instant.
 Zoned : { id : I64, at : Postgres.Timestamptz, seen : Try(Postgres.Timestamptz, [Null]) }
 
-zoned : {} -> Sql.Table(db, Zoned, Zoned)
+zoned : {} -> Sql.Table(db, Zoned)
 zoned = |{}| Sql.table("zoned")
 
 tz : Str -> Postgres.Timestamptz
@@ -946,10 +946,10 @@ Person : { id : I64, name : Str, team ?: I64, score : I64, ratio : F64, nick ?: 
 
 Team : { id : I64, title : Str, lead ?: I64 }
 
-people : {} -> Sql.Table(db, Person, Person)
+people : {} -> Sql.Table(db, Person)
 people = |{}| Sql.table("people")
 
-teams : {} -> Sql.Table(db, Team, Team)
+teams : {} -> Sql.Table(db, Team)
 teams = |{}| Sql.table("teams")
 
 people_rows : List(Person)
@@ -1088,7 +1088,7 @@ q_is_empty = |{}| Sql.from(people({})).filter(keep_nick_empty).select(id_name).r
 ## The fixture table `wide`: the narrower integer types, `F32` and `Dec`.
 Wide : { id : I64, small : I32, tiny : U8, big : U64, f : F32, d : Dec }
 
-wide : {} -> Sql.Table(db, Wide, Wide)
+wide : {} -> Sql.Table(db, Wide)
 wide = |{}| Sql.table("wide")
 
 wide_rows : List(Wide)
@@ -1629,7 +1629,7 @@ q_derived = |m| Sql.from_query(Sql.from(people({})).select(|p| { name: p.name, s
 
 TeamTotal : { team : I64, total : I64 }
 
-team_totals : {} -> Sql.Table(db, TeamTotal, TeamTotal)
+team_totals : {} -> Sql.Table(db, TeamTotal)
 team_totals = |{}| Sql.table("team_totals")
 
 total_of : I64, List(Person) -> TeamTotal
@@ -1642,7 +1642,7 @@ cte_rows = |min| groups_of(people_rows, team0).map(|(k, rows)| total_of(k, rows)
 
 Named : { id : I64, label : Str }
 
-named : {} -> Sql.Table(db, Named, Named)
+named : {} -> Sql.Table(db, Named)
 named = |{}| Sql.table("named")
 
 q_two_ctes = |{}| Sql.with_cte(team_totals({}), Sql.from(people({})).group_by(team0).aggregate(total_of)).and_cte(named({}), Sql.from(teams({})).select(|t| { id: t.id, label: t.title })).then_from(named({})).join(team_totals({}), |n, b| b.team == n.id).select(|(n, b)| { label: n.label, total: b.total }).ready()
@@ -1652,7 +1652,7 @@ two_cte_rows = team_rows.join_map(|t| groups_of(people_rows, team0).map(|(k, row
 
 Num : { n : I64 }
 
-nums : {} -> Sql.Table(db, Num, Num)
+nums : {} -> Sql.Table(db, Num)
 nums = |{}| Sql.table("nums")
 
 q_recursive = |top| Sql.with_recursive(nums({}), Sql.from(teams({})).filter(|t| t.id == 1).select(|t| { n: t.id }), Sql.from(nums({})).filter(|r| r.n < top).select(|r| { n: r.n + 1 })).then_from(nums({})).ready()
@@ -1694,7 +1694,7 @@ arm_limit_rows = dedup(people_rows.map(|p| { label: p.name, n: p.score }).sort_w
 # ---------------------------------------------------------------------------
 # Polarity (05 §5.4): the Roc functions of g6, as filters and outputs on `t`.
 
-nulls_table : {} -> Sql.Table(db, Polarity.Row, Polarity.Row)
+nulls_table : {} -> Sql.Table(db, Polarity.Row)
 nulls_table = |{}| Sql.table("t")
 
 on_nulls : Str, List(Case.R), (Polarity.Row -> Bool) -> Case.Tr

@@ -171,25 +171,25 @@ Note : { id : I64, acct : I64, text : Str }
 
 Item : { id : I64, acct : I64 }
 
-accts : Sql.Table(My, Acct, { email : Str })
+accts : Sql.Table(My, Acct)
 accts = Sql.table("my_accts")
 
-other_accts : Sql.Table(My, Acct, { email : Str })
+other_accts : Sql.Table(My, Acct)
 other_accts = Sql.table_in("reify_n_second", "my_accts")
 
-other_notes : Sql.Table(My, Note, { acct : I64, text : Str })
+other_notes : Sql.Table(My, Note)
 other_notes = Sql.table_in("reify_n_second", "my_notes")
 
-items : Sql.Table(My, Item, { acct : I64 })
+items : Sql.Table(My, Item)
 items = Sql.table("my_items")
 
-moved_here : Sql.Table(My, Acct, { email : Str })
+moved_here : Sql.Table(My, Acct)
 moved_here = Sql.table("my_moved")
 
-moved_there : Sql.Table(My, Acct, { email : Str })
+moved_there : Sql.Table(My, Acct)
 moved_there = Sql.table_in("reify_n_second", "my_moved")
 
-acct_def : Sql.Table(My, Acct, { email : Str }) -> Sql.Defined(My)
+acct_def : Sql.Table(My, Acct) -> Sql.Defined(My)
 acct_def = |t| t.define().identity(|a| a.id).unique(|a| a.email).done()
 
 ## A table of each database, a foreign key inside the second, and one from
@@ -221,15 +221,15 @@ schemas! = |conn| {
 	}
 	created = conn.run!(Sql.create(defs))
 	written = [
-		conn.run!(Sql.insert(other_accts, { email: "o@x" }).ready()).map_ok(|_| {}),
-		conn.run!(Sql.insert(accts, { email: "s@x" }).ready()).map_ok(|_| {}),
-		conn.run!(Sql.insert(other_notes, { acct: 1, text: "n" }).ready()).map_ok(|_| {}),
-		conn.run!(Sql.insert(items, { acct: 1 }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert_new(other_accts, { email: "o@x" }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert_new(accts, { email: "s@x" }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert_new(other_notes, { acct: 1, text: "n" }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert_new(items, { acct: 1 }).ready()).map_ok(|_| {}),
 	]
 	joined = conn.run!(notes_of)
 	clean = drift!(conn, defs)
-	ours = conn.run!(Sql.insert(accts, { email: "s@x" }).ready())
-	theirs = conn.run!(Sql.insert(other_accts, { email: "o@x" }).ready())
+	ours = conn.run!(Sql.insert_new(accts, { email: "s@x" }).ready())
+	theirs = conn.run!(Sql.insert_new(other_accts, { email: "o@x" }).ready())
 	key_of = |r| match r {
 		Err(Db(e)) => Sql.unique_columns(defs, e).map_err(Str.inspect)
 		Ok(_) => Err("no error")
@@ -241,7 +241,7 @@ schemas! = |conn| {
 	drifted = drift!(conn, defs)
 	# A move to the second database keeps the rows.
 	_ = conn.run!(Sql.create([acct_def(moved_here)]))
-	_ = conn.run!(Sql.insert(moved_here, { email: "m@x" }).ready())
+	_ = conn.run!(Sql.insert_new(moved_here, { email: "m@x" }).ready())
 	moved = match move_statements({}) {
 		Ok(statements) => {
 			var $failed = []
@@ -275,7 +275,7 @@ schemas! = |conn| {
 
 Price : { id : I64, v : Sql.Numeric, w : Sql.Numeric }
 
-prices : Sql.Table(My, Price, { v : Sql.Numeric, w : Sql.Numeric })
+prices : Sql.Table(My, Price)
 prices = Sql.table("my_prices")
 
 prices_def : Sql.Defined(My)
@@ -296,8 +296,8 @@ decimals! = |conn| {
 	_ = exec!(conn, "DROP TABLE IF EXISTS my_prices")
 	created = conn.run!(Sql.create([prices_def]))
 	written = [
-		conn.run!(Sql.insert(prices, { v: num(wide), w: num("1.50") }).ready()).map_ok(|_| {}),
-		conn.run!(Sql.insert(prices, { v: num("-0.000000000000000000000000000001"), w: num("-2.25") }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert_new(prices, { v: num(wide), w: num("1.50") }).ready()).map_ok(|_| {}),
+		conn.run!(Sql.insert_new(prices, { v: num("-0.000000000000000000000000000001"), w: num("-2.25") }).ready()).map_ok(|_| {}),
 	]
 	read = conn.run!(Sql.from(prices).order_by(|p| p.id, Asc).ready()).map_ok(|ps| ps.map(|p| (p.v.to_str(), p.w.to_str())))
 	k = num("0.000000000000000000000000000001")
@@ -321,7 +321,7 @@ decimals! = |conn| {
 
 Feeling : { id : I64, mood : SecondMy.Mood }
 
-feelings : Sql.Table(My, Feeling, { mood : SecondMy.Mood })
+feelings : Sql.Table(My, Feeling)
 feelings = Sql.table("my_feelings")
 
 feelings_def : Sql.Defined(My)
@@ -336,7 +336,7 @@ enums! = |conn| {
 	created = conn.run!(Sql.create([feelings_def]))
 	var $written = []
 	for t in [Calm, Happy, Calm] {
-		$written = $written.append(conn.run!(Sql.insert(feelings, { mood: SecondMy.Mood.from_tag(t) }).ready()).map_ok(|_| {}))
+		$written = $written.append(conn.run!(Sql.insert_new(feelings, { mood: SecondMy.Mood.from_tag(t) }).ready()).map_ok(|_| {}))
 	}
 	written = $written
 	calm = conn.run!(by_mood(SecondMy.Mood.from_tag(Calm)))

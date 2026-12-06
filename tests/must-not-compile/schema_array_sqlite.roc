@@ -12,7 +12,7 @@ Lite : Sqlite.Db({})
 
 Item : { id : I64, tags : List(Str) }
 
-items : Sql.Table(Lite, Item, { tags : List(Str) })
+items : Sql.Table(Lite, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(Lite)

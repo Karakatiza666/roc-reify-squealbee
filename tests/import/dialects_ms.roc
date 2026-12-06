@@ -45,7 +45,7 @@ main! = |args| {
 	found = imported!(conn, dir)
 	fixed = ImportCommon.run_script!(conn, ms_fixup)
 	common = ImportCommon.after_fixup!(conn, MsSchema.schema, made, found, fixed)
-	wrote = conn.run!(Sql.insert(MsSchema.people, { email: "a@x", name: "a", balance: Sql.Numeric.from_i64(3), f32: 1.5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
+	wrote = conn.run!(MsSchema.people_new.insert({ email: "a@x", name: "a", balance: Sql.Numeric.from_i64(3), f32: 1.5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
 	read = conn.run!(ms_people).map_ok(|ps| ps.map(|p| (p.email, p.active, p.level, p.n))).map_err(Str.inspect)
 	finish!(
 		common

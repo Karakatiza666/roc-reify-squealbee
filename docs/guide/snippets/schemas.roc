@@ -13,10 +13,10 @@ User : { id : I64, email : Str }
 Entry : { id : I64, user : I64, what : Str }
 
 # `"app"."users"` and `"audit"."entries"` in every statement and in the DDL.
-users : Sql.Table(Pg, User, { email : Str })
+users : Sql.Table(Pg, User)
 users = Sql.table_in("app", "users")
 
-entries : Sql.Table(Pg, Entry, { user : I64, what : Str })
+entries : Sql.Table(Pg, Entry)
 entries = Sql.table_in("audit", "entries")
 
 schema : List(Sql.Defined(Pg))

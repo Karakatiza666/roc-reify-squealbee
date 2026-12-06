@@ -38,29 +38,31 @@ Ms : Mssql.Db({})
 ## Row types are the columns; `?:` is a nullable column.
 Product : { id : I64, sku : Str, name : Str, category : Str, price : I64, barcode ?: Str }
 
+## A product before the database makes its key `id`: what `Sql.insert_new`
+## takes (the row less `id`).
 NewProduct : { sku : Str, name : Str, category : Str, price : I64, barcode ?: Str }
 
 Customer : { id : I64, name : Str, city ?: Str }
 
-NewCustomer : { name : Str, city ?: Str }
-
 Order : { id : I64, customer : I64, product : I64, qty : I64 }
-
-NewOrder : { customer : I64, product : I64, qty : I64 }
 
 ## Stock on hand, by sku: the table of the upserts.
 Stock : { sku : Str, qty : I64 }
 
-products : {} -> Sql.Table(db, Product, NewProduct)
+products : {} -> Sql.Table(db, Product)
 products = |{}| Sql.table("products")
 
-customers : {} -> Sql.Table(db, Customer, NewCustomer)
+## An insert target for many rows with no `id`: the remover lambda takes
+## the key out of the row type.
+product_new = |{}| products({}).without(|{ id: _, ..r }| r)
+
+customers : {} -> Sql.Table(db, Customer)
 customers = |{}| Sql.table("customers")
 
-orders : {} -> Sql.Table(db, Order, NewOrder)
+orders : {} -> Sql.Table(db, Order)
 orders = |{}| Sql.table("orders")
 
-stock : {} -> Sql.Table(db, Stock, Stock)
+stock : {} -> Sql.Table(db, Stock)
 stock = |{}| Sql.table("stock")
 
 ## Keys, checks, foreign keys and indexes, as lambdas over the row. The
@@ -140,7 +142,7 @@ ranked = |{}|
 
 ## Rows known when the program runs: one statement, or more in one
 ## transaction above the dialect's parameter limit.
-add = |rows| Sql.insert_many(products({}), rows).ready()
+add = |rows| product_new({}).insert_many(rows).ready()
 
 ## Only the changed fields are written.
 discount = |category, cents| Sql.update(products({}), |p| p.category == category and p.price > cents, |p| { ..p, price: p.price - cents }).ready()
@@ -150,7 +152,7 @@ remove = |sku| Sql.delete(products({}), |p| p.sku == sku).ready()
 # ------------------------------------------------------------- capabilities
 
 ## `returning` (PostgreSQL, SQLite, DuckDB; SQL Server writes `OUTPUT`).
-add_returning = |row| Sql.insert(products({}), row).returning(|p| p.id).ready()
+add_returning = |row| Sql.insert_new(products({}), row).returning(|p| p.id).ready()
 
 ## `on_conflict` (PostgreSQL, SQLite, DuckDB; SQL Server writes `MERGE`):
 ## a new sku is a row, a known one gets more stock.

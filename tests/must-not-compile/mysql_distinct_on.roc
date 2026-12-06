@@ -10,7 +10,7 @@ My : Mysql.Db({})
 
 Post : { id : I64, author : I64, at : I64 }
 
-posts : Sql.Table(My, Post, Post)
+posts : Sql.Table(My, Post)
 posts = Sql.table("posts")
 
 latest : Sql.Prepared(My, List(Post))

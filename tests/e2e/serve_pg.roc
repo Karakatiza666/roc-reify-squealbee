@@ -38,21 +38,19 @@ Pg : Postgres.Db({})
 
 Visit : { id : I64, owner : Str }
 
-NewVisit : { owner : Str }
-
 ## Only plain data: a `Conn` is never kept in the context (03 R93).
 Context : { pg : PgServer.Config }
 
 program = { init!, respond!, shutdown! }
 
-visits : Sql.Table(Pg, Visit, NewVisit)
+visits : Sql.Table(Pg, Visit)
 visits = Sql.table("visits")
 
 schema : List(Sql.Defined(Pg))
 schema = [visits.define().identity(|v| v.id).unique(|v| v.owner).done()]
 
 add : Str -> Sql.Prepared(Pg, Sql.Written)
-add = |owner| Sql.insert(visits, { owner: owner }).ready()
+add = |owner| Sql.insert_new(visits, { owner: owner }).ready()
 
 owners : {} -> Sql.Prepared(Pg, List(Str))
 owners = |{}| Sql.from(visits).order_by(|v| v.owner, Asc).select(|v| v.owner).ready()

@@ -13,7 +13,7 @@ Lite : Sqlite.Db({})
 
 User : { id : I64, name : Str }
 
-users : Sql.Table(Lite, User, { name : Str })
+users : Sql.Table(Lite, User)
 users = Sql.table_in("app", "users")
 
 names : Sql.Prepared(Lite, List(Str))

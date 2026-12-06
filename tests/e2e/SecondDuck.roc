@@ -112,10 +112,10 @@ Acct : { id : I64, email : Str }
 
 Entry : { id : I64, code : Str, acct : I64 }
 
-app_accts : Sql.Table(Duck, Acct, { email : Str })
+app_accts : Sql.Table(Duck, Acct)
 app_accts = Sql.table_in("app", "accts")
 
-audit_accts : Sql.Table(Duck, Entry, { code : Str, acct : I64 })
+audit_accts : Sql.Table(Duck, Entry)
 audit_accts = Sql.table_in("audit", "accts")
 
 ## Two tables of one name in two schemas, with keys of other columns, and
@@ -128,16 +128,16 @@ accts_schema = [
 ]
 
 ## The same columns as `app.accts`, in the session's schema.
-plain_accts : Sql.Table(Duck, Acct, { email : Str })
+plain_accts : Sql.Table(Duck, Acct)
 plain_accts = Sql.table("plain_accts")
 
 schemas! : Sql.Conn(Duck) => List(Str)
 schemas! = |conn| {
 	made = conn.run!(Sql.create(accts_schema))
 	add_app : Sql.Prepared(Duck, Sql.Written)
-	add_app = Sql.insert(app_accts, { email: "ann@x" }).ready()
+	add_app = Sql.insert_new(app_accts, { email: "ann@x" }).ready()
 	add_audit : Sql.Prepared(Duck, Sql.Written)
-	add_audit = Sql.insert(audit_accts, { code: "c1", acct: 1 }).ready()
+	add_audit = Sql.insert_new(audit_accts, { code: "c1", acct: 1 }).ready()
 	wrote = [conn.run!(add_app), conn.run!(add_audit)].map_try(|r| r.map_ok(|w| w.affected))
 	joined : Sql.Prepared(Duck, List({ email : Str, code : Str }))
 	joined = Sql.from(app_accts).join(audit_accts, |a, e| a.id == e.acct).select(|(a, e)| { email: a.email, code: e.code }).ready()
@@ -150,7 +150,7 @@ schemas! = |conn| {
 		Err(Db(e)) => Sql.unique_columns(accts_schema, e)
 	}
 	repeat_code : Sql.Prepared(Duck, Sql.Written)
-	repeat_code = Sql.insert(audit_accts, { code: "c1", acct: 1 }).ready()
+	repeat_code = Sql.insert_new(audit_accts, { code: "c1", acct: 1 }).ready()
 	by_code = again!(repeat_code)
 	by_email = again!(add_app)
 	# Drift: a column added by hand to `audit.accts` is reported; a table of a
@@ -209,7 +209,7 @@ scripts! = |conn| {
 
 Lists : { id : I64, ns : List(I64), ss : List(Str), bs : List(Bool), fs : List(F64), ds : List(Sql.Date), maybe : Try(List(Str), [Null]) }
 
-lists : Sql.Table(Duck, Lists, Lists)
+lists : Sql.Table(Duck, Lists)
 lists = Sql.table("lists")
 
 lists_schema : List(Sql.Defined(Duck))
@@ -245,12 +245,12 @@ lists! = |conn| {
 
 Price : { id : I64, p : Sql.Numeric }
 
-prices : Sql.Table(Duck, Price, Price)
+prices : Sql.Table(Duck, Price)
 prices = Sql.table("prices")
 
 Prices : { id : I64, ps : List(Sql.Numeric) }
 
-price_lists : Sql.Table(Duck, Prices, Prices)
+price_lists : Sql.Table(Duck, Prices)
 price_lists = Sql.table("price_lists")
 
 num : Str -> Sql.Numeric
@@ -364,7 +364,7 @@ Native : Sql.Db(NativeDuck, Duckdb.Caps({ native_types : {} }))
 
 Feeling : { id : I64, mood : Mood, maybe : Try(Mood, [Null]) }
 
-feelings : Sql.Table(Native, Feeling, { id : I64, mood : Mood, maybe : Try(Mood, [Null]) })
+feelings : Sql.Table(Native, Feeling)
 feelings = Sql.table("feelings")
 
 feelings_schema : List(Sql.Defined(Native))

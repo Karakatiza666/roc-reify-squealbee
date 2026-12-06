@@ -1208,10 +1208,10 @@ catalog_type = |ty|
 
 My : Mysql.Db({})
 
-users : Sql.Table(My, { id : I64 }, { id : I64 })
+users : Sql.Table(My, { id : I64 })
 users = Sql.table("users")
 
-audit_log : Sql.Table(My, { id : I64 }, {})
+audit_log : Sql.Table(My, { id : I64 })
 audit_log = Sql.table_in("audit", "log")
 
 ## The finished text of one statement, or the error's message.
@@ -1541,7 +1541,7 @@ expect sql(Select({ ..Ast.select, distinct: DistinctOn([col("a")]), outputs: [{ 
 # verify! of a nullable U8 column (F-15j2.1, 03 R483): its snapshot text has
 # the name of its CHECK after the type and no NOT NULL before it; MySQL's
 # COLUMN_TYPE is `smallint`. The column agrees with the schema.
-levels : Sql.Table(My, { id : I64, level : Try(U8, [Null]) }, { id : I64, level ?: U8 })
+levels : Sql.Table(My, { id : I64, level : Try(U8, [Null]) })
 levels = Sql.table("levels")
 
 levels_text : Str

@@ -10,11 +10,11 @@ Lite : Sqlite.Db({})
 
 Note : { id : I64, body : Str }
 
-notes : Sql.Table(Lite, Note, { body : Str })
+notes : Sql.Table(Lite, Note)
 notes = Sql.table("notes")
 
 add : Str -> Sql.Prepared(Lite, Sql.Written)
-add = |text| Sql.insert(notes, { body: text }).ready()
+add = |text| Sql.insert_new(notes, { body: text }).ready()
 
 added! : Sql.Conn(Lite), Str => Str
 added! = |conn, text| match conn.run!(add(text)) {

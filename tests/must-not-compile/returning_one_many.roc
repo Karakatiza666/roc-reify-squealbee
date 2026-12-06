@@ -11,10 +11,12 @@ Post : { id : I64, author : I64, title : Str, score : I32 }
 
 NewPost : { author : I64, title : Str, score : I32 }
 
-posts : Sql.Table(Pg, Post, NewPost)
+posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
+post_new = posts.without(|{ id: _, ..r }| r)
+
 add_all : List(NewPost) -> Sql.Prepared(Pg, I64)
-add_all = |ps| Sql.insert_many(posts, ps).returning_one(|r| r.id).ready()
+add_all = |ps| post_new.insert_many(ps).returning_one(|r| r.id).ready()
 
 main! = |_args| Ok({})

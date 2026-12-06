@@ -1,4 +1,4 @@
-write_insert_from_type.roc:21:58
+write_insert_from_type.roc:21:57
 type mismatch
 Person -> { name: Str }
-Person -> NewPerson
+Person -> { name: Str, score: I64, team ?: I64 }

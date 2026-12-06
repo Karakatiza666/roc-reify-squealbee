@@ -11,10 +11,10 @@ Pg : Postgres.Db({})
 
 User : { id : I64, name : Str }
 
-users : Sql.Table(Pg, User, { name : Str })
+users : Sql.Table(Pg, User)
 users = Sql.table("users")
 
-shouting : Sql.Table(Pg, User, { name : Str })
+shouting : Sql.Table(Pg, User)
 shouting = Sql.table("Users")
 
 snapshot : Str

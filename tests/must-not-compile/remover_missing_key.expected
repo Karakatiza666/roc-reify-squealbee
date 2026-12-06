@@ -1,0 +1,4 @@
+remover_missing_key.roc:15:13
+type mismatch
+order_id: _field
+Sql.Table(db, row), (row -> new) -> Sql.Into(db, row, new)

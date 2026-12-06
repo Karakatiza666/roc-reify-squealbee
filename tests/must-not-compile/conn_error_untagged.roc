@@ -11,7 +11,7 @@ Lite : Sqlite.Db({})
 
 Note : { id : I64, body : Str }
 
-notes : Sql.Table(Lite, Note, { body : Str })
+notes : Sql.Table(Lite, Note)
 notes = Sql.table("notes")
 
 bodies! : Sql.Conn(Lite) => Try(List(Str), Sql.Error)

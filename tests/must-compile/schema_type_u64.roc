@@ -11,7 +11,7 @@ Lite : Sqlite.Db({})
 
 Item : { id : I64, count : I64 }
 
-items : Sql.Table(Pg, Item, { count : I64 })
+items : Sql.Table(Pg, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(Pg)

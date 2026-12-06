@@ -30,15 +30,13 @@ Tenanted : Sql.Db(App, Postgres.Caps({ tenancy : {} }))
 
 User : { id : I64, email : Str, name : Str, bio ?: Str }
 
-NewUser : { email : Str, name : Str, bio ?: Str }
-
-pg_users : Sql.Table(Pg, User, NewUser)
+pg_users : Sql.Table(Pg, User)
 pg_users = Sql.table("users")
 
-lite_users : Sql.Table(Lite, User, NewUser)
+lite_users : Sql.Table(Lite, User)
 lite_users = Sql.table("users")
 
-tenant_users : Sql.Table(Tenanted, User, NewUser)
+tenant_users : Sql.Table(Tenanted, User)
 tenant_users = Sql.table("users")
 
 describe : Str, Sql.Config -> Str

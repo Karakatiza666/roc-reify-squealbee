@@ -9,7 +9,7 @@ Pg : Postgres.Db({})
 
 Order : { id : I64, total : Sql.Numeric }
 
-orders : Sql.Table(Pg, Order, { total : Sql.Numeric })
+orders : Sql.Table(Pg, Order)
 orders = Sql.table("orders")
 
 orders_def : Sql.Defined(Pg)

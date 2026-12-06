@@ -10,7 +10,7 @@ NotADialect :: {}
 
 Broken : Sql.Db(NotADialect, Postgres.Caps({}))
 
-users : Sql.Table(Broken, { id : I64 }, { id : I64 })
+users : Sql.Table(Broken, { id : I64 })
 users = Sql.table("users")
 
 expect Sql.config_of(users).capabilities() == []

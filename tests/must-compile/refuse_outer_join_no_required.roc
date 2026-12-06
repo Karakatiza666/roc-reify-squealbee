@@ -13,10 +13,10 @@ Person : { id : I64, name : Str, score : I64 }
 
 Loose : { a ?: I64, k : I64 }
 
-people : Sql.Table(_, Person, Person)
+people : Sql.Table(_, Person)
 people = Sql.table("people")
 
-loose : Sql.Table(_, Loose, Loose)
+loose : Sql.Table(_, Loose)
 loose = Sql.table("loose")
 
 q : {} -> Sql.Prepared(Pg, List({ id : I64 }))

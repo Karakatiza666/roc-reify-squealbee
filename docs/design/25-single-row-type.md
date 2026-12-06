@@ -1,6 +1,6 @@
 # 25. One row type per table
 
-Status: design for release 0.0.4. No library change in this document. The prototypes are in `docs/design/25-prototypes/` (§11).
+Status: built for release 0.0.4 (option O4 with the answers of §10.1; decisions 03 R501 to R510; implementation findings in §12). The prototypes are in `docs/design/25-prototypes/` (§11).
 
 ## 1. Goal and summary
 
@@ -309,3 +309,53 @@ Recommendation: O4. O2 stays in the guide as the pattern for a user who wants on
 | p27_remover_reflection_forms | positive | Correct reflection in all forms |
 | p28_no_id_function_form, p29_missing_function_form | negative | Type errors (§6) |
 | p30_value_of_new | positive | The value of `new` is correct; only the reflection is wrong |
+
+## 12. Implementation findings
+
+Built on the pin `nightly-reify-2026-11-30-dcc7c46`, on main at `476b721`. The API is that of §3.1 with the answers of §10.1: `Sql.insert_new` is the only `*_new` function; many rows and a query with no key go through a target (03 R502).
+
+### 12.1 What was built
+
+| Item | Where |
+| --- | --- |
+| `Sql.Table(db, row)`, `Sql.Def(db, row)` | `src/Sql.roc`: the third parameter is gone from every signature of §3.2 (64 places in `Sql`, 8 table annotations in the dialects' expects) |
+| `Sql.insert`, `insert_many`, `insert_from` | Take the row; `insert_from`'s query result is the row type. The body of `insert_from` is shared with the target's (`inserted_from`) |
+| `Sql.insert_new` | `Sql.Table(D, { id : k, ..new }), Code.Binds(Code(new), Bind.Format) -> Sql.Insert(D, { id : k, ..new })`. Its columns are `without_field(ty_of(Proxy({ id : k, ..new })), "id")` (R503) |
+| `Sql.Into(db, row, new)` | An alias of `SqlInto`, declared outside `Sql` as `SqlDef` is: its methods `insert`, `insert_many` and `insert_from` have the names of items of `Sql`, which a type inside `Sql` cannot have (09 F-2.6). It holds the schema and the name only |
+| `Table.without(remover)`, `Table.into()` | `into()` checks rule 1 of 05 §4.2 in `into_target`, a function of its own (F-25.13) |
+| `Def.insert_type(target)` | Appends the target's reflected insert type to `Schema.Draft.inserts`; `Schema.table` runs rules 1 to 4 for each (`Schema.insert_fields` is rule 1, shared with `into()`) |
+| The import tool | `adapters/basic-cli/Import.roc`, R509; the five golden modules of `tests/import/` follow |
+
+### 12.2 Findings
+
+| # | Finding |
+| --- | --- |
+| F-25.12 | The workaround R503 works in every form the repository uses: a literal of `Sql.insert_new` writes no `id` column (`INSERT INTO "orders" AS "t1" ("customer", "note", "qty") VALUES (1, DEFAULT, 2)`, the case of F-25.4), and a captured record, a named type (`NewProduct`) and `returning_one(\|o\| o.id)` give the texts of 0.0.3. No user-facing type changes, so the user's condition of Q-25.5 holds |
+| F-25.13 | A `match` on `Schema.insert_fields(ty_of(..), ty_of(..))` in the body of `into` is a warning, "unconditional condition" (the reflected types are known while the compiler runs), and `roc check` of the package then fails. The same check in a function that takes the two types as arguments (`into_target`) gives none |
+| F-25.14 | A type error after `insert_new` names the row as a structural record, not its alias: `Sql.Insert(.., { id: I64, name: Str })` in place of `Sql.Insert(.., Person)` (`no_on_conflict`), because the result type is `Sql.Insert(D, { id : k, ..new })`. Only the text of such errors changes |
+| F-25.15 | Each 0.0.3 form is a type error at its line (§7.2): `Sql.Table(Pg, Order, NewOrder)` gives `The type Sql.Table expects 2 arguments, but got 3 instead.`, the same for `Sql.Def`, and a 0.0.3 `Sql.insert(orders, { customer: 1, qty: 2 })` gives `This record is missing these fields:` with `- id`. The import tests showed the same on their first check, before their migration: `Sql.insert(LiteSchema.people, ..)` against `LiteSchema.People` |
+| F-25.16 | The texts of §6 hold on the package: missing field, misspelled field (`Maybe qtty should be qty?`), the key given and an extra field (the record that `insert_new` takes, spelled out), `insert_new` on a table with no `id` (`This record is missing the field: id`), a remover that names a missing key (`order_id: _field` beside the row's fields) and a target's misspelled field |
+| F-25.17 | Without `insert_type`, a definition runs no insert check. Five must-not-compile cases checked rules 1 to 4 through the third type parameter; they now give a target to `insert_type` (`insert_type_identity`, `schema_missing_column`, `schema_optional_not_null`) or fail in `into()` (`insert_type_not_in_row`, `insert_type_field_type`, with the message `Sql.Table.into: the table `items`: ..`). The tests' definitions of tables that kept their 0.0.3 insert type through `into()` give it to `insert_type`, so `done()` checks what it checked in 0.0.3 |
+| F-25.18 | A single-field record shorthand as an argument, `shipment_new.insert({ order })`, is read as a block whose value is `order`; the guide writes `{ order: order }`. Not new; met while writing the guide |
+| F-25.19 | The import tool: of the twelve tables of the five golden modules, the eight with a default get an insert type and a target; the four with none (a composite key, or nullable columns only) get the row type alone. The imports on PostgreSQL, SQLite and the three relay engines find the module equal to the golden file and `verify!` finds no drift |
+
+### 12.3 Migration in the repository
+
+| Item | Count |
+| --- | --- |
+| Files changed against `476b721` (all kinds) | 421 |
+| `Sql.Table(..)` annotations with three parameters | 663 rewritten outside `src/` (a script that drops the third argument), 72 in `src/` |
+| Calls rewritten | `Sql.insert` to `Sql.insert_new` where the insert type was the row less `id`; `insert_many` and `insert_from` of such tables, and every insert of a table whose insert type was another record, through a target: 26 `without(..)` and 43 `into()` (tests, examples, the guide, the import goldens) |
+| Insert types removed | 95 `New..` aliases that nothing used any more |
+| New must-not-compile cases (with controls) | 13: `insert_new_missing_field`, `insert_new_extra_field`, `insert_new_misspelled_field`, `insert_new_key_given`, `insert_new_no_id`, `remover_missing_key`, `into_misspelled_field`, `old_table_three_args`, `old_def_three_args`, `old_insert_without_key`, and the three renamed `insert_type_*` cases; 304 cases in all pass |
+| Examples | `shop` uses `insert_new` for its three tables (its `New..` types stay as the request bodies); `tasks` uses `insert_new` for projects and an `into()` target with `insert_type` for tasks (`done ?:` and `priority ?:` have defaults); `examples/main.roc` a `without` target for `insert_many` |
+
+### 12.4 Gates
+
+| Gate | Result |
+| --- | --- |
+| `scripts/all_tests.sh` | Every part passes: core, apps, mnc (304 cases), drivers (with external: 17 cases), e2e, e2e-server, e2e-uniques, e2e-dialects, docs-snippets, docs-snapshot, docs-migrate-tool |
+| Engine suites | PostgreSQL 15 (data, the e2e parts cli, server, http, race, numeric, arrays, rows, import, the examples, the wire driver), pgvector, SQLite 3.37.2 and the system SQLite (data, e2e, the examples), DuckDB 2.0.1 (smoke, differential, schema and writes, e2e), MySQL 8.4 and SQL Server 2022 (smoke, differential, schema, writes, e2e), the bundle parts (external and wire, cli, cli-pg, server examples docs): all pass, each in one job of at most 600 s; no job reached its cap |
+| Build budget (05 §14.3) | Within the limits: static_speed 9.3 s, dynamic_speed 32.1 s, dynamic_dev 7.0 s, runtime_one 8.5 s (load 2 to 3) |
+| `budget_pair.sh bytes` against main (R491) | `.text + .rodata + .data.rel.ro`: static_speed 0, dynamic_speed -224 (`.data.rel.ro`), runtime_one 0; dynamic_dev's `.text.roc` and `.data.roc` equal (file +2,432 bytes, 0.02 %). Within 0.5 % |
+

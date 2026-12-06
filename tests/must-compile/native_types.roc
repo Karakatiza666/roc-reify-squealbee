@@ -50,11 +50,14 @@ NativePg : Sql.Db(NativeDialect, Postgres.Caps({ native_types : {} }))
 
 Feeling : { id : I64, mood : NativeMood, age : Try(NativeAge, [Null]), plain : [Calm, Happy] }
 
-feelings : Sql.Table(NativePg, Feeling, { mood : NativeMood, age ?: NativeAge, plain : [Calm, Happy] })
+feelings : Sql.Table(NativePg, Feeling)
 feelings = Sql.table("feelings")
 
+feeling_new : Sql.Into(NativePg, Feeling, { mood : NativeMood, age ?: NativeAge, plain : [Calm, Happy] })
+feeling_new = feelings.into()
+
 feelings_def : Sql.Defined(NativePg)
-feelings_def = feelings.define().identity(|f| f.id).done()
+feelings_def = feelings.define().identity(|f| f.id).insert_type(feeling_new).done()
 
 by_mood : NativeMood -> Sql.Prepared(NativePg, List(I64))
 by_mood = |m| Sql.from(feelings).filter(|f| f.mood == m).select(|f| f.id).ready()
@@ -63,7 +66,7 @@ by_age : Try(NativeAge, [Null]) -> Sql.Prepared(NativePg, List(I64))
 by_age = |a| Sql.from(feelings).filter(|f| f.age == a).select(|f| f.id).ready()
 
 add_feeling : NativeMood, NativeAge -> Sql.Prepared(NativePg, Sql.Written)
-add_feeling = |mood, age| Sql.insert(feelings, { mood, age, plain: Happy }).ready()
+add_feeling = |mood, age| feeling_new.insert({ mood, age, plain: Happy }).ready()
 
 native_setup : Sql.Prepared(NativePg, {})
 native_setup = Sql.setup({})

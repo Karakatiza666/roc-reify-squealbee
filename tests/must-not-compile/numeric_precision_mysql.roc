@@ -11,7 +11,7 @@ My : Mysql.Db({})
 
 Order : { id : I64, price : Sql.Numeric }
 
-orders : Sql.Table(My, Order, { price : Sql.Numeric })
+orders : Sql.Table(My, Order)
 orders = Sql.table("orders")
 
 orders_def : Sql.Defined(My)

@@ -13,10 +13,10 @@ Person : { id : I64, name : Str, score : I64 }
 
 Priced : { id : I64, price : Dec }
 
-people : Sql.Table(_, Person, Person)
+people : Sql.Table(_, Person)
 people = Sql.table("people")
 
-items : Sql.Table(_, Priced, Priced)
+items : Sql.Table(_, Priced)
 items = Sql.table("items")
 
 q : {} -> Sql.Prepared(Pg, List({ id : I64, rate : Dec }))

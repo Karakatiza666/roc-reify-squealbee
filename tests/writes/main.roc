@@ -107,16 +107,19 @@ Team : { id : I64, title : Str, bonus : I64 }
 
 Pair : { a : I64, b : I64 }
 
-members : {} -> Sql.Table(db, Member, NewMember)
+members : {} -> Sql.Table(db, Member)
 members = |{}| Sql.table("members")
 
-teams : {} -> Sql.Table(db, Team, Team)
+member_new : {} -> Sql.Into(db, Member, NewMember)
+member_new = |{}| members({}).into()
+
+teams : {} -> Sql.Table(db, Team)
 teams = |{}| Sql.table("teams")
 
-pairs : {} -> Sql.Table(db, Pair, Pair)
+pairs : {} -> Sql.Table(db, Pair)
 pairs = |{}| Sql.table("pairs")
 
-member_def = |{}| members({}).define().identity(|m| m.id).unique(|m| m.name).default(|m| m.score, 0).done()
+member_def = |{}| members({}).define().identity(|m| m.id).unique(|m| m.name).default(|m| m.score, 0).insert_type(member_new({})).done()
 
 team_def = |{}| teams({}).define().primary_key(|t| t.id).done()
 
@@ -143,13 +146,15 @@ Body : { a : I64, tags : List(Str) }
 
 Doc : { id : I64, doc : Sql.JsonOf(Body) }
 
-NewDoc : { doc : Sql.JsonOf(Body) }
-
-stamps : {} -> Sql.Table(db, Stamp, NewStamp)
+stamps : {} -> Sql.Table(db, Stamp)
 stamps = |{}| Sql.table("stamps")
 
-docs : {} -> Sql.Table(db, Doc, NewDoc)
+stamp_new = |{}| stamps({}).without(|{ id: _, ..r }| r)
+
+docs : {} -> Sql.Table(db, Doc)
 docs = |{}| Sql.table("docs")
+
+doc_new = |{}| docs({}).without(|{ id: _, ..r }| r)
 
 stamp_def = |{}| stamps({}).define().identity(|t| t.id).unique(|t| t.key).done()
 
@@ -179,8 +184,10 @@ Zoned : { id : I64, at : Postgres.Timestamptz, seen : Try(Postgres.Timestamptz, 
 
 NewZoned : { at : Postgres.Timestamptz, seen : Try(Postgres.Timestamptz, [Null]) }
 
-zoned : {} -> Sql.Table(db, Zoned, NewZoned)
+zoned : {} -> Sql.Table(db, Zoned)
 zoned = |{}| Sql.table("zoned")
+
+zoned_new = |{}| zoned({}).without(|{ id: _, ..r }| r)
 
 pg_zoned_schema : List(Sql.Defined(Pg))
 pg_zoned_schema = [zoned({}).define().identity(|z| z.id).done()]
@@ -439,31 +446,31 @@ ignored = |rows, news| news.fold(rows, |acc, n| if (acc.any(|r| r.name == n.name
 # ---------------------------------------------------------------------------
 # The statements, each generic over the database; `pg` and `lite` fix it.
 
-q_insert = |n| Sql.insert(members({}), n).ready()
+q_insert = |n| member_new({}).insert(n).ready()
 
-q_insert_returning = |n| Sql.insert(members({}), n).returning(|m| { id: m.id, name: m.name, score: m.score }).ready()
+q_insert_returning = |n| member_new({}).insert(n).returning(|m| { id: m.id, name: m.name, score: m.score }).ready()
 
-q_literal = |{}| Sql.insert(members({}), { name: "lit", team: 2, kind: Admin, lead: Err(Null) }).ready()
+q_literal = |{}| member_new({}).insert({ name: "lit", team: 2, kind: Admin, lead: Err(Null) }).ready()
 
 ## `returning_one` (03 R231): the one written row, with no list; the SQL is
 ## that of `returning`, and an upsert of one row returns it either way.
-q_insert_returning_one = |n| Sql.insert(members({}), n).returning_one(|m| { id: m.id, name: m.name, score: m.score }).ready()
+q_insert_returning_one = |n| member_new({}).insert(n).returning_one(|m| { id: m.id, name: m.name, score: m.score }).ready()
 
-q_upsert_returning_one = |n| Sql.insert(members({}), n).on_conflict(|m| m.name, merged_score).returning_one(|m| { name: m.name, score: m.score }).ready()
+q_upsert_returning_one = |n| member_new({}).insert(n).on_conflict(|m| m.name, merged_score).returning_one(|m| { name: m.name, score: m.score }).ready()
 
-q_many = |ns| Sql.insert_many(members({}), ns).ready()
+q_many = |ns| member_new({}).insert_many(ns).ready()
 
-q_many_returning = |ns| Sql.insert_many(members({}), ns).returning(|m| { id: m.id, name: m.name, team: Sql.null(m.?team), score: m.score }).ready()
+q_many_returning = |ns| member_new({}).insert_many(ns).returning(|m| { id: m.id, name: m.name, team: Sql.null(m.?team), score: m.score }).ready()
 
 ## The insert type of a team's member: the select's result is the insert type.
 from_team : Team -> NewMember
 from_team = |t| { name: t.title, score: t.bonus, kind: Member, lead: Ok(t.id) }
 
-q_from = |min| Sql.insert_from(members({}), Sql.from(teams({})).filter(|t| t.bonus > min).select(from_team)).returning(|m| { name: m.name, score: m.score }).ready()
+q_from = |min| member_new({}).insert_from(Sql.from(teams({})).filter(|t| t.bonus > min).select(from_team)).returning(|m| { name: m.name, score: m.score }).ready()
 
-q_upsert = |ns| Sql.insert_many(members({}), ns).on_conflict(|m| m.name, merged_score).returning(|m| { name: m.name, score: m.score }).ready()
+q_upsert = |ns| member_new({}).insert_many(ns).on_conflict(|m| m.name, merged_score).returning(|m| { name: m.name, score: m.score }).ready()
 
-q_upsert_ignore = |ns| Sql.insert_many(members({}), ns).on_conflict_ignore(|m| m.name).returning(|m| { name: m.name }).ready()
+q_upsert_ignore = |ns| member_new({}).insert_many(ns).on_conflict_ignore(|m| m.name).returning(|m| { name: m.name }).ready()
 
 q_update = |t| Sql.update(members({}), |m| is_team(m, t), bump).ready()
 
@@ -690,9 +697,9 @@ stamp_table = |rows| rows.map(|t| json(view_stamp(t, probe_day, probe_clock, pro
 stamp_case : Str, Str, { pg : List(R), lite : List(R), duck : List(R) }, List(Stamp) -> C
 stamp_case = |name, shape, writes, rows| { name, shape, tables: "stamps", on: ["postgres", "sqlite", "duckdb"], writes, returning: Err(None), ordered: Bool.False, check: check_stamps, want: stamp_table(rows) }
 
-q_stamp = |n| Sql.insert(stamps({}), n).returning(|t| { id: t.id }).ready()
+q_stamp = |n| Sql.insert_new(stamps({}), n).returning(|t| { id: t.id }).ready()
 
-q_stamps = |ns| Sql.insert_many(stamps({}), ns).ready()
+q_stamps = |ns| stamp_new({}).insert_many(ns).ready()
 
 rekeyed : Stamp, Sql.Uuid -> Stamp
 rekeyed = |t, k| { ..t, key: k }
@@ -705,7 +712,7 @@ q_before = |d| Sql.delete(stamps({}), |t| t.day < d).ready()
 redated : Stamp, Sql.Date -> Stamp
 redated = |old, d| { ..old, day: d, seen: Err(Null) }
 
-q_redate = |ns, d| Sql.insert_many(stamps({}), ns).on_conflict(|t| t.key, |old, _new| redated(old, d)).ready()
+q_redate = |ns, d| stamp_new({}).insert_many(ns).on_conflict(|t| t.key, |old, _new| redated(old, d)).ready()
 
 again : NewStamp
 again = { day: date(2000, 1, 1), clock: clock(1, 2, 3, 4), at: Sql.Timestamp.from_micros(5), key: key1, seen: Ok(leap) }
@@ -716,7 +723,7 @@ body1 = { a: 1, tags: ["x", "y\"z", "é ✓"] }
 body2 : Body
 body2 = { a: -2, tags: [] }
 
-q_docs = |ns| Sql.insert_many(docs({}), ns).ready()
+q_docs = |ns| doc_new({}).insert_many(ns).ready()
 
 q_check_docs = |{}| Sql.from(docs({})).select(|d| { id: d.id, doc: d.doc }).ready()
 
@@ -782,7 +789,7 @@ zoned_probe = tz("2024-02-29T05:30:00+05:30")
 
 q_check_zoned = |t| Sql.from(zoned({})).select(|z| view_zoned(z, t)).ready()
 
-q_zoned = |ns| Sql.insert_many(zoned({}), ns).ready()
+q_zoned = |ns| zoned_new({}).insert_many(ns).ready()
 
 reseen : Zoned, Postgres.Timestamptz -> Zoned
 reseen = |z, t| { ..z, seen: Ok(t) }
@@ -827,10 +834,10 @@ expect lite_json(q_docs([{ doc: Sql.JsonOf.of(body2) }])).params == Ok([[Text("{
 # A document that JSON cannot write is refused when it is bound.
 NanDoc : { id : I64, doc : Sql.JsonOf({ f : F64 }) }
 
-nan_docs : {} -> Sql.Table(db, NanDoc, { doc : Sql.JsonOf({ f : F64 }) })
+nan_docs : {} -> Sql.Table(db, NanDoc)
 nan_docs = |{}| Sql.table("docs")
 
-q_nan = |x| Sql.insert(nan_docs({}), { doc: Sql.JsonOf.of({ f: x }) }).ready()
+q_nan = |x| Sql.insert_new(nan_docs({}), { doc: Sql.JsonOf.of({ f: x }) }).ready()
 
 expect
 	match pg(q_nan(F64.nan)).params {
@@ -846,8 +853,10 @@ Coded : { id : I64, code : Try(Str, [Null]), n : I64 }
 
 NewCoded : { code : Try(Str, [Null]), n : I64 }
 
-codes : {} -> Sql.Table(db, Coded, NewCoded)
+codes : {} -> Sql.Table(db, Coded)
 codes = |{}| Sql.table("codes")
+
+code_new = |{}| codes({}).without(|{ id: _, ..r }| r)
 
 code_def = |{}| codes({}).define().identity(|c| c.id).unique(|c| c.code).done()
 
@@ -864,29 +873,29 @@ duck_code_create = Sql.create([code_def({})])
 added : Coded, Coded -> Coded
 added = |old, new| { ..old, n: old.n + new.n }
 
-q_codes = |ns| Sql.insert_many(codes({}), ns).ready()
+q_codes = |ns| code_new({}).insert_many(ns).ready()
 
-q_code_up = |ns| Sql.insert_many(codes({}), ns).on_conflict(|c| c.code, added).ready()
+q_code_up = |ns| code_new({}).insert_many(ns).on_conflict(|c| c.code, added).ready()
 
-q_code_up_returning = |ns| Sql.insert_many(codes({}), ns).on_conflict(|c| c.code, added).returning(|c| { code: c.code, n: c.n }).ready()
+q_code_up_returning = |ns| code_new({}).insert_many(ns).on_conflict(|c| c.code, added).returning(|c| { code: c.code, n: c.n }).ready()
 
-q_code_ignore_returning = |ns| Sql.insert_many(codes({}), ns).on_conflict_ignore(|c| c.code).returning(|c| { code: c.code }).ready()
+q_code_ignore_returning = |ns| code_new({}).insert_many(ns).on_conflict_ignore(|c| c.code).returning(|c| { code: c.code }).ready()
 
 q_check_codes = |{}| Sql.from(codes({})).select(|c| { code: c.code, n: c.n }).ready()
 
 ## Rendered upserts of several rows (multi-row `VALUES`, 03 R136, R168): the
 ## rows are in the statement, not captured.
-q_lit_repeated = |{}| Sql.insert_many(codes({}), [{ code: Ok("a"), n: 1 }, { code: Err(Null), n: 2 }, { code: Ok("b"), n: 3 }, { code: Ok("a"), n: 4 }]).on_conflict(|c| c.code, added).ready()
+q_lit_repeated = |{}| code_new({}).insert_many([{ code: Ok("a"), n: 1 }, { code: Err(Null), n: 2 }, { code: Ok("b"), n: 3 }, { code: Ok("a"), n: 4 }]).on_conflict(|c| c.code, added).ready()
 
-q_lit_distinct = |{}| Sql.insert_many(codes({}), [{ code: Ok("b"), n: 10 }, { code: Ok("c"), n: 3 }, { code: Err(Null), n: 7 }, { code: Ok("a"), n: 5 }]).on_conflict(|c| c.code, added).ready()
+q_lit_distinct = |{}| code_new({}).insert_many([{ code: Ok("b"), n: 10 }, { code: Ok("c"), n: 3 }, { code: Err(Null), n: 7 }, { code: Ok("a"), n: 5 }]).on_conflict(|c| c.code, added).ready()
 
-q_lit_nulls = |{}| Sql.insert_many(codes({}), [{ code: Err(Null), n: 1 }, { code: Err(Null), n: 2 }, { code: Ok("a"), n: 3 }, { code: Err(Null), n: 4 }]).on_conflict(|c| c.code, added).ready()
+q_lit_nulls = |{}| code_new({}).insert_many([{ code: Err(Null), n: 1 }, { code: Err(Null), n: 2 }, { code: Ok("a"), n: 3 }, { code: Err(Null), n: 4 }]).on_conflict(|c| c.code, added).ready()
 
-q_lit_returning = |{}| Sql.insert_many(codes({}), [{ code: Ok("b"), n: 10 }, { code: Ok("a"), n: 5 }]).on_conflict(|c| c.code, added).returning(|c| { code: c.code, n: c.n }).ready()
+q_lit_returning = |{}| code_new({}).insert_many([{ code: Ok("b"), n: 10 }, { code: Ok("a"), n: 5 }]).on_conflict(|c| c.code, added).returning(|c| { code: c.code, n: c.n }).ready()
 
 ## `insert_from` upserts: the source is the table `codes` itself, read back
 ## with the key repeated or not.
-q_from_codes = |min| Sql.insert_from(codes({}), Sql.from(codes({})).filter(|c| c.n > min).select(|c| { code: c.code, n: c.n })).on_conflict(|c| c.code, added).ready()
+q_from_codes = |min| code_new({}).insert_from(Sql.from(codes({})).filter(|c| c.n > min).select(|c| { code: c.code, n: c.n })).on_conflict(|c| c.code, added).ready()
 
 ## Plain Roc: the patch where a non-NULL code is there, else the new row.
 code_upserted : List(NewCoded), List(NewCoded) -> List(NewCoded)
@@ -1144,7 +1153,7 @@ r_lt = |min| Sql.delete(members({}), |m| min < m.score).returning(|m| { id: m.id
 expect same(pg(q_delete(5)), pg(r_lt(5))) and same(lite(q_delete(5)), lite(r_lt(5)))
 
 # A conflict key as a column, or as a one-field record of it.
-r_key = |ns| Sql.insert_many(members({}), ns).on_conflict_ignore(|m| { name: m.name }).returning(|m| { name: m.name }).ready()
+r_key = |ns| member_new({}).insert_many(ns).on_conflict_ignore(|m| { name: m.name }).returning(|m| { name: m.name }).ready()
 expect same(pg(q_upsert_ignore([new_ann])), pg(r_key([new_ann]))) and same(lite(q_upsert_ignore([new_ann])), lite(r_key([new_ann])))
 
 # ---------------------------------------------------------------------------
@@ -1172,9 +1181,9 @@ my_pair_case = |name, n| {
 	{ name, shape: "max_params", tables: "members", writes: [tiny_my(q_pairs(ps))], check: my(q_check_pairs({})), want: [json({ n: ps.len(), sum_a: ps.map(|p| p.a).sum(), sum_b: ps.map(|p| p.b).sum() })] }
 }
 
-q_from_plain = |min| Sql.insert_from(members({}), Sql.from(teams({})).filter(|t| t.bonus > min).select(from_team)).ready()
+q_from_plain = |min| member_new({}).insert_from(Sql.from(teams({})).filter(|t| t.bonus > min).select(from_team)).ready()
 
-q_duplicate = |ns| Sql.insert_many(members({}), ns).on_duplicate_key(merged_score).ready()
+q_duplicate = |ns| member_new({}).insert_many(ns).on_duplicate_key(merged_score).ready()
 
 ## A new row with a taken id and a free name: the update fires on the
 ## primary key, not only on `name` (DOC31).
@@ -1187,7 +1196,7 @@ q_update_from_plain = |{}| Sql.update_from(members({}), teams({}), on_team, with
 
 q_delete_plain = |min| Sql.delete(members({}), |m| m.score > min).ready()
 
-q_redate_duplicate = |ns, d| Sql.insert_many(stamps({}), ns).on_duplicate_key(|old, _new| redated(old, d)).ready()
+q_redate_duplicate = |ns, d| stamp_new({}).insert_many(ns).on_duplicate_key(|old, _new| redated(old, d)).ready()
 
 bob50 : NewMember
 bob50 = { name: "bob", score: 50, kind: Admin, lead: Ok(9) }
@@ -1287,13 +1296,13 @@ ms_fails : MsCase -> MsCase
 ms_fails = |c| { ..c, fails: Bool.True }
 
 ## A rendered insert of literal rows with RETURNING (03 R145): one row per step.
-q_lit_many_returning = |{}| Sql.insert_many(members({}), [{ name: "r1", team: 1, score: 1, kind: Member, lead: Err(Null) }, { name: "r2", team: 2, score: 4, kind: Admin, lead: Ok(1) }, { name: "r3", team: 3, score: 0, kind: Admin, lead: Err(Null) }]).returning(|m| { id: m.id, name: m.name }).ready()
+q_lit_many_returning = |{}| member_new({}).insert_many([{ name: "r1", team: 1, score: 1, kind: Member, lead: Err(Null) }, { name: "r2", team: 2, score: 4, kind: Admin, lead: Ok(1) }, { name: "r3", team: 3, score: 0, kind: Admin, lead: Err(Null) }]).returning(|m| { id: m.id, name: m.name }).ready()
 
 lit_many : List(NewMember)
 lit_many = [{ name: "r1", team: 1, score: 1, kind: Member, lead: Err(Null) }, { name: "r2", team: 2, score: 4, kind: Admin, lead: Ok(1) }, { name: "r3", team: 3, score: 0, kind: Admin, lead: Err(Null) }]
 
 ## The stamp upsert with RETURNING: one row per step (03 R150).
-q_redate_returning = |ns, d| Sql.insert_many(stamps({}), ns).on_conflict(|t| t.key, |old, _new| redated(old, d)).returning(|t| { id: t.id }).ready()
+q_redate_returning = |ns, d| stamp_new({}).insert_many(ns).on_conflict(|t| t.key, |old, _new| redated(old, d)).returning(|t| { id: t.id }).ready()
 
 ms_cases : List(MsCase)
 ms_cases = [

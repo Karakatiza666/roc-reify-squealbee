@@ -9,7 +9,7 @@ Pg : Postgres.Db({})
 
 User : { id : I64, email : Str, bio : Try(Str, [Null]), nick ?: Str }
 
-users : Sql.Table(Pg, User, User)
+users : Sql.Table(Pg, User)
 users = Sql.table("users")
 
 bios : {} -> Sql.Prepared(Pg, List(Try(Str, [Null])))

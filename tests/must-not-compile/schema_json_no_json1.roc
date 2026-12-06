@@ -12,7 +12,7 @@ Lite : Sqlite.Db({})
 
 Item : { id : I64, doc : Sql.JsonOf(List(I64)) }
 
-items : Sql.Table(Lite, Item, { doc : Sql.JsonOf(List(I64)) })
+items : Sql.Table(Lite, Item)
 items = Sql.table("items")
 
 items_def : Sql.Defined(Lite)

@@ -20,7 +20,10 @@ Schema :: {}.{
 		schema : Str,
 		table : Str,
 		row : Code.Ty,
-		new : Code.Ty,
+
+		## The insert types of `Def.insert_type`, which the rules 1 to 4 of
+		## 05 §4.2 check against the row (25 §4.3, 03 R507).
+		inserts : List(Code.Ty),
 		identity : List(Str),
 		primary : List(List(Str)),
 		uniques : List(List(Str)),
@@ -84,8 +87,29 @@ Schema :: {}.{
 	}
 
 	## The start of a definition.
-	draft : Str, Str, Code.Ty, Code.Ty -> Schema.Draft
-	draft = |schema, name, row, new| { schema, table: name, row, new, identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], problems: [] }
+	draft : Str, Str, Code.Ty -> Schema.Draft
+	draft = |schema, name, row| { schema, table: name, row, inserts: [], identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], problems: [] }
+
+	## The fields of an insert type `new` of the row type `row`, when each is
+	## a column of the row with the same type (05 §4.2 rule 1): what
+	## `Table.into` and `Def.insert_type` check (25 §4.3, 03 R507).
+	insert_fields : Code.Ty, Code.Ty -> Try(List({ name : Str, ty : Code.Ty, presence : [Required, Optional, Default(Code.Value), DefaultComputed] }), Str)
+	insert_fields = |row, new| {
+		row_fields = record_fields(row).map_err(|why| "the row type: ${why}")?
+		new_fields = record_fields(new).map_err(|why| "the insert type: ${why}")?
+		for nf in new_fields {
+			rf = match row_fields.find_first(|f| f.name == nf.name) {
+				Ok(f) => f
+				Err(_) => return Err("the insert type has the field `${nf.name}`, which is not a column of the row type")
+			}
+			row_col = column_type(rf).map_err(|why| "the field `${rf.name}`: ${why}")?
+			new_col = column_type(nf).map_err(|why| "the insert type's field `${nf.name}`: ${why}")?
+			if row_col.ty != new_col.ty {
+				return Err("the field `${nf.name}` has the type ${row_col.ty.name()} in the row type and ${new_col.ty.name()} in the insert type")
+			}
+		}
+		Ok(new_fields)
+	}
 
 	## The columns a key names: one column, or a record or tuple of columns.
 	columns_of : Translate.Ev, Str -> Try(List(Str), Str)
@@ -215,7 +239,8 @@ Schema :: {}.{
 	## Checks a definition (05 §4.2) and builds its statements, rendered for
 	## the dialect. `Err` names the first problem.
 	##
-	## The five checks:
+	## The five checks, the first four for each insert type of
+	## `Def.insert_type` (25 §4.3, 03 R507):
 	## 1. each field of `new` is a column of `row`, with the same type;
 	## 2. a required field of `new` is not the identity column;
 	## 3. a column that `new` leaves out is nullable, the identity or has a default;
@@ -228,7 +253,6 @@ Schema :: {}.{
 			[] => {}
 		}
 		row_fields = record_fields(d.row).map_err(|why| "the row type: ${why}")?
-		new_fields = record_fields(d.new).map_err(|why| "the insert type: ${why}")?
 		columns = Schema.with_numerics(row_fields.map_try(|f| Schema.column(f, types))?, d.numerics)?
 
 		# Names equal with ASCII letters lowered are one name on MySQL, SQL
@@ -271,35 +295,34 @@ Schema :: {}.{
 		}
 		has_default = |name| defaults.any(|x| x.column == name) or identity == Ok(name)
 
-		# The checks of `new` against `row` (05 §4.2, rules 1 to 4).
-		for nf in new_fields {
-			rf = match row_fields.find_first(|f| f.name == nf.name) {
-				Ok(f) => f
-				Err(_) => return Err("the insert type has the field `${nf.name}`, which is not a column of the row type")
+		# The checks of each insert type against `row` (05 §4.2, rules 1 to 4).
+		for new in d.inserts {
+			new_fields = Schema.insert_fields(d.row, new)?
+			for nf in new_fields {
+				row_col = match row_fields.find_first(|f| f.name == nf.name) {
+					Ok(rf) => column_type(rf).map_err(|why| "the field `${rf.name}`: ${why}")?
+					Err(_) => return Err("the insert type has the field `${nf.name}`, which is not a column of the row type")
+				}
+				new_col = column_type(nf).map_err(|why| "the insert type's field `${nf.name}`: ${why}")?
+				match nf.presence {
+					Optional =>
+						if !row_col.nullable and !has_default(nf.name) {
+							return Err("the field `${nf.name}` is `?:` in the insert type, but its column is NOT NULL with no default: an insert that leaves it out would fail; give it a `default` or make it nullable in the row type")
+						}
+					_ =>
+						if identity == Ok(nf.name) {
+							return Err("the field `${nf.name}` is the identity column, which the database generates; leave it out of the insert type, or make it `?:` there")
+						} else if new_col.nullable and !row_col.nullable {
+							return Err("the field `${nf.name}` may be absent in the insert type (a `Try`), but its column is NOT NULL")
+						}
+				}
 			}
-			row_col = column_type(rf).map_err(|why| "the field `${rf.name}`: ${why}")?
-			new_col = column_type(nf).map_err(|why| "the insert type's field `${nf.name}`: ${why}")?
-			if row_col.ty != new_col.ty {
-				return Err("the field `${nf.name}` has the type ${row_col.ty.name()} in the row type and ${new_col.ty.name()} in the insert type")
-			}
-			match nf.presence {
-				Optional =>
-					if !row_col.nullable and !has_default(nf.name) {
-						return Err("the field `${nf.name}` is `?:` in the insert type, but its column is NOT NULL with no default: an insert that leaves it out would fail; give it a `default` or make it nullable in the row type")
+			for rf in row_fields {
+				if !new_fields.any(|f| f.name == rf.name) {
+					col = column_type(rf).map_err(|why| "the field `${rf.name}`: ${why}")?
+					if !col.nullable and !has_default(rf.name) {
+						return Err("the column `${rf.name}` is NOT NULL with no default, and the insert type has no field `${rf.name}`: every insert would fail; add the field to the insert type, give the column a `default`, or make it nullable")
 					}
-				_ =>
-					if identity == Ok(nf.name) {
-						return Err("the field `${nf.name}` is the identity column, which the database generates; leave it out of the insert type, or make it `?:` there")
-					} else if new_col.nullable and !row_col.nullable {
-						return Err("the field `${nf.name}` may be absent in the insert type (a `Try`), but its column is NOT NULL")
-					}
-			}
-		}
-		for rf in row_fields {
-			if !new_fields.any(|f| f.name == rf.name) {
-				col = column_type(rf).map_err(|why| "the field `${rf.name}`: ${why}")?
-				if !col.nullable and !has_default(rf.name) {
-					return Err("the column `${rf.name}` is NOT NULL with no default, and the insert type has no field `${rf.name}`: every insert would fail; add the field to the insert type, give the column a `default`, or make it nullable")
 				}
 			}
 		}

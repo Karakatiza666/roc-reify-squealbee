@@ -1324,11 +1324,11 @@ catalog_type = |ty| {
 
 Ms : Mssql.Db({})
 
-users : Sql.Table(Ms, { id : I64 }, { id : I64 })
+users : Sql.Table(Ms, { id : I64 })
 users = Sql.table("users")
 
 ## A table of the schema `app` (03 R402).
-app_users : Sql.Table(Ms, { id : I64, name : Str }, { name : Str })
+app_users : Sql.Table(Ms, { id : I64, name : Str })
 app_users = Sql.table_in("app", "users")
 
 app_users_def : Sql.Defined(Ms)

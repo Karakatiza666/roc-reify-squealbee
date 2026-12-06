@@ -11,7 +11,7 @@ NoSp : Sql.Db(Sqlite.Plain, { sqlite : {}, returning : {}, on_conflict : {} })
 
 Person : { id : I64, name : Str }
 
-people : Sql.Table(NoSp, Person, Person)
+people : Sql.Table(NoSp, Person)
 people = Sql.table("people")
 
 remove : I64 -> Sql.Prepared(NoSp, Sql.Written)

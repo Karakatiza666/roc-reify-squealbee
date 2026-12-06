@@ -18,7 +18,7 @@ Pg : Sql.Db(App, Postgres.Caps({ twice : {} }))
 
 Item : { id : I64, embedding : Pgvector.Vector }
 
-items : Sql.Table(Pg, Item, Item)
+items : Sql.Table(Pg, Item)
 items = Sql.table("items")
 
 expect Sql.config_of(items).capabilities().contains("twice")

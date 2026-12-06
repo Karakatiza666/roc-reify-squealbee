@@ -32,14 +32,14 @@ Bag : { id : I64, nums : List(I64), names : List(Str), flags : List(Bool), reals
 
 NewBag : { nums : List(I64), names : List(Str), flags : List(Bool), reals : List(F64), days : List(Sql.Date), maybe : Try(List(Str), [Null]) }
 
-bags : Sql.Table(Pg, Bag, NewBag)
+bags : Sql.Table(Pg, Bag)
 bags = Sql.table("bags")
 
 bags_def : Sql.Defined(Pg)
 bags_def = bags.define().identity(|b| b.id).done()
 
 add : NewBag -> Sql.Prepared(Pg, Sql.Written)
-add = |b| Sql.insert(bags, b).ready()
+add = |b| Sql.insert_new(bags, b).ready()
 
 all_bags : Sql.Prepared(Pg, List(Bag))
 all_bags = Sql.from(bags).order_by(|b| b.id, Asc).ready()

@@ -252,14 +252,20 @@ send! = |connection, prepared| {
 	}
 }
 
-accounts : Sql.Table(BankPg.Pg, BankPg.Account, BankPg.NewAccount)
+accounts : Sql.Table(BankPg.Pg, BankPg.Account)
 accounts = Sql.table("accounts")
 
-schema : List(Sql.Defined(BankPg.Pg))
-schema = [accounts.define().identity(|a| a.id).unique(|a| a.owner).done(), moments.define().identity(|m| m.id).done()]
+account_new : Sql.Into(BankPg.Pg, BankPg.Account, BankPg.NewAccount)
+account_new = accounts.into()
 
-moments : Sql.Table(BankPg.Pg, BankPg.Moment, BankPg.NewMoment)
+schema : List(Sql.Defined(BankPg.Pg))
+schema = [accounts.define().identity(|a| a.id).unique(|a| a.owner).insert_type(account_new).done(), moments.define().identity(|m| m.id).insert_type(moment_new).done()]
+
+moments : Sql.Table(BankPg.Pg, BankPg.Moment)
 moments = Sql.table("moments")
+
+moment_new : Sql.Into(BankPg.Pg, BankPg.Moment, BankPg.NewMoment)
+moment_new = moments.into()
 
 tz : Str -> Postgres.Timestamptz
 tz = |text| match Postgres.Timestamptz.from_str(text) {
@@ -279,7 +285,7 @@ moment_view : BankPg.Moment -> (I64, I64, I64, Try(I64, [Null]))
 moment_view = |m| (m.id, m.at.micros(), m.at.offset_minutes(), m.seen.map_ok(|t| t.micros()))
 
 add_moments : List(BankPg.NewMoment) -> Sql.Prepared(BankPg.Pg, Sql.Written)
-add_moments = |ns| Sql.insert_many(moments, ns).ready()
+add_moments = |ns| moment_new.insert_many(ns).ready()
 
 all_moments : {} -> Sql.Prepared(BankPg.Pg, List(BankPg.Moment))
 all_moments = |{}| Sql.from(moments).order_by(|m| m.id, Asc).ready()
@@ -294,7 +300,7 @@ seen_of : I64 -> Sql.Prepared(BankPg.Pg, List(Postgres.Timestamptz))
 seen_of = |id| Sql.from(moments).filter(|m| m.id == id).select(|m| m.seen ?? m.at).ready()
 
 open : Str, I64 -> Sql.Prepared(BankPg.Pg, Sql.Written)
-open = |owner, balance| Sql.insert(accounts, { owner, balance }).ready()
+open = |owner, balance| account_new.insert({ owner, balance }).ready()
 
 add_to : Str, I64 -> Sql.Prepared(BankPg.Pg, Sql.Written)
 add_to = |owner, amount| Sql.update(accounts, |a| a.owner == owner, |a| { ..a, balance: a.balance + amount }).ready()

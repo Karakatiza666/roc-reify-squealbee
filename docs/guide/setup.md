@@ -49,9 +49,7 @@ Db : Lite.Db({})
 
 Note : { id : I64, body : Str }
 
-NewNote : { body : Str }
-
-notes : Sql.Table(Db, Note, NewNote)
+notes : Sql.Table(Db, Note)
 notes = Sql.table("notes")
 
 main! : List(OsStr) => Try({}, _)
@@ -60,7 +58,7 @@ main! = |_args| {
 	conn : Sql.Conn(Db)
 	conn = Sql.connect!(SqliteCli.driver(db))?
 	_ = conn.run!(Sql.create([notes.define().identity(|n| n.id).done()]))?
-	_ = conn.run!(Sql.insert(notes, { body: "from the bundles" }).ready())?
+	_ = conn.run!(Sql.insert_new(notes, { body: "from the bundles" }).ready())?
 	bodies = conn.run!(Sql.from(notes).select(|n| n.body).ready())?
 	conn.close!()
 	Stdout.line!(Str.join_with(bodies, ", "))
@@ -83,12 +81,10 @@ Db : Lite.Db({})
 
 Note : { id : I64, body : Str }
 
-NewNote : { body : Str }
-
-pg_notes : Sql.Table(Pg, Note, NewNote)
+pg_notes : Sql.Table(Pg, Note)
 pg_notes = Sql.table("notes")
 
-lite_notes : Sql.Table(Db, Note, NewNote)
+lite_notes : Sql.Table(Db, Note)
 lite_notes = Sql.table("notes")
 
 ```
@@ -104,7 +100,7 @@ db = Sqlite.open_in_memory!()?
 lite : Sql.Conn(Db)
 lite = Sql.connect!(SqliteCli.driver(db))?
 _ = lite.run!(Sql.create([lite_notes.define().identity(|n| n.id).done()]))?
-_ = lite.run!(Sql.insert(lite_notes, { body: "first" }).ready())?
+_ = lite.run!(Sql.insert_new(lite_notes, { body: "first" }).ready())?
 bodies = lite.run!(Sql.from(lite_notes).select(|n| n.body).ready())?
 lite.close!()
 ```
@@ -139,7 +135,7 @@ On basic-webserver, see [basic-webserver](basic-webserver.md).
 <!-- snippet: docs/guide/snippets/record_field.roc#field -->
 ```roc
 add : Str -> Sql.Prepared(Pg, Sql.Written)
-add = |owner| Sql.insert(visits, { owner: owner }).ready()
+add = |owner| Sql.insert_new(visits, { owner: owner }).ready()
 
 ```
 

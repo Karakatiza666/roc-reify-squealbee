@@ -29,22 +29,18 @@ Blog :: [].{
 ## Row types are the schema. `?:` is a nullable column.
 User : { id : I64, email : Str, name : Str, bio ?: Str, active : Bool, role : [Admin, Author, Reader], joined : Sql.Date }
 
-NewUser : { email : Str, name : Str, bio ?: Str, active ?: Bool, role ?: [Admin, Author, Reader], joined : Sql.Date }
-
 Post : { id : I64, author : I64, title : Str, score : I32, reviewer ?: I64 }
-
-NewPost : { author : I64, title : Str, score : I32, reviewer ?: I64 }
 
 Tag : { post : I64, label : Str }
 
 ## Handles, generic over the database, so one definition serves both dialects.
-users : {} -> Sql.Table(db, User, NewUser)
+users : {} -> Sql.Table(db, User)
 users = |{}| Sql.table("users")
 
-posts : {} -> Sql.Table(db, Post, NewPost)
+posts : {} -> Sql.Table(db, Post)
 posts = |{}| Sql.table("posts")
 
-tags : {} -> Sql.Table(db, Tag, Tag)
+tags : {} -> Sql.Table(db, Tag)
 tags = |{}| Sql.table("tags")
 
 users_def = |{}|

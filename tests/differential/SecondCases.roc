@@ -131,7 +131,7 @@ my = |p| [{ target: "mysql", steps: p.to_sql(), inputs: p.inputs(), params: p.pa
 ## `DECIMAL(30, 3)`, `b` is `DECIMAL(30, 2)`; each value has its column's scale.
 MyAmount : { id : I64, a : Sql.Numeric, b : Sql.Numeric, c : Try(Sql.Numeric, [Null]) }
 
-my_amounts : {} -> Sql.Table(My, MyAmount, MyAmount)
+my_amounts : {} -> Sql.Table(My, MyAmount)
 my_amounts = |{}| Sql.table("amounts")
 
 mn : Str -> Sql.Numeric
@@ -196,7 +196,7 @@ Duck : Duckdb.Db({})
 ## each value has its column's scale.
 DkAmount : { id : I64, a : Sql.Numeric, b : Sql.Numeric, c : Try(Sql.Numeric, [Null]) }
 
-dk_amounts : {} -> Sql.Table(Duck, DkAmount, DkAmount)
+dk_amounts : {} -> Sql.Table(Duck, DkAmount)
 dk_amounts = |{}| Sql.table("amounts")
 
 dn : Str -> Sql.Numeric
@@ -270,7 +270,7 @@ ms = |p| { target: "mssql", steps: p.to_sql(), inputs: p.inputs(), params: p.par
 ## with its column's scale, as SQL Server gives them back.
 MsAmount : { id : I64, a : Sql.Numeric, b : Sql.Numeric, c : Try(Sql.Numeric, [Null]) }
 
-ms_amounts : {} -> Sql.Table(Ms, MsAmount, MsAmount)
+ms_amounts : {} -> Sql.Table(Ms, MsAmount)
 ms_amounts = |{}| Sql.table("amounts")
 
 ms_dn : Str -> Sql.Numeric

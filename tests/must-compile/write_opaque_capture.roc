@@ -17,17 +17,19 @@ Dated : { id : I64, day : Sql.Date, clock : Sql.Time, at : Sql.Timestamp, key : 
 
 NewDated : { day : Sql.Date, clock : Sql.Time, at : Sql.Timestamp, key : Sql.Uuid, doc : Sql.JsonOf({ a : I64 }), seen : Try(Sql.Date, [Null]) }
 
-dated : Sql.Table(Pg, Dated, NewDated)
+dated : Sql.Table(Pg, Dated)
 dated = Sql.table("dated")
 
-lite_dated : Sql.Table(Lite, Dated, NewDated)
+lite_dated : Sql.Table(Lite, Dated)
 lite_dated = Sql.table("dated")
 
+lite_dated_new = lite_dated.without(|{ id: _, ..r }| r)
+
 insert_pg : NewDated -> Sql.Prepared(Pg, Sql.Written)
-insert_pg = |n| Sql.insert(dated, n).ready()
+insert_pg = |n| Sql.insert_new(dated, n).ready()
 
 insert_lite : List(NewDated) -> Sql.Prepared(Lite, Sql.Written)
-insert_lite = |ns| Sql.insert_many(lite_dated, ns).ready()
+insert_lite = |ns| lite_dated_new.insert_many(ns).ready()
 
 since_pg : Sql.Date -> Sql.Prepared(Pg, List({ id : I64 }))
 since_pg = |since| Sql.from(dated).filter(|p| p.day > since).select(|p| { id: p.id }).ready()

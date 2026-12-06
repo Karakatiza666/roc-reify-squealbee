@@ -83,7 +83,7 @@ lite! = |dir| {
 		Ok(m) => conn.migrate!([m]).map_ok(|a| (a.ran, a.adopted)).map_err(Str.inspect)
 		Err(e) => Err(Str.inspect(e))
 	}
-	wrote = conn.run!(Sql.insert(LiteSchema.people, { email: "a@x", name: "a", score: -5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
+	wrote = conn.run!(LiteSchema.people_new.insert({ email: "a@x", name: "a", score: -5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
 	too_big = conn.run!(Sql.Unchecked.execute("INSERT INTO people (email, name, score, level) VALUES ('b@x', 'b', 1, 256)")).map_ok(|_| {}).map_err(|_| Refused)
 	read = conn.run!(lite_people).map_ok(|ps| ps.map(|p| (p.email, p.active, p.score, p.level, p.title, p.n))).map_err(Str.inspect)
 	conn.close!()

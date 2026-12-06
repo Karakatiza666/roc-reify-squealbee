@@ -370,7 +370,7 @@ Lite : Sqlite.Db({})
 
 LiteJson : Sql.Db(Sqlite.Json1, Sqlite.Caps({ json1 : {} }))
 
-users : Sql.Table(Lite, { id : I64 }, { id : I64 })
+users : Sql.Table(Lite, { id : I64 })
 users = Sql.table("users")
 
 sql : Ast.Stmt -> Str

@@ -36,7 +36,7 @@ app_config = Sqlite.config([Postgres.native_types([Postgres.native_type(mood_typ
 
 Lite : Sql.Db(App, Sqlite.Caps({ native_types : {} }))
 
-feelings : Sql.Table(Lite, { id : I64, mood : Mood }, { mood : Mood })
+feelings : Sql.Table(Lite, { id : I64, mood : Mood })
 feelings = Sql.table("feelings")
 
 expect Sql.config_of(feelings).capabilities().contains("native_types")
