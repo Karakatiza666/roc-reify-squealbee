@@ -274,6 +274,16 @@ Recommendation: O4. O2 stays in the guide as the pattern for a user who wants on
 | Q-25.4 | Keep `insert_from_new` and `insert_many_new`, or only the methods of `Into`? | Keep them, for symmetry with `insert_new` |
 | Q-25.5 | File F-25.3 in the fork (reify branch)? | Not filed; R503 does not need a fix |
 
+### 10.1 Answers of the user (2026-12-06)
+
+| # | Answer |
+| --- | --- |
+| Q-25.1 | Yes |
+| Q-25.2 | Yes: the names as written |
+| Q-25.3 | Keep `insert_new` only as the shortcut for the key `id`. `without` stays because it does more: a key with another name, and columns that the database always fills (`created_at`). The guide shows `insert_new` for `id` and `without` for the other cases |
+| Q-25.4 | Drop `insert_many_new` and `insert_from_new`: use the methods of `Into` (`t.without(..)`) for many rows and for an insert from a query |
+| Q-25.5 | File F-25.3 in the fork with a minimal repro. The library works around it (R503) when the workaround changes no user-facing type or API |
+
 ## 11. Prototypes
 
 `docs/design/25-prototypes/gen.py` writes `p02` to `p30` from one prelude (a stand-in `Table(db, row)` with the candidate functions). `run_all.sh` runs `roc check` on each and runs the ones that pass, each step with a limit of 120 s; run it in one capped job. `p01` and `p20` are written by hand; `p20` imports the package through `src/internal.roc` and runs in a heavy job.
