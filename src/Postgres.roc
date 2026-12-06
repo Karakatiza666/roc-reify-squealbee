@@ -474,7 +474,7 @@ ordered = |op, swap| |l| match (l.args, l.nullable) {
 
 Pg : Postgres.Db({})
 
-users : Sql.Table(Pg, { id : I64 }, { id : I64 })
+users : Sql.Table(Pg, { id : I64 })
 users = Sql.table("users")
 
 ## The finished text of one statement, or the error's message.

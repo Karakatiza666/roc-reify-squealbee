@@ -79,7 +79,7 @@ Sql :: {}.{
 	## The shape of a table, from its handle: its name, its columns (the
 	## fields of its row type) and the ones that may be absent. For
 	## `config_with`: `Postgres.config_with([SoftDelete.plugin("deleted_at")], [Sql.shape(users)])`.
-	shape : Sql.Table(db, row, new) -> Dialect.TableShape
+	shape : Sql.Table(db, row) -> Dialect.TableShape
 	shape = |Table.(t)| Translate.shape_of(t.name, Box.unbox(t.ty))
 
 	## What a table's definition finds wrong with its database type and config,
@@ -171,7 +171,7 @@ Sql :: {}.{
 
 	## The config of the dialect that a table's database type names. Read at
 	## compile time by the builders of Phase 2, which start from a table.
-	config_of : Sql.Table(Sql.Db(d, c), row, new) -> Sql.Config where [d.Sql.Dialect]
+	config_of : Sql.Table(Sql.Db(d, c), row) -> Sql.Config where [d.Sql.Dialect]
 	config_of = |_table| {
 		D : d
 		D.sql_config({})
@@ -182,16 +182,18 @@ Sql :: {}.{
 	## table constant is evaluated while the compiler runs), so that
 	## `dynamic()`, which runs when the program runs, need not build them at
 	## each call site (13 F-6.2, §3).
-	## `row` is the record a `SELECT` yields; `new` is the record an `INSERT` takes.
-	Table(db, row, new) :: { schema : Str, name : Str, ty : Box(Code.Ty), dyn : Box(Sql.DynBody) }.{
+	## `row` is the record a `SELECT` yields and the record `Sql.insert` takes;
+	## `Sql.insert_new` takes it less its key `id`, and `without` and `into`
+	## make an insert target with another insert type (25, 03 R501).
+	Table(db, row) :: { schema : Str, name : Str, ty : Box(Code.Ty), dyn : Box(Sql.DynBody) }.{
 		code_primitives = Sql.cut
 
-		name : Table(db, row, new) -> Str
+		name : Table(db, row) -> Str
 		name = |Table.(t)| t.name
 
 		## The table's schema (`Sql.table_in`), or "" for a table of `Sql.table`,
 		## which the session's `search_path` finds.
-		schema : Table(db, row, new) -> Str
+		schema : Table(db, row) -> Str
 		schema = |Table.(t)| t.schema
 
 		## A condition over this table's rows as a value (05 §3.8, §4.7): its
@@ -199,7 +201,7 @@ Sql :: {}.{
 		## values. A `Dynamic` statement of the table takes it with `filter`:
 		##
 		## in_domain = |domain| users.clause(|u| u.email.ends_with(domain))
-		clause : Table(Sql.Db(d, c), row, new), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Clause(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		clause : Table(Sql.Db(d, c), row), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Clause(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		clause = |tbl, code| {
 			D : d
 			proxy : Code.Proxy(row)
@@ -212,7 +214,7 @@ Sql :: {}.{
 		## A condition as a value, with the `Sql.Scope` of the table's
 		## database: what a subquery (`rows(s)`) and a plugin function in the
 		## lambda need (03 R6, 05 §3.8).
-		clause_with : Table(Sql.Db(d, c), row, new), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> Bool)), Bind.Format) -> Sql.Clause(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		clause_with : Table(Sql.Db(d, c), row), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> Bool)), Bind.Format) -> Sql.Clause(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		clause_with = |tbl, code| {
 			D : d
 			proxy : Code.Proxy(row)
@@ -225,7 +227,7 @@ Sql :: {}.{
 		## A sort key as a value (05 §4.7). Its direction is chosen when the
 		## program runs, by `Dynamic.order`; a key that may be absent is placed
 		## as `order_by` places it (03 R3).
-		order : Table(Sql.Db(d, c), row, new), Code(row -> k) -> Sql.Order(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		order : Table(Sql.Db(d, c), row), Code(row -> k) -> Sql.Order(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		order = |tbl, code| {
 			D : d
 			proxy : Code.Proxy(row)
@@ -237,7 +239,7 @@ Sql :: {}.{
 
 		## A sort key as a value, with its absent rows placed explicitly,
 		## whichever the direction (03 R3).
-		order_nulls : Table(Sql.Db(d, c), row, new), Code(row -> k), [NullsFirst, NullsLast] -> Sql.Order(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		order_nulls : Table(Sql.Db(d, c), row), Code(row -> k), [NullsFirst, NullsLast] -> Sql.Order(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		order_nulls = |tbl, code, nulls| {
 			D : d
 			proxy : Code.Proxy(row)
@@ -250,7 +252,7 @@ Sql :: {}.{
 		## A statement of every row of the table, which the program completes
 		## when it runs (05 §3.8): `filter` with clauses, `order` with sort
 		## keys, `limit`, `offset`, then `ready()` or `ready_paged()`.
-		dynamic : Table(Sql.Db(d, c), row, new) -> Sql.Dynamic(Sql.Db(d, c), row) where [d.Sql.Dialect]
+		dynamic : Table(Sql.Db(d, c), row) -> Sql.Dynamic(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		dynamic = |Table.(t)| Dynamic.(Code.Bound.of(t.dyn))
 
 		## The table's rows, read inside a lambda: a subquery. `posts.rows(s).any(|p| ..)`
@@ -259,31 +261,60 @@ Sql :: {}.{
 		## lambda: it ties the table to the outer query's database, so a table
 		## of another database is a type error (03 R6).
 		## It exists only in reified code: outside a clause it does not run.
-		rows : Table(db, row, new), Sql.Scope(db) -> List(row)
+		rows : Table(db, row), Sql.Scope(db) -> List(row)
+
+		## An insert target whose insert type is what `remove` returns: the row
+		## less the fields it takes out (25 §4, §5, 03 R505). For a key with
+		## another name than `id`, and for columns the database always fills:
+		##
+		## shipment_new = shipments.without(|{ shipment_id: _, sent_at: _, ..r }| r)
+		##
+		## `remove` is never called; only its type is used. Put the target in a
+		## top-level constant: at the call, a literal that leaves out a `?:`
+		## field fixes the type first and is a type error (25 F-25.6).
+		without : Table(db, row), (row -> new) -> Sql.Into(db, row, new)
+		without = |Table.(t), _remove| SqlInto.({ schema: t.schema, name: t.name })
+
+		## An insert target with the insert type of its annotation, for a column
+		## with a default that an insert leaves out only sometimes (`?:` there,
+		## 25 §4.2, 03 R506):
+		##
+		## user_new : Sql.Into(Pg, User, { email : Str, name : Str, active ?: Bool })
+		## user_new = users.into()
+		##
+		## Each field of the insert type must be a column of the row with the
+		## same type (05 §4.2 rule 1): checked here, so a top-level target with
+		## a wrong field stops the build. `Def.insert_type` checks the rest.
+		into : Table(db, row) -> Sql.Into(db, row, new)
+		into = |Table.(t)| {
+			row_proxy : Code.Proxy(row)
+			row_proxy = Code.proxy()
+			new_proxy : Code.Proxy(new)
+			new_proxy = Code.proxy()
+			into_target(t.schema, t.name, Code.ty_of(row_proxy), Code.ty_of(new_proxy))
+		}
 
 		## The table's definition (05 §3.1, §4.2): its keys, defaults, checks,
 		## foreign keys and indexes, each written as a lambda over the row, then
 		## `done()`. The row type gives the columns, `?:` the nullable ones.
 		##
 		## users.define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).done()
-		define : Table(Sql.Db(d, c), row, new) -> Sql.Def(Sql.Db(d, c), row, new) where [d.Sql.Dialect]
+		define : Table(Sql.Db(d, c), row) -> Sql.Def(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		define = |tbl| {
 			D : d
 			row_proxy : Code.Proxy(row)
 			row_proxy = Code.proxy()
-			new_proxy : Code.Proxy(new)
-			new_proxy = Code.proxy()
 			caps_proxy : Code.Proxy(c)
 			caps_proxy = Code.proxy()
 			cfg = D.sql_config({})
-			draft = Schema.draft(tbl.schema(), tbl.name(), Code.ty_of(row_proxy), Code.ty_of(new_proxy))
+			draft = Schema.draft(tbl.schema(), tbl.name(), Code.ty_of(row_proxy))
 			SqlDef.({ cfg, draft: { ..draft, problems: Sql.config_problems(cfg, tbl.name(), Translate.shape_of("", Code.ty_of(caps_proxy)).columns) } })
 		}
 	}
 
 	## A handle for the table called `name`. Its type names the database:
-	## `users : Sql.Table(Pg, User, NewUser)`.
-	table : Str -> Sql.Table(db, row, new)
+	## `users : Sql.Table(Pg, User)`.
+	table : Str -> Sql.Table(db, row)
 	table = |name| {
 		proxy : Code.Proxy(row)
 		proxy = Code.proxy()
@@ -299,9 +330,9 @@ Sql :: {}.{
 	## (03 R402); SQLite has none. An empty schema, or a byte 0 in either
 	## name, stops the build (a table handle is a top-level constant).
 	##
-	## audit_log : Sql.Table(Pg, Entry, NewEntry)
+	## audit_log : Sql.Table(Pg, Entry)
 	## audit_log = Sql.table_in("audit", "log")
-	table_in : Str, Str -> Sql.Table(Sql.Db(d, { schemas : {}, ..c }), row, new)
+	table_in : Str, Str -> Sql.Table(Sql.Db(d, { schemas : {}, ..c }), row)
 	table_in = |schema, name| {
 		if schema.is_empty() {
 			crash "Sql.table_in: the schema of the table `${name}` is empty; a table of the session's `search_path` is `Sql.table(\"${name}\")`"
@@ -323,7 +354,14 @@ Sql :: {}.{
 
 	## A table definition being built: `table.define()`, then its clauses,
 	## then `done()`. The clauses are methods of this type.
-	Def(db, row, new) : SqlDef(db, row, new)
+	Def(db, row) : SqlDef(db, row)
+
+	## An insert target: a table and the record its inserts take, made by
+	## `table.without(remover)` or `table.into()` (25 §3.1, 03 R505, R506).
+	## Its methods `insert`, `insert_many` and `insert_from` are those of
+	## `Sql.insert`, `insert_many` and `insert_from` with `new` in place of the
+	## row; the result is the table's `Sql.Insert(db, row)`.
+	Into(db, row, new) : SqlInto(db, row, new)
 
 	## A checked table definition of database `db`. A schema is the list of
 	## them, `List(Sql.Defined(Pg))`, which `schema_text` writes as DDL.
@@ -1584,7 +1622,7 @@ Sql :: {}.{
 	}
 
 	## The start of a read: every column of `table`, under the alias `t1`.
-	from : Sql.Table(Sql.Db(d, c), row, new) -> Sql.Query(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	from : Sql.Table(Sql.Db(d, c), row) -> Sql.Query(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	from = |tbl| {
 		D : d
 		proxy : Code.Proxy(row)
@@ -1612,12 +1650,12 @@ Sql :: {}.{
 
 	## A common table expression: `WITH "big" AS (<query>)`. The handle names it
 	## and gives its row type (02 B3): continue with `.from(handle)`.
-	with_cte : Sql.Table(db, a, new), Sql.Selected(db, a) -> Sql.With(db)
+	with_cte : Sql.Table(db, a), Sql.Selected(db, a) -> Sql.With(db)
 	with_cte = |handle, query| With.({ ctes: [], next: 1, err: [], cfg: Err(None) }).and_cte(handle, query)
 
 	## A recursive CTE: `WITH RECURSIVE "r" AS (<seed> UNION ALL <step>)`, where
 	## `step` reads the handle with `Sql.from(handle)`.
-	with_recursive : Sql.Table(db, a, new), Sql.Selected(db, a), Sql.Selected(db, a) -> Sql.With(db)
+	with_recursive : Sql.Table(db, a), Sql.Selected(db, a), Sql.Selected(db, a) -> Sql.With(db)
 	with_recursive = |handle, seed, step| {
 		proxy : Code.Proxy(a)
 		proxy = Code.proxy()
@@ -1639,7 +1677,7 @@ Sql :: {}.{
 	## (`then_from`). (05 §3.5 names them `with_cte` and `from`; a method of a
 	## type inside `Sql` cannot share a name with an item of `Sql`.)
 	With(db) :: { ctes : List(Ast.Cte), next : U64, err : List(Str), cfg : Try(Sql.Config, [None]) }.{
-		and_cte : Sql.With(db), Sql.Table(db, a, new), Sql.Selected(db, a) -> Sql.With(db)
+		and_cte : Sql.With(db), Sql.Table(db, a), Sql.Selected(db, a) -> Sql.With(db)
 		and_cte = |With.(w), handle, query| {
 			proxy : Code.Proxy(a)
 			proxy = Code.proxy()
@@ -1654,7 +1692,7 @@ Sql :: {}.{
 		}
 
 		## The main query, reading a CTE (or any table) of this database.
-		then_from : Sql.With(db), Sql.Table(db, row, new) -> Sql.Query(db, row)
+		then_from : Sql.With(db), Sql.Table(db, row) -> Sql.Query(db, row)
 		then_from = |With.(w), tbl| {
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
@@ -1683,7 +1721,7 @@ Sql :: {}.{
 		filter_with = |Query.(b), code| Query.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev])))
 
 		## `JOIN .. ON`: the row becomes a pair.
-		join : Sql.Query(db, row), Sql.Table(db, b, new), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(db, (row, b))
+		join : Sql.Query(db, row), Sql.Table(db, b), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(db, (row, b))
 		join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
@@ -1692,7 +1730,7 @@ Sql :: {}.{
 		}
 
 		## `LEFT JOIN .. ON`: the right side may be absent, `Try(b, [Null])`.
-		left_join : Sql.Query(db, row), Sql.Table(db, b, new), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(db, (row, Try(b, [Null])))
+		left_join : Sql.Query(db, row), Sql.Table(db, b), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(db, (row, Try(b, [Null])))
 		left_join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
@@ -1702,7 +1740,7 @@ Sql :: {}.{
 
 		## `RIGHT JOIN .. ON`: the rows so far may be absent. Needs `right_join`
 		## (SQLite 3.39 and newer, 05 §3.2).
-		right_join : Sql.Query(Sql.Db(d, { right_join : {}, ..c }), row), Sql.Table(Sql.Db(d, { right_join : {}, ..c }), b, new), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(Sql.Db(d, { right_join : {}, ..c }), (Try(row, [Null]), b))
+		right_join : Sql.Query(Sql.Db(d, { right_join : {}, ..c }), row), Sql.Table(Sql.Db(d, { right_join : {}, ..c }), b), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(Sql.Db(d, { right_join : {}, ..c }), (Try(row, [Null]), b))
 		right_join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
@@ -1711,7 +1749,7 @@ Sql :: {}.{
 		}
 
 		## `FULL JOIN .. ON`: either side may be absent. Needs `right_join`.
-		full_join : Sql.Query(Sql.Db(d, { right_join : {}, ..c }), row), Sql.Table(Sql.Db(d, { right_join : {}, ..c }), b, new), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(Sql.Db(d, { right_join : {}, ..c }), (Try(row, [Null]), Try(b, [Null])))
+		full_join : Sql.Query(Sql.Db(d, { right_join : {}, ..c }), row), Sql.Table(Sql.Db(d, { right_join : {}, ..c }), b), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(Sql.Db(d, { right_join : {}, ..c }), (Try(row, [Null]), Try(b, [Null])))
 		full_join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
@@ -1720,7 +1758,7 @@ Sql :: {}.{
 		}
 
 		## `CROSS JOIN`.
-		cross_join : Sql.Query(db, row), Sql.Table(db, b, new) -> Sql.Query(db, (row, b))
+		cross_join : Sql.Query(db, row), Sql.Table(db, b) -> Sql.Query(db, (row, b))
 		cross_join = |Query.(q), tbl| {
 			proxy : Code.Proxy(b)
 			proxy = Code.proxy()
@@ -2216,54 +2254,63 @@ Sql :: {}.{
 	# as a read is. The rows of an insert, when they exist only when the
 	# program runs, are written out then (`Batch`).
 
-	## A row of type `new` into the table: `INSERT .. VALUES`. A captured record
-	## binds each field; a `?:` field it leaves out gets the column's default
-	## (`DEFAULT`, or the column left out on SQLite).
-	insert : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code(new), Bind.Format) -> Sql.Insert(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	## A row into the table: `INSERT .. VALUES`. The row is the table's whole
+	## row, its key too: for a table with no generated key, and for a composite
+	## key (25 §5, 03 R504); a row whose key `id` the database makes is
+	## `insert_new`. A captured record binds each field; a `?:` field it
+	## leaves out gets the column's default (`DEFAULT`, or the column left out
+	## on SQLite).
+	insert : Sql.Table(Sql.Db(d, c), row), Code.Binds(Code(row), Bind.Format) -> Sql.Insert(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	insert = |tbl, code| {
 		D : d
-		new_proxy : Code.Proxy(new)
-		new_proxy = Code.proxy()
-		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, Code.ty_of(new_proxy), Bool.False))
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, Code.ty_of(proxy), Bool.False))
 	}
 
-	## Rows of type `new` into the table, in one statement where they fit:
-	## `INSERT .. VALUES (..), (..)`. Rows that leave out different `?:` fields,
+	## A row whose key `id` the database makes: the table's row less `id`
+	## (25 §3.1, 03 R502). `Sql.insert_new(orders, { customer: c, qty: 2 })`;
+	## `.returning_one(|o| o.id)` gives the new key. A table with no field
+	## `id` is a type error here: use `insert`, or a target of `without`.
+	insert_new : Sql.Table(Sql.Db(d, c), { id : k, ..new }), Code.Binds(Code(new), Bind.Format) -> Sql.Insert(Sql.Db(d, c), { id : k, ..new }) where [d.Sql.Dialect]
+	insert_new = |tbl, code| {
+		D : d
+		# The columns are the reflected row less `id`, not a proxy of `new`:
+		# that one reflects the whole row in this function form (25 F-25.3,
+		# 03 R503).
+		proxy : Code.Proxy({ id : k, ..new })
+		proxy = Code.proxy()
+		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, without_field(Code.ty_of(proxy), "id"), Bool.False))
+	}
+
+	## Rows into the table, in one statement where they fit:
+	## `INSERT .. VALUES (..), (..)`. Each row is the table's whole row; rows
+	## with no key go through a target (`table.without(..).insert_many(..)`).
+	## Rows that leave out different `?:` fields,
 	## on SQLite, and rows beyond `max_params` placeholders, become several
 	## statements of one transaction, in input order. No rows write nothing.
-	insert_many : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code(List(new)), Bind.Format) -> Sql.Insert(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	insert_many : Sql.Table(Sql.Db(d, c), row), Code.Binds(Code(List(row)), Bind.Format) -> Sql.Insert(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	insert_many = |tbl, code| {
 		D : d
-		new_proxy : Code.Proxy(new)
-		new_proxy = Code.proxy()
-		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, Code.ty_of(new_proxy), Bool.True))
+		proxy : Code.Proxy(row)
+		proxy = Code.proxy()
+		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, Code.ty_of(proxy), Bool.True))
 	}
 
 	## The rows of a query into the table: `INSERT .. SELECT`. The query's
-	## result is the insert type, so its columns are the insert's.
-	insert_from : Sql.Table(db, row, new), Sql.Selected(db, new) -> Sql.Insert(db, row)
+	## result is the row type, so its columns are the insert's; a query with
+	## no key goes through a target (`table.without(..).insert_from(..)`).
+	insert_from : Sql.Table(db, row), Sql.Selected(db, row) -> Sql.Insert(db, row)
 	insert_from = |tbl, query| {
-		proxy : Code.Proxy(new)
+		proxy : Code.Proxy(row)
 		proxy = Code.proxy()
-		Selected.(b) = query
-		base = { ctes: [], schema: tbl.schema(), table: tbl.name(), alias: "t1", columns: [], rows: DefaultValues, conflict: Err(None), returning: [] }
-		match body_of(b, Code.ty_of(proxy)) {
-			Ok(stmt) => {
-				nested = Translate.renumber(stmt, 2)
-				columns = match nested.stmt {
-					Select(q) => q.outputs.map(|o| o.alias)
-					_ => []
-				}
-				Insert.({ cfg: b.cfg, stmt: Insert({ ..base, columns, rows: Query(nested.stmt) }), rows: Fixed, err: [] })
-			}
-			Err(why) => Insert.({ cfg: b.cfg, stmt: Insert(base), rows: Fixed, err: [why] })
-		}
+		inserted_from(tbl.schema(), tbl.name(), query, Code.ty_of(proxy))
 	}
 
 	## `UPDATE .. SET .. WHERE`: the rows for which `test` holds become what
 	## `patch` returns. A patch is `row -> row`, written as a record update
 	## (`|u| { ..u, name: n }`); only the fields it changes are written (05 §3.7).
-	update : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code(row -> Bool), Bind.Format), Code.Binds(Code(row -> row), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	update : Sql.Table(Sql.Db(d, c), row), Code.Binds(Code(row -> Bool), Bind.Format), Code.Binds(Code(row -> row), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	update = |tbl, test, patch| {
 		D : d
 		proxy : Code.Proxy(row)
@@ -2280,7 +2327,7 @@ Sql :: {}.{
 	## what only the database knows: `Sql.now(s)` and a table's `rows(s)`.
 	##
 	## touch = |id| Sql.update_with(posts, |_, p| p.id == id, |s, p| { ..p, edited: Sql.now(s) })
-	update_with : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> Bool)), Bind.Format), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> row)), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	update_with : Sql.Table(Sql.Db(d, c), row), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> Bool)), Bind.Format), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> row)), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	update_with = |tbl, test, patch| {
 		D : d
 		proxy : Code.Proxy(row)
@@ -2296,7 +2343,7 @@ Sql :: {}.{
 	## `UPDATE .. FROM`: each row of the table and a row of `other` for which
 	## `test` holds; the row becomes what `patch` returns, reading both. When
 	## several rows of `other` match one row, the engine uses one of them.
-	update_from : Sql.Table(Sql.Db(d, c), row, new), Sql.Table(Sql.Db(d, c), other, other_new), Code.Binds(Code((row, other -> Bool)), Bind.Format), Code.Binds(Code((row, other -> row)), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	update_from : Sql.Table(Sql.Db(d, c), row), Sql.Table(Sql.Db(d, c), other), Code.Binds(Code((row, other -> Bool)), Bind.Format), Code.Binds(Code((row, other -> row)), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	update_from = |tbl, other, test, patch| {
 		D : d
 		proxy : Code.Proxy(row)
@@ -2314,7 +2361,7 @@ Sql :: {}.{
 	}
 
 	## `DELETE .. WHERE`: the rows for which `test` holds.
-	delete : Sql.Table(Sql.Db(d, c), row, new), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Delete(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	delete : Sql.Table(Sql.Db(d, c), row), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Delete(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	delete = |tbl, test| {
 		D : d
 		cfg = D.sql_config({})
@@ -2325,7 +2372,7 @@ Sql :: {}.{
 	## A joined delete: the rows of the table for which some row of `other`
 	## makes `test` hold. It renders `DELETE .. WHERE EXISTS (..)` on every
 	## dialect (05 §5.5).
-	delete_using : Sql.Table(Sql.Db(d, c), row, new), Sql.Table(Sql.Db(d, c), other, other_new), Code.Binds(Code((row, other -> Bool)), Bind.Format) -> Sql.Delete(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	delete_using : Sql.Table(Sql.Db(d, c), row), Sql.Table(Sql.Db(d, c), other), Code.Binds(Code((row, other -> Bool)), Bind.Format) -> Sql.Delete(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	delete_using = |tbl, other, test| {
 		D : d
 		cfg = D.sql_config({})
@@ -3017,27 +3064,64 @@ Sql :: {}.{
 }
 
 # ---------------------------------------------------------------------------
+# An insert target (25 §3.1, 03 R505, R506). The type is `Sql.Into`; it is
+# declared here, outside `Sql`, for the reason of `SqlDef` below: its methods
+# have the names of `Sql.insert`, `insert_many` and `insert_from`.
+
+SqlInto(db, row, new) :: { schema : Str, name : Str }.{
+	code_primitives = Sql.cut
+
+	## A row of the insert type into the table: `INSERT .. VALUES`, as
+	## `Sql.insert`.
+	insert : Sql.Into(Sql.Db(d, c), row, new), Code.Binds(Code(new), Bind.Format) -> Sql.Insert(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	insert = |SqlInto.(t), code| {
+		D : d
+		proxy : Code.Proxy(new)
+		proxy = Code.proxy()
+		Insert.(inserted(D.sql_config({}), t.schema, t.name, code, Code.ty_of(proxy), Bool.False))
+	}
+
+	## Rows of the insert type into the table, as `Sql.insert_many`.
+	insert_many : Sql.Into(Sql.Db(d, c), row, new), Code.Binds(Code(List(new)), Bind.Format) -> Sql.Insert(Sql.Db(d, c), row) where [d.Sql.Dialect]
+	insert_many = |SqlInto.(t), code| {
+		D : d
+		proxy : Code.Proxy(new)
+		proxy = Code.proxy()
+		Insert.(inserted(D.sql_config({}), t.schema, t.name, code, Code.ty_of(proxy), Bool.True))
+	}
+
+	## The rows of a query, whose result is the insert type, into the
+	## table: `INSERT .. SELECT`, as `Sql.insert_from`.
+	insert_from : Sql.Into(db, row, new), Sql.Selected(db, new) -> Sql.Insert(db, row)
+	insert_from = |SqlInto.(t), query| {
+		proxy : Code.Proxy(new)
+		proxy = Code.proxy()
+		inserted_from(t.schema, t.name, query, Code.ty_of(proxy))
+	}
+}
+
+# ---------------------------------------------------------------------------
 # A table definition (05 §3.1, §4.2). The type is `Sql.Def`; it is declared
 # here, outside `Sql`, because a type inside `Sql` cannot have a method with the
 # name of an item of `Sql` (`check`, 09 F-2.6).
 
-SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
+SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	code_primitives = Sql.cut
 
 	## The table's generated key: `GENERATED BY DEFAULT AS IDENTITY` on
 	## PostgreSQL, `INTEGER PRIMARY KEY` on SQLite (05 §5.5). It is the
-	## primary key, and the insert type leaves it out or makes it `?:`.
-	identity : Sql.Def(db, row, new), Code(row -> I64) -> Sql.Def(db, row, new)
+	## primary key; `Sql.insert_new` leaves it out.
+	identity : Sql.Def(db, row), Code(row -> I64) -> Sql.Def(db, row)
 	identity = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `identity`", |dr, cols| { ..dr, identity: dr.identity.concat(cols) }))
 
 	## The primary key of a table with no identity column: a field, or a
 	## record or tuple of fields (`|m| (m.team, m.person)`).
-	primary_key : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
+	primary_key : Sql.Def(db, row), Code(row -> k) -> Sql.Def(db, row)
 	primary_key = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `primary_key`", |dr, cols| { ..dr, primary: dr.primary.append(cols) }))
 
 	## A unique key: `CONSTRAINT "<table>_<columns>_unique" UNIQUE (..)`. A
 	## record or tuple of fields is one key over all of them.
-	unique : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
+	unique : Sql.Def(db, row), Code(row -> k) -> Sql.Def(db, row)
 	unique = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `unique`", |dr, cols| { ..dr, uniques: dr.uniques.append(cols) }))
 
 	## A unique index: `CREATE UNIQUE INDEX "<table>_<columns>_unique"`, a field
@@ -3048,13 +3132,13 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## cannot reference it (SQL Server refuses a filtered index there), so the
 	## checks of a schema list refuse one; use `unique` for such a key. An
 	## upsert may name it as its conflict target.
-	unique_index : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
+	unique_index : Sql.Def(db, row), Code(row -> k) -> Sql.Def(db, row)
 	unique_index = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `unique_index`", |dr, cols| { ..dr, unique_indexes: dr.unique_indexes.append(cols) }))
 
 	## An index: `CREATE INDEX "<table>_<columns>_index"`. Its key is columns or
 	## expressions the translator maps; a tuple keeps its order, a record is in
 	## field-name order.
-	index : Sql.Def(db, row, new), Code(row -> k) -> Sql.Def(db, row, new)
+	index : Sql.Def(db, row), Code(row -> k) -> Sql.Def(db, row)
 	index = |SqlDef.(d), code| {
 		env = stored_env(d.cfg, "the key of an `index`")
 		match Translate.lowered(code, env, [Translate.row("", d.draft.table)]) {
@@ -3070,7 +3154,7 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## The column's default: `.default(|u| u.active, Bool.True)`. The value
 	## is a constant: a literal, a tag of a union without payloads, or `Ok(x)`
 	## for a nullable column.
-	default : Sql.Def(db, row, new), Code(row -> v), Code(v) -> Sql.Def(db, row, new)
+	default : Sql.Def(db, row), Code(row -> v), Code(v) -> Sql.Def(db, row)
 	default = |SqlDef.(d), path, value| {
 		env = stored_env(d.cfg, "a `default`")
 		column = match Translate.lowered(path, env, [Translate.row("", d.draft.table)]) {
@@ -3093,7 +3177,7 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## UTC, written in each dialect's form (`Sql.now`). An insert that leaves
 	## the column out (a `?:` field of the insert type, or a field it does not
 	## have) gets the time of the insert.
-	default_now : Sql.Def(db, row, new), Code(row -> Sql.Timestamp) -> Sql.Def(db, row, new)
+	default_now : Sql.Def(db, row), Code(row -> Sql.Timestamp) -> Sql.Def(db, row)
 	default_now = |SqlDef.(d), path| {
 		env = stored_env(d.cfg, "a `default_now`")
 		column = match Translate.lowered(path, env, [Translate.row("", d.draft.table)]) {
@@ -3116,7 +3200,7 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## of at most 65 and a scale of at most 30; a larger one stops the build,
 	## never clamped, except `(39, 18)`, `Dec`'s form (`DECIMAL(38, 18)` on
 	## DuckDB and SQL Server, 03 R406). SQLite refuses every `Sql.Numeric`.
-	numeric : Sql.Def(db, row, new), Code(row -> v), U16, U16 -> Sql.Def(db, row, new)
+	numeric : Sql.Def(db, row), Code(row -> v), U16, U16 -> Sql.Def(db, row)
 	numeric = |SqlDef.(d), path, precision, scale| {
 		env = stored_env(d.cfg, "the column of `numeric`")
 		column = match Translate.lowered(path, env, [Translate.row("", d.draft.table)]) {
@@ -3134,7 +3218,7 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## an ordinary Roc function of the row, so a program can call it too; the
 	## database rejects a row for which it is false, with Roc's meaning of `==`
 	## on absent values (05 §5.4).
-	check : Sql.Def(db, row, new), Str, Code(row -> Bool) -> Sql.Def(db, row, new)
+	check : Sql.Def(db, row), Str, Code(row -> Bool) -> Sql.Def(db, row)
 	check = |SqlDef.(d), name, code| {
 		env = stored_env(d.cfg, "a `check`")
 		test = match Translate.lowered(code, env, [Translate.row("", d.draft.table)]) {
@@ -3151,7 +3235,7 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## The referenced columns must be the other table's primary key or a
 	## unique key; `schema_text` writes the other table first.
 	## The last argument is what deleting the referenced row does.
-	references : Sql.Def(db, row, new), Code(row -> k), Sql.Table(db, other, other_new), Code(other -> k2), [NoAction, Restrict, Cascade, SetNull, SetDefault] -> Sql.Def(db, row, new)
+	references : Sql.Def(db, row), Code(row -> k), Sql.Table(db, other), Code(other -> k2), [NoAction, Restrict, Cascade, SetNull, SetDefault] -> Sql.Def(db, row)
 	references = |SqlDef.(d), ours, target, theirs, on_delete| {
 		other_proxy : Code.Proxy(other)
 		other_proxy = Code.proxy()
@@ -3173,11 +3257,25 @@ SqlDef(db, row, new) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 		}
 	}
 
-	## The checked definition. The checks of 05 §4.2 run here: the insert type
-	## against the row type, the keys, and that each column type has a form on
-	## this dialect. A problem stops the build where the definition is
+	## An insert target of this table whose insert type `done()` checks
+	## against the row (05 §4.2 rules 1 to 4, 25 §4.3, 03 R507): each field a
+	## column of the same type, a required field not the identity, and each
+	## column it leaves out, or makes `?:`, nullable, the identity or with a
+	## default. Optional; may be given for more than one target.
+	##
+	## users.define().identity(|u| u.id).default_now(|u| u.created_at).insert_type(user_new).done()
+	insert_type : Sql.Def(db, row), Sql.Into(db, row, new) -> Sql.Def(db, row)
+	insert_type = |SqlDef.(d), _target| {
+		proxy : Code.Proxy(new)
+		proxy = Code.proxy()
+		SqlDef.({ ..d, draft: { ..d.draft, inserts: d.draft.inserts.append(Code.ty_of(proxy)) } })
+	}
+
+	## The checked definition. The checks of 05 §4.2 run here: the insert
+	## types of `insert_type` against the row type, the keys, and that each
+	## column type has a form on this dialect. A problem stops the build where the definition is
 	## evaluated, naming the table and the field.
-	done : Sql.Def(db, row, new) -> Sql.Defined(db)
+	done : Sql.Def(db, row) -> Sql.Defined(db)
 	done = |SqlDef.(d)| match Schema.table(d.draft, Sql.types_of(d.cfg), d.cfg.spec(), d.cfg.plugins()) {
 		Ok(t) => Defined.(t)
 		Err(why) => crash "schema refused: the table `${d.draft.table}`: ${why}"
@@ -4076,6 +4174,40 @@ inserted = |cfg, schema, table, code, new_ty, many| {
 				Err(why) => { cfg, stmt: Insert(base), rows: Fixed, err: [why] }
 			}
 	}
+}
+
+## The rows of a query into a table (`insert_from`, `Into.insert_from`):
+## `INSERT .. SELECT`, with the query's result of the type `ty`.
+inserted_from : Str, Str, Sql.Selected(db, a), Code.Ty -> Sql.Insert(db, row)
+inserted_from = |schema, table, query, ty| {
+	Selected.(b) = query
+	base = { ctes: [], schema, table, alias: "t1", columns: [], rows: DefaultValues, conflict: Err(None), returning: [] }
+	match body_of(b, ty) {
+		Ok(stmt) => {
+			nested = Translate.renumber(stmt, 2)
+			columns = match nested.stmt {
+				Select(q) => q.outputs.map(|o| o.alias)
+				_ => []
+			}
+			Insert.({ cfg: b.cfg, stmt: Insert({ ..base, columns, rows: Query(nested.stmt) }), rows: Fixed, err: [] })
+		}
+		Err(why) => Insert.({ cfg: b.cfg, stmt: Insert(base), rows: Fixed, err: [why] })
+	}
+}
+
+## The target of `Table.into`, when its insert type passes rule 1 of 05 §4.2.
+into_target : Str, Str, Code.Ty, Code.Ty -> Sql.Into(db, row, new)
+into_target = |schema, name, row_ty, new_ty| match Schema.insert_fields(row_ty, new_ty) {
+	Ok(_) => SqlInto.({ schema, name })
+	Err(why) => crash "Sql.Table.into: the table `${name}`: ${why}"
+}
+
+## A record type less one field (`insert_new`: the row less `id`, 03 R503).
+without_field : Code.Ty, Str -> Code.Ty
+without_field = |ty, name| match ty {
+	Record(fields) => Record(fields.drop_if(|f| f.name == name))
+	Named(n, _, backing) if n != "Builtin.Try" => without_field(backing, name)
+	other => other
 }
 
 list_item : Code.Ty -> Code.Ty
@@ -5763,12 +5895,12 @@ expect Sql.conflicts(test_spec, [{ ..Dialect.plugin("a", "a"), types: [{ type: C
 
 # A table's shape for transforms.
 expect {
-	t : Sql.Table(_, { id : I64, bio ?: Str, gone : Try(I64, [Null]) }, { id : I64 })
+	t : Sql.Table(_, { id : I64, bio ?: Str, gone : Try(I64, [Null]) })
 	t = Sql.table("people")
 	Sql.shape(t) == { name: "people", columns: ["bio", "gone", "id"], nullable: ["bio", "gone"] }
 }
 expect {
-	users : Sql.Table(_, { id : I64 }, { id : I64 })
+	users : Sql.Table(_, { id : I64 })
 	users = Sql.table("users")
 	users.name() == "users"
 }
