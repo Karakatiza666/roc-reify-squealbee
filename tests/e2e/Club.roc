@@ -196,9 +196,9 @@ schema = [
 	people.define().identity(|p| p.id).unique(|p| p.name).references(|p| p.?team, teams, |t| t.id, SetNull).done(),
 	teams.define().identity(|t| t.id).done(),
 	notes_table.define().primary_key(|n| n.id).done(),
-	scores.define().identity(|x| x.id).unique(|x| x.name).default(|x| x.points, 0).done(),
+	scores.define().identity(|x| x.id).unique(|x| x.name).default(|x| x.points, 0).insert_type(score_new).done(),
 	pairs_table.define().primary_key(|p| p.a).done(),
-	stamps.define().identity(|x| x.id).unique(|x| x.key).done(),
+	stamps.define().identity(|x| x.id).unique(|x| x.key).insert_type(stamp_new).done(),
 ]
 
 # ---------------------------------------------------------------------------

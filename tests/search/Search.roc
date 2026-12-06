@@ -124,7 +124,7 @@ item_new : Sql.Into(Search.Lite, Search.Item, Search.NewItem)
 item_new = items.into()
 
 items_def : Sql.Defined(Search.Lite)
-items_def = items.define().identity(|i| i.id).done()
+items_def = items.define().identity(|i| i.id).insert_type(item_new).done()
 
 new_items : List(Search.NewItem)
 new_items = [

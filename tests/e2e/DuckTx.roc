@@ -159,9 +159,9 @@ moment_new = moments.into()
 
 schema : List(Sql.Defined(DuckTx.Duck))
 schema = [
-	accounts.define().identity(|a| a.id).unique(|a| a.owner).done(),
+	accounts.define().identity(|a| a.id).unique(|a| a.owner).insert_type(account_new).done(),
 	counters.define().primary_key(|c| c.name).done(),
-	moments.define().identity(|m| m.id).done(),
+	moments.define().identity(|m| m.id).insert_type(moment_new).done(),
 ]
 
 ## A statement with no placeholder; the test driver sends it with one parameter (cli.roc).

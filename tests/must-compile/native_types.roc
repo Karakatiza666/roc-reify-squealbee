@@ -57,7 +57,7 @@ feeling_new : Sql.Into(NativePg, Feeling, { mood : NativeMood, age ?: NativeAge,
 feeling_new = feelings.into()
 
 feelings_def : Sql.Defined(NativePg)
-feelings_def = feelings.define().identity(|f| f.id).done()
+feelings_def = feelings.define().identity(|f| f.id).insert_type(feeling_new).done()
 
 by_mood : NativeMood -> Sql.Prepared(NativePg, List(I64))
 by_mood = |m| Sql.from(feelings).filter(|f| f.mood == m).select(|f| f.id).ready()

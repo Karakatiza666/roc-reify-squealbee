@@ -119,7 +119,7 @@ teams = |{}| Sql.table("teams")
 pairs : {} -> Sql.Table(db, Pair)
 pairs = |{}| Sql.table("pairs")
 
-member_def = |{}| members({}).define().identity(|m| m.id).unique(|m| m.name).default(|m| m.score, 0).done()
+member_def = |{}| members({}).define().identity(|m| m.id).unique(|m| m.name).default(|m| m.score, 0).insert_type(member_new({})).done()
 
 team_def = |{}| teams({}).define().primary_key(|t| t.id).done()
 

@@ -165,7 +165,7 @@ TenantPg : Sql.Db(TenantPgT, Postgres.Caps({ tenancy : {} }))
 
 TenantLite : Sql.Db(TenantLiteT, Sqlite.Caps({ tenancy : {} }))
 
-note_def = |{}| notes({}).define().identity(|n| n.id).default(|n| n.tenant_id, 0).done()
+note_def = |{}| notes({}).define().identity(|n| n.id).default(|n| n.tenant_id, 0).insert_type(note_new({})).done()
 
 pg_note_schema : List(Sql.Defined(Pg))
 pg_note_schema = [note_def({})]
@@ -421,13 +421,13 @@ scores = |{}| Sql.table("scores")
 score_new : {} -> Sql.Into(db, Score, NewScore)
 score_new = |{}| scores({}).into()
 
-score_def = |{}| scores({}).define().identity(|s| s.id).default(|s| s.points, 0).done()
+score_def = |{}| scores({}).define().identity(|s| s.id).default(|s| s.points, 0).insert_type(score_new({})).done()
 
 toy_schema : List(Sql.Defined(ToyDb))
 toy_schema = [score_def({})]
 
 toy_schema_v2 : List(Sql.Defined(ToyDb))
-toy_schema_v2 = [scores({}).define().identity(|s| s.id).default(|s| s.points, 0).index(|s| s.player).done()]
+toy_schema_v2 = [scores({}).define().identity(|s| s.id).default(|s| s.points, 0).index(|s| s.player).insert_type(score_new({})).done()]
 
 toy_setup : { pg : List(Str), lite : List(Str) }
 toy_setup = { pg: [], lite: lines(Sql.schema_text(toy_schema)) }

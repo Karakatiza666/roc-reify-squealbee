@@ -724,7 +724,7 @@ dpost8_def = |{}| dposts5({}).define().identity(|p| p.id).references(|p| p.autho
 
 dtag1_def = |{}| dtags1({}).define().primary_key(|t| (t.post, t.label)).index(|t| t.label).done()
 
-dtag6_def = |{}| dtags6({}).define().primary_key(|t| (t.post, t.label)).default(|t| t.weight, 1).index(|t| t.label).done()
+dtag6_def = |{}| dtags6({}).define().primary_key(|t| (t.post, t.label)).default(|t| t.weight, 1).index(|t| t.label).insert_type(dtags6_new({})).done()
 
 ## The statements of the DuckDB checks, translated here for DuckDB.
 duck_seed : List(Sql.Prepared(Migrations.Duck, Sql.Written))
@@ -978,18 +978,18 @@ my_post8_def = |{}| posts6({}).define().identity(|p| p.id).references(|p| p.auth
 
 member9_def = |{}| members9({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).done()
 
-member10_def = |{}| members10({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).done()
+member10_def = |{}| members10({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).insert_type(members10_new({})).done()
 
 article9_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members9({}), |u| u.id, Restrict).references(|p| p.?reviewer, members9({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
 
 article10_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members10({}), |u| u.id, Restrict).references(|p| p.?reviewer, members10({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
 
 ## v11 (SQL Server): a nullable column with a `unique_index` (03 R192).
-member11_def = |{}| members11({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).unique_index(|u| u.?phone).done()
+member11_def = |{}| members11({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).unique_index(|u| u.?phone).insert_type(members11_new({})).done()
 
 ## v12 (SQL Server): `email` a `unique_index` of the name of its `unique` key,
 ## and `phone` a plain index.
-member12_def = |{}| members11({}).define().identity(|u| u.id).unique_index(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).index(|u| u.?phone).done()
+member12_def = |{}| members11({}).define().identity(|u| u.id).unique_index(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).index(|u| u.?phone).insert_type(members11_new({})).done()
 
 article11_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members11({}), |u| u.id, Restrict).references(|p| p.?reviewer, members11({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
 

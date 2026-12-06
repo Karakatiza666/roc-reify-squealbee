@@ -259,7 +259,7 @@ account_new : Sql.Into(BankPg.Pg, BankPg.Account, BankPg.NewAccount)
 account_new = accounts.into()
 
 schema : List(Sql.Defined(BankPg.Pg))
-schema = [accounts.define().identity(|a| a.id).unique(|a| a.owner).done(), moments.define().identity(|m| m.id).done()]
+schema = [accounts.define().identity(|a| a.id).unique(|a| a.owner).insert_type(account_new).done(), moments.define().identity(|m| m.id).insert_type(moment_new).done()]
 
 moments : Sql.Table(BankPg.Pg, BankPg.Moment)
 moments = Sql.table("moments")

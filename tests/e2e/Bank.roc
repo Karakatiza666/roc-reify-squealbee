@@ -268,7 +268,7 @@ account_new : Sql.Into(Bank.Lite, Bank.Account, Bank.NewAccount)
 account_new = accounts.into()
 
 schema : List(Sql.Defined(Bank.Lite))
-schema = [accounts.define().identity(|a| a.id).unique(|a| a.owner).done()]
+schema = [accounts.define().identity(|a| a.id).unique(|a| a.owner).insert_type(account_new).done()]
 
 open : Str, I64 -> Sql.Prepared(Bank.Lite, Sql.Written)
 open = |owner, balance| account_new.insert({ owner, balance }).ready()
