@@ -45,7 +45,7 @@ main! = |args| {
 	fixed = ImportCommon.run_script!(conn, my_fixup)
 	common = ImportCommon.after_fixup!(conn, MySchema.schema, made, found, fixed)
 	in_progress = MySchema.State.from_str("in_progress") ?? crash "a label"
-	wrote = conn.run!(Sql.insert(MySchema.people, { email: "a@x", name: "a", mood: MySchema.Mood.from_tag(Happy), state: in_progress, balance: Sql.Numeric.from_i64(3), f32: 1.5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
+	wrote = conn.run!(MySchema.people_new.insert({ email: "a@x", name: "a", mood: MySchema.Mood.from_tag(Happy), state: in_progress, balance: Sql.Numeric.from_i64(3), f32: 1.5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
 	read = conn.run!(my_people).map_ok(|ps| ps.map(|p| (p.email, p.mood == MySchema.Mood.from_tag(Happy), p.state.map_ok(|s| s.to_str()), p.active, p.title))).map_err(Str.inspect)
 	finish!(
 		common

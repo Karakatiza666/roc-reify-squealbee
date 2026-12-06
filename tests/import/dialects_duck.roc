@@ -45,7 +45,7 @@ main! = |args| {
 	found = imported!(conn, dir)
 	fixed = ImportCommon.run_script!(conn, duck_fixup)
 	common = ImportCommon.after_fixup!(conn, DuckSchema.schema, made, found, fixed)
-	wrote = conn.run!(Sql.insert(DuckSchema.people, { email: "a@x", name: "a", mood: DuckSchema.Mood.from_tag(Happy), balance: Sql.Numeric.from_i64(3), tags: ["t"], f32: 1.5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
+	wrote = conn.run!(DuckSchema.people_new.insert({ email: "a@x", name: "a", mood: DuckSchema.Mood.from_tag(Happy), balance: Sql.Numeric.from_i64(3), tags: ["t"], f32: 1.5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
 	read = conn.run!(duck_people).map_ok(|ps| ps.map(|p| (p.email, p.mood == DuckSchema.Mood.from_tag(Happy), p.level, p.title))).map_err(Str.inspect)
 	finish!(
 		common

@@ -40,13 +40,13 @@ in_mood : Schema.Mood -> Sql.Prepared(Db, List(Str))
 in_mood = |m| Sql.from(Schema.people).filter(|p| p.mood == m).order_by(|p| p.email, Asc).select(|p| p.email).ready()
 
 add_person : Str, Schema.Mood, Schema.PositiveInt -> Sql.Prepared(Db, Sql.Written)
-add_person = |email, mood, age| Sql.insert(Schema.people, { email, name: "n", mood, age, balance: Sql.Numeric.from_i64(1), tags: ["a"], joined: Postgres.Timestamptz.from_micros(0) }).ready()
+add_person = |email, mood, age| Schema.people_new.insert({ email, name: "n", mood, age, balance: Sql.Numeric.from_i64(1), tags: ["a"], joined: Postgres.Timestamptz.from_micros(0) }).ready()
 
 add_ageless : Str, Schema.Mood -> Sql.Prepared(Db, Sql.Written)
-add_ageless = |email, mood| Sql.insert(Schema.people, { email, name: "n", mood, balance: Sql.Numeric.from_i64(1), tags: ["a"], joined: Postgres.Timestamptz.from_micros(0) }).ready()
+add_ageless = |email, mood| Schema.people_new.insert({ email, name: "n", mood, balance: Sql.Numeric.from_i64(1), tags: ["a"], joined: Postgres.Timestamptz.from_micros(0) }).ready()
 
 add_task : I64, I32, Schema.AppTaskState -> Sql.Prepared(Db, Sql.Written)
-add_task = |owner, seq, state| Sql.insert(Schema.app_tasks, { owner, seq, state }).ready()
+add_task = |owner, seq, state| Schema.app_tasks_new.insert({ owner, seq, state }).ready()
 
 everyone : Sql.Prepared(Db, List(Schema.People))
 everyone = Sql.from(Schema.people).order_by(|p| p.id, Asc).ready()

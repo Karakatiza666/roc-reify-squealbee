@@ -22,17 +22,25 @@ Schema :: [].{
 	config : Sql.Config
 	config = Postgres.config([Postgres.native_types([Postgres.native_type(app_task_state_type, "app.task_state", Code.prim(Schema.AppTaskState.is_eq)), Postgres.native_type(mood_type, "mood", Code.prim(Schema.Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(Schema.PositiveInt.is_eq))], ["CREATE SCHEMA IF NOT EXISTS \"app\"", "CREATE TYPE app.task_state AS ENUM ('todo', 'in_progress', 'done')", "CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CONSTRAINT \"positive_int_check\" CHECK ((VALUE > 0))"])])
 
-	people : Sql.Table(Schema.Db, Schema.People, Schema.NewPeople)
+	people : Sql.Table(Schema.Db, Schema.People)
 	people = Sql.table("people")
 
-	app_tasks : Sql.Table(Schema.Db, Schema.AppTasks, Schema.NewAppTasks)
+	## Inserts into people that leave out the columns the database fills.
+	people_new : Sql.Into(Schema.Db, Schema.People, Schema.NewPeople)
+	people_new = people.into()
+
+	app_tasks : Sql.Table(Schema.Db, Schema.AppTasks)
 	app_tasks = Sql.table_in("app", "tasks")
+
+	## Inserts into app.tasks that leave out the columns the database fills.
+	app_tasks_new : Sql.Into(Schema.Db, Schema.AppTasks, Schema.NewAppTasks)
+	app_tasks_new = app_tasks.into()
 
 	## Every table, for `plan`, `verify!` and `adopt`.
 	schema : List(Sql.Defined(Schema.Db))
 	schema = [
-		people.define().identity(|r| r.id).numeric(|r| r.balance, 30, 2).default(|r| r.active, Bool.True).unique(|r| r.email).index(|r| r.name).done(),
-		app_tasks.define().primary_key(|r| (r.owner, r.seq)).default(|r| r.title, "untitled").references(|r| r.owner, people, |r| r.id, Cascade).done(),
+		people.define().identity(|r| r.id).numeric(|r| r.balance, 30, 2).default(|r| r.active, Bool.True).unique(|r| r.email).index(|r| r.name).insert_type(people_new).done(),
+		app_tasks.define().primary_key(|r| (r.owner, r.seq)).default(|r| r.title, "untitled").references(|r| r.owner, people, |r| r.id, Cascade).insert_type(app_tasks_new).done(),
 	]
 
 	## A row of people.

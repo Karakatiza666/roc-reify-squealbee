@@ -13,24 +13,25 @@ LiteSchema :: [].{
 	## The database type.
 	Db : Sqlite.Db({})
 
-	notes : Sql.Table(LiteSchema.Db, LiteSchema.Notes, LiteSchema.NewNotes)
+	notes : Sql.Table(LiteSchema.Db, LiteSchema.Notes)
 	notes = Sql.table("notes")
 
-	people : Sql.Table(LiteSchema.Db, LiteSchema.People, LiteSchema.NewPeople)
+	people : Sql.Table(LiteSchema.Db, LiteSchema.People)
 	people = Sql.table("people")
+
+	## Inserts into people that leave out the columns the database fills.
+	people_new : Sql.Into(LiteSchema.Db, LiteSchema.People, LiteSchema.NewPeople)
+	people_new = people.into()
 
 	## Every table, for `plan`, `verify!` and `adopt`.
 	schema : List(Sql.Defined(LiteSchema.Db))
 	schema = [
 		notes.define().primary_key(|r| (r.person, r.seq)).unique(|r| r.code).references(|r| r.person, people, |r| r.id, Cascade).done(),
-		people.define().identity(|r| r.id).default(|r| r.active, Bool.True).default(|r| r.title, "untitled").default(|r| r.n, -1).unique(|r| r.email).index(|r| r.name).done(),
+		people.define().identity(|r| r.id).default(|r| r.active, Bool.True).default(|r| r.title, "untitled").default(|r| r.n, -1).unique(|r| r.email).index(|r| r.name).insert_type(people_new).done(),
 	]
 
 	## A row of notes.
 	Notes : { person : I64, seq : I64, body : Str, code : Str }
-
-	## An insert into notes.
-	NewNotes : { person : I64, seq : I64, body : Str, code : Str }
 
 	## A row of people.
 	People : { id : I64, active : Bool, email : Str, name : Str, score : I32, level : Try(U8, [Null]), height : Try(F64, [Null]), photo : Try(List(U8), [Null]), title : Str, n : I64 }
