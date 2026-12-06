@@ -19,9 +19,7 @@ Db : Lite.Db({})
 
 Note : { id : I64, body : Str }
 
-NewNote : { body : Str }
-
-notes : Sql.Table(Db, Note, NewNote)
+notes : Sql.Table(Db, Note)
 notes = Sql.table("notes")
 
 main! : List(OsStr) => Try({}, _)
@@ -30,7 +28,7 @@ main! = |_args| {
 	conn : Sql.Conn(Db)
 	conn = Sql.connect!(SqliteCli.driver(db))?
 	_ = conn.run!(Sql.create([notes.define().identity(|n| n.id).done()]))?
-	_ = conn.run!(Sql.insert(notes, { body: "from the bundles" }).ready())?
+	_ = conn.run!(Sql.insert_new(notes, { body: "from the bundles" }).ready())?
 	bodies = conn.run!(Sql.from(notes).select(|n| n.body).ready())?
 	conn.close!()
 	Stdout.line!(Str.join_with(bodies, ", "))

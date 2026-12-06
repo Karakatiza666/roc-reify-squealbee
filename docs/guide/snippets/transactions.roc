@@ -8,9 +8,7 @@ Pg : Postgres.Db({})
 
 Account : { id : I64, owner : Str, balance : I64 }
 
-NewAccount : { owner : Str, balance : I64 }
-
-accounts : Sql.Table(Pg, Account, NewAccount)
+accounts : Sql.Table(Pg, Account)
 accounts = Sql.table("accounts")
 
 balance_of : Str -> Sql.Prepared(Pg, List(I64))
@@ -20,7 +18,7 @@ move : Str, I64 -> Sql.Prepared(Pg, Sql.Written)
 move = |owner, amount| Sql.update(accounts, |a| a.owner == owner, |a| { ..a, balance: a.balance + amount }).ready()
 
 log_line : Str -> Sql.Prepared(Pg, Sql.Written)
-log_line = |owner| Sql.insert(accounts, { owner: owner, balance: 0 }).ready()
+log_line = |owner| Sql.insert_new(accounts, { owner: owner, balance: 0 }).ready()
 
 # snippet: body
 ## The body gets `tx`, never the outer `conn`: every statement goes through `tx.run!`.

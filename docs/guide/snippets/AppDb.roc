@@ -18,10 +18,10 @@ AppDb :: [].{
 	config : Sql.Config
 	config = Postgres.config_with([Pgvector.plugin, SoftDelete.plugin("deleted_at")], [Sql.shape(users), Sql.shape(posts)])
 
-	users : Sql.Table(AppDb.Pg, User, NewUser)
+	users : Sql.Table(AppDb.Pg, User)
 	users = Sql.table("users")
 
-	posts : Sql.Table(AppDb.Pg, Post, NewPost)
+	posts : Sql.Table(AppDb.Pg, Post)
 	posts = Sql.table("posts")
 
 	schema : List(Sql.Defined(AppDb.Pg))
@@ -38,9 +38,5 @@ AppDialect :: {}.{
 
 User : { id : I64, name : Str, deleted_at : Try(Sql.Timestamp, [Null]) }
 
-NewUser : { name : Str, deleted_at : Try(Sql.Timestamp, [Null]) }
-
 Post : { id : I64, author : I64, title : Str, deleted_at : Try(Sql.Timestamp, [Null]) }
-
-NewPost : { author : I64, title : Str, deleted_at : Try(Sql.Timestamp, [Null]) }
 # snippet end: module

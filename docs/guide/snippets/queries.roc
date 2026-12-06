@@ -9,16 +9,12 @@ Pg : Postgres.Db({})
 
 Author : { id : I64, name : Str }
 
-NewAuthor : { name : Str }
-
 Post : { id : I64, author : I64, title : Str, score : I32 }
 
-NewPost : { author : I64, title : Str, score : I32 }
-
-authors : Sql.Table(Pg, Author, NewAuthor)
+authors : Sql.Table(Pg, Author)
 authors = Sql.table("authors")
 
-posts : Sql.Table(Pg, Post, NewPost)
+posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
 # snippet: read
@@ -70,9 +66,7 @@ expect match latest_per_author.to_sql() {
 
 Event : { id : I64, name : Str, at : Sql.Timestamp, seen : Sql.Timestamp }
 
-NewEvent : { name : Str, at ?: Sql.Timestamp, seen ?: Sql.Timestamp }
-
-events : Sql.Table(Pg, Event, NewEvent)
+events : Sql.Table(Pg, Event)
 events = Sql.table("events")
 
 # snippet: clock
@@ -270,9 +264,7 @@ expect match any_name("x").to_sql() {
 
 Comment : { id : I64, post : I64, body : Str }
 
-NewComment : { post : I64, body : Str }
-
-comments : Sql.Table(Pg, Comment, NewComment)
+comments : Sql.Table(Pg, Comment)
 comments = Sql.table("comments")
 
 # snippet: nested

@@ -81,7 +81,7 @@ expect Postgres.Timestamptz.from_str("2026-11-25T10:00:00").is_err()
 ```roc
 Invoice : { id : I64, total : Sql.Numeric, rate : Sql.Numeric }
 
-invoices : Sql.Table(Pg, Invoice, { total : Sql.Numeric, rate : Sql.Numeric })
+invoices : Sql.Table(Pg, Invoice)
 invoices = Sql.table("invoices")
 
 # `total` is NUMERIC(12, 2); `rate` is NUMERIC, of any precision.
@@ -249,7 +249,7 @@ A column of a mapped type is written with the type's name in DDL, with no `CHECK
 ```roc
 Person : { id : I64, mood : Mood, age : Try(PositiveInt, [Null]) }
 
-people : Sql.Table(Pg, Person, { mood : Mood, age ?: PositiveInt })
+people : Sql.Table(Pg, Person)
 people = Sql.table("people")
 
 # `"mood" mood NOT NULL`, `"age" positive_int`: no CHECK of the package.

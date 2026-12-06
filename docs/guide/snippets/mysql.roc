@@ -53,7 +53,7 @@ My : Sql.Db(MyMoods, Mysql.Caps({ native_types : {} }))
 
 Feeling : { id : I64, mood : Mood }
 
-feelings : Sql.Table(My, Feeling, { mood : Mood })
+feelings : Sql.Table(My, Feeling)
 feelings = Sql.table("feelings")
 
 feelings_def : Sql.Defined(My)

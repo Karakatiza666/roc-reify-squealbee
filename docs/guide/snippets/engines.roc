@@ -23,10 +23,8 @@ Ms : Mssql.Db({})
 
 User : { id : I64, name : Str, score : I64 }
 
-NewUser : { name : Str, score : I64 }
-
 ## A table for any database type: each use names its own.
-users : {} -> Sql.Table(db, User, NewUser)
+users : {} -> Sql.Table(db, User)
 users = |{}| Sql.table("users")
 
 top_duck : I64 -> Sql.Prepared(Duck, List(Str))

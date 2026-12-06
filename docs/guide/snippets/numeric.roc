@@ -10,7 +10,7 @@ Pg : Postgres.Db({})
 # snippet: table
 Invoice : { id : I64, total : Sql.Numeric, rate : Sql.Numeric }
 
-invoices : Sql.Table(Pg, Invoice, { total : Sql.Numeric, rate : Sql.Numeric })
+invoices : Sql.Table(Pg, Invoice)
 invoices = Sql.table("invoices")
 
 # `total` is NUMERIC(12, 2); `rate` is NUMERIC, of any precision.

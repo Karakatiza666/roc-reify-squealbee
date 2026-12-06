@@ -100,7 +100,7 @@ Pg : Sql.Db(App, Postgres.Caps({ native_types : {} }))
 # snippet: table
 Person : { id : I64, mood : Mood, age : Try(PositiveInt, [Null]) }
 
-people : Sql.Table(Pg, Person, { mood : Mood, age ?: PositiveInt })
+people : Sql.Table(Pg, Person)
 people = Sql.table("people")
 
 # `"mood" mood NOT NULL`, `"age" positive_int`: no CHECK of the package.

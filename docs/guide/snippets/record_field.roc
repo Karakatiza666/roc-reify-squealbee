@@ -10,14 +10,12 @@ Pg : Postgres.Db({})
 
 Visit : { id : I64, owner : Str }
 
-NewVisit : { owner : Str }
-
-visits : Sql.Table(Pg, Visit, NewVisit)
+visits : Sql.Table(Pg, Visit)
 visits = Sql.table("visits")
 
 # snippet: field
 add : Str -> Sql.Prepared(Pg, Sql.Written)
-add = |owner| Sql.insert(visits, { owner: owner }).ready()
+add = |owner| Sql.insert_new(visits, { owner: owner }).ready()
 
 # snippet end: field
 

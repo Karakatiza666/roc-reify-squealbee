@@ -1,18 +1,38 @@
 # Writes
 
+A table has one row type: its columns, the key too. `Sql.insert` takes that whole row; `Sql.insert_new` takes it less its key `id`, which the database makes.
+
+<!-- snippet: docs/guide/snippets/writes.roc#table -->
+```roc
+## One row type per table: the columns, the key `id` too.
+User : { id : I64, email : Str, name : Str, bio ?: Str }
+
+users : Sql.Table(Pg, User)
+users = Sql.table("users")
+
+## A user before the database makes its `id`: the row less `id`. Naming it is
+## optional; `Sql.insert_new` takes any record of that type.
+NewUser : { email : Str, name : Str, bio ?: Str }
+
+```
+
 <!-- snippet: docs/guide/snippets/writes.roc#writes -->
 ```roc
-## One row; a `?:` field that is absent gets the column's default.
+## One row; the database makes its `id`, and a `?:` field that is absent gets
+## the column's default.
 add : NewUser -> Sql.Prepared(Pg, Sql.Written)
-add = |u| Sql.insert(users, u).ready()
+add = |u| Sql.insert_new(users, u).ready()
 
-## Many rows, in statements of one transaction when they are many.
+## Many rows with no `id`, in statements of one transaction when they are
+## many: through a target whose insert type is the row less `id`.
+user_new = users.without(|{ id: _, ..r }| r)
+
 add_all : List(NewUser) -> Sql.Prepared(Pg, Sql.Written)
-add_all = |list| Sql.insert_many(users, list).ready()
+add_all = |list| user_new.insert_many(list).ready()
 
 ## Insert, or change the name of the row that has the same email.
 upsert : NewUser -> Sql.Prepared(Pg, Sql.Written)
-upsert = |u| Sql.insert(users, u).on_conflict(|r| r.email, |old, new| { ..old, name: new.name }).ready()
+upsert = |u| Sql.insert_new(users, u).on_conflict(|r| r.email, |old, new| { ..old, name: new.name }).ready()
 
 ## Only the changed fields are written.
 rename : I64, Str -> Sql.Prepared(Pg, Sql.Written)
@@ -26,8 +46,10 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 
 | Call | SQL |
 | --- | --- |
-| `Sql.insert(table, row)`, `Sql.insert_many(table, rows)` | `INSERT`. An absent `?:` field and the identity are left to the database |
-| `Sql.insert_from(table, query)` | `INSERT .. SELECT` |
+| `Sql.insert(table, row)`, `Sql.insert_many(table, rows)` | `INSERT` of whole rows, the key too: for a table with no generated key and for a composite key. An absent `?:` field is left to the database |
+| `Sql.insert_new(table, row)` | `INSERT` of the row less its key `id`, which the database makes. A table with no field `id` is a type error here |
+| `Sql.insert_from(table, query)` | `INSERT .. SELECT`; the query's result is the row type |
+| `target.insert(row)`, `target.insert_many(rows)`, `target.insert_from(query)` | The same, with the insert type of a target (`Sql.Into`, below): many rows with no key, a key with another name, columns that the database fills |
 | `.on_conflict(\|r\| key, \|old, new\| patch)`, `.on_conflict_ignore(\|r\| key)` | `ON CONFLICT .. DO UPDATE`, `DO NOTHING`, on a database type with the capability `on_conflict` (PostgreSQL, SQLite, DuckDB and SQL Server have it; MySQL has `on_duplicate_key`, [MySQL](mysql.md)). `new` is the row that the insert wanted to write (`excluded`). Two rows with one key fail, as on PostgreSQL: one statement fails on the engine (on SQLite with `integer overflow`); captured rows on SQLite and DuckDB, and captured rows sent as more than one statement, get `Err(Db(Unsupported(..)))` before anything is sent ([Errors](errors.md)) |
 | `Sql.update(table, \|r\| test, \|r\| { ..r, field: value })` | `UPDATE`; only the changed fields |
 | `Sql.update_from(table, other, \|r, o\| test, \|r, o\| patch)` | `UPDATE .. FROM` |
@@ -38,17 +60,62 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 
 ## One row in, one value out: `returning_one`
 
-`Sql.insert(table, row).returning_one(|r| ..)` is `RETURNING` for an insert of one row: `ready()` gives the value itself, not a list of one.
+`Sql.insert_new(table, row).returning_one(|r| ..)` is `RETURNING` for an insert of one row: `ready()` gives the value itself, not a list of one.
 
 <!-- snippet: docs/guide/snippets/writes.roc#returning_one -->
 ```roc
 ## One row in, its generated id out: `Sql.Prepared(Pg, I64)`, with no list.
 create : NewUser -> Sql.Prepared(Pg, I64)
-create = |u| Sql.insert(users, u).returning_one(|r| r.id).ready()
+create = |u| Sql.insert_new(users, u).returning_one(|r| r.id).ready()
 
 ```
 
 It needs the capability `returning`, as `returning` does. The build stops at the lambda when the insert can write another number of rows than one: `insert_many` of a list the program has when it runs, `insert_from`, and `on_conflict_ignore`, which writes no row on a conflict ([errors](errors.md)). An upsert with `on_conflict` writes one row either way, so `returning_one` is allowed there. For an `update` or a `delete`, which can change any number of rows, use `returning(..).ready()`.
+
+## Keys and columns that the database makes
+
+`Sql.insert_new` is for the common case, a generated key named `id`. For other cases an insert target, `Sql.Into(db, row, new)`, gives the inserts another record type, `new`; its methods `insert`, `insert_many` and `insert_from` are those of `Sql.insert`, `insert_many` and `insert_from`.
+
+<!-- snippet: docs/guide/snippets/writes.roc#targets -->
+```roc
+## A key with another name, and a column the database always fills: a target
+## whose insert type is the row less what the remover lambda takes out.
+Shipment : { shipment_id : I64, order : I64, sent_at : Sql.Timestamp }
+
+shipments : Sql.Table(Pg, Shipment)
+shipments = Sql.table("shipments")
+
+shipment_new = shipments.without(|{ shipment_id: _, sent_at: _, ..r }| r)
+
+ship : I64 -> Sql.Prepared(Pg, Sql.Written)
+ship = |order| shipment_new.insert({ order: order }).ready()
+
+## A column with a default that an insert leaves out only sometimes: an
+## explicit insert type, with `?:` on that column.
+Member : { id : I64, name : Str, active : Bool }
+
+members : Sql.Table(Pg, Member)
+members = Sql.table("members")
+
+member_new : Sql.Into(Pg, Member, { name : Str, active ?: Bool })
+member_new = members.into()
+
+join : Str -> Sql.Prepared(Pg, Sql.Written)
+join = |name| member_new.insert({ name: name }).ready()
+
+## The definition checks the insert type against the row: `active` may be
+## left out because it has a default.
+members_def : Sql.Defined(Pg)
+members_def = members.define().identity(|m| m.id).default(|m| m.active, Bool.True).insert_type(member_new).done()
+
+```
+
+| Target | Insert type | Use |
+| --- | --- | --- |
+| `table.without(\|{ id: _, ..r }\| r)` | The row less the fields that the remover lambda takes out | Many rows with no key, a key with another name (`order_id`), a column that the database always fills (`created_at` with `default_now`) |
+| `table.into()`, annotated `Sql.Into(Pg, Row, { .. })` | The record of the annotation; `?:` on a column means an insert may leave it to its default | A NOT NULL column with a default that inserts leave out only sometimes |
+
+Put a target in a top-level constant. A remover lambda written at the call fixes the insert type from the record literal first, so a literal that leaves out a `?:` field is a type error there. Each field of an `into()` insert type must be a column of the row with the same type, or the build stops at the target. `.insert_type(target)` in the table's definition checks the rest when `done()` runs: a required field is not the identity, and each column that the insert type leaves out, or makes `?:`, is nullable, the identity or has a default ([errors](errors.md)). A NOT NULL column with a default that inserts give most of the time needs no target: give the value with `insert_new`.
 
 Rows known only at run time: on SQLite a column left out is left out of the statement, so rows of other shapes go in other statements. Rows above the dialect's parameter limit (and on SQL Server above 1,000 rows) are split into statements of one transaction.
 
