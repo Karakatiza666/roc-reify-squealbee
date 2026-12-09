@@ -981,6 +981,11 @@ Sql :: {}.{
 		is_gte : Sql.KeyOf(t, k), Sql.KeyOf(t, k) -> Bool where [k.is_gte : k, k -> Bool]
 		is_gte = |KeyOf.(a), KeyOf.(b)| a >= b
 
+		## The order of the stored values, for `List.sort_by` in Roc and the
+		## `sort_by` of a nested list.
+		order_relative_to : Sql.KeyOf(t, k), Sql.KeyOf(t, k) -> [Before, Same, After] where [k.order_relative_to : k, k -> [Before, Same, After]]
+		order_relative_to = |KeyOf.(a), KeyOf.(b)| a.order_relative_to(b)
+
 		## For `Dict` and `Set` keys, and `Sql.group_children`.
 		to_hash : Sql.KeyOf(t, k), Hasher -> Hasher where [k.to_hash : k, Hasher -> Hasher]
 		to_hash = |KeyOf.(a), h| a.to_hash(h)

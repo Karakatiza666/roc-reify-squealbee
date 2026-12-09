@@ -104,8 +104,8 @@ Schema :: {}.{
 			}
 			row_col = column_type(rf).map_err(|why| "the field `${rf.name}`: ${why}")?
 			new_col = column_type(nf).map_err(|why| "the insert type's field `${nf.name}`: ${why}")?
-			if row_col.ty != new_col.ty {
-				return Err("the field `${nf.name}` has the type ${row_col.ty.name()} in the row type and ${new_col.ty.name()} in the insert type")
+			if !same_column_type(row_col.ty, new_col.ty) {
+				return Err("the field `${nf.name}` has the type ${shown_type(row_col.ty)} in the row type and ${shown_type(new_col.ty)} in the insert type")
 			}
 		}
 		Ok(new_fields)
