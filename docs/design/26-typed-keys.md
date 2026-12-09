@@ -1,0 +1,316 @@
+# 26. Typed keys and foreign keys
+
+Status: design, written by the design agent on 2026-12-09 at `3af56b0` (release 0.0.4). Not built. Decisions R511 to R520 are proposed in §9. The prototypes are in `docs/design/26-prototypes/` (§11).
+
+Binding input: the user's question. "I am not sure if reading rows with a Link abstraction is a clean solution or trying to shoehorn SurrealDB capability into other dialects, but I would like stronger typing and everything that comes with it."
+
+Read with: 05 §15 Later (gap G15), 22 §6 (G15), 25 (one row type per table; R501 to R510 are fixed and not reopened here), 00 §2.7 and §3.5 (SurrealDB's `Id`, `Link`, `Linked`).
+
+## How to read this document
+
+| Label | Meaning |
+| --- | --- |
+| [kNN] | A standalone prototype on the Echo platform, with stand-in types. `roc check`, then run |
+| [kpNN] | A prototype that imports the package (`src/internal.roc`) and prints the SQL of each statement |
+| [source: file:line] | Read in this repository at `3af56b0` |
+| [unverified] | Not run. The reason is given |
+
+All prototypes ran on the pin `nightly-reify-2026-11-30-dcc7c46`, each in a capped job (§11).
+
+## 1. The answer
+
+| Question | Answer |
+| --- | --- |
+| 1. A typed key | Yes. `Sql.Key(t, k)`: a nominal type over the storage type `k`, with a phantom marker `t`, one empty nominal type per table (`Users := []`). It works today in user code with no change to the package (kp01, kp02): the SQL is the same text as with plain columns. The package adds the type, three small fixes and the guide (§3, §7) |
+| What it catches | A compare with the wrong table's key, an insert value from the wrong table, a captured key of the wrong table, a typed key against a plain column, `identity` on a key: type errors at the line (kp03). A `references` to the wrong table: a build stop at `done()`, with the two types named, from a check that 0.0.4 already has (kp04) |
+| What it cannot be | The row itself as the phantom (`id : Key(User)` in `User`): a recursive alias (k01). A tag as the marker (`Key([Users])`): the tag union opens where the result has no annotation, so a wrong-table join compiles (k13) |
+| 2. `references` from the type | No. The table can come from the type only through a method on each marker (k07), which costs a line per table to save one argument. The target column cannot be typed for a nullable foreign key (k10). Keep `references` as it is: its check at `done()` already refuses a key of another table (kp04) |
+| 3. Join helpers | None. A typed `join` that infers `ON` cannot be written in user code (kp08) and saves one comparison that the type checker now checks anyway. `rows(s).keep_if(..)` is already typed through the key |
+| 4. `.get()` and read rows | Recommended against. `.get()` as a subquery writes one correlated subquery per field read (kp07, kp09); as a generated join it makes the package choose join kinds, aliases and duplicates behind the user's back. Read rows repeat what `select` and `rows(s)` already give. Both are SurrealDB's record-link model, not SQL (§6) |
+| 5. Breaks | None for code that does not use `Sql.Key`. The import tool's output changes (typed keys by default). A user who adopts keys rewrites the compares of each table and its foreign keys together (§8) |
+
+Before and after (the README example):
+
+```roc
+# 0.0.4
+Author : { id : I64, name : Str }
+Post : { id : I64, author : I64, title : Str, score : I32 }
+
+# After (proposed): one marker per table, the key and the foreign key typed.
+Authors := []
+Posts := []
+Author : { id : Sql.Key(Authors, I64), name : Str }
+Post : { id : Sql.Key(Posts, I64), author : Sql.Key(Authors, I64), title : Str, score : I32 }
+
+# The queries do not change:
+#   .join(authors, |p, a| p.author == a.id)          compiles
+#   .join(authors, |p, a| p.id == a.id)              type error: Key(Posts, I64) is not Key(Authors, I64)
+post : Sql.Key(Posts, I64) -> Sql.Prepared(Pg, Try(Post, [NotFound]))
+post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
+```
+
+## 2. The probes in one table
+
+| # | Finding | Prototype |
+| --- | --- | --- |
+| F-26.1 | A row alias cannot name itself in a field type, even as a phantom parameter: `User : { id : Key(User), .. }` is "recursive alias" | k01 |
+| F-26.2 | A phantom key whose parameter is another table's row works for a foreign key column (`author : Key(User)`), but then the key of `User` is still a plain `I64`, and `p.author == u.id` is a type error (`Key([Users])` against `I64`). Typing only foreign keys does not work: both sides must have one type | k02, k06 |
+| F-26.3 | `Key(t, k) := k` with a derived `is_eq` is refused: "type does not support equality". With `is_eq` written by hand and `where [k.is_eq : k, k -> Bool]` it works, over `I64`, `Str` and a nominal | k03, k03b |
+| F-26.4 | A structural tag as the marker (`Key([Users])`) gives a type error where both sides come from annotated parameters (k05), but not where a table constant is used and the result has no annotation: the marker union opens ("A tag union in an output position is open for the callers"), and a join of `p.author` (`[Users]`) with `t.id` (`[Topics]`) compiles. With an annotation the error is "produces the tag Topics", with the types hidden ("not visible in this display") | k10, k13 |
+| F-26.5 | A nominal marker (`Users := []`) holds in every case of k13: the wrong-table join, annotated or not, and `references`, are type errors that name `Key(Topics)` and `Key(Users)` | k13b |
+| F-26.6 | A derived `is_eq` on `Key(t)` needs `is_eq` on the marker `t` (k13b: "type does not support equality: Key(Users)" for a marker with no methods). The hand-written `is_eq` of F-26.3 does not | k13b, kp01 |
+| F-26.7 | A self-referencing foreign key (`boss : Try(Key(Employees), [Null])` in `Employee`) needs no recursion with a marker. Both nullable forms (`Try(Key(..), [Null])`, `?:`) compare with a key and with `Ok(key)` | k08 |
+| F-26.8 | A `Key` in user code works on 0.0.4 with no package change: a join, a filter on a captured key (`$1::BIGINT`), a key made in the lambda (`Key.of(1)` gives the literal `1`), a nullable foreign key in an `ON`, a group key, `rows(s)`, `insert_new` with a captured key and `returning_one(\|p\| p.id)` typed `Key(Posts, I64)`. Each SQL text is the text of the plain-column form | kp01 |
+| F-26.9 | The schema and the edges: `primary_key` on a key, `references` both ways, the DDL (`BIGINT`, the constraints unchanged), decode of replies with keys (`10 by 1 ed Err(Null)`), `>` on a key for keyset pages (written by hand), `on_conflict(\|r\| r.id, ..)`, `update`, `delete`, `Sql.group_children` keyed by a key (`to_hash` by hand) | kp02 |
+| F-26.10 | A nested list of keys (`rows(s).map(\|p\| p.id)`) is refused: "the column type Key in a nested list has no form yet" (`Translate.element_ok` refuses a `Named` over a scalar). `p.id.value()` passes | kp02 |
+| F-26.11 | The six mistakes of §4.1 are type errors at their line; the wrong-table join is reported at the table argument of `join` ("join needs the first argument to be: Sql.Table(.., { id: Key(Users, I64), title: Str })"), not at the comparison | kp03 |
+| F-26.12 | `identity : Code(row -> I64)` refuses a key column: "identity needs the first argument to be: User -> I64" | kp03 |
+| F-26.13 | 0.0.4's `references` already compares the reflected types of both sides at `done()` [source: src/Schema.roc:331]. A key of another table stops the build: "the foreign key column `author` has the type Key(Users, I64), and the column `id` of `topics` it references has the type Key(Topics, I64)" | kp04 |
+| F-26.14 | A typed `references_id` written over today's `references` works in user code, with `\|o\| o.id` on an open record; its DDL is correct. It refuses a nullable foreign key: `Post -> Try(Key([Users]), [Null])` is not `Post -> Key(_t)` | kp02, k10 |
+| F-26.15 | A number literal as a key through `from_numeral` is refused in a lambda (``Num.I64.from_numeral` has no SQL form``) and in an insert literal ("cannot compute this value") | kp06 |
+| F-26.16 | Keys over `Str` and `Sql.Uuid`: joins, DDL (`TEXT`, `UUID`) and foreign keys work. A captured `Key(.., Sql.Uuid)` alone is refused by the compiler: "The site cannot bind: a value of an opaque type inside a captured nominal value". The `Sql.Uuid` captured and wrapped in the lambda (`s.id == Key.of(raw)`) binds `$1::UUID`; a captured whole row with a UUID key binds too | kp05, kp06, kp10 |
+| F-26.17 | A join helper that infers `ON` cannot be written over `join`: the column lambda is a captured value of the inner lambda ("reified function captures a value") | kp08 |
+| F-26.18 | The SQL of a navigation: two fields of the author through one join, or the same two as two correlated scalar subqueries on the same row; on the five dialects the subqueries are the same shape with each dialect's quoting | kp07, kp09 |
+| F-26.19 | A marker can carry a static method that the library reaches through `where [t.target : {} -> Str]` (as `Sql` reaches `sql_config`): `references(\|p\| p.author, Cascade)` with no table argument builds | k07 |
+| F-26.20 | A nominal row can name itself (`User := { id : Key(User), .. }`), field reads work, and the stand-in `insert_new` of rule B accepts it | k12 |
+
+## 3. The type
+
+### 3.1 Candidates
+
+| Candidate | Own key | Foreign key | Result |
+| --- | --- | --- | --- |
+| `Sql.Key(row)`, the row as phantom | `id : Sql.Key(User)` in `User` | `author : Sql.Key(User)` | Refused: recursive alias (F-26.1) |
+| `Sql.Ref(row)` on foreign keys only | Plain `I64` | `author : Sql.Ref(User)` | Refused: the compare with the plain key fails (F-26.2); it needs a helper, `p.author.is(u)`, for every join |
+| SurrealDB's `Link(row)` (an id and a fetched row) | Needs `Id(row)` on the row: recursive alias | Holds a row that SQL never fills | Refused: F-26.1, and the `fetched` state has no meaning in SQL (§6) |
+| A nominal wrapper per table, `UserId := I64` | `id : UserId` | `author : UserId` | Works for types (the stand-in of k03b is such a wrapper with one more parameter). But each needs a hand-written `is_eq`, `encoder_for`, `parser_for`, `to_hash`, order methods; the derived `is_eq` has no SQL form [source: src/Translate.roc:591]; and the package cannot tell a key from any other nominal |
+| A tag marker, `Sql.Key([Users], I64)` | Yes | Yes | Refused: the marker opens (F-26.4) |
+| A nominal row, `User := { id : Sql.Key(User, I64), .. }` | Yes | Yes | Type-checks (F-26.20). Refused: every row then opts in to `parser_for`, `encoder_for` and `is_eq`, and the package's row handling (patches, `{ ..r }`, read rows, record literals at `Code` positions) is untested with nominal rows [unverified] |
+| **`Sql.Key(t, k)` with a nominal marker `t`** | `id : Sql.Key(Users, I64)` | `author : Sql.Key(Users, I64)` | **Recommended**: F-26.5, F-26.8, F-26.9 |
+
+### 3.2 The recommended type
+
+```roc
+## In `Sql` (a sketch; the bodies are those of kp02).
+Key(table, k) := k.{
+	is_eq : Sql.Key(t, k), Sql.Key(t, k) -> Bool where [k.is_eq : k, k -> Bool]
+	is_lt, is_lte, is_gt, is_gte  # with `where [k.is_lt ..]`, for keyset pages
+	to_hash : Sql.Key(t, k), Hasher -> Hasher where [k.to_hash : k, Hasher -> Hasher]
+	to_inspect : Sql.Key(t, k) -> Str   # the storage value's text
+	encoder_for : _
+	parser_for : _
+	of : k -> Sql.Key(t, k)
+	value : Sql.Key(t, k) -> k
+}
+```
+
+| Item | Detail |
+| --- | --- |
+| Marker | One line per table, an empty nominal type: `Users := []`. It holds no value and needs no method (F-26.6, with the hand-written `is_eq`) |
+| Storage | Any column type: `I64`, `I32`, `Str`, `Sql.Uuid` (kp05). The DDL is the storage type's (kp02, kp05) |
+| `:=`, not `::` | The backing stays visible, so the translator and the schema read a key as its storage type with no table of types (`Translate.sql_type` and `sql_type_in` fall through a `Named` to its backing [source: src/Translate.roc:253, 270]). An opaque key would be an `Opaque` type, which needs an entry in `column_types` and is refused in nested lists |
+| `==` in a lambda | The hand-written `is_eq` is an ordinary function, which the translator inlines (`Call(r)`), and the wrap is transparent (`Unwrap`, `Wrap`) [source: src/Translate.roc:549, 582]. kp01 shows the result: `"t1"."author" = "t2"."id"`. No entry in `Sql.cut` or in `column_type_prims` is needed |
+| An alias per table | Optional, in the guide: `UserId : Sql.Key(Users, I64)`, then `id : UserId`, `author : UserId` |
+| Opt-in | Plain columns keep working everywhere. A table and every foreign key to it change together (§8) |
+
+### 3.3 Literals and run-time values
+
+| Where | How | Evidence |
+| --- | --- | --- |
+| A literal in a lambda | `p.author == Sql.Key.of(1)`: the literal `1` | kp01 |
+| A number literal alone (`p.author == 1`) | Refused: no `from_numeral` on `Sql.Key` (F-26.15). A key is not a number; `Key.of(1)` says which table at the type | kp06 |
+| A captured key | Bound as its storage type: `$1::BIGINT` (PostgreSQL) | kp01 |
+| A captured key over `Sql.Uuid` | Refused by the compiler (F-26.16). Capture the `Sql.Uuid` and write `Sql.Key.of(raw)` in the lambda, or capture the whole row | kp05, kp10 |
+| A key from outside (an HTTP path) | `Sql.Key.of(n)` after parsing `n`; JSON request bodies parse through the derived `parser_for` [unverified for `Encoding.Json`: only the row format was run] | kp02 |
+| A key in a result | Decoded through `parser_for` of the row format | kp02 |
+| `Code.ty_of` | `Named(.., [marker, k], backing)`. The schema check of foreign keys compares the two `Named` types, markers included (F-26.13) | kp04 |
+
+## 4. What it catches and what it touches
+
+### 4.1 Mistakes
+
+| Mistake | 0.0.4 | With `Sql.Key` | Evidence |
+| --- | --- | --- | --- |
+| `p.author == t.id`, `t` of the wrong table, in a join or filter | Compiles; wrong rows at run time | Type error at the line (at the table argument of `join`) | kp03 e1 |
+| An insert value from the wrong table (`author: other_post.id`) | Compiles | Type error: `{ author: Key(Posts, I64), .. }` against `{ author: Key(Users, I64), .. }` | kp03 e2 |
+| A captured key of the wrong table | Compiles | Type error at the capture | kp03 e3 |
+| `references` to the wrong table | Compiles if the storage types agree | Build stop at `done()`, the two key types named (no change to `references`) | kp04 |
+| A key against a plain column (one table migrated, not the other) | (n/a) | Type error | kp03 e6, k06 |
+| `identity` on a key | (n/a) | Type error today; R515 relaxes it | kp03 e5 |
+
+What it does not catch: two foreign keys of one row to the same table swapped (`p.author` for `p.editor`), and a key of the right table with the wrong value. Those are the same type.
+
+### 4.2 Interactions
+
+| Part | Result | Evidence |
+| --- | --- | --- |
+| Rule B, `insert_new` | Unchanged: `{ id : k, ..new }` takes any `k`. `returning_one(\|p\| p.id)` gives `Sql.Prepared(Pg, Sql.Key(Posts, I64))` | kp01, k11 |
+| `Sql.Into` (`without`, `into`) | Unchanged: the remover names fields, not types [unverified: not run with a key; the types are those of F-25.5] | 25 p07 |
+| Upserts | `on_conflict(\|r\| r.id, ..)` unchanged | kp02 |
+| `returning`, `rows(s)`, `update`, `delete` | Unchanged | kp01, kp02 |
+| Aggregates and group keys | `group_by(\|p\| p.author)` gives a key typed `Sql.Key(Users, I64)` | kp01 |
+| Nested lists | A list of keys is refused today (F-26.10); R514 allows a `Sql.Key` whose storage type is allowed | kp02 |
+| Nullable foreign keys | `Try(Sql.Key(..), [Null])` and `?:`: compare with `Ok(u.id)`, `left_join`, decode of `NULL` | k08, kp01, kp02, kp07 |
+| Keyset pages | `p.id > after` with `is_gt` on `Sql.Key` | kp02 |
+| `Sql.group_children` | Needs `to_hash`; `Sql.Key` has it | kp02 |
+| Composite keys | No composite key type. `primary_key(\|l\| (l.order, l.line))` stays; each column may be a `Sql.Key` of its own parent (`order : Sql.Key(Orders, I64)`), and `references(\|l\| l.order, orders, \|o\| o.id, ..)` is typed per column by the check of F-26.13 [unverified with a composite key; the check is per column] | (source: src/Schema.roc:335) |
+| Dialects | The SQL text is the same as with plain columns on all five (kp09); DDL types are the storage types (kp02, kp05) | kp09 |
+| Snapshots, migration plans, `verify!` | No change: they hold SQL types, and the SQL type of a key is its storage type [unverified: no snapshot was written in a prototype; follows from F-26.9's DDL] | kp02 |
+| The import tool | Writes markers and keys by default (R518, §5.2) | (design) |
+| Build time and size | Each `==` on a key is one more inlined call while the compiler runs. No change in the program's code [unverified: no budget run; the gate is R491's] | (none) |
+
+### 4.3 Cost in user-facing noise
+
+| Item | Cost |
+| --- | --- |
+| Per table | One marker line (`Users := []`) |
+| Per key and foreign key field | `Sql.Key(Users, I64)` in place of `I64` (or an alias per table, one more line) |
+| Queries | None: the lambdas do not change |
+| Values from outside | `Sql.Key.of(n)` in, `k.value()` out (HTTP paths, logs, tests) |
+| Literals in lambdas | `Sql.Key.of(1)` in place of `1` |
+| Tests and seed rows | Each key literal in a record is `Sql.Key.of(..)` |
+
+## 5. `references`, `identity` and the import tool
+
+### 5.1 `references`
+
+| Option | Result |
+| --- | --- |
+| (a) Keep it, typed by today's check at `done()` | Recommended. No break; a wrong table stops the build with both types named (F-26.13) |
+| (b) One type `k` for both lambdas | Breaks every nullable foreign key: `Try(Key(..), [Null])` against `Key(..)` (F-26.14). A build-time check gives the same safety with no break |
+| (c) A short form with the target column from the type, `references_key(\|p\| p.author, users, Cascade)` | Works for keys named `id` that are not nullable (F-26.14). Refused: a second way to write a foreign key (05 §2.3) that fails on nullable columns |
+| (d) The table from the type: a method on each marker (`Users := [].{ target = \|{}\| users }`) | Works (F-26.19). Refused: each marker grows from one line to three to save one argument, and the marker then depends on the table constant |
+
+So the answer to point 2 is no: the type can check the target, and does, but cannot name it without a method per marker.
+
+### 5.2 `identity`
+
+`identity : Sql.Def(db, row), Code(row -> I64)` refuses a key (F-26.12). R515: `Code(row -> k)`, with the check at `done()` that the column is `I64` or a `Sql.Key` over `I64` (the reflected type, as the foreign key check). A non-integer `identity` moves from a type error to a build stop that names the column.
+
+### 5.3 The import tool
+
+`MigrateCli import` writes `db/Schema.roc` (25 §4.4, R509). After R518 it writes, for each table with a single-column primary key:
+
+| Item | Written |
+| --- | --- |
+| A marker | `PeopleTable := []` (the row alias is already `People`, named after the table, so the marker takes the suffix `Table`) |
+| The key column | `id : Sql.Key(Schema.PeopleTable, I64)` |
+| Each foreign key column to it | `owner : Sql.Key(Schema.PeopleTable, I64)`, nullable as before (`Try(.., [Null])`) |
+| Composite keys, and foreign keys to a composite or a unique key | Plain, as today |
+| `--plain-keys` | Writes 0.0.4's output |
+
+The five golden modules of `tests/import/` change; `verify!` finds no drift, since the SQL types do not change [unverified: not built].
+
+## 6. Navigation and read rows (point 4)
+
+### 6.1 What they are in SurrealDB
+
+A `Link(r)` holds a record id; `p.owner.get().name` in a clause is the path `owner.name`, which SurrealDB follows natively, record by record (00 §2.7). `Linked(r)` in a read row is a fetch plan: the result holds the linked row. Both rest on record ids that the engine dereferences. SQL has no such thing: a foreign key is a constraint, and reading through it is a join or a subquery that someone writes.
+
+### 6.2 `.get()` in SQL
+
+| Form | SQL | Problem |
+| --- | --- | --- |
+| A correlated scalar subquery per read | `(SELECT "s1"."karma" FROM "users" AS "s1" WHERE "s1"."id" = "t1"."author")`, once for each field read through the key (kp07, kp09) | Two reads, two subqueries on the same row. The engines may or may not merge them [unverified for each planner]; the user cannot see the cost in the code. In a filter, it is a subquery per row. It is the N+1 shape inside one statement |
+| A generated join, one per distinct path | `JOIN "users" AS "t2" ON ..` added by the package | The package must choose `JOIN` or `LEFT JOIN` from nullability (kp07: a nullable key needs `LEFT JOIN`), merge two reads of the same path into one alias, and keep the reads of two different keys to the same table apart. A `filter` that reads through a nullable key changes which rows exist. This is an ORM's implicit join |
+| On the five dialects | The same text with each dialect's quoting (kp09) | No dialect has a native path syntax for a foreign key; each form is ordinary SQL that the user can write today |
+| Outside a lambda | SurrealDB's `get()` crashes on a link that was not fetched (00 §2.7) | A crash in a total-looking method |
+| The table of a key | The marker would need a method that names its table (F-26.19) | Three lines per marker |
+
+### 6.3 Read rows in SQL
+
+| What `Linked(r)` gives | What the package has |
+| --- | --- |
+| The linked row inside the result | `select(\|(p, u)\| { title: p.title, by: u })` after a `join` |
+| A list of related rows | `other.rows(s).keep_if(..).map(..)` in `select_with`, one statement with a JSON array (05, guide "Related rows as a list") |
+| A second row type per table | Not needed: a result type is any record that `select` builds |
+
+### 6.4 Verdict
+
+Against both. The user's suspicion holds: they are SurrealDB's record links, which the engine follows; on SQL they would be implicit joins or hidden subqueries, which is the one thing a typed SQL builder should not hide. Typed keys give the safety that `Link` gives (a key of one table cannot stand for another), and the explicit `join` stays the one way to read through a key. `.get()` and `Linked` stay in the "do not transfer" list (00 §10.2).
+
+## 7. Join helpers (point 3)
+
+| Helper | Result |
+| --- | --- |
+| `join_on(users, \|p\| p.author)` with `ON p.author = users.id` inferred | Not writable in user code (F-26.17). In the package it would lower the column lambda and add the comparison itself [unverified]. Refused: it saves `\|p, u\| .. == u.id`, which is now type-checked, and it works only for keys named `id`; SQL's `ON` stays visible |
+| `natural`-style joins from the schema | Refused: the table handle has no definition (25 §4.1 (b)); it would need the schema at every query |
+| A typed `rows(s)` filter (`posts.rows_of(s, u.id)`) | Refused: `posts.rows(s).keep_if(\|p\| p.author == u.id)` is already typed by the key (kp01) |
+
+## 8. Breaks and the plan
+
+### 8.1 Breaks
+
+| Change | Who | Found by |
+| --- | --- | --- |
+| None in the package API for code that does not use `Sql.Key` | (no one) | (none) |
+| `identity` takes `Code(row -> k)` (R515) | A misuse (a non-integer) moves from a type error to a build stop | `done()` |
+| `db/Schema.roc` from `import` has markers and keys (R518) | Users who run `import` again | The compiler: each plain compare or literal against a key is a type error at its line |
+| Adopting keys in a schema | The user's own choice, per table | The compiler: the compares with plain columns (k06), the literals (`Sql.Key.of`), the HTTP parsing (`Sql.Key.of(n)`) |
+
+A table and the foreign keys to it change together: a typed key against a plain column is a type error (kp03 e6). The guide says to change one table and its foreign keys at a time, starting from the tables that nothing references.
+
+### 8.2 Stages
+
+| Stage | Content | Size |
+| --- | --- | --- |
+| K1 | `Sql.Key(t, k)` in `Sql` (§3.2): `is_eq`, the order methods, `to_hash`, `to_inspect`, `encoder_for`, `parser_for`, `of`, `value`. `Translate.element_ok` allows a `Named` of `Sql.Key` whose backing is allowed (R514). `identity` relaxed with its check (R515). Must-not-compile cases: the six of kp03, the `from_numeral` literal (kp06 n1), and the wrong-table `references` (kp04). The differential suite: one join and one filter on a key on all five engines | S to M |
+| K2 | The guide: a section "Typed keys" in `queries.md` and `types.md`, the README example (§1), the UUID capture rule (F-26.16), `Sql.Key.of` at the edges | S |
+| K3 | The import tool (R518): markers and keys, `--plain-keys`, the five golden modules, the engine suites of 25 §12.4 | M |
+| K4 | The examples `shop` and `tasks` move to keys; their HTTP handlers use `Sql.Key.of` | S |
+
+## 9. Proposed decisions
+
+| # | Question | Decision | Reason |
+| --- | --- | --- | --- |
+| R511 | The typed key | `Sql.Key(t, k) := k`, `t` a nominal marker per table (`Users := []`), `k` the storage type. Opt-in per table | F-26.5, F-26.8, F-26.9; the other candidates fail (§3.1) |
+| R512 | Its methods | Hand-written `is_eq`, `is_lt`, `is_lte`, `is_gt`, `is_gte`, `to_hash` with `where` on `k`; `to_inspect`; derived `encoder_for`, `parser_for`; `of`, `value`. No `from_numeral` | F-26.3, F-26.6, F-26.15 |
+| R513 | Nominal, not opaque | `:=`: the translator and the schema read it as its storage type with no registration | §3.2 |
+| R514 | Nested lists | A `Sql.Key` is an element when its storage type is | F-26.10 |
+| R515 | `identity` | `Code(row -> k)`, and `done()` checks `I64` or `Sql.Key(_, I64)` | F-26.12 |
+| R516 | `references` | No change. Its check at `done()` compares the key types; its message names both | F-26.13, §5.1 |
+| R517 | `.get()`, `Link`, read rows, join helpers | Not built. Explicit `join` and `rows(s)` stay the one way | §6, §7 |
+| R518 | The import tool | Writes a marker `<Row>Table` and keys for single-column primary keys and the foreign keys to them; `--plain-keys` writes 0.0.4's output | §5.3 |
+| R519 | Composite keys | No composite key type; the plain form stays; a column of a composite key may be a `Sql.Key` of its parent | §4.2 |
+| R520 | A captured key over an opaque type (F-26.16) | The guide's rule: capture the storage value and wrap it in the lambda. A fork issue only if the user wants the capture to work | F-26.16 |
+
+## 10. Open questions for the user
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| Q-26.1 | Build `Sql.Key` (R511), with navigation and read rows left out (R517)? | Yes. The typing is the gain; navigation is SurrealDB's model |
+| Q-26.2 | Should the import tool write typed keys by default (R518), or only with a flag? | By default, with `--plain-keys`: the tool writes the schema a new user starts from |
+| Q-26.3 | The marker convention in the guide: the table's name (`Users := []`, rows `User`), and `<Row>Table` from the import tool. Or one rule for both (`UsersTable`)? | The table's name in the guide; `<Row>Table` only where the row alias already has the table's name |
+| Q-26.4 | Ask the fork to bind a captured nominal over an opaque value (F-26.16)? | Not now: the workaround is one call in the lambda, and a captured row works |
+
+## 11. Prototypes
+
+`run_all.sh` runs `roc check` on each file and runs the ones that pass, each step with a limit of 120 s; give names or prefixes to run some. Run it in one capped job (the machine's `job.sh`; medium is enough: the largest peak was 138 MB).
+
+| File | Kind | Result |
+| --- | --- | --- |
+| k01_key_of_own_row | negative | Recursive alias |
+| k02_key_of_other_row | positive | Builds; a foreign key only |
+| k03_key_generic_backing | negative | Derived `is_eq` refused over a type variable |
+| k03b_key_generic_backing_eq | positive | Hand-written `is_eq`: `I64`, `Str`, a nominal |
+| k04_tag_marker | positive | Tag marker: compare, `Dict`, `of`, `value` |
+| k05_tag_marker_wrong_table | negative | Type error (annotated parameters) |
+| k06_key_vs_plain | negative | Key against `I64` |
+| k07_marker_names_table | positive | `references` with the table from the marker's method |
+| k08_self_and_nullable | positive | Self reference; `Try` and `?:` foreign keys |
+| k09_references_typed | positive | Typed `references` and the short form |
+| k10_references_negative | negative | Wrong table (tag markers: "produces the tag Topics"), nullable to the short form; today's shape passes |
+| k11_insert_with_keys | negative | A stand-in limit (no `Code.Bound`), and `from_numeral` at a `Code` position |
+| k12_nominal_row | positive | A nominal row with rule B |
+| k13_tag_marker_opens | mixed | The unannotated join and `references` with tag markers compile (the leak); the annotated join is an error |
+| k13b_nominal_marker_holds | negative | All three cases refused with nominal markers |
+| kp01_user_key_today | positive, package | Seven statements, F-26.8 |
+| kp02_key_schema_decode | positive, package | DDL, typed `references_id`, pages, upsert, nested list of `value()`, update, delete, decode, `group_children` |
+| kp03_key_mistakes | negative, package | The six type errors of §4.1 |
+| kp04_references_check | negative, package | The build stop of F-26.13 |
+| kp05_literals_and_storage | positive, package | `Str` and `Sql.Uuid` keys, DDL |
+| kp06_literal_and_uuid_refused | negative, package | `from_numeral` in a lambda and a literal; a captured UUID key |
+| kp07_navigation_shapes | positive, package | Join, scalar subqueries, `LEFT JOIN` |
+| kp08_join_helper_user_land | negative, package | Captured column lambda |
+| kp09_five_dialects | positive, package | Join and subqueries on the five dialects |
+| kp10_captured_row_uuid_key | positive, package | A captured row with a UUID key binds |
