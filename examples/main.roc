@@ -35,16 +35,24 @@ My : Mysql.Db({})
 
 Ms : Mssql.Db({})
 
-## Row types are the columns; `?:` is a nullable column.
-Product : { id : I64, sku : Str, name : Str, category : Str, price : I64, barcode ?: Str }
+## Row types are the columns; `?:` is a nullable column. Each key names its
+## row (`Sql.Key(Product)`), so `o.product == p.id` is checked: a customer's
+## key in its place is a type error. The SQL is that of plain columns.
+Product := { id : Sql.Key(Product), sku : Str, name : Str, category : Str, price : I64, barcode ?: Str }.{
+	parser_for : _
+}
 
 ## A product before the database makes its key `id`: what `Sql.insert_new`
 ## takes (the row less `id`).
 NewProduct : { sku : Str, name : Str, category : Str, price : I64, barcode ?: Str }
 
-Customer : { id : I64, name : Str, city ?: Str }
+Customer := { id : Sql.Key(Customer), name : Str, city ?: Str }.{
+	parser_for : _
+}
 
-Order : { id : I64, customer : I64, product : I64, qty : I64 }
+Order := { id : Sql.Key(Order), customer : Sql.Key(Customer), product : Sql.Key(Product), qty : I64 }.{
+	parser_for : _
+}
 
 ## Stock on hand, by sku: the table of the upserts.
 Stock : { sku : Str, qty : I64 }
