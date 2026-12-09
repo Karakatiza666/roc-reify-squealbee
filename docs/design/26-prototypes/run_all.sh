@@ -6,8 +6,10 @@
 cd "$(dirname "$0")" || exit 2
 names=("$@")
 [ ${#names[@]} -eq 0 ] && names=(k*.roc)
-for f in "${names[@]}"; do
-	f=${f%.roc}.roc
+for n in "${names[@]}"; do
+	# A name may be a prefix: `k03b` runs k03b_*.roc.
+	f=${n%.roc}.roc
+	[ -e "$f" ] || f=$(ls "${n%.roc}"_*.roc 2>/dev/null | head -1)
 	echo "===== $f"
 	if timeout 120 "$ROC" check "$f" 2>&1; then
 		echo "----- run"

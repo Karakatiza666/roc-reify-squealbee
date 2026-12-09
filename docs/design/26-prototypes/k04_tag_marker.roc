@@ -24,7 +24,7 @@ ok : Bool
 ok = p.author == u.id
 
 by_id : Dict(Key([Users]), Str)
-by_id = Dict.empty({}).insert(u.id, u.name)
+by_id = Dict.empty().insert(u.id, u.name)
 
 main! = |_| {
 	echo!("${Str.inspect(ok)} ${Str.inspect(by_id.get(p.author))} ${p.author.value().to_str()}\n")
