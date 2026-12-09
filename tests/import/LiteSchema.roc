@@ -31,10 +31,12 @@ LiteSchema :: [].{
 	]
 
 	## A row of notes.
-	Notes : { person : I64, seq : I64, body : Str, code : Str }
+	Notes : { person : Sql.Key(LiteSchema.People), seq : I64, body : Str, code : Str }
 
 	## A row of people.
-	People : { id : I64, active : Bool, email : Str, name : Str, score : I32, level : Try(U8, [Null]), height : Try(F64, [Null]), photo : Try(List(U8), [Null]), title : Str, n : I64 }
+	People := { id : Sql.Key(LiteSchema.People), active : Bool, email : Str, name : Str, score : I32, level : Try(U8, [Null]), height : Try(F64, [Null]), photo : Try(List(U8), [Null]), title : Str, n : I64 }.{
+		parser_for : _
+	}
 
 	## An insert into people.
 	NewPeople : { active ?: Bool, email : Str, name : Str, score : I32, level ?: U8, height ?: F64, photo ?: List(U8), title ?: Str, n ?: I64 }

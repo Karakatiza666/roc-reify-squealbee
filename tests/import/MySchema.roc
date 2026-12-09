@@ -39,10 +39,12 @@ MySchema :: [].{
 	]
 
 	## A row of notes.
-	Notes : { person : I64, seq : I32, body : Str }
+	Notes : { person : Sql.Key(MySchema.People), seq : I32, body : Str }
 
 	## A row of people.
-	People : { id : I64, active : Bool, email : Str, name : Str, mood : MySchema.Mood, state : Try(MySchema.State, [Null]), balance : Sql.Numeric, big : Try(Dec, [Null]), f32 : F32, f64 : Try(F64, [Null]), key : Try(Sql.Uuid, [Null]), photo : Try(List(U8), [Null]), day : Try(Sql.Date, [Null]), clock : Try(Sql.Time, [Null]), stamp : Try(Sql.Timestamp, [Null]), small : Try(I16, [Null]), n : I32, level : Try(U8, [Null]), title : Str }
+	People := { id : Sql.Key(MySchema.People), active : Bool, email : Str, name : Str, mood : MySchema.Mood, state : Try(MySchema.State, [Null]), balance : Sql.Numeric, big : Try(Dec, [Null]), f32 : F32, f64 : Try(F64, [Null]), key : Try(Sql.Uuid, [Null]), photo : Try(List(U8), [Null]), day : Try(Sql.Date, [Null]), clock : Try(Sql.Time, [Null]), stamp : Try(Sql.Timestamp, [Null]), small : Try(I16, [Null]), n : I32, level : Try(U8, [Null]), title : Str }.{
+		parser_for : _
+	}
 
 	## An insert into people.
 	NewPeople : { active ?: Bool, email : Str, name : Str, mood : MySchema.Mood, state ?: MySchema.State, balance : Sql.Numeric, big ?: Dec, f32 : F32, f64 ?: F64, key ?: Sql.Uuid, photo ?: List(U8), day ?: Sql.Date, clock ?: Sql.Time, stamp ?: Sql.Timestamp, small ?: I16, n ?: I32, level ?: U8, title ?: Str }
