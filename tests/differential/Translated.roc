@@ -43,6 +43,7 @@ Translated :: {}.{
 		.concat(Translated.text_and_clock)
 		.concat(Translated.nested)
 		.concat(Translated.numerics)
+		.concat(Translated.typed_keys)
 
 	# -------------------------------------------------------------------
 	# Dynamic statements (05 §3.8, §4.7; Phase 6): a search whose clauses are
@@ -132,6 +133,23 @@ Translated :: {}.{
 		both("all_of_two", "dynamic", [pg(q_all_of(3).ready()), duck(q_all_of(3).ready()), my(q_all_of(3).ready()), ms(q_all_of(3).ready()), lite(q_all_of(3).ready())], card_rows.keep_if(|c| keep_min(c, 3) and !keep_prefix(c, "a"))),
 		both("all_of_empty", "dynamic", [pg(q_all_of_empty({}).ready()), duck(q_all_of_empty({}).ready()), my(q_all_of_empty({}).ready()), ms(q_all_of_empty({}).ready()), lite(q_all_of_empty({}).ready())], card_rows),
 		both("negated_any_of", "dynamic", [pg(q_none_of([1, 3]).ready()), duck(q_none_of([1, 3]).ready()), my(q_none_of([1, 3]).ready()), ms(q_none_of([1, 3]).ready()), lite(q_none_of([1, 3]).ready())], card_rows.keep_if(|c| !(keep_team(c, 1) or keep_team(c, 3)))),
+	]
+
+	# -------------------------------------------------------------------
+	# Typed keys (26 R521): nominal rows over the tables `people` and
+	# `teams` whose keys name their rows, the foreign keys typed both ways
+	# (a person's team, a team's lead). A join on a nullable foreign key, a
+	# filter on a captured key, a key made from a literal, keys in a nested
+	# list (R514) and a group keyed by a key; the SQL is that of plain
+	# columns, so the rows are those of the plain cases.
+
+	typed_keys : List(Case.Tr)
+	typed_keys = [
+		both("key_join", "typed_key", [pg(q_key_join({})), duck(q_key_join({})), my(q_key_join({})), ms(q_key_join({})), lite(q_key_join({}))], inner_rows),
+		both("key_filter_captured", "typed_key", [pg(q_key_team(Sql.Key.of(1))), duck(q_key_team(Sql.Key.of(1))), my(q_key_team(Sql.Key.of(1))), ms(q_key_team(Sql.Key.of(1))), lite(q_key_team(Sql.Key.of(1)))], people_rows.keep_if(|p| p.?team == Ok(1)).map(id_name)),
+		ordered("key_after_literal", "typed_key", [pg(q_key_after({})), duck(q_key_after({})), my(q_key_after({})), ms(q_key_after({})), lite(q_key_after({}))], people_rows.keep_if(|p| p.id > 3).sort_by(|p| p.id).map(id_name)),
+		ordered("key_nested", "typed_key", [pg(q_key_nested({})), duck(q_key_nested({})), my(q_key_nested({})), ms(q_key_nested({})), lite_json(q_key_nested({}))], team_rows.map(key_members_out)),
+		both("key_group", "typed_key", [pg(q_key_group({})), duck(q_key_group({})), my(q_key_group({})), ms(q_key_group({})), lite(q_key_group({}))], groups_of(people_rows, |p| p.?team).map(|(k, rows)| { team: Sql.null(k), n: rows.len() })),
 	]
 
 	# -------------------------------------------------------------------
@@ -699,6 +717,36 @@ q_value_totals = |{}| Sql.from(people({})).totals(totals_out).ready_value()
 q_value_totals_empty = |m| Sql.from(people({})).filter(|p| p.id > m).totals(totals_out).ready_value()
 
 q_paged_selected = |m| Sql.from(people({})).select(card).filter(|c| keep_min(c, m)).order_by(|c| c.team, Asc).order_by(|c| c.id, Asc).limit(2).ready_paged()
+
+# ---------------------------------------------------------------------------
+# Typed keys (26 R521): the tables `people` and `teams` read as nominal rows.
+
+KeyPerson := { id : Sql.Key(KeyPerson), name : Str, team ?: Sql.Key(KeyTeam), score : I64, ratio : F64, nick ?: Str }.{
+	parser_for : _
+}
+
+KeyTeam := { id : Sql.Key(KeyTeam), title : Str, lead ?: Sql.Key(KeyPerson) }.{
+	parser_for : _
+}
+
+key_people : {} -> Sql.Table(db, KeyPerson)
+key_people = |{}| Sql.table("people")
+
+key_teams : {} -> Sql.Table(db, KeyTeam)
+key_teams = |{}| Sql.table("teams")
+
+q_key_join = |{}| Sql.from(key_people({})).join(key_teams({}), |p, t| p.?team == Ok(t.id)).select(|(p, t)| { name: p.name, title: t.title }).ready()
+
+q_key_team = |who| Sql.from(key_people({})).filter(|p| p.?team == Ok(who)).select(|p| { id: p.id, name: p.name }).ready()
+
+q_key_after = |{}| Sql.from(key_people({})).filter(|p| p.id > Sql.Key.of(3)).order_by(|p| p.id, Asc).select(|p| { id: p.id, name: p.name }).ready()
+
+q_key_nested = |{}| Sql.from(key_teams({})).select_with(|s, t| { title: t.title, members: key_people({}).rows(s).keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(|p| p.id) }).order_by(|r| r.title.count_utf8_bytes(), Asc).ready()
+
+key_members_out : Team -> { title : Str, members : List(I64) }
+key_members_out = |t| { title: t.title, members: people_rows.keep_if(|p| p.?team == Ok(t.id)).sort_by(|p| p.id).map(|p| p.id) }
+
+q_key_group = |{}| Sql.from(key_people({})).group_by(|p| p.?team).aggregate(|k, rows| { team: Sql.null(k), n: rows.len() }).ready()
 
 # ---------------------------------------------------------------------------
 # Nested lists (03 R250).
