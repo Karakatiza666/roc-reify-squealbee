@@ -1,0 +1,4 @@
+key_number_literal.roc:32:49
+type mismatch
+This number is being used where a non-number type is needed.
+Sql.KeyOf(Author, I64)

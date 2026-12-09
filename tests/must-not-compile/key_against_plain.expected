@@ -1,0 +1,4 @@
+key_against_plain.roc:39:9
+type mismatch
+Sql.Table(Pg, Author)
+{ id: I64, name: Str }

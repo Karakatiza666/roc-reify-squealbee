@@ -1,0 +1,3 @@
+key_identity_nullable.roc:39:1
+compile time crash
+schema refused: the table `tags`: the identity column `id` has the type a nullable Sql.Key(Tag); an identity is an `I64`, or a `Sql.Key(t)` (a key stored as an `I64`)

@@ -1,0 +1,3 @@
+key_references_wrong_table.roc:32:1
+compile time crash
+schema refused: the table `posts`: the foreign key column `author` has the type Sql.Key(Author), and the column `id` of `topics` it references has the type Sql.Key(Topic)

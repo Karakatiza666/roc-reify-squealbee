@@ -1,0 +1,5 @@
+key_capture_wrong_table.roc:32:50
+type mismatch
+Sql.Key(Post)
+But you are trying to use it as:
+Sql.Key(Author)
