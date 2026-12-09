@@ -276,8 +276,6 @@ A table and the foreign keys to it change together: a typed key against a plain 
 
 ## 10. Open questions for the user
 
-| # | Question | Recommendation |
-| --- | --- | --- |
 Updated after the second round (§12).
 
 | # | Question | Recommendation |
@@ -286,6 +284,15 @@ Updated after the second round (§12).
 | Q-26.2 | Accept nominal rows (`Author := { .. }.{ parser_for : _ }`) as the guide's form, in place of markers (§3)? | Yes. The cost is one opt-in line per row, the same as a marker line; the own key is typed and self references work (§12.6) |
 | Q-26.3 | Should the import tool write nominal rows and typed keys by default (R526), or only with a flag? | By default, with `--plain-keys`. (The marker naming question of the first round goes away) |
 | Q-26.4 | Ask the fork to bind a captured nominal over an opaque value (F-26.16)? | Not now: the workaround is one call in the lambda, and a captured row works |
+
+### 10.1 The user's answers (2026-12-09)
+
+The user accepted the design with the recommendation of each question: Q-26.1 yes, Q-26.2 yes, Q-26.3 yes (by default, `--plain-keys` to opt out), Q-26.4 not now. R511 to R527 stand as amended by §12.8.
+
+Two follow-ups from the same answer, for stage K1:
+
+- Composite foreign keys get no key type of their own (R519 stands). A key column is one field, and a composite key is several fields, so a type that names the whole key would need a column that spans fields, which the package does not have. Each column of a composite key that is also a single-column key of its parent is a `Sql.Key` of that parent, and `references` checks the columns pair by pair (F-26.13). K1 adds a positive case of a composite foreign key (`(l.order, l.line)` to `(o.order, o.line)`, the first column a `Sql.Key(Order)`) and a must-not-compile case with the columns of the wrong parent, since §4.2 marked this [unverified].
+- K1 also probes a reusable fragment over an open record (`{ score : I32, ..r } -> Bool`, as in 00 §3.6) applied to a nominal row. If a nominal row does not fit an open record, the guide says so and shows the fragment written for the row type.
 
 ## 11. Prototypes
 
