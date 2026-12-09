@@ -42,16 +42,18 @@ MsSchema :: [].{
 	]
 
 	## A row of app.tasks.
-	AppTasks : { owner : I64, seq : I32, title : Str }
+	AppTasks : { owner : Sql.Key(MsSchema.People), seq : I32, title : Str }
 
 	## An insert into app.tasks.
-	NewAppTasks : { owner : I64, seq : I32, title ?: Str }
+	NewAppTasks : { owner : Sql.Key(MsSchema.People), seq : I32, title ?: Str }
 
 	## A row of notes.
-	Notes : { person : I64, seq : I32, body : Str }
+	Notes : { person : Sql.Key(MsSchema.People), seq : I32, body : Str }
 
 	## A row of people.
-	People : { id : I64, active : Bool, email : Str, name : Str, balance : Sql.Numeric, big : Try(Dec, [Null]), f32 : F32, f64 : Try(F64, [Null]), key : Try(Sql.Uuid, [Null]), photo : Try(List(U8), [Null]), day : Try(Sql.Date, [Null]), clock : Try(Sql.Time, [Null]), stamp : Try(Sql.Timestamp, [Null]), small : Try(I16, [Null]), n : I32, level : Try(U8, [Null]), title : Str }
+	People := { id : Sql.Key(MsSchema.People), active : Bool, email : Str, name : Str, balance : Sql.Numeric, big : Try(Dec, [Null]), f32 : F32, f64 : Try(F64, [Null]), key : Try(Sql.Uuid, [Null]), photo : Try(List(U8), [Null]), day : Try(Sql.Date, [Null]), clock : Try(Sql.Time, [Null]), stamp : Try(Sql.Timestamp, [Null]), small : Try(I16, [Null]), n : I32, level : Try(U8, [Null]), title : Str }.{
+		parser_for : _
+	}
 
 	## An insert into people.
 	NewPeople : { active ?: Bool, email : Str, name : Str, balance : Sql.Numeric, big ?: Dec, f32 : F32, f64 ?: F64, key ?: Sql.Uuid, photo ?: List(U8), day ?: Sql.Date, clock ?: Sql.Time, stamp ?: Sql.Timestamp, small ?: I16, n ?: I32, level ?: U8, title ?: Str }

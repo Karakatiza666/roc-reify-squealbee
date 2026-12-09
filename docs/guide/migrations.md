@@ -65,6 +65,8 @@ A database made by hand, or by another tool, can come under the package's migrat
 | Adopt | `adopt 0001_init ARGS..` | `verify!` first: with drift it prints it and records nothing (`--accept-drift` records anyway); then `conn.adopt!` writes the history row of `0001_init` and runs none of its statements |
 | Deploy | As before | `migrate!` skips `0001_init` on that database, and runs it on an empty one |
 
+Keys are typed ([typed keys](types.md#typed-keys)): a table whose primary key is one column of an `I64`, `I32`, `I16`, `Str` or `Sql.Uuid` gets a nominal row whose key names it (`People := { id : Sql.Key(Schema.People), .. }.{ parser_for : _ }`; `Sql.KeyOf(Schema.Countries, Str)` for a key that is not an `I64`), and each foreign key column has the type of the column it references, also through a chain of keys. A primary key that is also a one-column foreign key takes the referenced key's type. A table with a composite key, or with no primary key, keeps an alias row, with its foreign key columns typed. `import db/Schema.roc --plain-keys ..` writes alias rows and plain key columns, as 0.0.4 did.
+
 Use the module as the app's schema module from then on; `import` refuses to write over a file. The importer runs its catalog queries through the app's driver as raw rows, so an app driver of DuckDB, MySQL or SQL Server needs nothing more; an app that cannot print on stdout (a pipe driver) calls `MigrateCli.import_requests` and `MigrateCli.import_module` itself.
 
 The type a column gets is the type the package writes for it, read back from the catalog, so that `verify!` finds the database equal to the module (texts as each catalog writes them):

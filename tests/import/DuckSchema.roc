@@ -50,10 +50,12 @@ DuckSchema :: [].{
 	NewAppTasks : { owner : I64, seq : I32, title ?: Str }
 
 	## A row of notes.
-	Notes : { person : I64, seq : I32, body : Str }
+	Notes : { person : Sql.Key(DuckSchema.People), seq : I32, body : Str }
 
 	## A row of people.
-	People : { id : I64, active : Bool, email : Str, name : Str, mood : DuckSchema.Mood, balance : Sql.Numeric, big : Try(Dec, [Null]), tags : List(Str), f32 : F32, f64 : Try(F64, [Null]), at : Try(Postgres.Timestamptz, [Null]), key : Try(Sql.Uuid, [Null]), photo : Try(List(U8), [Null]), day : Try(Sql.Date, [Null]), clock : Try(Sql.Time, [Null]), stamp : Try(Sql.Timestamp, [Null]), small : Try(I16, [Null]), n : I32, level : Try(U8, [Null]), title : Str }
+	People := { id : Sql.Key(DuckSchema.People), active : Bool, email : Str, name : Str, mood : DuckSchema.Mood, balance : Sql.Numeric, big : Try(Dec, [Null]), tags : List(Str), f32 : F32, f64 : Try(F64, [Null]), at : Try(Postgres.Timestamptz, [Null]), key : Try(Sql.Uuid, [Null]), photo : Try(List(U8), [Null]), day : Try(Sql.Date, [Null]), clock : Try(Sql.Time, [Null]), stamp : Try(Sql.Timestamp, [Null]), small : Try(I16, [Null]), n : I32, level : Try(U8, [Null]), title : Str }.{
+		parser_for : _
+	}
 
 	## An insert into people.
 	NewPeople : { active ?: Bool, email : Str, name : Str, mood : DuckSchema.Mood, balance : Sql.Numeric, big ?: Dec, tags : List(Str), f32 : F32, f64 ?: F64, at ?: Postgres.Timestamptz, key ?: Sql.Uuid, photo ?: List(U8), day ?: Sql.Date, clock ?: Sql.Time, stamp ?: Sql.Timestamp, small ?: I16, n ?: I32, level ?: U8, title ?: Str }

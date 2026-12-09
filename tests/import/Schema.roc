@@ -44,16 +44,18 @@ Schema :: [].{
 	]
 
 	## A row of people.
-	People : { id : I64, email : Str, name : Str, mood : Schema.Mood, age : Try(Schema.PositiveInt, [Null]), balance : Sql.Numeric, tags : List(Str), active : Bool, joined : Postgres.Timestamptz }
+	People := { id : Sql.Key(Schema.People), email : Str, name : Str, mood : Schema.Mood, age : Try(Schema.PositiveInt, [Null]), balance : Sql.Numeric, tags : List(Str), active : Bool, joined : Postgres.Timestamptz }.{
+		parser_for : _
+	}
 
 	## An insert into people.
 	NewPeople : { email : Str, name : Str, mood : Schema.Mood, age ?: Schema.PositiveInt, balance : Sql.Numeric, tags : List(Str), active ?: Bool, joined : Postgres.Timestamptz }
 
 	## A row of app.tasks.
-	AppTasks : { owner : I64, seq : I32, state : Schema.AppTaskState, title : Str, due : Try(Sql.Date, [Null]) }
+	AppTasks : { owner : Sql.Key(Schema.People), seq : I32, state : Schema.AppTaskState, title : Str, due : Try(Sql.Date, [Null]) }
 
 	## An insert into app.tasks.
-	NewAppTasks : { owner : I64, seq : I32, state : Schema.AppTaskState, title ?: Str, due ?: Sql.Date }
+	NewAppTasks : { owner : Sql.Key(Schema.People), seq : I32, state : Schema.AppTaskState, title ?: Str, due ?: Sql.Date }
 
 	## The enum app.task_state. A label is not a Roc tag name, so a value is its
 	## label as text; `from_str` checks it.

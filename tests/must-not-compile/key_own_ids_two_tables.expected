@@ -1,0 +1,5 @@
+key_own_ids_two_tables.roc:34:9
+type mismatch
+Sql.Table(Pg, Topic)
+But join needs the first argument to be:
+{ id: Sql.Key(Author), title: Str }

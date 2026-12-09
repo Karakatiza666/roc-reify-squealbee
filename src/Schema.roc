@@ -104,8 +104,8 @@ Schema :: {}.{
 			}
 			row_col = column_type(rf).map_err(|why| "the field `${rf.name}`: ${why}")?
 			new_col = column_type(nf).map_err(|why| "the insert type's field `${nf.name}`: ${why}")?
-			if row_col.ty != new_col.ty {
-				return Err("the field `${nf.name}` has the type ${row_col.ty.name()} in the row type and ${new_col.ty.name()} in the insert type")
+			if !same_column_type(row_col.ty, new_col.ty) {
+				return Err("the field `${nf.name}` has the type ${shown_type(row_col.ty)} in the row type and ${shown_type(new_col.ty)} in the insert type")
 			}
 		}
 		Ok(new_fields)
@@ -271,6 +271,21 @@ Schema :: {}.{
 			[one] => Ok(one)
 			_ => return Err("a table has one identity column; `identity` is given ${d.identity.len().to_str()} times")
 		}
+		# The identity is an `I64` or a key stored as one (26 R515).
+		match identity {
+			Ok(id) =>
+				match row_fields.find_first(|f| f.name == id) {
+					Ok(f) => {
+						col = column_type(f).map_err(|why| "the field `${f.name}`: ${why}")?
+						if col.nullable or !identity_type(col.ty) {
+							shown_ty = if (col.nullable) "a nullable ${shown_type(col.ty)}" else shown_type(col.ty)
+							return Err("the identity column `${id}` has the type ${shown_ty}; an identity is an `I64`, or a `Sql.Key(t)` (a key stored as an `I64`)")
+						}
+					}
+					Err(_) => {}
+				}
+			Err(_) => {}
+		}
 		primary = match (identity, d.primary) {
 			(Ok(id), []) => [id]
 			(Err(_), []) => []
@@ -335,9 +350,9 @@ Schema :: {}.{
 			for (i, name) in r.columns.map_with_index(|c, i| (i, c)) {
 				ours = r.types.get(i).map_ok(strip) ?? Bool
 				theirs = r.ref_types.get(i).map_ok(strip) ?? Bool
-				if ours != theirs {
+				if !same_column_type(ours, theirs) {
 					ref_name = r.ref_columns.get(i) ?? "?"
-					return Err("the foreign key column `${name}` has the type ${ours.name()}, and the column `${ref_name}` of `${r.table}` it references has the type ${theirs.name()}")
+					return Err("the foreign key column `${name}` has the type ${shown_type(ours)}, and the column `${ref_name}` of `${r.table}` it references has the type ${shown_type(theirs)}")
 				}
 				nullable = columns.find_first(|c| c.name == name).map_ok(|c| c.nullable) ?? Bool.False
 				match r.on_delete {
@@ -687,6 +702,51 @@ is_null_tag = |ty| match ty {
 	TagUnion([v]) => v.name == "Null" and v.payloads.is_empty()
 	Named(_, _, backing) => is_null_tag(backing)
 	_ => Bool.False
+}
+
+## A column type as messages write it: a key stored as an `I64` is
+## `Sql.Key(Row)`, as the type checker writes it.
+shown_type : Code.Ty -> Str
+shown_type = |ty| match ty {
+	Named(n, [t, I64], _) if n == "Sql.KeyOf" =>
+		match t {
+			Named(m, _, _) | Recursive(m) => "Sql.Key(${m})"
+			_ => "Sql.Key(${t.name()})"
+		}
+	_ => ty.name()
+}
+
+## The column types an identity may have: `I64`, or a key stored as an `I64`.
+identity_type : Code.Ty -> Bool
+identity_type = |ty| match ty {
+	I64 => Bool.True
+	Named(n, _, I64) => n == "Sql.KeyOf"
+	_ => Bool.False
+}
+
+## Whether the two sides of a foreign key have one type (26 R523): equal
+## types, or two named types of one name whose arguments are the same by
+## their head names. The compiler cuts the cycle of a nominal row where it
+## meets it, so `Sql.Key(Author)` inside the row `Author` has the argument
+## `Recursive("Author")`, and the `Sql.Key(Author)` of a foreign key in
+## another row has `Named("Author", [], ..)`: the two are one type.
+same_column_type : Code.Ty, Code.Ty -> Bool
+same_column_type = |a, b| match (a, b) {
+	(Named(n, xs, _), Named(m, ys, _)) => n == m and same_arguments(xs, ys)
+	_ => a == b
+}
+
+## Type arguments, pair by pair: a named type (or a `Recursive` back
+## reference to one) by its name and its own arguments, any other type
+## by equality.
+same_arguments : List(Code.Ty), List(Code.Ty) -> Bool
+same_arguments = |xs, ys| xs.len() == ys.len() and List.map2(xs, ys, |x, y| same_argument(x, y)).all(|t| t)
+
+same_argument : Code.Ty, Code.Ty -> Bool
+same_argument = |a, b| match (a, b) {
+	(Named(n, xs, _), Named(m, ys, _)) => n == m and same_arguments(xs, ys)
+	(Recursive(n), Named(m, _, _)) | (Named(n, _, _), Recursive(m)) | (Recursive(n), Recursive(m)) => n == m
+	_ => a == b
 }
 
 strip : Code.Ty -> Code.Ty

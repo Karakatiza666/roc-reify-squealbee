@@ -11,9 +11,15 @@ Version 0.0.4.
 # A function's type annotation is optional: the commented one can be left out.
 Pg : Postgres.Db({})
 
-Author : { id : I64, name : Str }
+# Each row names itself in its key, so `p.author == a.id` is checked: an
+# author's key is never a post's. `parser_for : _` lets a read return the row.
+Author := { id : Sql.Key(Author), name : Str }.{
+	parser_for : _
+}
 
-Post : { id : I64, author : I64, title : Str, score : I32 }
+Post := { id : Sql.Key(Post), author : Sql.Key(Author), title : Str, score : I32 }.{
+	parser_for : _
+}
 
 authors : Sql.Table(Pg, Author)
 authors = Sql.table("authors")
@@ -42,7 +48,7 @@ The [guide index](docs/guide/README.md) lists every section of every page. The [
 | [Setup](docs/guide/setup.md) | The compiler, the bundles and their URLs, database types, connect, notes on this compiler |
 | [Queries](docs/guide/queries.md) | Reads, joins, aggregates, subqueries, run-time values, shared bases, dynamic statements, raw SQL (`Sql.Unchecked`) |
 | [Writes](docs/guide/writes.md) | Insert, upsert, update, delete, returning |
-| [Types](docs/guide/types.md) | Column types for each dialect, `Postgres.Timestamptz`, `Sql.Numeric` on each dialect, native enum columns, lists, dates on SQLite |
+| [Types](docs/guide/types.md) | Typed keys (`Sql.Key(Author)`), column types for each dialect, `Postgres.Timestamptz`, `Sql.Numeric` on each dialect, native enum columns, lists, dates on SQLite |
 | [Transactions](docs/guide/transactions.md) | `transaction!`, savepoints, retries, the outer `Conn` |
 | [Migrations](docs/guide/migrations.md) | Snapshot and files, the CI check, deploy, `no-transaction` sections, plugin setup |
 | [Plugins](docs/guide/plugins.md) | Plugin fields, shapes, the schema module, setup statements, config checks |

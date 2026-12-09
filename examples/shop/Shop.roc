@@ -7,7 +7,10 @@ import sql.Postgres
 ## request; `migrate.roc` plans and applies the migration files from `schema`.
 ##
 ## The row types are the columns. `?:` is a nullable column: a product may
-## have no barcode. Each table's definition adds its keys, defaults, checks,
+## have no barcode. Each key names its row (`Sql.Key(Shop.Customer)`), so a
+## customer's key is never an order's: `o.customer == c.id` is checked, and
+## so is every insert of a key. `parser_for` and `encoder_for` let a read
+## return the row and the server write it as JSON. Each table's definition adds its keys, defaults, checks,
 ## foreign keys and indexes as lambdas over the row.
 ##
 ## Each statement is translated to SQL while the compiler runs; the values it
@@ -19,22 +22,33 @@ Shop :: [].{
 	## `returning`, `on_conflict`, `distinct_on` and `row_locks`.
 	Pg : Postgres.Db({})
 
-	Customer : { id : I64, email : Str, name : Str }
+	Customer := { id : Sql.Key(Shop.Customer), email : Str, name : Str }.{
+		parser_for : _
+		encoder_for : _
+	}
 
 	## The body of a request that adds a customer: the row less its key
 	## `id`, which the database makes (`Sql.insert_new`).
 	NewCustomer : { email : Str, name : Str }
 
 	## Not every product has a barcode; no two products have the same one.
-	Product : { id : I64, sku : Str, name : Str, category : Str, price : I64, stock : I64, barcode ?: Str }
+	Product := { id : Sql.Key(Shop.Product), sku : Str, name : Str, category : Str, price : I64, stock : I64, barcode ?: Str }.{
+		parser_for : _
+		encoder_for : _
+	}
 
 	NewProduct : { sku : Str, name : Str, category : Str, price : I64, stock : I64, barcode ?: Str }
 
-	Order : { id : I64, customer : I64, placed : Postgres.Timestamptz, total : I64 }
+	Order := { id : Sql.Key(Shop.Order), customer : Sql.Key(Shop.Customer), placed : Postgres.Timestamptz, total : I64 }.{
+		parser_for : _
+		encoder_for : _
+	}
 
-	NewOrder : { customer : I64, placed : Postgres.Timestamptz, total : I64 }
+	NewOrder : { customer : Sql.Key(Shop.Customer), placed : Postgres.Timestamptz, total : I64 }
 
-	Line : { order : I64, product : I64, qty : I64, price : I64 }
+	## A line of an order: its key is two columns, so the row is an alias,
+	## and each column is a key of the row it references.
+	Line : { order : Sql.Key(Shop.Order), product : Sql.Key(Shop.Product), qty : I64, price : I64 }
 
 	## Every table, for `Sql.plan`, `Sql.check` and `verify!`.
 	schema : List(Sql.Defined(Shop.Pg))
@@ -45,7 +59,7 @@ Shop :: [].{
 	## A product, or more of it: the row with the same `sku` gets the new
 	## name and price, and its stock grows by the new stock. `RETURNING`
 	## gives the row as it is now: one row, inserted or updated.
-	stock_product : Shop.NewProduct -> Sql.Prepared(Shop.Pg, { id : I64, stock : I64 })
+	stock_product : Shop.NewProduct -> Sql.Prepared(Shop.Pg, { id : Sql.Key(Shop.Product), stock : I64 })
 	stock_product = |p|
 		Sql.insert_new(products, p)
 			.on_conflict(|r| r.sku, |old, new| { ..old, name: new.name, price: new.price, stock: old.stock + new.stock })
@@ -70,7 +84,7 @@ Shop :: [].{
 
 	# ----------------------------------------------------------- customers
 
-	add_customer : Shop.NewCustomer -> Sql.Prepared(Shop.Pg, I64)
+	add_customer : Shop.NewCustomer -> Sql.Prepared(Shop.Pg, Sql.Key(Shop.Customer))
 	add_customer = |c| Sql.insert_new(customers, c).returning_one(|r| r.id).ready()
 
 	# ----------------------------------------------------------- orders
@@ -79,13 +93,13 @@ Shop :: [].{
 	## gives its id and price. No row when there is not: the `WHERE` decides,
 	## on the row that the `UPDATE` locks, so two orders cannot both take the
 	## last one.
-	take : Str, I64 -> Sql.Prepared(Shop.Pg, List({ id : I64, price : I64 }))
+	take : Str, I64 -> Sql.Prepared(Shop.Pg, List({ id : Sql.Key(Shop.Product), price : I64 }))
 	take = |sku, qty|
 		Sql.update(products, |p| p.sku == sku and p.stock >= qty, |p| { ..p, stock: p.stock - qty })
 			.returning(|p| { id: p.id, price: p.price })
 			.ready()
 
-	add_order : Shop.NewOrder -> Sql.Prepared(Shop.Pg, I64)
+	add_order : Shop.NewOrder -> Sql.Prepared(Shop.Pg, Sql.Key(Shop.Order))
 	add_order = |o| Sql.insert_new(orders, o).returning_one(|r| r.id).ready()
 
 	add_lines : List(Shop.Line) -> Sql.Prepared(Shop.Pg, Sql.Written)
@@ -94,7 +108,7 @@ Shop :: [].{
 	## The orders of a customer, newest first, each with its lines: one
 	## statement, the lines of each order a nested list (one JSON array per
 	## order, `[]` for none) in product order.
-	orders_of : I64 -> Sql.Prepared(Shop.Pg, List({ id : I64, total : I64, placed : Postgres.Timestamptz, lines : List({ product : I64, qty : I64, price : I64 }) }))
+	orders_of : Sql.Key(Shop.Customer) -> Sql.Prepared(Shop.Pg, List({ id : Sql.Key(Shop.Order), total : I64, placed : Postgres.Timestamptz, lines : List({ product : Sql.Key(Shop.Product), qty : I64, price : I64 }) }))
 	orders_of = |customer|
 		Sql.from(orders)
 			.filter(|o| o.customer == customer)
@@ -112,7 +126,7 @@ Shop :: [].{
 	## The latest order of each customer: `DISTINCT ON (customer)`, and within
 	## each customer the highest id first. PostgreSQL requires the `ORDER BY`
 	## to start with the key; `distinct_on` writes it there.
-	latest_orders : {} -> Sql.Prepared(Shop.Pg, List({ customer : I64, name : Str, order : I64, total : I64 }))
+	latest_orders : {} -> Sql.Prepared(Shop.Pg, List({ customer : Sql.Key(Shop.Customer), name : Str, order : Sql.Key(Shop.Order), total : I64 }))
 	latest_orders = |{}|
 		Sql.from(orders)
 			.join(customers, |o, c| o.customer == c.id)

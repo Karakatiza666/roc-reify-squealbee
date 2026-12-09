@@ -95,7 +95,7 @@ Adding : { title : Str, project : Str, priority : I32, due : Try(Sql.Date, [None
 
 ## The new task, its project made when it is new, and its labels, in one
 ## transaction: when a step fails, nothing of it is written.
-add! : Sql.Conn(Tasks.Lite), Adding => Try(I64, [Db(Sql.Error), App([NoProject]), TooManyRetries(Sql.Error)])
+add! : Sql.Conn(Tasks.Lite), Adding => Try(Sql.Key(Tasks.Task), [Db(Sql.Error), App([NoProject]), TooManyRetries(Sql.Error)])
 add! = |conn, a| conn.transaction!(
 	{},
 	|tx| {
@@ -117,7 +117,7 @@ add! = |conn, a| conn.transaction!(
 )
 
 ## A `?:` field is there or not: one record for each case.
-new_task : I64, Adding -> Tasks.NewTask
+new_task : Sql.Key(Tasks.Project), Adding -> Tasks.NewTask
 new_task = |project, a| match (a.due, a.ref) {
 	(Ok(due), Ok(ref)) => { project, title: a.title, priority: a.priority, due, ref }
 	(Ok(due), Err(_)) => { project, title: a.title, priority: a.priority, due }
@@ -129,7 +129,7 @@ add_command! : Sql.Conn(Tasks.Lite), Str, List(Str) => Try({}, Str)
 add_command! = |conn, title, rest| {
 	a = adding(title, rest)?
 	id = add!(conn, a).map_err(add_text)?
-	say!("task #${id.to_str()}")
+	say!("task #${id.value().to_str()}")
 }
 
 ## The options of `add`.
@@ -169,8 +169,9 @@ adding = |title, rest| {
 
 done! : Sql.Conn(Tasks.Lite), Str => Try({}, Str)
 done! = |conn, text| {
+	# A key from outside the program: `Sql.Key.of` says whose it is.
 	id = I64.from_str(text) ? |_| "a task id is a number: ${text}"
-	match conn.run!(Tasks.finish(id)).map_err(db_text)? {
+	match conn.run!(Tasks.finish(Sql.Key.of(id))).map_err(db_text)? {
 		[title] => say!("done: ${title}")
 		_ => Err("no open task #${text}")
 	}
@@ -252,7 +253,7 @@ line = |t| {
 		Ok(r) => ", ${r}"
 		Err(_) => ""
 	}
-	"#${t.id.to_str()} [${mark}] ${t.title} (priority ${t.priority.to_str()}${due}${ref})"
+	"#${t.id.value().to_str()} [${mark}] ${t.title} (priority ${t.priority.to_str()}${due}${ref})"
 }
 
 tagged! : Sql.Conn(Tasks.Lite), Str => Try({}, Str)
@@ -301,27 +302,27 @@ check! = |conn| {
 		add!(conn, { ..task("Review PR 7", "work", 3), tags: ["code", "review"], ref: Ok("GH-7") }),
 	]
 	again = add!(conn, { ..task("Review PR 7 again", "work", 3), ref: Ok("GH-7") })
-	twice = conn.run!(Tasks.add_task({ project: 1, title: "Another GH-7", ref: "GH-7" }))
+	twice = conn.run!(Tasks.add_task({ project: Sql.Key.of(1), title: "Another GH-7", ref: "GH-7" }))
 	bad = add!(conn, task("Dig the garden", "garden", 9))
 	projects = conn.run!(Tasks.project_count)
-	home_id = (conn.run!(Tasks.project_id("home")) ?? Err(NotFound)) ?? 0
+	home_id = (conn.run!(Tasks.project_id("home")) ?? Err(NotFound)) ?? Sql.Key.of(0)
 	all = { project: Err(None), open: Bool.False, due_by: Err(None), title_has: Err(None), sort: Newest, page: 0 }
 	urgent_home = conn.run!(Tasks.list({ ..all, project: Ok(home_id), open: Bool.True, sort: Urgent }))
 	newest = conn.run!(Tasks.list(all))
 	second = conn.run!(Tasks.list({ ..all, page: 1 }))
-	finished = conn.run!(Tasks.finish(3))
-	finished_again = conn.run!(Tasks.finish(3))
+	finished = conn.run!(Tasks.finish(Sql.Key.of(3)))
+	finished_again = conn.run!(Tasks.finish(Sql.Key.of(3)))
 	due_soon = conn.run!(Tasks.list({ ..all, open: Bool.True, due_by: Ok(date("2026-12-01")), sort: Due }))
 	starting = conn.run!(Tasks.list({ ..all, title_has: Ok("PR") }))
 	lower_the = conn.run!(Tasks.list({ ..all, title_has: Ok("the") }))
-	more_tags = conn.run!(Tasks.tag(5, ["code", "urgent"]))
+	more_tags = conn.run!(Tasks.tag(Sql.Key.of(5), ["code", "urgent"]))
 	reviews = conn.run!(Tasks.tagged("review"))
 	next = conn.run!(Tasks.next_per_project({}))
 	counts = conn.run!(Tasks.stats({}))
 	results = [
-		equal("add: five tasks in two new projects, one transaction each", added.map(|r| r.map_err(add_text)), [Ok(1), Ok(2), Ok(3), Ok(4), Ok(5)]),
-		equal("add with a ref again: an upsert, the same task", again.map_err(add_text), Ok(5)),
-		equal("a ref is unique (unique_index)", twice.map_err(|Db(e)| class_of(e)), Err("Unique tasks.ref")),
+		equal("add: five tasks in two new projects, one transaction each", added.map(|r| r.map_ok(|k| k.value()).map_err(add_text)), [Ok(1), Ok(2), Ok(3), Ok(4), Ok(5)]),
+		equal("add with a ref again: an upsert, the same task", again.map_ok(|k| k.value()).map_err(add_text), Ok(5)),
+		equal("a ref is unique (unique_index)", twice.map_ok(|k| k.value()).map_err(|Db(e)| class_of(e)), Err("Unique tasks.ref")),
 		equal(
 			"a failed step rolls the transaction back",
 			bad.map_err(
@@ -343,7 +344,7 @@ check! = |conn| {
 		equal("list: a text in the middle of titles", ids(lower_the), Ok(([4, 3, 1], 3))),
 		equal("the upsert changed the title", starting.map_ok(|p| p.rows.map(|t| t.title)).map_err(db_text), Ok(["Review PR 7 again"])),
 		equal("tag: a label that the task has is skipped", more_tags.map_ok(|w| w.affected).map_err(db_text), Ok(1)),
-		equal("tagged: a subquery on the labels", reviews.map_ok(|ts| ts.map(|t| t.id)).map_err(db_text), Ok([5])),
+		equal("tagged: a subquery on the labels", reviews.map_ok(|ts| ts.map(|t| t.id.value())).map_err(db_text), Ok([5])),
 		equal("next: a window function, one task per project", next.map_err(db_text), Ok([{ project: "home", title: "Buy milk", priority: 1 }, { project: "work", title: "Review PR 7 again", priority: 3 }])),
 		equal("stats: a group with two counts", counts.map_err(db_text), Ok([{ project: "home", open: 2, done: 1 }, { project: "work", open: 2, done: 0 }])),
 	]
@@ -369,7 +370,7 @@ equal = |name, got, want| if (got == want) Ok(name) else Err("${name}: got ${Str
 
 ## The ids of a page and its total.
 ids : Try(Sql.Page(Tasks.Task), [Db(Sql.Error)]) -> Try((List(I64), U64), Str)
-ids = |page| page.map_ok(|p| (p.rows.map(|t| t.id), p.total)).map_err(db_text)
+ids = |page| page.map_ok(|p| (p.rows.map(|t| t.id.value()), p.total)).map_err(db_text)
 
 ## A date of the checks: a constant, so a bad one stops at the first run.
 date : Str -> Sql.Date

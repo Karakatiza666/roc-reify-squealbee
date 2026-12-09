@@ -45,7 +45,7 @@ add_person = |email, mood, age| Schema.people_new.insert({ email, name: "n", moo
 add_ageless : Str, Schema.Mood -> Sql.Prepared(Db, Sql.Written)
 add_ageless = |email, mood| Schema.people_new.insert({ email, name: "n", mood, balance: Sql.Numeric.from_i64(1), tags: ["a"], joined: Postgres.Timestamptz.from_micros(0) }).ready()
 
-add_task : I64, I32, Schema.AppTaskState -> Sql.Prepared(Db, Sql.Written)
+add_task : Sql.Key(Schema.People), I32, Schema.AppTaskState -> Sql.Prepared(Db, Sql.Written)
 add_task = |owner, seq, state| Schema.app_tasks_new.insert({ owner, seq, state }).ready()
 
 everyone : Sql.Prepared(Db, List(Schema.People))
@@ -119,7 +119,7 @@ main! = |args| {
 	in_progress = Schema.AppTaskState.from_str("in_progress") ?? crash "a label"
 	first_id = match conn.run!(everyone) {
 		Ok([p, ..]) => p.id
-		_ => 0
+		_ => Sql.Key.of(0)
 	}
 	task_written = conn.run!(add_task(first_id, 1, in_progress)).map_ok(|_| {}).map_err(Str.inspect)
 	tasks = conn.run!(tasks_in(in_progress)).map_ok(|ts| ts.map(|t| (t.seq, t.state.to_str()))).map_err(Str.inspect)

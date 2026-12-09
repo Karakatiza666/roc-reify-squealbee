@@ -72,6 +72,14 @@ lite! = |dir| {
 	imported = cmd!(["import", "${dir}/LiteSchema.roc"])
 	written = Path.unix("${dir}/LiteSchema.roc").read_utf8!() ?? "(none)"
 	golden = Path.unix("tests/import/LiteSchema.roc").read_utf8!() ?? "(no golden file)"
+	plain_cmd = cmd!(["import", "${dir}/PlainSchema.roc", "--plain-keys"])
+	plain_text = Path.unix("${dir}/PlainSchema.roc").read_utf8!() ?? ""
+	# `--plain-keys` (26 R526): the golden module with alias rows and plain key columns.
+	plain_want = golden
+		.replace_each("People := {", "People : {")
+		.replace_each("Sql.Key(LiteSchema.People)", "I64")
+		.replace_each(" }.{\n\t\tparser_for : _\n\t}\n", " }\n")
+	plain = (plain_cmd, plain_text.replace_each("PlainSchema", "LiteSchema") == plain_want)
 	planned = cmd!(["plan", "init"])
 	drifted = cmd!(["adopt", "0001_init"])
 	fixed = ImportCommon.run_script!(conn, lite_fixup)
@@ -92,6 +100,7 @@ lite! = |dir| {
 		ImportCommon.check("sqlite: `--schema` is refused (SQLite has no schemas here)", no_schemas, Err(Failed)),
 		ImportCommon.check("sqlite: the tool writes the module", imported, Ok({})),
 		ImportCommon.check("sqlite: the module is the golden file (tests/import/LiteSchema.roc)", written == golden, Bool.True),
+		ImportCommon.check("sqlite: `--plain-keys` writes alias rows and plain keys", plain, (Ok({}), Bool.True)),
 		ImportCommon.check("sqlite: plan init writes the first file", planned, Ok({})),
 		ImportCommon.check("sqlite: adopt refuses while the database differs from the schema", drifted, Err(Failed)),
 		ImportCommon.check("sqlite: the fix-up script runs", fixed, Ok({})),

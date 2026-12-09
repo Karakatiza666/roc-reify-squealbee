@@ -6,7 +6,8 @@ import sql.Sqlite
 ## `migrate.roc` plans and applies the migration files from `schema`.
 ##
 ## The row types are the columns. `?:` is a nullable column: a task may have
-## no due date and no reference to an outside tracker. Each table's
+## no due date and no reference to an outside tracker. Each key names its
+## row (`Sql.Key(Tasks.Task)`), so a project's id is never a task's. Each table's
 ## definition adds its keys, defaults, checks, foreign keys and indexes as
 ## lambdas over the row.
 ##
@@ -17,25 +18,30 @@ Tasks :: [].{
 	## The database type: SQLite (3.37 and newer) with no optional capability.
 	Lite : Sqlite.Db({})
 
-	Project : { id : I64, name : Str }
+	Project := { id : Sql.Key(Tasks.Project), name : Str }.{
+		parser_for : _
+	}
 
 	## `ref` is the key of the task in an outside tracker (an issue number):
 	## most tasks have none, and no two tasks have the same one.
-	Task : { id : I64, project : I64, title : Str, done : Bool, priority : I32, due ?: Sql.Date, ref ?: Str }
+	Task := { id : Sql.Key(Tasks.Task), project : Sql.Key(Tasks.Project), title : Str, done : Bool, priority : I32, due ?: Sql.Date, ref ?: Str }.{
+		parser_for : _
+	}
 
 	## A new task: the row less its key `id`, which the database makes, and
 	## with `?:` on `done` and `priority`, which an insert may leave to their
 	## defaults (`task_new`, `Def.insert_type`).
-	NewTask : { project : I64, title : Str, done ?: Bool, priority ?: I32, due ?: Sql.Date, ref ?: Str }
+	NewTask : { project : Sql.Key(Tasks.Project), title : Str, done ?: Bool, priority ?: I32, due ?: Sql.Date, ref ?: Str }
 
-	Tag : { task : I64, label : Str }
+	## A label on a task: the key is two columns, so the row is an alias.
+	Tag : { task : Sql.Key(Tasks.Task), label : Str }
 
 	## Every table, for `Sql.plan`, `Sql.check` and `verify!`.
 	schema : List(Sql.Defined(Tasks.Lite))
 	schema = [projects_def, tasks_def, tags_def]
 
 	## The project's id, after an insert that does nothing when the name is taken.
-	ensure_project : Str -> Sql.Prepared(Tasks.Lite, (Sql.Written, Try(I64, [NotFound])))
+	ensure_project : Str -> Sql.Prepared(Tasks.Lite, (Sql.Written, Try(Sql.Key(Tasks.Project), [NotFound])))
 	ensure_project = |name|
 		Sql.insert_new(projects, { name: name })
 			.on_conflict_ignore(|p| p.name)
@@ -43,16 +49,16 @@ Tasks :: [].{
 			.then(Sql.from(projects).filter(|p| p.name == name).select(|p| p.id).ready_one())
 
 	## The id of a project.
-	project_id : Str -> Sql.Prepared(Tasks.Lite, Try(I64, [NotFound]))
+	project_id : Str -> Sql.Prepared(Tasks.Lite, Try(Sql.Key(Tasks.Project), [NotFound]))
 	project_id = |name| Sql.from(projects).filter(|p| p.name == name).select(|p| p.id).ready_one()
 
 	## A new task; its id comes back from `RETURNING`.
-	add_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, I64)
+	add_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, Sql.Key(Tasks.Task))
 	add_task = |task| task_new.insert(task).returning_one(|t| t.id).ready()
 
 	## A task from an outside tracker: a new row, or, when a task has the same
 	## `ref`, a new title and priority for it. An upsert on the `unique_index`.
-	import_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, I64)
+	import_task : Tasks.NewTask -> Sql.Prepared(Tasks.Lite, Sql.Key(Tasks.Task))
 	import_task = |task|
 		task_new.insert(task)
 			.on_conflict(|t| t.?ref, |old, new| { ..old, title: new.title })
@@ -60,15 +66,15 @@ Tasks :: [].{
 			.ready()
 
 	## Labels on a task; a label that it has already is skipped.
-	tag : I64, List(Str) -> Sql.Prepared(Tasks.Lite, Sql.Written)
+	tag : Sql.Key(Tasks.Task), List(Str) -> Sql.Prepared(Tasks.Lite, Sql.Written)
 	tag = |task, labels| Sql.insert_many(tags, labels.map(|label| { task, label })).on_conflict_ignore(|g| (g.task, g.label)).ready()
 
 	## Marks an open task done, and gives its title; nothing when it is done already.
-	finish : I64 -> Sql.Prepared(Tasks.Lite, List(Str))
+	finish : Sql.Key(Tasks.Task) -> Sql.Prepared(Tasks.Lite, List(Str))
 	finish = |id| Sql.update(tasks, |t| t.id == id and !t.done, |t| { ..t, done: Bool.True }).returning(|t| t.title).ready()
 
 	## The filters of `list`, each one optional.
-	Filter : { project : Try(I64, [None]), open : Bool, due_by : Try(Sql.Date, [None]), title_has : Try(Str, [None]), sort : [Urgent, Due, Newest], page : U64 }
+	Filter : { project : Try(Sql.Key(Tasks.Project), [None]), open : Bool, due_by : Try(Sql.Date, [None]), title_has : Try(Str, [None]), sort : [Urgent, Due, Newest], page : U64 }
 
 	page_size : U64
 	page_size = 3
@@ -180,7 +186,7 @@ tags_def =
 # compiler runs. A clause that would capture a name bound by a `match`
 # pattern takes it as an argument here instead.
 
-in_project : I64 -> Sql.Clause(Tasks.Lite, Tasks.Task)
+in_project : Sql.Key(Tasks.Project) -> Sql.Clause(Tasks.Lite, Tasks.Task)
 in_project = |id| tasks.clause(|t| t.project == id)
 
 still_open : Sql.Clause(Tasks.Lite, Tasks.Task)
@@ -213,7 +219,7 @@ by_id : Sql.Order(Tasks.Lite, Tasks.Task)
 by_id = tasks.order(|t| t.id)
 
 # The SQL that the compiler wrote, checked by `roc test`.
-expect match Tasks.finish(1).to_sql() {
+expect match Tasks.finish(Sql.Key.of(1)).to_sql() {
 	Ok([step]) => step.sql == "UPDATE \"tasks\" AS \"t1\" SET \"done\" = 1 WHERE ((\"t1\".\"id\" = ?1) AND (NOT \"t1\".\"done\")) RETURNING \"title\" AS \"value\""
 	_ => Bool.False
 }

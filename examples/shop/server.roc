@@ -138,7 +138,8 @@ route! = |conn, method, path, arg, body| match (method, path) {
 		}
 	(GET, "/orders") =>
 		match I64.from_str(arg("customer")) {
-			Ok(id) => answer!(conn.run!(Shop.orders_of(id)).map_ok(|os| os.map(|o| { id: o.id, total: o.total, placed: o.placed.to_str(), lines: o.lines })))
+			# A key from outside the program: `Sql.Key.of` says whose it is.
+			Ok(id) => answer!(conn.run!(Shop.orders_of(Sql.Key.of(id))).map_ok(|os| os.map(|o| { id: o.id, total: o.total, placed: o.placed.to_str(), lines: o.lines })))
 			Err(_) => (400, problem("customer is a number"))
 		}
 	(GET, "/orders/latest") => answer!(conn.run!(Shop.latest_orders({})))
@@ -147,12 +148,12 @@ route! = |conn, method, path, arg, body| match (method, path) {
 }
 
 ## What `POST /orders` takes.
-OrderForm : { customer : I64, lines : List({ sku : Str, qty : I64 }) }
+OrderForm : { customer : Sql.Key(Shop.Customer), lines : List({ sku : Str, qty : I64 }) }
 
 ## Places an order in one transaction: takes each line's quantity from the
 ## product's stock, then writes the order and its lines. A line that is short
 ## rolls back all of it, the stock already taken for the other lines too.
-place! : Sql.Conn(Shop.Pg), OrderForm => Try({ id : I64, total : I64 }, [Db(Sql.Error), App([Short(Str), Empty]), TooManyRetries(Sql.Error)])
+place! : Sql.Conn(Shop.Pg), OrderForm => Try({ id : Sql.Key(Shop.Order), total : I64 }, [Db(Sql.Error), App([Short(Str), Empty]), TooManyRetries(Sql.Error)])
 place! = |conn, form| {
 	if form.lines.is_empty() {
 		return Err(App(Empty))

@@ -1,0 +1,5 @@
+key_insert_wrong_table.roc:32:35
+type mismatch
+{ author: Sql.Key(Post), title: Str }
+But the function needs the second argument to be:
+{ author: Sql.Key(Author), title: Str }

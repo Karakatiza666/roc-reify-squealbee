@@ -1049,3 +1049,32 @@ Design 25 (option O4) with the answers of the user in 25 §10.1; built in 25 §1
 | R508 | The generated key in the result | No new function: `Sql.insert_new(t, x).returning_one(\|r\| r.id)` | 25 p20; 05 §2.3 |
 | R509 | The import tool | `Sql.Table(Db, Row)` for every table. Only for a table with a column that the database fills other than an identity `id` (a default the module writes, an identity primary key with another name): the insert type `NewRow` (as before: `?:` for such a column and for a nullable one), the target `x_new : Sql.Into(Db, Row, NewRow)` with `x_new = x.into()`, and `.insert_type(x_new)` in the chain. A table with only nullable columns besides `id` gets no insert type: its inserts give `Try` values | 25 §4.4; the module stays lossless and `verify!` finds no drift |
 | R510 | F-25.3 | Filed in the fork by another agent (the user, Q-25.5); R503 works around it and needs no fix | It does not block R503 |
+
+## Typed keys (2026-12-09, 26)
+
+Design 26 with the answers of the user in 26 §10.1 (each recommendation accepted); R511, R512 and R518 as amended by R521 and R526 (26 §12.8), and R512 by R532; built in 26 §13.
+
+| # | Question | Decision | Reason |
+| --- | --- | --- | --- |
+| R511 | The typed key (amended by R521) | A nominal key over the storage type, with the table's type as a phantom parameter; opt-in per table | 26 F-26.5, F-26.8, F-26.9; the other candidates fail (26 §3.1) |
+| R512 | Its methods | Hand-written `is_eq`, `is_lt`, `is_lte`, `is_gt`, `is_gte`, `to_hash` and `order_relative_to` (R528) with `where` on the storage type; `to_inspect` (the stored value's text); derived `encoder_for`, a hand-written `parser_for` (R532); `of`, `value`. No `from_numeral`: `Sql.Key.of(1)` | 26 F-26.3, F-26.6, F-26.15 |
+| R513 | Nominal, not opaque | `:=`: the translator and the schema read a key as its storage type with no registration | 26 §3.2 |
+| R514 | Nested lists | A `Sql.KeyOf` is an element when its storage type is (`Translate.element_ok`) | 26 F-26.10 |
+| R515 | `identity` | `Code(row -> k)`; `done()` refuses a column that is not an `I64` or a `Sql.KeyOf(_, I64)`, nullable included, and names its type | 26 F-26.12; `tests/must-not-compile/key_identity_text`, `key_identity_nullable` |
+| R516 | `references` | No new form. Its check at `done()` compares the key types (R523) and names both | 26 F-26.13, §5.1 |
+| R517 | `.get()`, `Link`, read rows, join helpers | Not built. An explicit `join` and `rows(s)` stay the one way to read through a key | 26 §6, §7 |
+| R518 | The import tool (amended by R526) | See R526 and R530 | 26 §5.3 |
+| R519 | Composite keys | No composite key type. A column of a composite key that is a key of a parent is a `Sql.Key` of that parent, and `references` checks the columns pair by pair | 26 §4.2, §10.1; `tests/must-not-compile/key_composite_wrong_parent` and its control |
+| R520 | A captured key over an opaque type | The guide's rule: capture the storage value (`Sql.Uuid`) and wrap it in the lambda, or capture the row. No fork request (the user, Q-26.4) | 26 F-26.16 |
+| R521 | The key type | `Sql.KeyOf(t, k) := k` and `Sql.Key(t) : Sql.KeyOf(t, I64)`. `t` is the row's nominal type (the guide's form) or any marker | 26 F-26.25, F-26.31 |
+| R522 | Rows in the guide | Nominal: `Author := { id : Sql.Key(Author), .. }.{ parser_for : _ }`. Alias rows stay valid for tables whose own key nothing compares; markers stay valid | 26 §12.3, §12.7 |
+| R523 | The type compare with nominal rows | `Schema.table` compares the two sides of a foreign key, and `Schema.insert_fields` the row and an insert type (R529), by name and by the head names of the type arguments (`Recursive(n)` is `Named(n, ..)`), recursively for named arguments; any other type by equality | 26 F-26.26, F-26.27, F-26.33 |
+| R524 | SurrealDB's shape (`is`, `Table.key`, own id plain) | Not built | 26 F-26.22, F-26.23 |
+| R525 | A storage type read from the row at build time | Not built: `Sql.Key` is `I64`; `Sql.KeyOf` names another | 26 §12.4 |
+| R526 | The import tool | Typed keys by default; `--plain-keys` writes 0.0.4's output (`MigrateCli.import_module_with`, `Import.module_text_with` with `{ typed_keys }`) | 26 §12.7; the user, Q-26.3 |
+| R527 | Stage K1 | R523, and prototypes of nominal rows for `into()`, `ready_paged`, `dynamic`, aggregates, the import tool's nested types, composite foreign keys and an open-record fragment | 26 §12.3, §10.1; built in 26 §13 (kp14, kp15) |
+| R528 | `sort_by` on a key | `Sql.KeyOf` has `order_relative_to`, which `List.sort_by` (and the `sort_by` of a nested list) needs | 26 F-26.32 |
+| R529 | Insert types of nominal rows | The type compare of R523 is also rule 1 of 05 §4.2 (`into()` and `insert_type`): an insert type with a key of the row's own table equals the row's field | 26 F-26.33 |
+| R530 | Which rows the import tool makes nominal | A table whose primary key is one column of `I64`, `I32`, `I16`, `Str` or `Sql.Uuid` (an engine type, not an enum or a domain) gets a nominal row with `parser_for : _` and `Sql.Key(Schema.Row)` (`Sql.KeyOf(Schema.Row, k)` for the others); a primary key that is also a one-column foreign key takes the referenced key's type, and its row stays an alias. Each foreign key column takes the type of the column it references, to a fixed point (a chain of keys through composite keys). A composite key, or no primary key: an alias row with typed foreign key columns. A literal default of a key column is `Sql.KeyOf.of(..)` | 26 F-26.36; a row is nominal only where something names it |
+| R531 | Fork issue 18 (a compiler crash with a captured key of a self-naming nominal row) | Filed (Karakatiza666/roc#18). No package change: `conn.run!` is not affected. The guide's snippets read `to_sql()` in a `match`, and `setup.md` names the crash under "Notes on this compiler" | 26 F-26.34 |
+| R532 | `parser_for` of `Sql.KeyOf` | Written by hand: the parser of the stored type, its value wrapped; `encoder_for` stays derived. It amends R512 | 26 F-26.41: the derived parser crashes `roc build` of an app that reads a row with its own key and a key of another row (fork issue Karakatiza666/roc#19) |

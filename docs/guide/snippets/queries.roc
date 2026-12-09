@@ -7,15 +7,27 @@ import sql.Postgres
 
 Pg : Postgres.Db({})
 
-Author : { id : I64, name : Str }
+# snippet: rows
+## Each row names itself in its key: `Sql.Key(Author)` is the key of an
+## author, never of a post. `parser_for : _` lets a read return the row;
+## `is_eq : _` lets a test compare rows.
+Author := { id : Sql.Key(Author), name : Str }.{
+	parser_for : _
+	is_eq : _
+}
 
-Post : { id : I64, author : I64, title : Str, score : I32 }
+Post := { id : Sql.Key(Post), author : Sql.Key(Author), title : Str, score : I32 }.{
+	parser_for : _
+	is_eq : _
+}
 
 authors : Sql.Table(Pg, Author)
 authors = Sql.table("authors")
 
 posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
+
+# snippet end: rows
 
 # snippet: read
 ## The run-time values (`min`, `n`) are captures of the lambdas, or the
@@ -34,10 +46,10 @@ top_posts = |min, n|
 
 # snippet: bases
 ## Two statements on the same base: write the base inside each chain.
-by_author : I64 -> Sql.Prepared(Pg, List(Post))
+by_author : Sql.Key(Author) -> Sql.Prepared(Pg, List(Post))
 by_author = |id| Sql.from(posts).filter(|p| p.author == id and p.score > 0).ready()
 
-titles_by_author : I64 -> Sql.Prepared(Pg, List(Str))
+titles_by_author : Sql.Key(Author) -> Sql.Prepared(Pg, List(Str))
 titles_by_author = |id| Sql.from(posts).filter(|p| p.author == id and p.score > 0).select(|p| p.title).ready()
 
 # Do not do this: a base in a top-level value compiles and gives the same SQL,
@@ -64,7 +76,9 @@ expect match latest_per_author.to_sql() {
 }
 # snippet end: distinct_on
 
-Event : { id : I64, name : Str, at : Sql.Timestamp, seen : Sql.Timestamp }
+Event := { id : Sql.Key(Event), name : Str, at : Sql.Timestamp, seen : Sql.Timestamp }.{
+	parser_for : _
+}
 
 events : Sql.Table(Pg, Event)
 events = Sql.table("events")
@@ -79,7 +93,7 @@ past : Sql.Prepared(Pg, List(Str))
 past = Sql.from(events).filter_with(|s, e| e.at <= Sql.now(s)).select(|e| e.name).ready()
 
 ## One event seen now.
-mark_seen : I64 -> Sql.Prepared(Pg, Sql.Written)
+mark_seen : Sql.Key(Event) -> Sql.Prepared(Pg, Sql.Written)
 mark_seen = |id| Sql.update_with(events, |_, e| e.id == id, |s, e| { ..e, seen: Sql.now(s) }).ready()
 
 # A `TIMESTAMP` in UTC, whatever the session's time zone.
@@ -107,13 +121,13 @@ expect search_pg("%${Postgres.like_escaped("50%_off")}%").to_sql().is_ok()
 # snippet: pieces
 ## A reusable condition: a row function that takes the run-time value as an
 ## argument. It has no SQL of its own; each statement calls it in its lambda.
-visible_to : Post, I64 -> Bool
+visible_to : Post, Sql.Key(Author) -> Bool
 visible_to = |p, reader| p.score > 0 or p.author == reader
 
-feed : I64 -> Sql.Prepared(Pg, List(Post))
+feed : Sql.Key(Author) -> Sql.Prepared(Pg, List(Post))
 feed = |reader| Sql.from(posts).filter(|p| visible_to(p, reader)).ready()
 
-feed_titles : I64 -> Sql.Prepared(Pg, List(Str))
+feed_titles : Sql.Key(Author) -> Sql.Prepared(Pg, List(Str))
 feed_titles = |reader| Sql.from(posts).filter(|p| visible_to(p, reader)).order_by(|p| p.id, Desc).select(|p| p.title).ready()
 
 # Refused: a function of a query that captures its value has no place to
@@ -122,27 +136,27 @@ feed_titles = |reader| Sql.from(posts).filter(|p| visible_to(p, reader)).order_b
 # snippet end: pieces
 
 # snippet: combine
-written_by : I64 -> Sql.Clause(Pg, Post)
+written_by : Sql.Key(Author) -> Sql.Clause(Pg, Post)
 written_by = |id| posts.clause(|p| p.author == id)
 
 popular : I32 -> Sql.Clause(Pg, Post)
 popular = |min| posts.clause(|p| p.score >= min)
 
 ## The popular posts of none of the authors `ids`.
-others_popular : List(I64), I32 -> Sql.Prepared(Pg, List(Post))
+others_popular : List(Sql.Key(Author)), I32 -> Sql.Prepared(Pg, List(Post))
 others_popular = |ids, min|
 	posts.dynamic()
 		.filter(Sql.Clause.all_of([Sql.Clause.negated(Sql.Clause.any_of(ids.map(written_by))), popular(min)]))
 		.ready()
 
 # A dynamic statement renders when the program runs: `checked` is its error, if any.
-expect others_popular([1, 2], 3).checked().is_ok()
+expect others_popular([Sql.Key.of(1), Sql.Key.of(2)], 3).to_sql().is_ok()
 # snippet end: combine
 
 # snippet: unchecked
 ## SQL text of your own. Each `${..}` is a value, bound as a parameter;
 ## the rows decode into the annotated record type.
-Count : { author : I64, posts : I64 }
+Count : { author : Sql.Key(Author), posts : I64 }
 
 prolific : I64 -> Sql.Prepared(Pg, List(Count))
 prolific = |min| Sql.Unchecked.query("SELECT author, COUNT(*) AS posts FROM posts GROUP BY author HAVING COUNT(*) >= ${Int(min)}")
@@ -169,7 +183,7 @@ first_author : Sql.Unchecked.Rows -> Try(Author, Sql.Error)
 first_author = |r| Sql.Unchecked.read(r.rows.first() ?? [])
 
 expect csv({ columns: ["id", "name"], rows: [[{ name: "id", cell: Int(1) }, { name: "name", cell: Text("Ann") }]] }) == ["id,name", "1,Ann"]
-expect first_author({ columns: ["id", "name"], rows: [[{ name: "id", cell: Int(1) }, { name: "name", cell: Text("Ann") }]] }) == Ok({ id: 1, name: "Ann" })
+expect first_author({ columns: ["id", "name"], rows: [[{ name: "id", cell: Int(1) }, { name: "name", cell: Text("Ann") }]] }) == Ok({ id: Sql.Key.of(1), name: "Ann" })
 expect Sql.Unchecked.cell([{ name: "id", cell: Int(1) }], "name") == Err(NoColumn("name"))
 # snippet end: raw_rows
 
@@ -207,20 +221,20 @@ authors_and_posts = Sql.from(authors).ready().then(Sql.from(posts).ready())
 
 ## A write, then a read: two round trips, and the write stays when the read
 ## fails. `.atomic()` makes them all or nothing, in one round trip.
-renamed : I64, Str -> Sql.Prepared(Pg, (Sql.Written, List(Author)))
+renamed : Sql.Key(Author), Str -> Sql.Prepared(Pg, (Sql.Written, List(Author)))
 renamed = |id, name| Sql.update(authors, |a| a.id == id, |a| { ..a, name: name }).ready().then(Sql.from(authors).ready()).atomic()
 
 expect authors_and_posts.to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Read, Read])
-expect renamed(1, "Ann").to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Write, Read])
+expect renamed(Sql.Key.of(1), "Ann").to_sql().map_ok(|steps| steps.map(|s| s.kind)) == Ok([Write, Read])
 # snippet end: sequences
 
 # snippet: one
 ## One row by key: the row, or `NotFound`.
-post : I64 -> Sql.Prepared(Pg, Try(Post, [NotFound]))
+post : Sql.Key(Post) -> Sql.Prepared(Pg, Try(Post, [NotFound]))
 post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
 
 ## The top row: the first one in the order of the query.
-best_title : I64 -> Sql.Prepared(Pg, Try(Str, [NotFound]))
+best_title : Sql.Key(Author) -> Sql.Prepared(Pg, Try(Str, [NotFound]))
 best_title = |author| Sql.from(posts).filter(|p| p.author == author).order_by(|p| p.score, Desc).select(|p| p.title).ready_one()
 
 ## At most one row: the row, `NotFound`, or `MoreThanOne` when the
@@ -229,11 +243,11 @@ titled : Str -> Sql.Prepared(Pg, Try(Post, [NotFound, MoreThanOne]))
 titled = |title| Sql.from(posts).filter(|p| p.title == title).ready_single()
 
 ## One value: `totals` always gives one row.
-post_count : I64 -> Sql.Prepared(Pg, U64)
+post_count : Sql.Key(Author) -> Sql.Prepared(Pg, U64)
 post_count = |author| Sql.from(posts).filter(|p| p.author == author).totals(|rows| rows.len()).ready_value()
 
 # `ready_one` adds `LIMIT 1`.
-expect match post(7).to_sql() {
+expect match post(Sql.Key.of(7)).to_sql() {
 	Ok([step]) => step.sql.ends_with(" LIMIT 1")
 	_ => Bool.False
 }
@@ -246,13 +260,13 @@ expect match titled("Hello").to_sql() {
 # snippet end: one
 
 # `ready_single` on a row lock and on a set operation: `LIMIT 2` too.
-locked_post : I64 -> Sql.Prepared(Pg, Try(Post, [NotFound, MoreThanOne]))
+locked_post : Sql.Key(Post) -> Sql.Prepared(Pg, Try(Post, [NotFound, MoreThanOne]))
 locked_post = |id| Sql.from(posts).filter(|p| p.id == id).for_update().ready_single()
 
 any_name : Str -> Sql.Prepared(Pg, Try({ label : Str }, [NotFound, MoreThanOne]))
 any_name = |n| Sql.from(authors).filter(|a| a.name == n).select(|a| { label: a.name }).union(Sql.from(posts).filter(|p| p.title == n).select(|p| { label: p.title })).ready_single()
 
-expect match locked_post(1).to_sql() {
+expect match locked_post(Sql.Key.of(1)).to_sql() {
 	Ok([step]) => step.sql.ends_with(" LIMIT 2 FOR UPDATE")
 	_ => Bool.False
 }
@@ -262,7 +276,10 @@ expect match any_name("x").to_sql() {
 	_ => Bool.False
 }
 
-Comment : { id : I64, post : I64, body : Str }
+Comment := { id : Sql.Key(Comment), post : Sql.Key(Post), body : Str }.{
+	parser_for : _
+	is_eq : _
+}
 
 comments : Sql.Table(Pg, Comment)
 comments = Sql.table("comments")
@@ -271,9 +288,9 @@ comments = Sql.table("comments")
 ## A post with its author and its comments, oldest first, in one statement.
 ## Each row's `comments` is one JSON array that the package decodes; a post
 ## with no comment has `[]`.
-PostPage : { title : Str, by : Str, comments : List({ id : I64, body : Str }) }
+PostPage : { title : Str, by : Str, comments : List({ id : Sql.Key(Comment), body : Str }) }
 
-post_page : I64 -> Sql.Prepared(Pg, List(PostPage))
+post_page : Sql.Key(Post) -> Sql.Prepared(Pg, List(PostPage))
 post_page = |id|
 	Sql.from(posts)
 		.join(authors, |p, a| p.author == a.id)
@@ -290,7 +307,7 @@ post_page = |id|
 		)
 		.ready()
 
-expect match post_page(1).to_sql() {
+expect match post_page(Sql.Key.of(1)).to_sql() {
 	Ok([step]) => step.sql.contains("json_agg(json_build_object('body', \"s1j\".\"body\", 'id', \"s1j\".\"id\") ORDER BY \"s1j\".\"__o0\" ASC)")
 	_ => Bool.False
 }
@@ -299,10 +316,10 @@ expect match post_page(1).to_sql() {
 # snippet: two_queries
 ## The same in two statements, put together in Roc: the posts, then all
 ## their comments, each comment under the post it belongs to.
-posts_of : I64 -> Sql.Prepared(Pg, List(Post))
+posts_of : Sql.Key(Author) -> Sql.Prepared(Pg, List(Post))
 posts_of = |author| Sql.from(posts).filter(|p| p.author == author).order_by(|p| p.id, Asc).ready()
 
-comments_of : I64 -> Sql.Prepared(Pg, List(Comment))
+comments_of : Sql.Key(Author) -> Sql.Prepared(Pg, List(Comment))
 comments_of = |author|
 	Sql.from(comments)
 		.filter_with(|s, c| posts.rows(s).any(|p| p.id == c.post and p.author == author))
@@ -312,15 +329,24 @@ comments_of = |author|
 with_comments : List(Post), List(Comment) -> List((Post, List(Comment)))
 with_comments = |ps, cs| Sql.group_children(ps, |p| p.id, cs, |c| c.post)
 
-expect with_comments([{ id: 1, author: 1, title: "a", score: 0 }], [{ id: 5, post: 1, body: "hi" }]) == [({ id: 1, author: 1, title: "a", score: 0 }, [{ id: 5, post: 1, body: "hi" }])]
+expect {
+	p : Post
+	p = { id: Sql.Key.of(1), author: Sql.Key.of(1), title: "a", score: 0 }
+	c : Comment
+	c = { id: Sql.Key.of(5), post: Sql.Key.of(1), body: "hi" }
+	with_comments([p], [c]) == [(p, [c])]
+}
 # snippet end: two_queries
 
+# `main!` prints one statement; the expects check the others. (A statement
+# with a captured key, printed with `to_sql()` here, made the compiler crash:
+# fork issue 18.)
 main! = |_args| {
-	echo!(Str.inspect(top_posts(10, 5).to_sql()))
-	echo!(Str.inspect(post(1).to_sql()))
-	echo!(Str.inspect(best_title(1).to_sql()))
-	echo!(Str.inspect(post_count(1).to_sql()))
-	echo!(Str.inspect(by_author(1).to_sql()))
-	echo!(Str.inspect(titles_by_author(1).to_sql()))
+	match top_posts(10, 5).to_sql() {
+		Ok(steps) => for step in steps {
+			echo!(step.sql)
+		}
+		Err(_) => echo!("error")
+	}
 	Ok({})
 }

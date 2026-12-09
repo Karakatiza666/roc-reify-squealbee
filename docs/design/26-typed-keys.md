@@ -463,3 +463,68 @@ add = |who, t| Sql.insert_new(posts, { author: who, title: t }).returning_one(|p
 | kp12_nominal_rows_mistakes | negative, package | The three expected type errors |
 | kp12b_nominal_rows_positive | positive, package | Self reference; a whole row from a literal with no `encoder_for` |
 | kp13_surreal_shape | positive, package | The join through `is`, the hole through `key_of`, the typed key from `returning_one` |
+
+## 13. Implementation findings
+
+Built on the pin `nightly-reify-2026-11-30-dcc7c46`, on main at `c07f3db`, with the answers of §10.1: R511 to R527 as amended by §12.8, and R528 to R532 from what the build found (03).
+
+### 13.1 What was built
+
+| Stage | Item | Where |
+| --- | --- | --- |
+| K1 | `Sql.KeyOf(t, k) := k` and `Sql.Key(t) : Sql.KeyOf(t, I64)`, with `of`, `value`, `is_eq`, `is_lt`, `is_lte`, `is_gt`, `is_gte`, `order_relative_to`, `to_hash`, `to_inspect`, derived `encoder_for` and `parser_for` | `src/Sql.roc` |
+| K1 | A key in a nested list is its stored value (R514) | `Translate.element_ok` |
+| K1 | `identity : Sql.Def(db, row), Code(row -> k)`, and its check at `done()`: an `I64` or a `Sql.KeyOf(_, I64)`, not nullable (R515) | `src/Sql.roc`, `Schema.table` |
+| K1 | The type compare by name and head names of the type arguments (R523), for foreign keys and for insert types (R529); messages write `Sql.Key(Author)` for a key stored as an `I64` | `Schema.same_column_type`, `Schema.shown_type` |
+| K1 | 11 must-not-compile cases with their controls, and 2 controls of their own (`key_nested_list`, `key_nominal_rows_references`) | `tests/must-not-compile/key_*`, `tests/must-compile/key_*` |
+| K1 | 5 differential cases on the five engines: a join on a nullable foreign key, a captured key, a literal key with `>`, a nested list of keys, a group keyed by a key; over nominal rows that reference each other (`KeyPerson`, `KeyTeam`) | `tests/differential/Translated.roc` |
+| K1 | The prototypes of R527 and §10.1 | `docs/design/26-prototypes/kp14_package_keys.roc` (with `KpSchema.roc`), `kp15_open_record_fragment.roc` |
+| K2 | The guide: "Typed keys" with "Composite keys" and "When an alias row is fine" in `types.md`; the rows of `queries.md` and its snippet as nominal rows with keys; the README example; 9 rows of the error catalogue; the import tool's keys in `migrations.md`; fork issue 18 in `setup.md` | `docs/guide/`, `docs/guide/snippets/keys.roc` |
+| K3 | The import tool writes nominal rows and typed keys (R526, R530); `--plain-keys`; the five golden modules and the import apps | `adapters/basic-cli/Import.roc`, `MigrateCli.roc`, `tests/import/` |
+| K4 | `shop` (customers, products and orders nominal; order lines an alias with typed keys; `Sql.Key.of` on the HTTP path), `tasks` (projects and tasks nominal; tags an alias; `Sql.Key.of` on the command line), `examples/main.roc` | `examples/` |
+
+### 13.2 Findings
+
+| # | Finding |
+| --- | --- |
+| F-26.32 | `List.sort_by` needs `order_relative_to` on its key, and so does the `sort_by` of a nested list (`rows(s).sort_by(\|p\| p.id)`): "A where clause requires the order_relative_to method". R512 did not list it; `Sql.KeyOf` has it (R528) |
+| F-26.33 | R523 named only the foreign key check, but `Schema.insert_fields` compares types too (rule 1 of 05 §4.2, in `into()` and `insert_type`). An insert type with a key of the row's own table (`mentor ?: Sql.Key(People)` in `NewPeople`) stopped `into()`: "the field `mentor` has the type Sql.KeyOf(KpSchema.People, I64) in the row type and Sql.KeyOf(KpSchema.People, I64) in the insert type". The same compare fixes it (R529) |
+| F-26.34 | A compiler crash (SIGSEGV in `post-check boxy_lowering`, fork issue Karakatiza666/roc#18): a statement that captures a key of a nominal row whose own key names it, with a `select`, ended in `ready_one()` (or `ready()` in a larger program), crashes `roc check` when the program calls `checked()` or `Str.inspect(q.to_sql())` on it. It depends on the rest of the program (an unused function changes it) and on the cache (a cached pass hides it), so it looks intermittent. `conn.run!` of the same statement compiles and runs; so do the differential suite, the examples and the e2e apps. A package with no key type reproduces it with a key of its own (the repro uses release 0.0.4), so the package cannot work around it. The guide's snippets read `to_sql()` in a `match`, and `setup.md` names it (R531) |
+| F-26.35 | `Code.ty_of` reflects a key as `Named("Sql.KeyOf", [t, I64], I64)`. Its phantom `t` is `Recursive("Author")` inside the nominal row it names and `Named("Author", [], ..)` from any other row, so the same key type reflects two ways in one schema. That is why R523 compares the arguments by head name and treats `Recursive(n)` as `Named(n, ..)` |
+| F-26.36 | The import tool (R530): a table is nominal only where its own key names it. A primary key that is also a one-column foreign key (a one-to-one table) would have two key types; it takes the referenced key's, and its row stays an alias. Foreign keys through a composite key (`refunds (order, line)` to `lines (order, line)`, whose `order` is a key of `orders`) take the type to a fixed point |
+| F-26.37 | An open-record fragment (`{ score : I32, ..r } -> Bool`) applies to a nominal row whose record has its fields: passed as the `filter` lambda, called inside one, and called in Roc (kp15, and the positive case `tests/must-compile/key_open_record_fragment.roc`, whose expects compare its SQL with the alias row's). The user confirmed the intent (26 §10.1). A fragment annotated with the row's closed record type does not: it names the row instead (F-26.29). The guide says so |
+| F-26.38 | Nominal rows through the package (kp14): `Table.into()` with an annotated insert type and `insert_type`, `ready_paged`, a `Dynamic` statement with a clause and a sort key, a group keyed by a text key with aggregates over the group's nominal rows, a join whose result holds the whole other row, a nested list of keys sorted by the key (decoded back from the reply), and a key in JSON both ways (`{"code":"fr","id":7}`): each builds, and each SQL text is the plain-column text |
+| F-26.39 | The composite foreign key of §10.1: `(r.order, r.line)` to `(l.order, l.line)` with `order` a `Sql.Key(Order)` on both sides builds; with the refund's `order` a `Sql.Key(Author)`, `done()` stops: "the foreign key column `order` has the type Sql.Key(Author), and the column `order` of `lines` it references has the type Sql.Key(Order)" |
+| F-26.40 | `p.id > Sql.Key.of(3)` is written `(3 < "t1"."id")`: the translator puts the literal first, as for plain columns. A number literal against a key is the type error "This number is being used where a non-number type is needed" |
+| F-26.41 | `roc build` crashed (SIGSEGV in `post-check monotype`) on every example app after K4: the derived `parser_for` of a nominal row whose own key names it and that has a key of another row (`Task := { id : Sql.Key(Task), project : Sql.Key(Project), .. }`) breaks the build of any app that reads that row whole. `roc check` and `roc test` pass, so the checks of all_tests did not see it; the migration tool's build in the docs-migrate-tool part did. A package-free repro is fork issue Karakatiza666/roc#19. With `parser_for` of `Sql.KeyOf` written by hand (the stored value's parser, wrapped) every probe and the four example apps build (R532). Fork issue 18 (`checked()`, `boxy_lowering`) is not fixed by it |
+
+### 13.3 Revert checks
+
+Each package change was taken back in a copy of `src/` (`.tmp/mutant26/`), and the case that guards it checked against the copy:
+
+| Change taken back | Case | Result |
+| --- | --- | --- |
+| R523: `ours != theirs` in the foreign key check | `tests/must-compile/key_nominal_rows_references.roc` | Fails: the build stop of F-26.26 |
+| R529: `row_col.ty != new_col.ty` in `insert_fields` | The same control (`employees_new = employees.into()`) | Fails in `into()` |
+| R515: `identity` takes `Code(row -> I64)` again | The same control | Type errors at each `identity` on a key |
+| R515: the check of the identity's type made `and` (no refusal of a text key) | `tests/must-not-compile/key_identity_text.roc` | Compiles: the harness fails it |
+| R514: the `Sql.KeyOf` arm of `element_ok` | `tests/must-compile/key_nested_list.roc` | Fails: "the column type Sql.KeyOf in a nested list has no form yet" |
+
+### 13.4 Gates
+
+On the last commit of the code (the parser of R532), on this machine, each job capped.
+
+| Gate | Result |
+| --- | --- |
+| `scripts/all_tests.sh` | Every part passes, one job each: core, apps, mnc (329 cases), drivers, e2e, e2e-server, e2e-uniques, e2e-dialects, docs-snippets, docs-snapshot, docs-migrate-tool. Before R532 docs-migrate-tool failed (F-26.41) |
+| Data suites | PostgreSQL 15.18: smoke, differential 293 checks, schema 38, writes 51, external plugins 12. SQLite 3.37.2: differential 266, schema 33, writes 48, plugins 17. System SQLite 3.46.1: differential 266, schema 33, writes 48, plugins 17. DuckDB 2.0.1: smoke in both modes, differential 284, schema 35, writes 50. MySQL 8.4.13: smoke, differential 273, schema 39, writes 28. SQL Server 2022: smoke, differential 268, schema 37, writes 43. 0 failed |
+| End-to-end | `scripts/e2e.sh` on SQLite 3.37.2, the system SQLite, PostgreSQL 15 (cli, server, http, race, numeric, arrays, rows, import), DuckDB, MySQL and SQL Server (transactions, migrations, uniques, nested lists, dialects, rows, import), and the SQLite import with `--plain-keys`: all pass. Each app built in a job of its own; the longest, `tests/e2e/dialects_ms.roc`, took 437 s with four builds at once |
+| Examples (`scripts/examples.sh`) | `examples/tasks` on SQLite: all 18 checks. `examples/shop` on PostgreSQL over HTTP: all checks |
+| Bundle test (`scripts/bundle_test.sh`) | The steps external, wire, cli, cli-pg, server, examples and docs, one job each with PostgreSQL: all pass |
+| Build budget (05 §14.3) | Within the limits: static_speed 11.8 s, dynamic_speed 38.8 s, dynamic_dev 7.9 s, runtime_one 10.2 s (load 8 to 10) |
+| `budget_pair.sh bytes` against main (`c07f3db`) | `.text + .rodata + .data.rel.ro`: static_speed 0, dynamic_speed +80 (`.text`), runtime_one 0; dynamic_dev's file +2,128 bytes (0.02 %). Within 0.5 % |
+
+### 13.5 Left open
+
+- Fork issue 18 (`checked()` or `Str.inspect(q.to_sql())` of a statement that captures a key of a nominal row crashes `roc check`) still reproduces with the hand-written parser of R532; the guide's note in `setup.md` stays.
+- Fork issue 19: when the compiler is fixed, `parser_for` of `Sql.KeyOf` may be derived again (R532).

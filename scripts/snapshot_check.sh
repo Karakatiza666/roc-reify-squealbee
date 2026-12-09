@@ -119,7 +119,7 @@ build_tool() {
 		fail "the tool does not build"
 	}
 }
-sed -i -e 's/^\tProject : { id : I64, name : Str }$/\tProject : { id : I64, name : Str, note ?: Str }/' -e 's/^\tNewProject : { name : Str }$/\tNewProject : { name : Str, note ?: Str }/' "$tool/examples/tasks/Tasks.roc"
+sed -i -e 's/^\tProject := { id : Sql.Key(Tasks.Project), name : Str }.{$/\tProject := { id : Sql.Key(Tasks.Project), name : Str, note ?: Str }.{/' -e 's/^\tNewProject : { name : Str }$/\tNewProject : { name : Str, note ?: Str }/' "$tool/examples/tasks/Tasks.roc"
 grep -q 'note ?: Str' "$tool/examples/tasks/Tasks.roc" || fail "could not change the schema (examples/tasks/Tasks.roc changed?)"
 build_tool
 run check0.log check && { cat "$tool/check0.log"; fail "check passed a schema change with no file"; }
