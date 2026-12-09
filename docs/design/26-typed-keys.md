@@ -509,3 +509,22 @@ Each package change was taken back in a copy of `src/` (`.tmp/mutant26/`), and t
 | R515: `identity` takes `Code(row -> I64)` again | The same control | Type errors at each `identity` on a key |
 | R515: the check of the identity's type made `and` (no refusal of a text key) | `tests/must-not-compile/key_identity_text.roc` | Compiles: the harness fails it |
 | R514: the `Sql.KeyOf` arm of `element_ok` | `tests/must-compile/key_nested_list.roc` | Fails: "the column type Sql.KeyOf in a nested list has no form yet" |
+
+### 13.4 Gates
+
+On the last commit of the code (the parser of R532), on this machine, each job capped.
+
+| Gate | Result |
+| --- | --- |
+| `scripts/all_tests.sh` | Every part passes, one job each: core, apps, mnc (329 cases), drivers, e2e, e2e-server, e2e-uniques, e2e-dialects, docs-snippets, docs-snapshot, docs-migrate-tool. Before R532 docs-migrate-tool failed (F-26.41) |
+| Data suites | PostgreSQL 15.18: smoke, differential 293 checks, schema 38, writes 51, external plugins 12. SQLite 3.37.2: differential 266, schema 33, writes 48, plugins 17. System SQLite 3.46.1: differential 266, schema 33, writes 48, plugins 17. DuckDB 2.0.1: smoke in both modes, differential 284, schema 35, writes 50. MySQL 8.4.13: smoke, differential 273, schema 39, writes 28. SQL Server 2022: smoke, differential 268, schema 37, writes 43. 0 failed |
+| End-to-end | `scripts/e2e.sh` on SQLite 3.37.2, the system SQLite, PostgreSQL 15 (cli, server, http, race, numeric, arrays, rows, import), DuckDB, MySQL and SQL Server (transactions, migrations, uniques, nested lists, dialects, rows, import), and the SQLite import with `--plain-keys`: all pass. Each app built in a job of its own; the longest, `tests/e2e/dialects_ms.roc`, took 437 s with four builds at once |
+| Examples (`scripts/examples.sh`) | `examples/tasks` on SQLite: all 18 checks. `examples/shop` on PostgreSQL over HTTP: all checks |
+| Bundle test (`scripts/bundle_test.sh`) | The steps external, wire, cli, cli-pg, server, examples and docs, one job each with PostgreSQL: all pass |
+| Build budget (05 §14.3) | Within the limits: static_speed 11.8 s, dynamic_speed 38.8 s, dynamic_dev 7.9 s, runtime_one 10.2 s (load 8 to 10) |
+| `budget_pair.sh bytes` against main (`c07f3db`) | `.text + .rodata + .data.rel.ro`: static_speed 0, dynamic_speed +80 (`.text`), runtime_one 0; dynamic_dev's file +2,128 bytes (0.02 %). Within 0.5 % |
+
+### 13.5 Left open
+
+- Fork issue 18 (`checked()` or `Str.inspect(q.to_sql())` of a statement that captures a key of a nominal row crashes `roc check`) still reproduces with the hand-written parser of R532; the guide's note in `setup.md` stays.
+- Fork issue 19: when the compiler is fixed, `parser_for` of `Sql.KeyOf` may be derived again (R532).
