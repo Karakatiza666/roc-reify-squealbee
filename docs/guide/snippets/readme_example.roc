@@ -8,9 +8,15 @@ import sql.Postgres
 # A function's type annotation is optional: the commented one can be left out.
 Pg : Postgres.Db({})
 
-Author : { id : I64, name : Str }
+# Each row names itself in its key, so `p.author == a.id` is checked: an
+# author's key is never a post's. `parser_for : _` lets a read return the row.
+Author := { id : Sql.Key(Author), name : Str }.{
+	parser_for : _
+}
 
-Post : { id : I64, author : I64, title : Str, score : I32 }
+Post := { id : Sql.Key(Post), author : Sql.Key(Author), title : Str, score : I32 }.{
+	parser_for : _
+}
 
 authors : Sql.Table(Pg, Author)
 authors = Sql.table("authors")

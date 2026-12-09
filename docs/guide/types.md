@@ -30,6 +30,153 @@ On MySQL and SQL Server a text column has a binary collation (`utf8mb4_0900_bin`
 
 Refused on every dialect: `U64`, `I128`, `U128`, records, tuples, unions with payloads, nested nullables, and lists of the other types (a list of `I8` to `U32` or of a tag union: its items' range or names would not be checked). The message names the type to use.
 
+## Typed keys
+
+A key column can carry the row it belongs to: `Sql.Key(Author)` is the key of an author, never of a post. Then `p.author == a.id` is checked by the type checker, and so is every insert, filter and join through a key: a key of the wrong table is a type error at the line, and a `references` to the wrong table stops the build at `done()` with both key types named.
+
+<!-- snippet: docs/guide/snippets/keys.roc#rows -->
+```roc
+## A nominal row (`:=`) names itself in its key. `Sql.Key(Author)` is
+## stored as an `I64`; `Sql.KeyOf(Country, Str)` is a key stored as text.
+## A foreign key has the type of the key it references, also to the row's
+## own table (`mentor`).
+Country := { code : Sql.KeyOf(Country, Str), name : Str }.{
+	parser_for : _
+}
+
+Author := { id : Sql.Key(Author), name : Str, country : Sql.KeyOf(Country, Str), mentor : Try(Sql.Key(Author), [Null]) }.{
+	parser_for : _
+}
+
+Post := { id : Sql.Key(Post), author : Sql.Key(Author), title : Str, score : I32 }.{
+	parser_for : _
+}
+
+countries : Sql.Table(Pg, Country)
+countries = Sql.table("countries")
+
+authors : Sql.Table(Pg, Author)
+authors = Sql.table("authors")
+
+posts : Sql.Table(Pg, Post)
+posts = Sql.table("posts")
+
+## `identity` takes a `Sql.Key`; `references` checks that both sides are
+## keys of one row.
+schema : List(Sql.Defined(Pg))
+schema = [
+	countries.define().primary_key(|c| c.code).done(),
+	authors.define().identity(|a| a.id).references(|a| a.country, countries, |c| c.code, Restrict).references(|a| a.mentor, authors, |m| m.id, SetNull).done(),
+	posts.define().identity(|p| p.id).references(|p| p.author, authors, |a| a.id, Cascade).done(),
+]
+
+```
+
+| Item | What it is |
+| --- | --- |
+| `Sql.Key(Row)` | A key stored as an `I64` (`BIGINT`); the common form. `Row` is the row's type |
+| `Sql.KeyOf(Row, Str)` | A key stored as another type: `Str`, `I32`, `Sql.Uuid`. The column type is the storage type's |
+| The row | A nominal row (`Author := { .. }`), so it can name itself in its key. `.{ parser_for : _ }` lets a read return it; add `is_eq : _` to compare rows in tests |
+| The SQL | The same text as a plain column: the same column type, the same placeholder (`$1::BIGINT`) |
+| `identity` | Takes a `Sql.Key(Row)` or an `I64`; another type stops the build at `done()` |
+| `==`, `<`, `>`, `sort_by` | On two keys of one row type, in a lambda and in Roc |
+
+<!-- snippet: docs/guide/snippets/keys.roc#queries -->
+```roc
+## The queries do not change. `p.author == a.id` compiles; `p.id == a.id`
+## is a type error (`Sql.Key(Post)` is not `Sql.Key(Author)`).
+titles : Sql.Prepared(Pg, List({ title : Str, by : Str }))
+titles = Sql.from(posts).join(authors, |p, a| p.author == a.id).select(|(p, a)| { title: p.title, by: a.name }).ready()
+
+## A key from outside the program (an HTTP path, a form) is made with
+## `Sql.Key.of`; `k.value()` gives the stored value back.
+post_of_path : Str -> Try(Sql.Key(Post), [BadId])
+post_of_path = |text| I64.from_str(text).map_ok(Sql.Key.of).map_err(|_| BadId)
+
+post : Sql.Key(Post) -> Sql.Prepared(Pg, Try(Post, [NotFound]))
+post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
+
+## A literal key in a lambda: `Sql.Key.of(1)`, never a bare `1`.
+first_posts : Sql.Prepared(Pg, List(Post))
+first_posts = Sql.from(posts).filter(|p| p.author == Sql.Key.of(1)).ready()
+
+## The generated key of an insert is typed.
+add : Sql.Key(Author), Str -> Sql.Prepared(Pg, Sql.Key(Post))
+add = |who, title| Sql.insert_new(posts, { author: who, title, score: 0 }).returning_one(|p| p.id).ready()
+
+expect post_of_path("12").map_ok(|k| k.value()) == Ok(12)
+expect post_of_path("x").is_err()
+```
+
+A key is not a number: a bare `1` against a key is a type error. Write `Sql.Key.of(1)` in a lambda, `Sql.Key.of(n)` for a value from outside, and `k.value()` for the stored value. A key in JSON is its stored value, both ways.
+
+Change one table and the foreign keys to it at a time, starting with the tables that nothing references: a typed key against a plain column is a type error (`tests/must-not-compile/key_against_plain.roc`), which shows each place to change.
+
+Not caught: two foreign keys of one row to the same table swapped (`p.author` for `p.editor`), and a key of the right table with the wrong value. They have the same type.
+
+A captured key stored as a `Sql.Uuid` (`Sql.KeyOf(Device, Sql.Uuid)`) is refused by the compiler ("a value of an opaque type inside a captured nominal value"). Capture the `Sql.Uuid` and write `Sql.KeyOf.of(raw)` in the lambda, or capture the whole row.
+
+### Composite keys
+
+<!-- snippet: docs/guide/snippets/keys.roc#composite -->
+```roc
+## A composite key has no key type of its own: it is several columns. Each
+## column that is a key of a parent is a `Sql.Key` of that parent, and
+## `references` checks the columns pair by pair, so a line of the wrong
+## order table stops the build.
+Order := { id : Sql.Key(Order), note : Str }.{
+	parser_for : _
+}
+
+Line := { order : Sql.Key(Order), line : I32, sku : Str }.{
+	parser_for : _
+}
+
+Refund := { order : Sql.Key(Order), line : I32, amount : I64 }.{
+	parser_for : _
+}
+
+orders : Sql.Table(Pg, Order)
+orders = Sql.table("orders")
+
+lines : Sql.Table(Pg, Line)
+lines = Sql.table("lines")
+
+refunds : Sql.Table(Pg, Refund)
+refunds = Sql.table("refunds")
+
+order_schema : List(Sql.Defined(Pg))
+order_schema = [
+	orders.define().identity(|o| o.id).done(),
+	lines.define().primary_key(|l| (l.order, l.line)).references(|l| l.order, orders, |o| o.id, Cascade).done(),
+	refunds.define().primary_key(|r| (r.order, r.line)).references(|r| (r.order, r.line), lines, |l| (l.order, l.line), Cascade).done(),
+]
+
+```
+
+### When an alias row is fine
+
+<!-- snippet: docs/guide/snippets/keys.roc#alias -->
+```roc
+## An alias row is fine for a table that no key points to and whose own key
+## nothing compares: a log, a join table. Its foreign keys can still be
+## typed. A marker type (`Tags := []`) names a table whose rows stay aliases.
+Visit : { post : Sql.Key(Post), at : Sql.Timestamp }
+
+visits : Sql.Table(Pg, Visit)
+visits = Sql.table("visits")
+
+Tags := []
+
+Tag : { id : Sql.Key(Tags), label : Str }
+
+tags : Sql.Table(Pg, Tag)
+tags = Sql.table("tags")
+
+```
+
+A function written for an open record (`{ score : I32, ..r } -> Bool`) takes a nominal row too, in Roc and in a lambda. A function annotated with the row's record type (`{ id : I64, .. } -> Bool`) does not: annotate it with the row (`Post -> Bool`).
+
 ## What differs between dialects
 
 | Item | Where | What happens | What to do |

@@ -129,6 +129,7 @@ On basic-webserver, see [basic-webserver](basic-webserver.md).
 | Write | Not | Why |
 | --- | --- | --- |
 | `{ owner: owner }` | `{ owner }` | This compiler reads a one-field record that names only the field (`{ owner }`) as a block that returns `owner`, not as a record (fork issue [Karakatiza666/roc#14](https://github.com/Karakatiza666/roc/issues/14)). A record with two or more fields can use the short form: `{ user, database }` |
+| `checked()`, or `to_sql()` read in a match, of a statement that captures a typed key | `Str.inspect(q.checked())` | With nominal rows, the compiler can crash (a segmentation fault in `boxy_lowering`) on a program that calls `checked()` or `Str.inspect(q.to_sql())` on such a statement (fork issue [Karakatiza666/roc#18](https://github.com/Karakatiza666/roc/issues/18)). `conn.run!(q)` is not affected. If `roc check` crashes, read the steps in a `match` (`Ok(steps) => ..`) |
 | `.map_err(\|e\| Db(e))` | `.map_err(Db)` | A tag is not a function on this compiler |
 | `conn.run!(p)?` in `main!` | `conn.run!(p) ? \|e\| Db(e)` | Since 0.0.2 every function that can fail with a `Sql.Error` gives it tagged, `[Db(Sql.Error)]`, so `?` joins it to the other errors of `main!` as it is ([errors](errors.md#run-time-errors)). Do not tag it again |
 

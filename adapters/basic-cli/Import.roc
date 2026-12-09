@@ -9,7 +9,11 @@ import sql.Dialect
 ##
 ## The module has, per table, a row type and a `define()` chain, and for a
 ## table with a column that the database fills other than an identity `id`
-## an insert type and its target (25 §4.4, 03 R509); per enum a tag union (labels that are tag names) or an opaque
+## an insert type and its target (25 §4.4, 03 R509). With typed keys (26
+## R526, the default), a table whose primary key is one column of an
+## integer, text or UUID type has a nominal row whose key names it
+## (`Sql.Key(Schema.People)`), and each foreign key column has the type of
+## the column it references; per enum a tag union (labels that are tag names) or an opaque
 ## `Str`; per domain over a type of the package a wrapper type; and the
 ## `Postgres.native_types` plugin with the types. What it cannot write is
 ## in `unwritten`, one line per item.
@@ -214,9 +218,15 @@ Import :: [].{
 	is_ident = |s| ident_ok(s)
 
 	## The Roc module `module_name` for the catalog (read from the schemas
-	## `schemas`) of the dialect of `profile`, and what it could not write.
+	## `schemas`) of the dialect of `profile`, and what it could not write,
+	## with typed keys (26 R526).
 	module_text : Import.Profile, Str, List(Str), Import.Catalog -> { text : Str, unwritten : List(Str) }
-	module_text = |profile, module_name, schemas, cat| {
+	module_text = |profile, module_name, schemas, cat| Import.module_text_with(profile, module_name, schemas, cat, { typed_keys: Bool.True })
+
+	## As `module_text`; with `typed_keys` false, every row is an alias and
+	## every key column has its plain type (`--plain-keys`, 0.0.4's output).
+	module_text_with : Import.Profile, Str, List(Str), Import.Catalog, { typed_keys : Bool } -> { text : Str, unwritten : List(Str) }
+	module_text_with = |profile, module_name, schemas, cat, opts| {
 		scalar = profile.scalar
 		var $notes = []
 		var $types = []
@@ -285,10 +295,72 @@ Import :: [].{
 				$written = $written.append({ table: t, value, row })
 			}
 		}
+
+		# Typed keys (26 R526): the one-column primary key of each table, of a
+		# type a key may have, is a key of its row, unless it is also a
+		# one-column foreign key (it then has the type of the key it
+		# references); then each foreign key column takes the type of the
+		# column it references, to a fixed point (a chain of keys).
+		written = $written
+		var $keyed = []
+		if opts.typed_keys {
+			for w in written {
+				t = w.table
+				match t.keys.find_first(|k| k.kind == "p") {
+					Ok(k) =>
+						match k.columns {
+							[one] =>
+								match t.columns.find_first(|c| c.name == one) {
+									Ok(c) => {
+										base = column_of(profile, $types, t, c).0.roc
+										also_foreign = t.keys.any(|f| f.kind == "f" and f.columns == [one])
+										if c.kind == "b" and key_storage.contains(base) and !also_foreign {
+											row_ref = "${module_name}.${w.row}"
+											roc = if (base == "I64") "Sql.Key(${row_ref})" else "Sql.KeyOf(${row_ref}, ${base})"
+											$keyed = $keyed.append({ schema: t.schema, table: t.name, column: one, roc, base, own: Bool.True })
+										}
+									}
+									Err(_) => {}
+								}
+							_ => {}
+						}
+					Err(_) => {}
+				}
+			}
+			var $round = 0
+			var $grew = Bool.True
+			while $grew and $round <= written.len() {
+				$grew = Bool.False
+				for w in written {
+					t = w.table
+					for k in t.keys {
+						if k.kind == "f" and k.columns.len() == k.ref_columns.len() {
+							for (i, col) in k.columns.map_with_index(|c, i| (i, c)) {
+								ref_col = k.ref_columns.get(i) ?? ""
+								mine = $keyed.any(|x| x.schema == t.schema and x.table == t.name and x.column == col)
+								base = match t.columns.find_first(|c| c.name == col) {
+									Ok(c) => column_of(profile, $types, t, c).0.roc
+									Err(_) => ""
+								}
+								match $keyed.find_first(|x| x.schema == k.ref_schema and x.table == k.ref_table and x.column == ref_col) {
+									Ok(x) if !mine and x.base == base => {
+										$keyed = $keyed.append({ schema: t.schema, table: t.name, column: col, roc: x.roc, base, own: Bool.False })
+										$grew = Bool.True
+									}
+									_ => {}
+								}
+							}
+						}
+					}
+				}
+				$round = $round + 1
+			}
+		}
+		keyed = $keyed
 		var $blocks = []
 		var $rows = []
 		var $defs = []
-		for w in $written {
+		for w in written {
 			t = w.table
 			name = shown_table(t)
 			var $row_fields = []
@@ -310,7 +382,9 @@ Import :: [].{
 				Err(_) => Bool.False
 			}
 			for c in t.columns {
-				(m, consumed) = column_of(profile, $types, t, c)
+				(m0, consumed) = column_of(profile, $types, t, c)
+				m = typed_column(keyed, t, c, m0)
+				is_key = m.roc != m0.roc
 				if consumed != "" {
 					$used_checks = $used_checks.append(consumed)
 				}
@@ -327,8 +401,11 @@ Import :: [].{
 					if c.default == "" {
 						Err(None)
 					} else {
-						match default_code(c.default, m.roc, $types) {
-							Ok(code) => Ok(if (c.not_null) code else "Ok(${code})")
+						match default_code(c.default, m0.roc, $types) {
+							Ok(code0) => {
+								code = if (is_key) "Sql.KeyOf.of(${code0})" else code0
+								Ok(if (c.not_null) code else "Ok(${code})")
+							}
 							Err(_) => {
 								$notes = $notes.append("${name}.${c.name}: the default ${c.default} is not a literal; not written")
 								Err(None)
@@ -379,7 +456,7 @@ Import :: [].{
 						}
 					}
 					"f" => {
-						target = $written.find_first(|x| x.table.schema == k.ref_schema and x.table.name == k.ref_table)
+						target = written.find_first(|x| x.table.schema == k.ref_schema and x.table.name == k.ref_table)
 						types_of = |pairs, cols| cols.map(|c| pairs.find_first(|(n, _)| n == c).map_ok(|(_, ty)| ty) ?? "")
 						action = action_of(k.on_delete)
 						fk = key_shown("the foreign key", k)
@@ -389,7 +466,7 @@ Import :: [].{
 								$notes = $notes.append("${name}: ${fk} references ${ref_shown}, a table not written; not written")
 							}
 							Ok(x) => {
-								theirs = x.table.columns.map(|c| (c.name, column_of(profile, $types, x.table, c).0.roc))
+								theirs = x.table.columns.map(|c| (c.name, typed_column(keyed, x.table, c, column_of(profile, $types, x.table, c).0).roc))
 								if types_of(roc_of, k.columns) != types_of(theirs, k.ref_columns) {
 									$notes = $notes.append("${name}: ${fk}: its columns and the referenced columns have different Roc types; not written")
 								} else {
@@ -428,7 +505,13 @@ Import :: [].{
 			}
 			handle = if (t.current) "Sql.table(\"${t.name}\")" else "Sql.table_in(\"${t.schema}\", \"${t.name}\")"
 			table_block = "\t${w.value} : Sql.Table(${module_name}.Db, ${module_name}.${w.row})\n\t${w.value} = ${handle}\n"
-			row_block = "\t## A row of ${name}.\n\t${w.row} : { ${Str.join_with($row_fields, ", ")} }\n"
+			own_key = keyed.any(|x| x.own and x.schema == t.schema and x.table == t.name)
+			row_block =
+				if own_key {
+					"\t## A row of ${name}.\n\t${w.row} := { ${Str.join_with($row_fields, ", ")} }.{\n\t\tparser_for : _\n\t}\n"
+				} else {
+					"\t## A row of ${name}.\n\t${w.row} : { ${Str.join_with($row_fields, ", ")} }\n"
+				}
 			if $made {
 				# An insert type and its target: the columns that the database
 				# fills may be left out (25 §4.4, 03 R509).
@@ -610,6 +693,17 @@ squeezed = |text| {
 	bytes = text.with_ascii_lowercased().trim().drop_prefix("check").to_utf8()
 	kept = bytes.keep_if(|b| !([' ', '"', '`', '[', ']', '(', ')'].contains(b)))
 	Str.from_utf8(kept) ?? text
+}
+
+## The stored types a typed key may have (26 R526).
+key_storage : List(Str)
+key_storage = ["I64", "I32", "I16", "Str", "Sql.Uuid"]
+
+## The Roc type of the column `c` of `t`: its key type (`keyed`), or `m`.
+typed_column : List({ schema : Str, table : Str, column : Str, roc : Str, base : Str, own : Bool }), Import.Table, Import.Column, Import.Mapped -> Import.Mapped
+typed_column = |keyed, t, c, m| match keyed.find_first(|x| x.schema == t.schema and x.table == t.name and x.column == c.name) {
+	Ok(x) => { ..m, roc: x.roc }
+	Err(_) => m
 }
 
 ## The Roc code of a literal default for a column of the Roc type `roc`.

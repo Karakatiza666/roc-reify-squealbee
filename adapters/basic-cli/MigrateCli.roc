@@ -33,7 +33,7 @@ import MsImport
 ## | `squash NAME` | One file in the place of all of them, planned from an empty database, whose header names the files it replaces; removes those files and writes the module again |
 ## | `up ARGS..` | Connects with `connect!(ARGS)`, applies the files the database does not have, then compares the database with the schema (`verify!`) |
 ## | `verify ARGS..` | Connects and compares, and applies nothing |
-## | `import NAME ARGS..` (`--schema S`, repeatable; not on SQLite) | Reads the catalog of the session's schema and of each `S` (every dialect, 03 R412), and writes the Roc module `NAME` (a path such as `Schema.roc`, which must not exist): per table a row type, an insert type and a `define()` chain; per enum and domain a type and `Postgres.native_types` (MySQL: `Mysql.enum_type`). What it cannot write is listed at the top of the module and printed |
+## | `import NAME ARGS..` (`--schema S`, repeatable; not on SQLite; `--plain-keys`) | Reads the catalog of the session's schema and of each `S` (every dialect, 03 R412), and writes the Roc module `NAME` (a path such as `Schema.roc`, which must not exist): per table a row type, an insert type and a `define()` chain; per enum and domain a type and `Postgres.native_types` (MySQL: `Mysql.enum_type`). A table with a one-column primary key has a nominal row whose key names it (`Sql.Key(Schema.People)`), and its foreign keys that type (26 R526); `--plain-keys` writes alias rows and plain key columns. What it cannot write is listed at the top of the module and printed |
 ## | `adopt NAME ARGS..` (`--accept-drift`) | Records the file `<folder>/migrations/NAME.sql` in the history without running it (`conn.adopt!`), after `verify!` finds the database equal to the schema; with drift it prints it and refuses, unless `--accept-drift` |
 ##
 ## The module (`module_file`, such as `Migrations.roc`) is written by the tool:
@@ -153,7 +153,11 @@ MigrateCli :: [].{
 	## what it could not write (also listed at its top), and how many
 	## tables, enums and domains it read.
 	import_module : Str, Str, List(Str), List(List(Dialect.Row)) -> Try({ text : Str, unwritten : List(Str), tables : U64, enums : U64, domains : U64 }, Str)
-	import_module = |dialect, module_name, schemas, replies| {
+	import_module = |dialect, module_name, schemas, replies| MigrateCli.import_module_with(dialect, module_name, schemas, replies, { typed_keys: Bool.True })
+
+	## As `import_module`; `typed_keys` false is `--plain-keys` (26 R526).
+	import_module_with : Str, Str, List(Str), List(List(Dialect.Row)), { typed_keys : Bool } -> Try({ text : Str, unwritten : List(Str), tables : U64, enums : U64, domains : U64 }, Str)
+	import_module_with = |dialect, module_name, schemas, replies, opts| {
 		(profile, catalog) = match dialect {
 			"postgres" => (PgImport.profile, PgImport.read(replies))
 			"sqlite" => (SqliteImport.profile, SqliteImport.read(schemas, replies)?)
@@ -162,7 +166,7 @@ MigrateCli :: [].{
 			"mssql" => (MsImport.profile, MsImport.read(schemas, replies)?)
 			_ => return Err("`import` has no catalog reader for the dialect ${dialect}")
 		}
-		out = Import.module_text(profile, module_name, schemas, catalog)
+		out = Import.module_text_with(profile, module_name, schemas, catalog, opts)
 		Ok({ text: out.text, unwritten: out.unwritten, tables: catalog.tables.len(), enums: catalog.enums.len(), domains: catalog.domains.len() })
 	}
 
@@ -183,7 +187,7 @@ MigrateCli :: [].{
 Options : { mode : [KeepData, DropData], renames : List((Str, Str, Str)), tables : List((Str, Str)) }
 
 usage : Str
-usage = "usage: plan NAME [--drop] [--rename table.from=to].. [--rename-table old=new].. | check | files | squash NAME | up [ARGS].. | verify [ARGS].. | import MODULE.roc [--schema S].. [ARGS].. | adopt NAME [--accept-drift] [ARGS].."
+usage = "usage: plan NAME [--drop] [--rename table.from=to].. [--rename-table old=new].. | check | files | squash NAME | up [ARGS].. | verify [ARGS].. | import MODULE.roc [--schema S].. [--plain-keys] [ARGS].. | adopt NAME [--accept-drift] [ARGS].."
 
 ## Writes the next file, the new snapshot and the module.
 plan! : MigrateCli.Tool(Sql.Db(d, c)), Str, Options => Try({}, Str) where [d.Sql.Dialect]
@@ -324,7 +328,8 @@ import! = |tool, path, rest| {
 	D : d
 	dialect = D.sql_config({}).spec().name
 	module_name = MigrateCli.module_name_of(path)?
-	(schemas, args) = schema_options(rest)?
+	plain = rest.contains("--plain-keys")
+	(schemas, args) = schema_options(rest.drop_if(|a| a == "--plain-keys"))?
 	requests = MigrateCli.import_requests(dialect, schemas)?
 	if Path.unix(path).exists!().map_err(Str.inspect)? {
 		return Err("${path} exists: `import` writes a new module; remove it or name another")
@@ -345,7 +350,7 @@ import! = |tool, path, rest| {
 		}
 	}
 	conn.close!()
-	out = MigrateCli.import_module(dialect, module_name, schemas, $replies)?
+	out = MigrateCli.import_module_with(dialect, module_name, schemas, $replies, { typed_keys: !plain })?
 	write!(path, out.text)?
 	for n in out.unwritten {
 		say!("not written: ${n}")?
