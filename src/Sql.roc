@@ -997,7 +997,20 @@ Sql :: {}.{
 		## A captured key binds as its stored value; a result column decodes
 		## as one.
 		encoder_for : _
-		parser_for : _
+
+		## Written by hand, not derived: with the derived parser, a build of
+		## an app that reads a row whose own key names it and that has another
+		## key crashes the compiler (26 F-26.41).
+		parser_for : encoding -> (state -> Try({ value : Sql.KeyOf(t, k), rest : state }, err))
+			where [k.parser_for : encoding -> (state -> Try({ value : k, rest : state }, err))]
+		parser_for = |encoding| {
+			K : k
+			inner = K.parser_for(encoding)
+			|state| {
+				r = inner(state)?
+				Ok({ value: KeyOf.(r.value), rest: r.rest })
+			}
+		}
 	}
 
 	## A key stored as an `I64`, the common form (26 R521).

@@ -1052,12 +1052,12 @@ Design 25 (option O4) with the answers of the user in 25 §10.1; built in 25 §1
 
 ## Typed keys (2026-12-09, 26)
 
-Design 26 with the answers of the user in 26 §10.1 (each recommendation accepted); R511, R512 and R518 as amended by R521 and R526 (26 §12.8); built in 26 §13.
+Design 26 with the answers of the user in 26 §10.1 (each recommendation accepted); R511, R512 and R518 as amended by R521 and R526 (26 §12.8), and R512 by R532; built in 26 §13.
 
 | # | Question | Decision | Reason |
 | --- | --- | --- | --- |
 | R511 | The typed key (amended by R521) | A nominal key over the storage type, with the table's type as a phantom parameter; opt-in per table | 26 F-26.5, F-26.8, F-26.9; the other candidates fail (26 §3.1) |
-| R512 | Its methods | Hand-written `is_eq`, `is_lt`, `is_lte`, `is_gt`, `is_gte`, `to_hash` and `order_relative_to` (R528) with `where` on the storage type; `to_inspect` (the stored value's text); derived `encoder_for`, `parser_for`; `of`, `value`. No `from_numeral`: `Sql.Key.of(1)` | 26 F-26.3, F-26.6, F-26.15 |
+| R512 | Its methods | Hand-written `is_eq`, `is_lt`, `is_lte`, `is_gt`, `is_gte`, `to_hash` and `order_relative_to` (R528) with `where` on the storage type; `to_inspect` (the stored value's text); derived `encoder_for`, a hand-written `parser_for` (R532); `of`, `value`. No `from_numeral`: `Sql.Key.of(1)` | 26 F-26.3, F-26.6, F-26.15 |
 | R513 | Nominal, not opaque | `:=`: the translator and the schema read a key as its storage type with no registration | 26 §3.2 |
 | R514 | Nested lists | A `Sql.KeyOf` is an element when its storage type is (`Translate.element_ok`) | 26 F-26.10 |
 | R515 | `identity` | `Code(row -> k)`; `done()` refuses a column that is not an `I64` or a `Sql.KeyOf(_, I64)`, nullable included, and names its type | 26 F-26.12; `tests/must-not-compile/key_identity_text`, `key_identity_nullable` |
@@ -1077,3 +1077,4 @@ Design 26 with the answers of the user in 26 §10.1 (each recommendation accepte
 | R529 | Insert types of nominal rows | The type compare of R523 is also rule 1 of 05 §4.2 (`into()` and `insert_type`): an insert type with a key of the row's own table equals the row's field | 26 F-26.33 |
 | R530 | Which rows the import tool makes nominal | A table whose primary key is one column of `I64`, `I32`, `I16`, `Str` or `Sql.Uuid` (an engine type, not an enum or a domain) gets a nominal row with `parser_for : _` and `Sql.Key(Schema.Row)` (`Sql.KeyOf(Schema.Row, k)` for the others); a primary key that is also a one-column foreign key takes the referenced key's type, and its row stays an alias. Each foreign key column takes the type of the column it references, to a fixed point (a chain of keys through composite keys). A composite key, or no primary key: an alias row with typed foreign key columns. A literal default of a key column is `Sql.KeyOf.of(..)` | 26 F-26.36; a row is nominal only where something names it |
 | R531 | Fork issue 18 (a compiler crash with a captured key of a self-naming nominal row) | Filed (Karakatiza666/roc#18). No package change: `conn.run!` is not affected. The guide's snippets read `to_sql()` in a `match`, and `setup.md` names the crash under "Notes on this compiler" | 26 F-26.34 |
+| R532 | `parser_for` of `Sql.KeyOf` | Written by hand: the parser of the stored type, its value wrapped; `encoder_for` stays derived. It amends R512 | 26 F-26.41: the derived parser crashes `roc build` of an app that reads a row with its own key and a key of another row (fork issue Karakatiza666/roc#19) |

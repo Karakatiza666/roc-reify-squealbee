@@ -466,7 +466,7 @@ add = |who, t| Sql.insert_new(posts, { author: who, title: t }).returning_one(|p
 
 ## 13. Implementation findings
 
-Built on the pin `nightly-reify-2026-11-30-dcc7c46`, on main at `c07f3db`, with the answers of §10.1: R511 to R527 as amended by §12.8, and R528 to R531 from what the build found (03).
+Built on the pin `nightly-reify-2026-11-30-dcc7c46`, on main at `c07f3db`, with the answers of §10.1: R511 to R527 as amended by §12.8, and R528 to R532 from what the build found (03).
 
 ### 13.1 What was built
 
@@ -496,6 +496,7 @@ Built on the pin `nightly-reify-2026-11-30-dcc7c46`, on main at `c07f3db`, with 
 | F-26.38 | Nominal rows through the package (kp14): `Table.into()` with an annotated insert type and `insert_type`, `ready_paged`, a `Dynamic` statement with a clause and a sort key, a group keyed by a text key with aggregates over the group's nominal rows, a join whose result holds the whole other row, a nested list of keys sorted by the key (decoded back from the reply), and a key in JSON both ways (`{"code":"fr","id":7}`): each builds, and each SQL text is the plain-column text |
 | F-26.39 | The composite foreign key of §10.1: `(r.order, r.line)` to `(l.order, l.line)` with `order` a `Sql.Key(Order)` on both sides builds; with the refund's `order` a `Sql.Key(Author)`, `done()` stops: "the foreign key column `order` has the type Sql.Key(Author), and the column `order` of `lines` it references has the type Sql.Key(Order)" |
 | F-26.40 | `p.id > Sql.Key.of(3)` is written `(3 < "t1"."id")`: the translator puts the literal first, as for plain columns. A number literal against a key is the type error "This number is being used where a non-number type is needed" |
+| F-26.41 | `roc build` crashed (SIGSEGV in `post-check monotype`) on every example app after K4: the derived `parser_for` of a nominal row whose own key names it and that has a key of another row (`Task := { id : Sql.Key(Task), project : Sql.Key(Project), .. }`) breaks the build of any app that reads that row whole. `roc check` and `roc test` pass, so the checks of all_tests did not see it; the migration tool's build in the docs-migrate-tool part did. A package-free repro is fork issue Karakatiza666/roc#19. With `parser_for` of `Sql.KeyOf` written by hand (the stored value's parser, wrapped) every probe and the four example apps build (R532). Fork issue 18 (`checked()`, `boxy_lowering`) is not fixed by it |
 
 ### 13.3 Revert checks
 
