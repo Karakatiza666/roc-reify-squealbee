@@ -1,6 +1,6 @@
 # 26. Typed keys and foreign keys
 
-Status: design, written by the design agent on 2026-12-09 at `3af56b0` (release 0.0.4). Not built. Decisions R511 to R520 are proposed in §9. The prototypes are in `docs/design/26-prototypes/` (§11).
+Status: design, written by the design agent on 2026-12-09 at `3af56b0` (release 0.0.4). Not built. Decisions R511 to R520 are proposed in §9. The prototypes are in `docs/design/26-prototypes/` (§11). Second round the same day (§12): a key named after the row, `Sql.Key(Author)`, at the user's request. §12.7 changes the recommendation: nominal rows with `Sql.Key(Row)`, R521 to R527; they amend R511, R512 and R518.
 
 Binding input: the user's question. "I am not sure if reading rows with a Link abstraction is a clean solution or trying to shoehorn SurrealDB capability into other dialects, but I would like stronger typing and everything that comes with it."
 
@@ -278,9 +278,13 @@ A table and the foreign keys to it change together: a typed key against a plain 
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| Q-26.1 | Build `Sql.Key` (R511), with navigation and read rows left out (R517)? | Yes. The typing is the gain; navigation is SurrealDB's model |
-| Q-26.2 | Should the import tool write typed keys by default (R518), or only with a flag? | By default, with `--plain-keys`: the tool writes the schema a new user starts from |
-| Q-26.3 | The marker convention in the guide: the table's name (`Users := []`, rows `User`), and `<Row>Table` from the import tool. Or one rule for both (`UsersTable`)? | The table's name in the guide; `<Row>Table` only where the row alias already has the table's name |
+Updated after the second round (§12).
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| Q-26.1 | Build `Sql.Key(Row)` over nominal rows (R521 to R523), with navigation and read rows left out (R517)? | Yes. It is the user's spelling with the full safety; navigation is SurrealDB's model |
+| Q-26.2 | Accept nominal rows (`Author := { .. }.{ parser_for : _ }`) as the guide's form, in place of markers (§3)? | Yes. The cost is one opt-in line per row, the same as a marker line; the own key is typed and self references work (§12.6) |
+| Q-26.3 | Should the import tool write nominal rows and typed keys by default (R526), or only with a flag? | By default, with `--plain-keys`. (The marker naming question of the first round goes away) |
 | Q-26.4 | Ask the fork to bind a captured nominal over an opaque value (F-26.16)? | Not now: the workaround is one call in the lambda, and a captured row works |
 
 ## 11. Prototypes
@@ -314,3 +318,141 @@ A table and the foreign keys to it change together: a typed key against a plain 
 | kp08_join_helper_user_land | negative, package | Captured column lambda |
 | kp09_five_dialects | positive, package | Join and subqueries on the five dialects |
 | kp10_captured_row_uuid_key | positive, package | A captured row with a UUID key binds |
+
+## 12. Second round: a key named after the row
+
+The user's question: "Can't we derive identity like `Post : { id : Sql.Key(Author)` ? I think the API was nicer in surrealdb?" The wish: `Sql.Key(Author)`, one parameter, the row type itself, no marker and no storage parameter. This section finds the closest form that keeps the safety of §4.1.
+
+### 12.1 Findings
+
+| # | Finding | Prototype |
+| --- | --- | --- |
+| F-26.21 | SurrealDB's shape in SQL: own `id : I64` plain, a foreign key `author : Key(Author)` with the row alias as the phantom. `p.author.is(a)` (the key against a whole row, `Key({ id : I64, ..r }), { id : I64, ..r } -> Bool`) is typed: `p.author.is(t)` with a topic is a type error. In a lambda it inlines to `"t1"."author" = "t2"."id"` | k14, k14n, kp13 |
+| F-26.22 | The holes of that shape compile: `p.author == authors.key(t.id)` (a topic's id through the author table's helper; kp13 writes `JOIN "topics" .. ON "t1"."author" = "t2"."id"`), `a.id == t.id` (two own ids of different tables), and `p.author == Key.of(t.id)` | k14n, kp13 |
+| F-26.23 | With the row alias as the phantom, a foreign key to the row's own table is a recursive alias: `boss : Try(Key(Employee), [Null])` in `Employee` | k15 |
+| F-26.24 | No alias trick gives the own id its row. `Author : AuthorOf(Key(Author))` is a recursive alias (k16b). The row less its id as the phantom (`Key(AuthorData)`, `AuthorData : { name : Str }`) builds, but the phantom is structural: a tag table whose other field is also `name : Str` has the same key type, and `p.author == t.id` compiles (k16 t4). A nominal over the alias (`AuthorRow := Author`, `id : Key(AuthorRow)`) builds: it is a marker with the row inside | k16, k16b |
+| F-26.25 | Nominal rows through the package on 0.0.4: `from`, `filter` on a captured `Key(Author)`, a join, `select` of the whole other row, `insert_new` (rule B) with `returning_one(\|p\| p.id)` typed `Key(Post)`, `Sql.Into` through the remover `\|{ id: _, ..r }\| r`, `update` with `{ ..p, title: t }`, `rows(s)`, decode, and the DDL of primary keys all build, and each SQL text is the plain-column text | kp11b |
+| F-26.26 | The one failure: `references` between nominal rows stops the build: "the foreign key column `author` has the type Key(Author), and the column `id` of `authors` it references has the type Key(Author)". The reflection cuts the cycle at different places: inside `Author`, its own `id` is `Named("Key", [Recursive("Author")], I64)`; from `Post`, `author` is `Named("Key", [Named("Author", [], Record(..))], I64)`. Both are right; `==` on `Code.Ty` sees them differ | kp11, k18 |
+| F-26.27 | A comparison that reads `Recursive(n)` as the `Named(n, ..)` it stands for (the head name of each type argument) finds the two equal, and still tells `Key(Post)` from `Key(Author)` | k19 |
+| F-26.28 | The opt-ins a nominal row needs: `parser_for : _` for every read that returns the row (without it, "A where clause requires the parser_for method"). Not `encoder_for`: a captured whole row binds field by field (kp12b l1). `is_eq : _` only where the program compares rows (tests) [unverified: no prototype needed it] | kp11c, kp12b |
+| F-26.29 | Nominal rows keep the mistakes of §4.1 as type errors: the wrong-table join, an insert value of the wrong table. A plain record is never the row ("A plain record is never the same as a nominal type like Author, even when it has exactly its fields"); a record literal still becomes the row where the type is known (kp12b l1) | kp12, kp12b |
+| F-26.30 | A self-referencing foreign key needs nothing more with nominal rows: `Employee := { .., boss : Try(Key(Employee), [Null]) }`, and a join of `employees` with itself on `e.boss == Ok(b.id)` | kp12b |
+| F-26.31 | One parameter with a default storage type: `Key(row) : KeyOf(row, I64)` over `KeyOf(row, k) := k`. Both forms mix in one schema (`KeyOf(Country, Str)` beside `Key(Author)`), with markers (k17) and with nominal rows (k19) | k17, k19 |
+
+### 12.2 Option S: SurrealDB's shape (own id plain, `Sql.Key(Author)` on foreign keys)
+
+This is what the SurrealDB package does: its rows keep `id : Str`, its foreign keys are `Link(Owner)`, and a typed `Id(row)` comes from the table (`customers.id(..)`).
+
+| Question | Answer |
+| --- | --- |
+| A join | `p.author.is(a)`, the whole row as the argument (F-26.21). `p.author == a.id` is a type error (F-26.2); `p.author == authors.key(a.id)` compiles but is not checked (F-26.22) |
+| Mistakes still compiled | A key built from another table's id (`authors.key(t.id)`), own ids of two tables compared, `Key.of(..)` of any number (F-26.22). Two tables with structurally equal rows (the phantom is an alias) |
+| Self reference | Impossible: recursive alias (F-26.23). SurrealDB has the same rule: "A link to the table of its own row needs a nominal row" |
+| `insert_new`, `returning` | The new row's key is a plain `I64`; a typed one needs `returning_one(\|p\| posts.key(p.id))` (kp13 i1), a call the user must remember |
+| Keys not named `id` | `is` reads `id`. Another name needs a second helper, or the table's `key` with its holes |
+| Noise | None on the rows; `.is(a)` in joins; `table.key(n)` wherever a typed key is made |
+| Verdict | Refused. It types the foreign key but not the key it points at, so a join compares a typed value with an untyped one, and each way to make a key from an id is a hole. SurrealDB can do it because its record ids carry the table at run time (`Id(row) := { table : Str, key : Str }`); an SQL key does not |
+
+### 12.3 Option N: nominal rows, `Sql.Key(Row)`
+
+```roc
+Author := { id : Sql.Key(Author), name : Str }.{ parser_for : _ }
+Post := { id : Sql.Key(Post), author : Sql.Key(Author), title : Str }.{ parser_for : _ }
+```
+
+| Question | Answer |
+| --- | --- |
+| What works today | Every statement kind of kp11b (F-26.25), the mistakes as type errors (F-26.29), self reference (F-26.30) |
+| What breaks | `references` (F-26.26). Fix in the package: compare key types by the head names of their arguments (F-26.27), in `Schema.table`'s foreign key check [source: src/Schema.roc:331]. Size S |
+| The rest of the package change | As §8.2 K1: the type, nested lists of keys (F-26.10), `identity` relaxed (F-26.12). Nothing else for nominal rows |
+| Not run | `Table.into()` with an annotated insert type over a nominal row, `ready_paged`, `dynamic`, aggregates of whole rows, and the import tool's nested types (`Schema.People := ..` inside `Schema :: [].{..}`) [unverified] |
+| Cost for the user | `:=` in place of `:`; `.{ parser_for : _ }` on each row; `is_eq : _` too for rows compared in tests; a function annotated with the row's record type must name the row instead (F-26.29) |
+| Mistakes | All of §4.1, plus own ids of two tables (`a.id == t.id` is a type error: `Key(Author)` against `Key(Topic)`) |
+| Error texts | Name the rows: `{ author: Key(Post), .. }` against `{ author: Key(Author), .. }` (kp12 e2) |
+
+### 12.4 The storage type
+
+| Option | Result |
+| --- | --- |
+| Read it from the row's `id` field at build time | Not possible for the run-time value: `Key(row) := I64` holds an `I64`. A key that holds any storage (`[Int(I64), Text(Str), ..]`) would let `Key.of` of the wrong kind compile, and would need the package to unwrap it in the translator, the binder and the decoder. Refused |
+| A default plus a general form | `Sql.Key(row) : Sql.KeyOf(row, I64)` and `Sql.KeyOf(row, k) := k` (F-26.31). A text key writes `Sql.KeyOf(Country, Str)` on both sides; a mismatch is a type error. Recommended |
+| `I64` only | Natural keys and UUIDs stay plain. Refused: they are common in imported schemas |
+
+### 12.5 The own id of an alias row
+
+| Trick | Result |
+| --- | --- |
+| A row parameterized by its key type | Recursive alias (F-26.24, k16b) |
+| The row less its id as the phantom | Builds, but structural and unsafe (F-26.24 t4) |
+| The table supplies the key | Not possible: a field's type is the row's; a lambda reads `a.id` from the row, not from the table |
+| The marker hidden behind the table | The marker must be a type that the row can name. A nominal over the row (`AuthorRow := Author`) is a marker with more text (F-26.24 t3) |
+| Verdict | An alias row cannot name itself. The choice is a marker (§3) or a nominal row (§12.3) |
+
+### 12.6 The options side by side
+
+| | Markers (§3) | SurrealDB's shape (§12.2) | Nominal rows (§12.3) |
+| --- | --- | --- | --- |
+| Row declaration | `Post : { .. }` and `Posts := []` | `Post : { .. }` | `Post := { .. }.{ parser_for : _ }` |
+| Key field | `Sql.Key(Posts)` (with the default of F-26.31) | `id : I64` | `Sql.Key(Post)` |
+| Foreign key field | `Sql.Key(Authors)` | `Sql.Key(Author)` | `Sql.Key(Author)` |
+| Join | `p.author == a.id` | `p.author.is(a)` | `p.author == a.id` |
+| Wrong-table compare | Type error | Type error through `is`; compiles through `table.key(..)` | Type error |
+| Own ids of two tables | Type error | Compiles | Type error |
+| Self reference | Yes | No (recursive alias) | Yes |
+| Typed key from an insert | `returning_one(\|p\| p.id)` | Needs `posts.key(p.id)` | `returning_one(\|p\| p.id)` |
+| Package changes | K1 of §8.2 | K1, `is`, `Table.key` | K1 and the key compare of F-26.27 |
+| Runs on 0.0.4 in user code | Yes (kp01) | Yes (kp13) | Yes, except `references` (kp11) |
+
+### 12.7 Recommendation
+
+Nominal rows with `Sql.Key(Row)`. They give the user's spelling, `author : Sql.Key(Author)`, with no marker and no storage parameter, and they keep every safety of the marker design; the own key is typed as well, and self references work. SurrealDB's own shape is refused: it is not safe in SQL (F-26.22), and SurrealDB itself needs nominal rows for a link to its own table. The cost moves from a marker line per table to `:=` and `.{ parser_for : _ }` on each row. The marker form stays possible with the same type (`Sql.Key(t)` takes any `t`), for a user who keeps alias rows; the guide shows nominal rows.
+
+Before (0.0.4) and after:
+
+```roc
+# 0.0.4
+Author : { id : I64, name : Str }
+Post : { id : I64, author : I64, title : Str }
+
+# After (proposed)
+Author := { id : Sql.Key(Author), name : Str }.{ parser_for : _ }
+Post := { id : Sql.Key(Post), author : Sql.Key(Author), title : Str }.{ parser_for : _ }
+Country := { code : Sql.KeyOf(Country, Str), name : Str }.{ parser_for : _ }
+
+# Queries do not change; `p.author == a.id` is checked:
+post : Sql.Key(Post) -> Sql.Prepared(Pg, Try(Post, [NotFound]))
+post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
+
+add : Sql.Key(Author), Str -> Sql.Prepared(Pg, Sql.Key(Post))
+add = |who, t| Sql.insert_new(posts, { author: who, title: t }).returning_one(|p| p.id).ready()
+```
+
+### 12.8 Decisions of the second round
+
+| # | Question | Decision | Reason |
+| --- | --- | --- | --- |
+| R521 | The key type (amends R511) | `Sql.KeyOf(t, k) := k` and `Sql.Key(t) : Sql.KeyOf(t, I64)`. `t` is the row's nominal type (the guide's form) or any marker | F-26.25, F-26.31 |
+| R522 | Rows in the guide | Nominal: `Author := { .. }.{ parser_for : _ }`. Aliases stay valid for tables with no typed key | §12.3, §12.7 |
+| R523 | The foreign key check with nominal rows | `Schema.table` compares key types by name and by the head names of their arguments (`Recursive(n)` is `Named(n, ..)`) | F-26.26, F-26.27 |
+| R524 | SurrealDB's shape (`is`, `Table.key`, own id plain) | Not built | F-26.22, F-26.23 |
+| R525 | A storage type read from the row at build time | Not built: the default `I64`, and `KeyOf` for others | §12.4 |
+| R526 | The import tool (amends R518) | Writes nominal rows with `parser_for : _`, `Sql.Key(Row)` for single-column `I64` keys and `Sql.KeyOf(Row, k)` for others, and the foreign keys to them; `--plain-keys` writes 0.0.4's output | §12.7 |
+| R527 | Stage K1 (amends §8.2) | Adds R523, and prototypes of nominal rows for the parts of §12.3 not run (`into()`, `ready_paged`, `dynamic`, whole rows in aggregates, the import tool's nested types) | §12.3 |
+
+### 12.9 Prototypes of the second round
+
+| File | Kind | Result |
+| --- | --- | --- |
+| k14_ref_row_phantom | positive | SurrealDB's shape: `is`, `table.key` |
+| k14n_ref_row_phantom_holes | mixed | `is` with the wrong row and a key against an own id refused; the three holes compile |
+| k15_self_ref_row_phantom | negative | Recursive alias |
+| k16_alias_tricks, k16b_alias_param | mixed | The structural phantom builds and leaks (t4); the nominal over the alias builds; the parameterized row is a recursive alias |
+| k17_storage_default | positive | `Key(t) : KeyOf(t, I64)` with markers |
+| k18_reflect_recursive_nominal | positive | The two reflections of `Key(Author)` (F-26.26) |
+| k19_nominal_rows_storage_and_compare | positive | The default storage with nominal rows; the key compare of F-26.27 |
+| kp11_nominal_rows | negative, package | The `references` stop |
+| kp11b_nominal_rows_no_fk | positive, package | Every statement of F-26.25 |
+| kp11c_nominal_rows_no_opt_ins | negative, package | `parser_for` needed for reads |
+| kp12_nominal_rows_mistakes | negative, package | The three expected type errors |
+| kp12b_nominal_rows_positive | positive, package | Self reference; a whole row from a literal with no `encoder_for` |
+| kp13_surreal_shape | positive, package | The join through `is`, the hole through `key_of`, the typed key from `returning_one` |
