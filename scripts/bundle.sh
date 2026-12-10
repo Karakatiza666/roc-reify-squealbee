@@ -34,7 +34,7 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 cd "$REPO"
-VERSION="${VERSION:-0.0.4}"
+VERSION="${VERSION:-0.0.5}"
 WIRE_URL_BASE="${WIRE_URL_BASE:-https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$VERSION}"
 SQL_URL_BASE="${SQL_URL_BASE:-https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/$VERSION}"
 out="$(mkdir -p "${1:-$REPO/.tmp/bundles}" && cd "${1:-$REPO/.tmp/bundles}" && pwd)"

@@ -2,7 +2,7 @@
 
 A typed query builder for PostgreSQL (15 and newer) and SQLite (3.37 and newer), with drivers for both, for the `reify` fork of Roc. It also writes the SQL, the types and the migrations of DuckDB 2.0.1, MySQL 8.4 and SQL Server 2022, for a driver of your own. You write queries as plain Roc lambdas over plain records. The compiler gives each lambda to a translator, which writes the SQL for the one dialect that the table's type names, at compile time. Run-time values are always bound parameters. Dialects and plugins are open: a third party adds a dialect, a function, a column type or a statement transform with no change to the package.
 
-Version 0.0.4.
+Version 0.0.5.
 
 ## Example
 
