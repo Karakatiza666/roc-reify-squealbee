@@ -284,7 +284,7 @@ CREATE INDEX "posts_author_index" ON "posts" ("author");
 CREATE TABLE "tags" ("post" BIGINT NOT NULL, "label" VARCHAR NOT NULL, PRIMARY KEY ("post", "label"), CONSTRAINT "tags_post_fkey" FOREIGN KEY ("post") REFERENCES "posts" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION);
 ALTER TABLE "posts" ADD COLUMN "note" VARCHAR;
 -- reify: commit
--- reify: edit the tables "posts" reference "users" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132); then remove this line
+-- reify: edit the tables "posts" reference "users" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand; then remove this line
 CREATE TABLE "users_reify_new" ("id" BIGINT NOT NULL DEFAULT (nextval('users_id_seq')), "active" BOOLEAN NOT NULL DEFAULT (TRUE), "email" VARCHAR NOT NULL, "name" VARCHAR NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "users_email_unique" UNIQUE ("email"));
 INSERT INTO "users_reify_new" ("id", "email", "name") SELECT "id", "email", "name" FROM "users";
 DROP TABLE "users";
@@ -298,7 +298,7 @@ CREATE INDEX "posts_author_index" ON "posts" ("author");
 -- reify-sql migration 0003_drop_note_rename_title dialect duckdb from 6c70e5c017c4c62320a94ec730dff189da82755d90aabf27731407c33fa7259e
 -- warning: `posts.note` is not in the schema: DropData removes it and its data; KeepData keeps both, and makes a kept NOT NULL column with no default nullable, so that inserts without it work
 -- warning: DuckDB cannot change `posts` in place: the plan copies it in one transaction (a new table, the rows copied, the old table dropped, the new one renamed, its indexes made again)
--- reify: edit the tables "tags" reference "posts" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132); then remove this line
+-- reify: edit the tables "tags" reference "posts" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand; then remove this line
 CREATE TABLE "posts_reify_new" ("id" BIGINT NOT NULL DEFAULT (nextval('posts_id_seq')), "author" BIGINT NOT NULL, "headline" VARCHAR NOT NULL, "score" INTEGER NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "posts_author_fkey" FOREIGN KEY ("author") REFERENCES "users" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION, CONSTRAINT "posts_score_positive" CHECK ((0 <= "score")));
 INSERT INTO "posts_reify_new" ("id", "author", "headline", "score") SELECT "id", "author", "title", "score" FROM "posts";
 DROP TABLE "posts";
@@ -313,7 +313,7 @@ CREATE INDEX "posts_author_index" ON "posts" ("author");
 -- reify-sql migration 0004_score_i64 dialect duckdb from 1738d9f5dbb9c72e199fbe300e84341c4a85c1571e3682db4e322b2ed2b47482
 -- warning: the type of `posts.score` changes from INTEGER to BIGINT: the old values are converted
 -- warning: DuckDB cannot change `posts` in place: the plan copies it in one transaction (a new table, the rows copied, the old table dropped, the new one renamed, its indexes made again)
--- reify: edit the tables "tags" reference "posts" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132); then remove this line
+-- reify: edit the tables "tags" reference "posts" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand; then remove this line
 CREATE TABLE "posts_reify_new" ("id" BIGINT NOT NULL DEFAULT (nextval('posts_id_seq')), "author" BIGINT NOT NULL, "headline" VARCHAR NOT NULL, "score" BIGINT NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "posts_author_fkey" FOREIGN KEY ("author") REFERENCES "users" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION, CONSTRAINT "posts_score_positive" CHECK ((0 <= "score")));
 INSERT INTO "posts_reify_new" ("id", "author", "headline", "score") SELECT "id", "author", "headline", CAST("score" AS BIGINT) FROM "posts";
 DROP TABLE "posts";
@@ -338,7 +338,7 @@ CREATE INDEX "users_name_index" ON "users" ("name");
 -- reify-sql migration 0006_foreign_keys dialect duckdb from 50f8cc812fa1f0407dcf6519ccaf3c567e0562e667019fcba070001aec2aa204
 -- warning: DuckDB cannot change `posts` in place: the plan copies it in one transaction (a new table, the rows copied, the old table dropped, the new one renamed, its indexes made again)
 -- warning: the constraint `posts_reviewer_fkey` on `posts` is new or changed: the migration fails when a row there breaks it
--- reify: edit the tables "tags" reference "posts" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132); then remove this line
+-- reify: edit the tables "tags" reference "posts" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand; then remove this line
 CREATE TABLE "posts_reify_new" ("id" BIGINT NOT NULL DEFAULT (nextval('posts_id_seq')), "author" BIGINT NOT NULL, "headline" VARCHAR NOT NULL, "reviewer" BIGINT, "score" BIGINT NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "posts_author_fkey" FOREIGN KEY ("author") REFERENCES "users" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION, CONSTRAINT "posts_reviewer_fkey" FOREIGN KEY ("reviewer") REFERENCES "users" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION, CONSTRAINT "posts_score_positive" CHECK ((0 <= "score")));
 INSERT INTO "posts_reify_new" ("id", "author", "headline", "score") SELECT "id", "author", "headline", "score" FROM "posts";
 DROP TABLE "posts";
@@ -352,7 +352,7 @@ CREATE INDEX "users_name_index" ON "users" ("name");
 -- reify-sql migration 0007_rank dialect duckdb from d11cf564d37503817695f1956c39319593686c2c4001e5f53c3b647cc4ade57c
 -- warning: `users.rank` is NOT NULL with no default: write the value for the rows that are there
 -- warning: DuckDB cannot change `users` in place: the plan copies it in one transaction (a new table, the rows copied, the old table dropped, the new one renamed, its indexes made again)
--- reify: edit the tables "posts" reference "users" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132); then remove this line
+-- reify: edit the tables "posts" reference "users" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand; then remove this line
 CREATE TABLE "users_reify_new" ("id" BIGINT NOT NULL DEFAULT (nextval('users_id_seq')), "active" BOOLEAN NOT NULL DEFAULT (TRUE), "email" VARCHAR NOT NULL, "name" VARCHAR NOT NULL, "rank" BIGINT NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "users_email_unique" UNIQUE ("email"));
 -- reify: edit write the value that the rows of `users` get for `rank`, in place of the NULL for it; then remove this line
 INSERT INTO "users_reify_new" ("id", "active", "email", "name", "rank") SELECT "id", "active", "email", "name", NULL FROM "users";
@@ -379,7 +379,7 @@ ALTER TABLE "posts" RENAME TO "articles";
 -- reify: commit
 -- reify: edit the copied rows keep their ids: write START WITH <the largest id + 1> after the name; then remove this line
 CREATE SEQUENCE "members_id_seq";
--- reify: edit the tables "articles" reference "members" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132); then remove this line
+-- reify: edit the tables "articles" reference "members" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand; then remove this line
 CREATE TABLE "members_reify_new" ("id" BIGINT NOT NULL DEFAULT (nextval('members_id_seq')), "active" BOOLEAN NOT NULL DEFAULT (TRUE), "email" VARCHAR NOT NULL, "name" VARCHAR NOT NULL, "rank" BIGINT NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "members_email_unique" UNIQUE ("email"));
 INSERT INTO "members_reify_new" ("id", "active", "email", "name", "rank") SELECT "id", "active", "email", "name", "rank" FROM "users";
 DROP TABLE "users";
@@ -393,7 +393,7 @@ CREATE INDEX "members_name_index" ON "members" ("name");
 -- reify-sql migration 0010_keep_rank dialect duckdb from 8fcc1565cf021bbe7acaf407269e3b7596f7575e065642cde63f6a2b6ad106d4
 -- warning: `members.rank` is not in the schema: DropData removes it and its data; KeepData keeps both, and makes a kept NOT NULL column with no default nullable, so that inserts without it work
 -- warning: DuckDB cannot change `members` in place: the plan copies it in one transaction (a new table, the rows copied, the old table dropped, the new one renamed, its indexes made again)
--- reify: edit the tables "articles" reference "members" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132); then remove this line
+-- reify: edit the tables "articles" reference "members" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand; then remove this line
 CREATE TABLE "members_reify_new" ("id" BIGINT NOT NULL DEFAULT (nextval('members_id_seq')), "active" BOOLEAN NOT NULL DEFAULT (TRUE), "email" VARCHAR NOT NULL, "name" VARCHAR NOT NULL, "rank" BIGINT, PRIMARY KEY ("id"), CONSTRAINT "members_email_unique" UNIQUE ("email"));
 INSERT INTO "members_reify_new" ("id", "active", "email", "name", "rank") SELECT "id", "active", "email", "name", "rank" FROM "members";
 DROP TABLE "members";
@@ -418,7 +418,7 @@ CREATE INDEX "members_name_index" ON "members" ("name");
 -- reify-sql migration 0012_unique_to_index dialect duckdb from 2125dc5fcbd0a6da8bf12e526d0b0581ee1eeada53e3887b3403b5c41f25894b
 -- warning: `members.rank` is not in the schema: DropData removes it and its data; KeepData keeps both, and makes a kept NOT NULL column with no default nullable, so that inserts without it work
 -- warning: DuckDB cannot change `members` in place: the plan copies it in one transaction (a new table, the rows copied, the old table dropped, the new one renamed, its indexes made again)
--- reify: edit the tables "articles" reference "members" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132); then remove this line
+-- reify: edit the tables "articles" reference "members" with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand; then remove this line
 CREATE TABLE "members_reify_new" ("id" BIGINT NOT NULL DEFAULT (nextval('members_id_seq')), "active" BOOLEAN NOT NULL DEFAULT (TRUE), "email" VARCHAR NOT NULL, "name" VARCHAR NOT NULL, "phone" VARCHAR, "rank" BIGINT, PRIMARY KEY ("id"));
 INSERT INTO "members_reify_new" ("id", "active", "email", "name", "phone", "rank") SELECT "id", "active", "email", "name", "phone", "rank" FROM "members";
 DROP TABLE "members";

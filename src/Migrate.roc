@@ -1,4 +1,4 @@
-## Migrations, pure (05 §9; ported from roc-reify-surrealdb's `Migrate`): the
+## Migrations, pure (ported from roc-reify-surrealdb's `Migrate`): the
 ## snapshot read as tables, columns, constraints and indexes; the plan from a
 ## snapshot to a schema, in sections, for PostgreSQL's `ALTER TABLE` forms or
 ## SQLite's table rebuild; the text of a migration file and what the runner
@@ -34,18 +34,17 @@ Migrate :: {}.{
 	## A column renamed by `Plan.renaming`, of the table `table` of `schema`.
 	Rename : { schema : Str, table : Str, from : Str, to : Str }
 
-	## A table renamed by `Plan.renaming_table` (03 R46), or moved to another
-	## schema (03 R304).
+	## A table renamed by `Plan.renaming_table`, or moved to another
+	## schema.
 	TableRename : { from_schema : Str, from : Str, to_schema : Str, to : Str }
 
 	## How a dialect changes a table (`Dialect.Migrations.alter`): the
-	## `ALTER TABLE` forms, SQLite's rebuild (05 §9.5), or DuckDB's copy (03
-	## R132).
+	## `ALTER TABLE` forms, SQLite's rebuild, or DuckDB's copy.
 	Kind : [InPlace, Rebuild, Copy]
 
 	## The diff from the snapshot `from` (read as `old`) to the schema `new`.
 	## `replaces` names the files that a squashed file takes the place of.
-	## `spell` is the dialect's renderer, which writes each statement (03 R112).
+	## `spell` is the dialect's renderer, which writes each statement.
 	Plan : { old : Migrate.Model, new : Migrate.Model, from : Str, replaces : List(Str), renames : List(Migrate.Rename), table_renames : List(Migrate.TableRename), dialect : Str, kind : Migrate.Kind, identity : [Inline, Sequence], drop_dependents : Bool, alter_column : [EachChange, WholeColumn], transactional_ddl : Bool, spell : Dialect.Renderer }
 
 	## A statement of a section (no `;`), and what a person must write in it first.
@@ -74,7 +73,7 @@ Migrate :: {}.{
 	## A section of a file as the runner reads it: its statements, split at
 	## each `;` that ends a line, and the table it rebuilds, or "".
 	## `outside`: a `-- reify: no-transaction` section (PostgreSQL's `CREATE INDEX
-	## CONCURRENTLY`, `VACUUM`), run with no transaction around it (05 §9.4).
+	## CONCURRENTLY`, `VACUUM`), run with no transaction around it.
 	Part : { rebuild : Str, statements : List(Str), outside : Bool }
 
 	## A migration file as the runner reads it.
@@ -170,9 +169,9 @@ Migrate :: {}.{
 
 	## The plan with the table `from` of the snapshot renamed to the table
 	## `to` of the schema (`ALTER TABLE .. RENAME TO`) instead of dropped
-	## and made again: the rows stay (03 R46). A table of a schema is named
+	## and made again: the rows stay. A table of a schema is named
 	## `app.users`; `app.users` to `audit.users` moves it (`SET SCHEMA`), and
-	## `app.users` to `audit.log` moves and renames it (03 R304).
+	## `app.users` to `audit.log` moves and renames it.
 	renaming_table : Migrate.Plan, Str, Str -> Try(Migrate.Plan, Migrate.Problem)
 	renaming_table = |p, from, to| {
 		fail = |why| Err({ name: "", problem: Text("the rename of the table `${from}` to `${to}`: ${why}") })
@@ -192,9 +191,9 @@ Migrate :: {}.{
 	## 1. renames, dropped and changed indexes, new tables, the `ALTER TABLE`
 	##    forms (constraints dropped, columns, constraints added, foreign keys
 	##    last), and dropped tables when nothing is rebuilt;
-	## 2. on SQLite, one section for each rebuilt table (05 §9.5);
+	## 2. on SQLite, one section for each rebuilt table;
 	## 3. dropped tables, after the rebuilds that removed references to them;
-	## 4. new and changed indexes, apart from the writes they follow (05 §9.3).
+	## 4. new and changed indexes, apart from the writes they follow.
 	## A plan with no statement has no section.
 	diff : Migrate.Plan, Migrate.Mode -> { sections : List(Migrate.Section), warnings : List(Migrate.Warning) }
 	diff = |p, mode| {
@@ -368,7 +367,7 @@ Migrate :: {}.{
 	## `-- reify: edit` line, and a `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`
 	## or `RELEASE`, are refused: the runner makes each section one
 	## transaction, except a section with a `-- reify: no-transaction` line,
-	## whose statements run one by one with no transaction (05 §9.4). A
+	## whose statements run one by one with no transaction. A
 	## statement ends at a `;` that ends a line.
 	parse : Str, Str -> Try(Migrate.File, Migrate.Problem)
 	parse = |name, text| {
@@ -563,7 +562,7 @@ Migrate :: {}.{
 	}
 
 	## The `CREATE INDEX` and `CREATE TRIGGER` texts of a table, which a
-	## rebuild saves and makes again (05 §9.5).
+	## rebuild saves and makes again.
 	saved_request : Str -> Dialect.Request
 	saved_request = |table| rows_request("SELECT \"sql\" FROM sqlite_schema WHERE \"tbl_name\" = ${literal(table)} AND \"type\" IN ('index', 'trigger') AND \"sql\" IS NOT NULL ORDER BY \"type\", \"name\"", ["sql"])
 
@@ -624,7 +623,7 @@ Migrate :: {}.{
 	## The differences between the schema (its snapshot text, read) and the
 	## replies of the dialect's catalog requests (`Dialect.Catalog`), or why
 	## the catalog reader could not read them. Defaults and checks are
-	## compared in a canonical form (`Canon`, 03 R220 to R222): a text that
+	## compared in a canonical form (`Canon`): a text that
 	## the reader cannot read is `NotCompared`, not drift. The history table
 	## is not reported.
 	drift : Migrate.Model, Dialect.Catalog, List(Dialect.Reply) -> Try(List(Migrate.Drift), Str)
@@ -999,7 +998,7 @@ table_text = |t| {
 plain : Str -> Migrate.Item
 plain = |line| { line, edit: Err(NoEdit) }
 
-## A statement of the plan, spelled by the dialect's compiler (03 R112). A
+## A statement of the plan, spelled by the dialect's compiler. A
 ## node with no form on the dialect is a statement that a person writes.
 stmt : Dialect.Renderer, Ast.Ddl -> Migrate.Item
 stmt = |r, d| match r.ddl(d) {
@@ -1214,7 +1213,7 @@ changes = |r, kind, per, o, n, drop, staying| match kind {
 	Rebuild => rebuilt(r, o, n, drop, staying)
 }
 
-## PostgreSQL: the `ALTER TABLE` forms. With `WholeColumn` (MySQL, 03 R141)
+## PostgreSQL: the `ALTER TABLE` forms. With `WholeColumn` (MySQL)
 ## the changes of one column are one `AlterColumn` with `Whole(changes)`.
 in_place : Dialect.Renderer, [EachChange, WholeColumn], Migrate.Table, Migrate.Table, Bool -> Changes
 in_place = |r, per, o, n, drop| {
@@ -1349,14 +1348,14 @@ widen = |k| match k {
 }
 
 ## The sequences of a table's identity columns, on a dialect that writes
-## identity as a sequence (03 R116).
+## identity as a sequence.
 sequences : Migrate.Plan, Migrate.Table -> List(Str)
 sequences = |p, t| match p.identity {
 	Sequence => t.columns.keep_if(|c| c.identity).map(|c| Dialect.sequence_of(p.spell.spec, t.schema, t.name, c.name))
 	Inline => []
 }
 
-## Whether DuckDB must copy a table (03 R132, 20 F-12.0.11, 12.2): on a
+## Whether DuckDB must copy a table (12.2): on a
 ## table with an explicit index, or one that another table's foreign key
 ## references, every `ALTER` fails but `SET`/`DROP DEFAULT` and `ADD COLUMN`
 ## of a nullable column; constraints cannot be added or dropped; a key,
@@ -1400,7 +1399,7 @@ needs_copy = |p, old, n, drop| match old.tables.find_first(|o| same(o, n)) {
 referencing : Migrate.Model, Migrate.Table -> List(Str)
 referencing = |m, n| m.tables.keep_if(|t| !same(t, n) and t.constraints.any(|k| k.ref_schema == n.schema and k.ref_table == n.name)).map(shown)
 
-## The copy of a table on DuckDB (03 R132): one ordinary section with the new
+## The copy of a table on DuckDB: one ordinary section with the new
 ## table, the rows copied, the old table dropped, the new one renamed, and
 ## the model's indexes. A table that another table's foreign key references
 ## cannot be dropped, so that section asks a person to write it.
@@ -1415,7 +1414,7 @@ copy_of = |p, old, new, o, n, drop| {
 	refs = referencing(old, n).concat(referencing(new, n))
 	blocked = |item| match refs.fold([], |acc, x| if (acc.contains(x)) acc else acc.append(x)) {
 		[] => item
-		names => { ..item, edit: Ok("the tables ${Str.join_with(names.map(quote), ", ")} reference ${quote(n.name)} with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand (03 R132)") }
+		names => { ..item, edit: Ok("the tables ${Str.join_with(names.map(quote), ", ")} reference ${quote(n.name)} with a foreign key, and DuckDB cannot drop a referenced table, so it cannot copy it: write this section by hand") }
 	}
 	# A renamed table's identity gets a sequence of the new name, which starts at 1.
 	new_sequences = sequences(p, n).keep_if(|q| !sequences(p, { ..o, name: source }).contains(q) or source != n.name).map(
@@ -1474,8 +1473,8 @@ copy_rows = |o, n, target, source_column| {
 }
 
 ## A column that `KeepData` keeps and the app no longer writes: with NOT
-## NULL and no default, every insert fails, so the plan makes it nullable
-## (03 R47). An identity column has its own default.
+## NULL and no default, every insert fails, so the plan makes it nullable.
+## An identity column has its own default.
 loose : Migrate.Column -> Bool
 loose = |c| c.not_null and c.default == "" and !c.identity
 
@@ -1509,7 +1508,7 @@ constant_default = |text| {
 }
 
 ## SQLite: `ADD COLUMN`, `DROP COLUMN` where SQLite allows them, else the
-## rebuild of 05 §9.5.
+## rebuild.
 rebuilt : Dialect.Renderer, Migrate.Table, Migrate.Table, Bool, List(Migrate.Index) -> Changes
 rebuilt = |r, o, n, drop, staying| {
 	t = quote(n.name)
@@ -1642,7 +1641,7 @@ key_text = |kind, cols, ref_table, ref_cols, on_delete| match kind {
 }
 
 ## A referenced table as both sides write it: its schema left out when it is
-## `home`, the session's schema (03 R304).
+## `home`, the session's schema.
 ref_shown : Str, Str, Str -> Str
 ref_shown = |home, schema, name| Migrate.shown_name(if (schema == home) "" else schema, name)
 
@@ -1704,7 +1703,7 @@ default_shown : Str -> Str
 default_shown = |text| if (text == "") "no default" else "`${text}`"
 
 ## A default or check text in its canonical form; "" for no default and for
-## `NULL` (03 R221).
+## `NULL`.
 canonical : Str -> Try(Str, [Unread])
 canonical = |text|
 	if text == "" {
@@ -1768,7 +1767,7 @@ encloses = |bytes| {
 	Bool.True
 }
 
-## The defaults of the schema's columns against the live ones (03 R221). An
+## The defaults of the schema's columns against the live ones. An
 ## identity column is left out: its default, where the catalog shows one, is
 ## the identity's sequence.
 default_drift : Migrate.Table, Dialect.LiveTable -> List(Migrate.Drift)
@@ -1790,7 +1789,7 @@ default_drift = |t, live|
 ## A check of either side: its name, its text and its canonical form.
 Side : { name : Str, text : Str, canon : Try(Str, [Unread]) }
 
-## The checks of the schema against the live ones (03 R222), by their
+## The checks of the schema against the live ones, by their
 ## canonical form, not by name: DuckDB and SQL Server give a check names of
 ## their own, and a renamed table keeps the old names. A check of one side
 ## that the reader cannot read is `NotCompared`, and so is a check of the

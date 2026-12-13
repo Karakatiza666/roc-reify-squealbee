@@ -1,22 +1,22 @@
-## The builtins that have a SQL form (05 §8.5), keyed by `Code.prim`: the
+## The builtins that have a SQL form, keyed by `Code.prim`: the
 ## identity of the definition, never its name, because a module can declare
 ## its own `Bool` with its own `not` (reifying.md, "Identities").
 ##
 ## A builtin is in this table only where a differential test on PostgreSQL 15,
 ## SQLite 3.37.2 and a current SQLite gives the answer the same Roc gives
-## (05 §13.1; tests/differential/Translated.roc). Everything else is refused
+## (tests/differential/Translated.roc). Everything else is refused
 ## by the translator, naming the function.
 ##
 ## Deliberately absent, with the reason:
 ## - `//`, `%`, `/` (`div_trunc_by`, `rem_by`, `div_by`): division by zero is an
-##   error on PostgreSQL, `NULL` on SQLite, a crash or infinity in Roc (05 §8.5).
-## - `I128`, `U128`: no 64-bit column holds them (05 §8.2).
+##   error on PostgreSQL, `NULL` on SQLite, a crash or infinity in Roc.
+## - `I128`, `U128`: no 64-bit column holds them.
 ## - `F32` arithmetic: Roc rounds each step to single precision, SQL computes
 ##   in double precision. Comparisons of `F32` are kept.
 ## - `Dec` multiplication: `NUMERIC` keeps every digit of the product, Roc
 ##   rounds it to 18 decimals.
 ## - `upper` and `lower` of SQL: locale-dependent on PostgreSQL and Unicode on
-##   MySQL (05 §8.5). `with_ascii_lowercased` and `with_ascii_uppercased` map
+##   MySQL. `with_ascii_lowercased` and `with_ascii_uppercased` map
 ##   only `A` to `Z`, as Roc does, through `translate` (or `REPLACE`): never
 ##   the engine's `lower` or `upper`.
 ## - `Str` ordering: Roc has none.
@@ -37,7 +37,7 @@ Builtins :: {}.{
 		Gt,
 		Ge,
 
-		## `is_eq` of numbers, `Str`, `Bool` and `Try`: Roc's meaning, lowered by polarity (05 §5.4).
+		## `is_eq` of numbers, `Str`, `Bool` and `Try`: Roc's meaning, lowered by polarity.
 		Eq,
 		Not,
 		Add,
@@ -98,12 +98,12 @@ Builtins :: {}.{
 		Null,
 		Aggregate([Max, Min, Avg, CountDistinct]),
 
-		## Window functions and the window they run over (05 §3.4).
+		## Window functions and the window they run over.
 		Over,
 		Partition,
 		OrderBy([Asc, Desc]),
 
-		## `order_asc_nulls`, `order_desc_nulls`: an explicit `NULLS FIRST` or `NULLS LAST` (03 R3).
+		## `order_asc_nulls`, `order_desc_nulls`: an explicit `NULLS FIRST` or `NULLS LAST`.
 		OrderByNulls([Asc, Desc]),
 		Frame([Rows, Range, Groups]),
 		ExcludeTies,

@@ -87,7 +87,7 @@ execute! = |db, request| {
 	}
 }
 
-## A script (`Sql.Unchecked.script`, 03 R418): the platform's
+## A script (`Sql.Unchecked.script`): the platform's
 ## `execute_script!` runs each statement of the text in order and stops at
 ## the first that fails; the statements before it stay, unless the text has
 ## its own `BEGIN` or the script runs inside a transaction.

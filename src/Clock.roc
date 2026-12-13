@@ -1,14 +1,14 @@
 ## The calendar and clock arithmetic of the column types `Sql.Date`,
-## `Sql.Time` and `Sql.Timestamp` (05 §8.3): the proleptic Gregorian
+## `Sql.Time` and `Sql.Timestamp`: the proleptic Gregorian
 ## calendar, days since 1970-01-01, microseconds, and their text forms.
 ##
 ## The text forms are the ones the engines write: `YYYY-MM-DD`,
 ## `HH:MM:SS[.ffffff]`, and a timestamp as a date and a time joined by `T`
-## (SQLite, 05 §8.3: `YYYY-MM-DDTHH:MM:SS.ffffffZ`) or by a space (PostgreSQL's
+## (SQLite: `YYYY-MM-DDTHH:MM:SS.ffffffZ`) or by a space (PostgreSQL's
 ## text output), with no offset or with `Z`. Years 0001 to 9999 only: BC dates
 ## and `infinity` are not values of these types, so they do not parse.
 ##
-## Run-time code (08 §7). Internal: `Sql`'s column types call it.
+## Run-time code. Internal: `Sql`'s column types call it.
 Clock :: {}.{
 
 	## Days since 1970-01-01 of a calendar date, or `Err` when the date does
@@ -57,7 +57,7 @@ Clock :: {}.{
 		"${pad(secs // 3600, 2)}:${pad((secs // 60) % 60, 2)}:${pad(secs % 60, 2)}.${pad(micros % 1_000_000, 6)}"
 	}
 
-	## `YYYY-MM-DDTHH:MM:SS.ffffffZ`: one fixed-width form (05 §8.3).
+	## `YYYY-MM-DDTHH:MM:SS.ffffffZ`: one fixed-width form.
 	timestamp_text : I64 -> Str
 	timestamp_text = |micros| {
 		day_micros = 86_400_000_000

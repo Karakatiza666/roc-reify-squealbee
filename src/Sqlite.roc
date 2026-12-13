@@ -2,7 +2,7 @@
 ## `Dialect` surface, as a third-party dialect would be.
 ##
 ## Features newer than 3.37 or optional at 3.37 are capabilities that an
-## application adds when its SQLite has them: `json1` (03 P1: a list bound as
+## application adds when its SQLite has them: `json1` (a list bound as
 ## one parameter reads it with `json_each`, which a plain 3.37 build lacks),
 ## `right_join` (`RIGHT` and `FULL JOIN`, from 3.39), and later
 ## `IS DISTINCT FROM`, `->`, `->>`.
@@ -58,13 +58,13 @@ Sqlite :: {}.{
 		classify: Dialect.sqlite_classify,
 	}
 
-	## The `BEGIN` of `conn.transaction!` (05 §6.3): the locking mode
+	## The `BEGIN` of `conn.transaction!`: the locking mode
 	## (`BEGIN IMMEDIATE` by default, since in WAL mode a deferred read that
 	## later writes fails at once with `SQLITE_BUSY_SNAPSHOT`). SQLite has no
 	## isolation levels (it is serialisable), so `isolation` is ignored. A
 	## read-only transaction is `BEGIN DEFERRED` (it never takes the write
 	## lock) with `PRAGMA query_only` on for its length, so a write fails as
-	## on PostgreSQL (14 F-7.3).
+	## on PostgreSQL.
 	begin : Dialect.TxMode -> Dialect.TxStart
 	begin = |m|
 		if m.read_only {
@@ -78,7 +78,7 @@ Sqlite :: {}.{
 			{ begin: text, enter: [], leave: [] }
 		}
 
-	## The catalog that `verify!` reads (05 §9.6): `pragma_table_list`,
+	## The catalog that `verify!` reads: `pragma_table_list`,
 	## `pragma_table_xinfo`, `pragma_foreign_key_list` and `pragma_index_list`,
 	## and the `CHECK`s of each `CREATE TABLE` text in `sqlite_schema`.
 	## Column types are compared as the snapshot writes them; the catalog
@@ -89,7 +89,7 @@ Sqlite :: {}.{
 	## The standard renderer with SQLite's differences: `LIMIT -1` before a lone
 	## `OFFSET`, list parameters through `json_each` (capability `json1`), the
 	## `STRICT` column types, identity columns as `INTEGER PRIMARY KEY`, and the
-	## guard of a multi-row upsert (03 R168).
+	## guard of a multi-row upsert.
 	compiler : Dialect.Compiler
 	compiler = {
 		..Dialect.standard,
@@ -187,21 +187,21 @@ Sqlite :: {}.{
 		},
 	}
 
-	## Why `Dec` has no form on SQLite (05 §8.2, 03 R5): SQLite has no exact
+	## Why `Dec` has no form on SQLite: SQLite has no exact
 	## decimal type, and the storage choices `Sqlite.DecText`, `DecScaled` and
-	## `DecReal` of 05 §8 do not exist yet. Literals, column reads, captures,
+	## `DecReal` do not exist yet. Literals, column reads, captures,
 	## results and `NUMERIC` columns all give this reason.
 	dec_refused : Str
-	dec_refused = "Dec (SQLite has no exact decimal type; until the Dec storage choices of 05 §8 exist, store an I64 in fixed units or an F64)"
+	dec_refused = "Dec (SQLite has no exact decimal type yet; store an I64 in fixed units or an F64)"
 
-	## Why `Sql.Numeric` has no form on SQLite (03 R411): a column (with or
+	## Why `Sql.Numeric` has no form on SQLite: a column (with or
 	## without `Def.numeric`) or a captured value. `Dec` keeps its own text
 	## (`Sqlite.dec_refused`).
 	numeric_refused : Str
 	numeric_refused = "`Sql.Numeric` (SQLite has no exact decimal type; store an I64 in fixed units, or use another dialect)"
 
-	## A literal: booleans as `1` and `0`, bytes as `X'..'`. A `Dec` is refused
-	## (03 R5): SQLite would read `2.25` as a REAL.
+	## A literal: booleans as `1` and `0`, bytes as `X'..'`. A `Dec` is refused:
+	## SQLite would read `2.25` as a REAL.
 	literal : Ast.Literal -> Try(Dialect.Pieces, Dialect.RenderError)
 	literal = |l| {
 		text = match l {
@@ -257,7 +257,7 @@ Sqlite :: {}.{
 
 ## A column of a `STRICT` table: `BOOLEAN`, `SMALLINT` and `INTEGER` are all
 ## stored as a 64-bit `INTEGER`, so the column keeps the range its Roc type
-## allows as a `CHECK` (05 §8.2): the type's own range when the Roc type gave
+## allows as a `CHECK`: the type's own range when the Roc type gave
 ## none (`I16` in a `SMALLINT`), `IN (0, 1)` for a `Bool`.
 strict_column : Ast.ColumnDef -> Ast.ColumnDef
 strict_column = |c| {
@@ -339,7 +339,7 @@ live_tables = |replies| {
 ## The checks of a table's `CREATE TABLE` text. A column's check with no
 ## name gets the name PostgreSQL would give it, `<table>_<column>_check`. A
 ## text the reader cannot split is one check of the whole text, which
-## `verify!` reports as not compared (03 R222).
+## `verify!` reports as not compared.
 table_checks : Str, Str -> List(Dialect.LiveCheck)
 table_checks = |table, sql| match Canon.table_checks(sql) {
 	Ok(found) => found.map(|c| { name: if (c.name == "" and c.column != "") "${table}_${c.column}_check" else c.name, text: c.text })
@@ -353,7 +353,7 @@ is_json = |ty| match ty {
 }
 
 ## `OFFSET` without `LIMIT`. A match, not `!= Err(None)`: comparing with `==`
-## derives the equality of the whole `Ast.Expr`, a large function (08).
+## derives the equality of the whole `Ast.Expr`, a large function.
 offset_only : Try(Ast.Expr, [None]), Try(Ast.Expr, [None]) -> Bool
 offset_only = |offset, limit| match (offset, limit) {
 	(Ok(_), Err(_)) => Bool.True
@@ -361,8 +361,8 @@ offset_only = |offset, limit| match (offset, limit) {
 }
 
 ## Why a `Numeric` type has no form: `Dec`'s own text for its form
-## `Numeric(39, 18)` (which `Def.numeric(c, 39, 18)` also is, 03 R406), the
-## text of `Sql.Numeric` for every other (03 R411).
+## `Numeric(39, 18)` (which `Def.numeric(c, 39, 18)` also is), the
+## text of `Sql.Numeric` for every other.
 numeric_reason : { precision : U16, scale : U16 } -> Str
 numeric_reason = |n| if (n.precision == 39 and n.scale == 18) Sqlite.dec_refused else Sqlite.numeric_refused
 
@@ -488,7 +488,7 @@ cat : List(Dialect.Pieces) -> Dialect.Pieces
 cat = |ps| Dialect.Pieces.concat(ps)
 
 ## `DO UPDATE` with a target and more than one source row: a multi-row
-## `VALUES`, or a query (03 R168).
+## `VALUES`, or a query.
 guarded : Ast.Insert -> Bool
 guarded = |x| match x.conflict {
 	Ok(c) if !c.target.is_empty() =>
@@ -501,9 +501,8 @@ guarded = |x| match x.conflict {
 }
 
 ## An upsert with `DO UPDATE` and more than one source row: SQLite applies two
-## rows with one key in turn, with no error, where PostgreSQL fails (20
-## F-12.2b.2). The source becomes the CTE `reify_src`, and the `SELECT` from it
-## is guarded, as on DuckDB (03 R136, R168); the `WHERE` also ends SQLite's
+## rows with one key in turn, with no error, where PostgreSQL fails. The source becomes the CTE `reify_src`, and the `SELECT` from it
+## is guarded, as on DuckDB; the `WHERE` also ends SQLite's
 ## parse ambiguity of `INSERT .. SELECT .. ON CONFLICT`. SQLite has no
 ## `error()`, and JSON1 is optional, so the guard fails with `integer overflow`
 ## from `abs`. Its operand reads `count(*)`: SQLite can compute a constant part

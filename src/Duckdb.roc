@@ -1,13 +1,13 @@
-## The DuckDB dialect (2.0.1, pinned: 19 §1, 03 R108). Built only from the
+## The DuckDB dialect (2.0.1, pinned). Built only from the
 ## public `Sql`, `Dialect` and `Ast` surface, as a third-party dialect would be.
 ##
-## The package is a query builder only for DuckDB (03 R128): it writes the SQL,
+## The package is a query builder only for DuckDB: it writes the SQL,
 ## the types and the migrations; the application gives the `Dialect.Driver`.
-## The spelling is PostgreSQL's (`Dialect.standard`) with the lowerings of 19 §4:
+## The spelling is PostgreSQL's (`Dialect.standard`) with these lowerings:
 ## `$N::T` placeholders, a list parameter through a JSON cast, `strlen` for a
 ## byte count, UTC forms of the time keywords, the repeated-key guard of an
-## upsert (03 R136), and DuckDB's DDL (sequences for identity columns, no
-## foreign key actions, no partial index, the `Copy` plan of 03 R132).
+## upsert, and DuckDB's DDL (sequences for identity columns, no
+## foreign key actions, no partial index, the `Copy` plan).
 import Sql
 import Dialect
 import Ast
@@ -19,8 +19,7 @@ import Batch
 Duckdb :: {}.{
 
 	## The capabilities of DuckDB 2.0.1. `extra` adds a plugin's. No `row_locks`
-	## and no `savepoints` (19 G44, 03 R113). `schemas`: `Sql.table_in` (03
-	## R402), without a foreign key to another schema or a move (R403).
+	## and no `savepoints`. `schemas`: `Sql.table_in`, without a foreign key to another schema or a move.
 	Caps(extra) : { duckdb : {}, returning : {}, distinct_on : {}, right_join : {}, on_conflict : {}, schemas : {}, ..extra }
 
 	## The database type of an application with no plugins: `Duck : Duckdb.Db({})`.
@@ -28,7 +27,7 @@ Duckdb :: {}.{
 
 	## Placeholders are `$N::T`: the compiler writes the cast itself
 	## (`typed_placeholder` is false), so that a list parameter can be cast
-	## from JSON (19 G21, 20 P4).
+	## from JSON.
 	spec : Dialect.Spec
 	spec = {
 		name: "duckdb",
@@ -79,18 +78,18 @@ Duckdb :: {}.{
 	}
 
 	## The `BEGIN` of `conn.transaction!`. DuckDB has snapshot isolation only,
-	## so `isolation` is ignored (03 R40); a read-only transaction is
-	## `BEGIN TRANSACTION READ ONLY` (20 P15).
+	## so `isolation` is ignored; a read-only transaction is
+	## `BEGIN TRANSACTION READ ONLY`.
 	begin : Dialect.TxMode -> Dialect.TxStart
 	begin = |m| { begin: if (m.read_only) "BEGIN TRANSACTION READ ONLY" else "BEGIN", enter: [], leave: [] }
 
-	## DuckDB's classification (19 §2.8, 20 F-12.0.12): the driver puts the
+	## DuckDB's classification: the driver puts the
 	## error type in `code` (`Constraint Error`) and the rest in `message`;
 	## both are read with ASCII case ignored. No form names the constraint, so
-	## `Unique` has `""` (03 R137).
+	## `Unique` has `""`.
 	##
 	## The fields of `info` that the driver left empty are filled from the
-	## English message (03 R397, R398), never over the driver's: a repeated
+	## English message, never over the driver's: a repeated
 	## key's columns (`column` `a, b`, `detail` `Duplicate key "a: 1, b: x"`),
 	## a foreign key's columns as the message names them (`detail` the whole
 	## sentence), a check's table (`detail` `CHECK((age > 0))`), a not-null
@@ -145,16 +144,16 @@ Duckdb :: {}.{
 		}
 	}
 
-	## The catalog that `verify!` reads (19 G50): `duckdb_tables()`,
+	## The catalog that `verify!` reads: `duckdb_tables()`,
 	## `duckdb_columns()`, `duckdb_constraints()` and `duckdb_indexes()` of
 	## the current database, every schema but `information_schema` and
-	## `pg_catalog`; `current` is `current_schema()` (03 R402). A native enum
-	## column has its type's name (03 R416). The catalog shows no identity (a
+	## `pg_catalog`; `current` is `current_schema()`. A native enum
+	## column has its type's name. The catalog shows no identity (a
 	## sequence default) and no foreign key action.
 	catalog : Dialect.Catalog
 	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.False, strict: Bool.False } })
 
-	## The standard renderer with DuckDB's differences (19 §4).
+	## The standard renderer with DuckDB's differences.
 	compiler : Dialect.Compiler
 	compiler = {
 		..Dialect.standard,
@@ -254,7 +253,7 @@ Duckdb :: {}.{
 t : Str -> Dialect.Pieces
 t = |s| Dialect.Pieces.text(s)
 
-## The fields of `info` the driver left empty, from the message (03 R397).
+## The fields of `info` the driver left empty, from the message.
 fill : Dialect.ServerInfo, { table : Str, column : Str, constraint : Str, detail : Str } -> Dialect.ServerInfo
 fill = |info, more| {
 	or_else = |given, found| if (given.is_empty()) found else given
@@ -268,7 +267,7 @@ fill = |info, more| {
 }
 
 ## The columns of the key that a constraint message quotes, `key "a: 1, b: x"`:
-## `a, b`; "" when it quotes none (03 R398).
+## `a, b`; "" when it quotes none.
 key_columns : Str -> Str
 key_columns = |message| match message.split_first("key \"") {
 	Ok(x) => {
@@ -287,7 +286,7 @@ typed : Dialect.Renderer, Ast.Expr, Ast.SqlType -> Try(Dialect.Pieces, Dialect.R
 typed = |r, e, ty| Ok(cat([(Dialect.standard.expr)(r, e)?, t("::"), r.sql_type(ty)?]))
 
 ## What DuckDB 2.0.1 refuses: "Creating foreign keys across different
-## schemas or catalogs is not supported" (03 R403).
+## schemas or catalogs is not supported".
 other_schema_fk : Str
 other_schema_fk = "a foreign key to a table of another schema (DuckDB: not supported)"
 
@@ -299,8 +298,8 @@ sequence_ident = |r, name| match name.split_first(".") {
 }
 
 ## DuckDB has only `NO ACTION` and `RESTRICT`, which act the same with no
-## deferred checks: `RESTRICT` is written `NO ACTION`, the others are refused
-## (19 G38). A foreign key to a table of another schema is refused (03 R403).
+## deferred checks: `RESTRICT` is written `NO ACTION`, the others are refused.
+## A foreign key to a table of another schema is refused.
 fk_action : Dialect.Renderer, Str, Ast.TableConstraint -> Try(Ast.TableConstraint, Dialect.RenderError)
 fk_action = |r, schema, k| match k {
 	ForeignKey(f) if f.schema != schema => Err(NoForm({ what: other_schema_fk, dialect: r.dialect() }))
@@ -316,10 +315,8 @@ fk_action = |r, schema, k| match k {
 	other => Ok(other)
 }
 
-## An identity column of a snapshot as DuckDB's sequence default (19 G36,
-## 20 P10): the canonical `GENERATED BY DEFAULT AS IDENTITY` (03 R112) becomes
-## `DEFAULT (nextval('<t>_<c>_seq'))`. A copy's new table (`<t>_reify_new`,
-## 03 R132) uses the sequence of the table it replaces.
+## An identity column of a snapshot as DuckDB's sequence default: the canonical `GENERATED BY DEFAULT AS IDENTITY` becomes
+## `DEFAULT (nextval('<t>_<c>_seq'))`. A copy's new table (`<t>_reify_new`) uses the sequence of the table it replaces.
 sequence_column : Str, Str, Ast.SnapColumn -> Ast.SnapColumn
 sequence_column = |schema, table, c|
 	if c.identity {
@@ -330,9 +327,9 @@ sequence_column = |schema, table, c|
 	}
 
 ## An upsert with `DO UPDATE` and more than one source row: DuckDB applies the
-## first of two rows with one key and gives no error, where PostgreSQL fails
-## (20 F-12.0.13). The source becomes the CTE `reify_src`, and the `SELECT`
-## from it is guarded so that a repeated key fails on both engines (03 R136).
+## first of two rows with one key and gives no error, where PostgreSQL fails.
+## The source becomes the CTE `reify_src`, and the `SELECT`
+## from it is guarded so that a repeated key fails on both engines.
 ## A `NULL` key never conflicts, so it is not counted.
 insert : Dialect.Renderer, Ast.Insert -> Try(Dialect.Pieces, Dialect.RenderError)
 insert = |r, x| match x.conflict {
@@ -439,8 +436,8 @@ unqualified = |e, names| match e {
 rows_request : Str, List(Str) -> Dialect.Request
 rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
 
-## The tables of the current database, of every schema but DuckDB's own
-## (03 R402); DuckDB lists its own views in `duckdb_columns()` too.
+## The tables of the current database, of every schema but DuckDB's own;
+## DuckDB lists its own views in `duckdb_columns()` too.
 here : Str
 here = "${user_schemas} AND NOT internal"
 
@@ -448,7 +445,7 @@ user_schemas : Str
 user_schemas = "database_name = current_database() AND schema_name NOT IN ('information_schema', 'pg_catalog')"
 
 ## A column's type, with an `ENUM(..)` written as the name of the enum type
-## of `duckdb_types()` with the same labels (03 R416): the catalog writes a
+## of `duckdb_types()` with the same labels: the catalog writes a
 ## native enum column with its labels, the snapshot with the type's name.
 ## Of two such types, the one of the table's schema, then the first by name.
 column_type : Str
@@ -465,7 +462,7 @@ catalog_requests = [
 ]
 
 ## The live tables of the replies of `catalog_requests`. A foreign key's
-## action is not in the catalog; DuckDB has only `NO ACTION` (19 G38).
+## action is not in the catalog; DuckDB has only `NO ACTION`.
 live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
 live_tables = |replies| {
 	rows = |k| replies.get(k).map_ok(|x| x.rows) ?? []
@@ -657,7 +654,7 @@ up_fields = [{ name: "a", index: 0, optional: Bool.False, ty: BigInt }, { name: 
 check_of : Dialect.Spec, List(Dialect.Plugin), Ast.Insert -> Str
 check_of = |spec, plugins, x| check_many(spec, plugins, x, Bool.True)
 
-## The check of a captured record (`many: false`) or list (03 R166): the function value is not shown.
+## The check of a captured record (`many: false`) or list: the function value is not shown.
 check_many : Dialect.Spec, List(Dialect.Plugin), Ast.Insert, Bool -> Str
 check_many = |spec, plugins, x, many| match Render.template(spec, plugins, [], x, { source: Input(0), many, fields: up_fields }) {
 	Ok(tpl) =>
@@ -669,7 +666,7 @@ check_many = |spec, plugins, x, many| match Render.template(spec, plugins, [], x
 	Err(e) => Str.inspect(e)
 }
 
-## The places of the columns marked `key` (03 R166).
+## The places of the columns marked `key`.
 key_places : List(Batch.Column) -> List(U64)
 key_places = |columns| {
 	var $out = []

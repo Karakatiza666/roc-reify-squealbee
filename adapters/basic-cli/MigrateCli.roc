@@ -10,7 +10,7 @@ import DuckImport
 import MyImport
 import MsImport
 
-## The migration tool of an app (05 §9, 03 R275): the commands that plan,
+## The migration tool of an app: the commands that plan,
 ## check and apply the migration files, for an app's `migrate.roc` on
 ## basic-cli. The app gives its schema, its files and how to connect:
 ##
@@ -33,7 +33,7 @@ import MsImport
 ## | `squash NAME` | One file in the place of all of them, planned from an empty database, whose header names the files it replaces; removes those files and writes the module again |
 ## | `up ARGS..` | Connects with `connect!(ARGS)`, applies the files the database does not have, then compares the database with the schema (`verify!`) |
 ## | `verify ARGS..` | Connects and compares, and applies nothing |
-## | `import NAME ARGS..` (`--schema S`, repeatable; not on SQLite; `--plain-keys`) | Reads the catalog of the session's schema and of each `S` (every dialect, 03 R412), and writes the Roc module `NAME` (a path such as `Schema.roc`, which must not exist): per table a row type, an insert type and a `define()` chain; per enum and domain a type and `Postgres.native_types` (MySQL: `Mysql.enum_type`). A table with a one-column primary key has a nominal row whose key names it (`Sql.Key(Schema.People)`), and its foreign keys that type (26 R526); `--plain-keys` writes alias rows and plain key columns. What it cannot write is listed at the top of the module and printed |
+## | `import NAME ARGS..` (`--schema S`, repeatable; not on SQLite; `--plain-keys`) | Reads the catalog of the session's schema and of each `S` (every dialect), and writes the Roc module `NAME` (a path such as `Schema.roc`, which must not exist): per table a row type, an insert type and a `define()` chain; per enum and domain a type and `Postgres.native_types` (MySQL: `Mysql.enum_type`). A table with a one-column primary key has a nominal row whose key names it (`Sql.Key(Schema.People)`), and its foreign keys that type; `--plain-keys` writes alias rows and plain key columns. What it cannot write is listed at the top of the module and printed |
 ## | `adopt NAME ARGS..` (`--accept-drift`) | Records the file `<folder>/migrations/NAME.sql` in the history without running it (`conn.adopt!`), after `verify!` finds the database equal to the schema; with drift it prints it and refuses, unless `--accept-drift` |
 ##
 ## The module (`module_file`, such as `Migrations.roc`) is written by the tool:
@@ -133,7 +133,7 @@ MigrateCli :: [].{
 		if (ok and base.ends_with(".roc")) Ok(name) else Err("`${path}`: the module is a `.roc` file whose name is a capital and then letters and digits, such as Schema.roc")
 	}
 
-	## The catalog requests of `import` (03 R412) on the dialect `dialect`
+	## The catalog requests of `import` on the dialect `dialect`
 	## (its spec's name: `postgres`, `sqlite`, `duckdb`, `mysql`, `mssql`),
 	## for the session's schema and the schemas `schemas` (`--schema`; none
 	## on SQLite). Each is a text that the app's driver runs as raw rows
@@ -155,7 +155,7 @@ MigrateCli :: [].{
 	import_module : Str, Str, List(Str), List(List(Dialect.Row)) -> Try({ text : Str, unwritten : List(Str), tables : U64, enums : U64, domains : U64 }, Str)
 	import_module = |dialect, module_name, schemas, replies| MigrateCli.import_module_with(dialect, module_name, schemas, replies, { typed_keys: Bool.True })
 
-	## As `import_module`; `typed_keys` false is `--plain-keys` (26 R526).
+	## As `import_module`; `typed_keys` false is `--plain-keys`.
 	import_module_with : Str, Str, List(Str), List(List(Dialect.Row)), { typed_keys : Bool } -> Try({ text : Str, unwritten : List(Str), tables : U64, enums : U64, domains : U64 }, Str)
 	import_module_with = |dialect, module_name, schemas, replies, opts| {
 		(profile, catalog) = match dialect {
@@ -225,7 +225,7 @@ renamed = |planned, options| {
 	options.renames.fold_try(tabled, |acc, (table, from, to)| acc.renaming(table, from, to)).map_err(db_text)
 }
 
-## The text of a database error (`Sql.error_text`, 03 R496).
+## The text of a database error (`Sql.error_text`).
 db_text : [Db(Sql.Error)] -> Str
 db_text = |Db(e)| Sql.error_text(e)
 
@@ -321,8 +321,7 @@ up! = |tool, rest, what| {
 	}
 }
 
-## Reads the catalog of the database and writes the module `path` (03
-## R306, R412); prints what it could not write.
+## Reads the catalog of the database and writes the module `path`; prints what it could not write.
 import! : MigrateCli.Tool(Sql.Db(d, c)), Str, List(Str) => Try({}, Str) where [d.Sql.Dialect]
 import! = |tool, path, rest| {
 	D : d
@@ -388,7 +387,7 @@ schema_options = |rest| {
 	}
 }
 
-## Records the file `NAME` without running it, after `verify!` (03 R306).
+## Records the file `NAME` without running it, after `verify!`.
 adopt! : MigrateCli.Tool(Sql.Db(d, c)), Str, List(Str) => Try({}, Str) where [d.Sql.Dialect]
 adopt! = |tool, name, rest| {
 	accept = rest.contains("--accept-drift")
@@ -502,7 +501,7 @@ padded = |n| {
 }
 
 ## The names in byte order, stable: an insertion sort written as loops, since a
-## `List.sort_with` brings the builtin sort into the tool (08 §7 item 5).
+## `List.sort_with` brings the builtin sort into the tool.
 sorted_names : List(Str) -> List(Str)
 sorted_names = |names| {
 	var $out = []
@@ -545,7 +544,7 @@ before = |a, b| {
 }
 
 ## `table.from=to`, as a rename. A table of a schema is `schema.table`: the
-## column is after the last `.` before the `=` (03 R304).
+## column is after the last `.` before the `=`.
 rename_of : Str -> Try((Str, Str, Str), Str)
 rename_of = |text| match text.split_first("=") {
 	Ok(c) =>

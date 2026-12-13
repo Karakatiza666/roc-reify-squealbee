@@ -341,7 +341,7 @@ expect first_sql("identifier_quoting", "sqlite") == "SELECT \"t 1\".\"we\"\"ird\
 expect first_sql("placeholder_numbering", "postgres").ends_with("WHERE ((\"t1\".\"score\" > $1::BIGINT) AND (\"t1\".\"id\" < $2::BIGINT) AND (\"t1\".\"score\" <> $1::BIGINT))")
 expect first_sql("literals", "postgres") == "SELECT NULL AS \"null\", TRUE AS \"yes\", FALSE AS \"no\", 'it''s ✓' AS \"text\", CAST(-5 AS BIGINT) AS \"int\", 2.25 AS \"dec\", 1.5 AS \"float\", ('\\x00ff27'::BYTEA = $1::BYTEA) AS \"bytes\""
 expect first_sql("literals_no_dec", "sqlite") == "SELECT NULL AS \"null\", 1 AS \"yes\", 0 AS \"no\", 'it''s ✓' AS \"text\", CAST(-5 AS INTEGER) AS \"int\", 1.5 AS \"float\", (X'00ff27' = ?1) AS \"bytes\""
-expect first_sql("literal_dec_refused", "sqlite") == "ERROR: Dec (SQLite has no exact decimal type; until the Dec storage choices of 05 §8 exist, store an I64 in fixed units or an F64) has no form on sqlite"
+expect first_sql("literal_dec_refused", "sqlite") == "ERROR: Dec (SQLite has no exact decimal type yet; store an I64 in fixed units or an F64) has no form on sqlite"
 expect first_sql("list_param", "sqlite+json1").ends_with("WHERE (\"t1\".\"id\" IN (SELECT value FROM json_each(?1)))")
 expect first_sql("list_param", "postgres").ends_with("WHERE (\"t1\".\"id\" = ANY($1::BIGINT[]))")
 expect first_sql("list_param_refused", "sqlite") == "ERROR: a list bound as one parameter (`IN` over a captured list) needs the capability `json1`, which this sqlite database type does not declare"

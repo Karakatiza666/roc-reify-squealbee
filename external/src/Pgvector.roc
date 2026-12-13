@@ -1,4 +1,4 @@
-## pgvector for PostgreSQL (05 §7.8): the `vector` column type, the three
+## pgvector for PostgreSQL: the `vector` column type, the three
 ## distances as functions the translator lowers, their operators as nodes,
 ## and `CREATE EXTENSION` as setup DDL.
 ##
