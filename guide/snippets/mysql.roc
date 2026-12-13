@@ -1,4 +1,4 @@
-# An inline enum column on MySQL (03 R417).
+# An inline enum column on MySQL.
 # Run: roc test guide/snippets/mysql.roc
 app [] { sql: "../../src/main.roc" }
 

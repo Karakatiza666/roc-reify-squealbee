@@ -1,4 +1,4 @@
-# Native enum and domain columns on PostgreSQL (03 R305).
+# Native enum and domain columns on PostgreSQL.
 # Run: roc test guide/snippets/native.roc
 app [] { sql: "../../src/main.roc" }
 

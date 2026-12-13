@@ -331,7 +331,7 @@ A run-time value given to the chain in another way (for example a sort direction
 
 ## Shared bases
 
-When two statements start with the same joins and filters, write that base inside each chain. A base kept in a top-level value (or returned by a function) compiles, but it puts the translator in the program, as above (fork change F7: the cause is not known yet).
+When two statements start with the same joins and filters, write that base inside each chain. A base kept in a top-level value (or returned by a function) compiles, but it puts the translator in the program, as above (the cause is not known yet).
 
 <!-- snippet: guide/snippets/queries.roc#bases -->
 ```roc
@@ -491,7 +491,7 @@ expect first_author({ columns: ["id", "name"], rows: [[{ name: "id", cell: Int(1
 expect Sql.Unchecked.cell([{ name: "id", cell: Int(1) }], "name") == Err(NoColumn("name"))
 ```
 
-A raw SQL expression inside a lambda of a typed query (`Sql.Unchecked.expr`) is not built: write the whole statement with `Sql.Unchecked.query`.
+There is no raw SQL expression for the lambda of a typed query: write the whole statement with `Sql.Unchecked.query`.
 
 ### Scripts
 
@@ -514,7 +514,7 @@ expect seed.to_sql().map_ok(|steps| steps.map(|s| (s.sql, s.kind))) == Ok([("INS
 
 A driver needs `script!` for it (the PostgreSQL drivers and `SqliteCli` have it; an app's driver of DuckDB, MySQL or SQL Server can give it); on `SqliteServer`, and on any driver without `script!`, a script is ``Unsupported("this driver cannot run a script: its connection has no `script!`")`` and nothing is sent ([errors](errors.md#run-time-errors)). A statement text that holds the byte 0 is refused before it is sent, on every driver.
 
-Each engine splits and runs the text by its own rules (03 R418, R419):
+Each engine splits and runs the text by its own rules:
 
 | Engine | How the driver sends it | A failed statement | Rules for the text |
 | --- | --- | --- | --- |

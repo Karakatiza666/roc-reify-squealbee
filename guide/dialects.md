@@ -4,7 +4,7 @@ The package has five dialects: `Postgres`, `Sqlite`, `Duckdb`, `Mysql` and `Mssq
 
 ## Drivers for DuckDB, MySQL and SQL Server
 
-The package ships drivers for PostgreSQL and SQLite only (`PgCli`, `PgServer`, `SqliteCli`, `SqliteServer`). DuckDB, MySQL and SQL Server have no platform driver in this package (03 R128): the package writes their SQL, types and migrations, and the tests run them through relays. To run a statement on one of them, either:
+The package ships drivers for PostgreSQL and SQLite only (`PgCli`, `PgServer`, `SqliteCli`, `SqliteServer`). DuckDB, MySQL and SQL Server have no platform driver in this package: the package writes their SQL, types and migrations, and the tests run them through relays. To run a statement on one of them, either:
 
 | Way | What you write |
 | --- | --- |
@@ -70,10 +70,10 @@ A driver must give every error that the engine reports as `Server({ code, messag
 
 ## The gaps on each dialect
 
-Release 0.0.2 added 17 features that a client of PostgreSQL is expected to have, first on PostgreSQL (03 R282 to R394) and then on the other four dialects (03 R395 to R429); each is a "gap" below. Gaps 4 and 7 have two rows each. A cell says what the package does on that engine, with the section that says more:
+Release 0.0.2 added 17 features that a client of PostgreSQL is expected to have, first on PostgreSQL and then on the other four dialects; each is a "gap" below. Gaps 4 and 7 have two rows each. A cell says what the package does on that engine, with the section that says more:
 
 - **Yes**: the package does it on that engine (shared code, tested there).
-- **Driver**: the feature lives in a driver. The package ships drivers only for PostgreSQL and SQLite (03 R128); on DuckDB, MySQL and SQL Server the field of `Dialect.Connection` is open for an app's driver, and the dialect page says how the engine gives it. Without it the runner falls back.
+- **Driver**: the feature lives in a driver. The package ships drivers only for PostgreSQL and SQLite; on DuckDB, MySQL and SQL Server the field of `Dialect.Connection` is open for an app's driver, and the dialect page says how the engine gives it. Without it the runner falls back.
 - **Refused**: the build stops, with the message of the [error catalogue](errors.md).
 - **None**: the engine has nothing to give (no login, no round trips).
 
@@ -105,10 +105,10 @@ A dialect is four things: a `Dialect.Spec`, a `Caps` alias with the capabilities
 
 <!-- snippet: external/src/Toy.roc -->
 ```roc
-## A toy dialect written outside the package (05 §7.1, 03 R54): SQLite's
+## A toy dialect written outside the package: SQLite's
 ## spelling with named placeholders (`:p1`), a smaller parameter limit, and
 ## its own transaction statements. Its `Spec` fills every required field,
-## every `Adapter` field and every `Migrations` field (03 R110), including
+## every `Adapter` field and every `Migrations` field, including
 ## how a migration changes a table (`alter`) and which catalog `verify!`
 ## reads (`catalog`, SQLite's reader). SQLite runs its SQL, so the engine
 ## tests check it.
@@ -143,7 +143,7 @@ Toy :: {}.{
 			list_param: JsonArray,
 			default_in_values: Bool.False,
 			max_params: 999,
-			# SQLite applies two upsert rows with one key in turn (03 R168).
+			# SQLite applies two upsert rows with one key in turn.
 			repeated_upsert_key: EachInTurn,
 		},
 		migrations: {
@@ -248,7 +248,7 @@ A compiler that passes the nodes it does not spell to another compiler (as the t
 
 ### Changes before 0.0.1
 
-A dialect written for an earlier build of the package changes in five places:
+History, for a dialect written before release 0.0.1 (a dialect written for 0.0.1 or later needs none of this). It changes in five places:
 
 | # | Change |
 | --- | --- |

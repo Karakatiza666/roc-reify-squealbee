@@ -8,7 +8,7 @@ What this engine does for each feature that release 0.0.2 added, next to the oth
 
 | Item | On DuckDB | What to do |
 | --- | --- | --- |
-| Make tables | `Sql.schema_text` is the snapshot text of the migrations, not DuckDB DDL (03 R151) | Use `Sql.create` (or a migration file) to make tables |
+| Make tables | `Sql.schema_text` is the snapshot text of the migrations, not DuckDB DDL | Use `Sql.create` (or a migration file) to make tables |
 | Writers | One process can open a database file for writes. A second process gets `Server(Other({ code: "IO Error", .. }))` when it connects | Open the file in one process, with one or more connections |
 | Savepoints | None. `tx.savepoint!` does not compile (`Duckdb.Caps` has no `savepoints`). `atomic()` inside a transaction runs with no savepoint | Any error ends the whole transaction (next row) |
 | An error in a transaction | Any error aborts the transaction, and DuckDB then answers `COMMIT` with success and keeps nothing. Before `COMMIT` the runner sends `SELECT 1 AS "alive"`; when the transaction is aborted it sends `ROLLBACK` and returns `Err(Db(RolledBack))` | A body that catches an error and goes on gets `RolledBack`. An error that DuckDB gives before it runs the statement (such as a wrong number of parameters) does not abort, and the transaction commits |
@@ -43,7 +43,7 @@ DuckDB DDL is transactional, so each section runs in a transaction.
 
 ## Server errors
 
-The driver puts DuckDB's error type in `code` (`Constraint Error`) and the rest of the message in `message`. `Duckdb.classify` gives the class from both, and fills the fields of `info` that the message names, where the driver left them empty (03 R397, R398):
+The driver puts DuckDB's error type in `code` (`Constraint Error`) and the rest of the message in `message`. `Duckdb.classify` gives the class from both, and fills the fields of `info` that the message names, where the driver left them empty:
 
 | Message (DuckDB 2.0.1) | Class | `info` |
 | --- | --- | --- |
@@ -54,11 +54,11 @@ The driver puts DuckDB's error type in `code` (`Constraint Error`) and the rest 
 
 DuckDB names no constraint. A repeated value is only in `detail`, never in a name. A value with `, ` or `: ` in it can make the columns of a key wrong; the class is still right. A parser error has `LINE 1:` and a caret line in its message and no position.
 
-`Sql.unique_columns` uses `info.column` (03 R401): the one primary or unique key of the schema whose columns are exactly those is the answer; when none has them, or keys of two tables have them, it is `Unnamed`.
+`Sql.unique_columns` uses `info.column`: the one primary or unique key of the schema whose columns are exactly those is the answer; when none has them, or keys of two tables have them, it is `Unnamed`.
 
 ## Schemas
 
-`Duckdb.Caps` has the capability `schemas`, so `Sql.table_in(schema, name)` works (03 R402, R403):
+`Duckdb.Caps` has the capability `schemas`, so `Sql.table_in(schema, name)` works:
 
 | Item | On DuckDB |
 | --- | --- |
@@ -73,7 +73,7 @@ DuckDB names no constraint. A repeated value is only in `detail`, never in a nam
 
 ## Exact decimals
 
-`Sql.Numeric` needs `Def.numeric(c, p, s)` on DuckDB (03 R406 to R408):
+`Sql.Numeric` needs `Def.numeric(c, p, s)` on DuckDB:
 
 | Item | On DuckDB |
 | --- | --- |
@@ -88,11 +88,11 @@ DuckDB names no constraint. A repeated value is only in `detail`, never in a nam
 
 ## Lists
 
-A `List(T)` column is `T[]` (`BIGINT[]`, `VARCHAR[]`, 03 R420). A captured list (an insert, an update, `contains` of a captured list) is bound as the text of a JSON array, and its placeholder is `CAST(CAST($1 AS JSON) AS T[])`: DuckDB reads no `{..}` array text, and only its JSON cast reads every element (escapes such as `\n` and `\u00e9`). The driver gives a `LIST` cell as `Text` of a JSON array (03 R300): numbers and booleans as themselves, other elements as JSON strings of their text (`"2024-02-29"`, `"1.50"`), NULL as `null`. A list of lists, structs or blobs has no such form.
+A `List(T)` column is `T[]` (`BIGINT[]`, `VARCHAR[]`). A captured list (an insert, an update, `contains` of a captured list) is bound as the text of a JSON array, and its placeholder is `CAST(CAST($1 AS JSON) AS T[])`: DuckDB reads no `{..}` array text, and only its JSON cast reads every element (escapes such as `\n` and `\u00e9`). The driver gives a `LIST` cell as `Text` of a JSON array: numbers and booleans as themselves, other elements as JSON strings of their text (`"2024-02-29"`, `"1.50"`), NULL as `null`. A list of lists, structs or blobs has no such form.
 
 ## Native enum types
 
-`Postgres.native_types` works on DuckDB (03 R415, R416), with `CREATE TYPE .. AS ENUM` as its setup statement:
+`Postgres.native_types` works on DuckDB, with `CREATE TYPE .. AS ENUM` as its setup statement:
 
 ```
 Duckdb.config([Postgres.native_types([Postgres.native_type(mood, "mood", Code.prim(Mood.is_eq))], ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')"])])
@@ -102,7 +102,7 @@ A slot is `$1::mood`; a label the type does not have is `Server(Other({ code: "C
 
 ## Scripts
 
-`Sql.Unchecked.script(text)` needs a driver with `script!` (03 R419). A DuckDB driver runs the whole text with `duckdb_query`, which runs the statements in turn and stops at the first error:
+`Sql.Unchecked.script(text)` needs a driver with `script!`. A DuckDB driver runs the whole text with `duckdb_query`, which runs the statements in turn and stops at the first error:
 
 | Case | What stays |
 | --- | --- |
@@ -114,7 +114,7 @@ A slot is `$1::mood`; a label the type does not have is `Server(Other({ code: "C
 
 | Field | On DuckDB |
 | --- | --- |
-| `ServerFailure.code` | The error type (`Constraint Error`, `Conversion Error`, `TransactionContext Error`); the message without it in `message` (03 R399) |
-| `Reply.columns` | The result's columns with their type names (`BIGINT`, `DECIMAL(20,3)`, `VARCHAR[]`, `TIMESTAMP WITH TIME ZONE`, an alias such as `JSON`), so that the reply check reads them also with no rows (03 R421) |
+| `ServerFailure.code` | The error type (`Constraint Error`, `Conversion Error`, `TransactionContext Error`); the message without it in `message` |
+| `Reply.columns` | The result's columns with their type names (`BIGINT`, `DECIMAL(20,3)`, `VARCHAR[]`, `TIMESTAMP WITH TIME ZONE`, an alias such as `JSON`), so that the reply check reads them also with no rows |
 | `script!` | `duckdb_query` of the whole text (above) |
 | `run_all!`, a pool, `status!`, `prepare!` | Not needed: DuckDB runs in the process, with no round trips; the runner's fallbacks apply |

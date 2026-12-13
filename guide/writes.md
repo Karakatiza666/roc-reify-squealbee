@@ -54,7 +54,7 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 | `Sql.update(table, \|r\| test, \|r\| { ..r, field: value })` | `UPDATE`; only the changed fields |
 | `Sql.update_from(table, other, \|r, o\| test, \|r, o\| patch)` | `UPDATE .. FROM` |
 | `Sql.delete(table, \|r\| test)`, `Sql.delete_using(table, other, \|r, o\| test)` | `DELETE` |
-| `.returning(\|r\| ..)` | `RETURNING`, on a database type with the capability `returning`. The result is the list of values. The rows of an insert or upsert of given rows (`insert`, `insert_many`) come back in input order on every engine. The rows of `insert_from` come from a query, so they have no order on any engine (03 R170): sort them in Roc, or return a key |
+| `.returning(\|r\| ..)` | `RETURNING`, on a database type with the capability `returning`. The result is the list of values. The rows of an insert or upsert of given rows (`insert`, `insert_many`) come back in input order on every engine. The rows of `insert_from` come from a query, so they have no order on any engine: sort them in Roc, or return a key |
 
 `ready()` gives `Sql.Prepared(db, Sql.Written)` (`{ affected }`), or the list of `returning` values.
 

@@ -275,7 +275,7 @@ A captured value binds as its text, `$1::NUMERIC`. PostgreSQL's `NaN` and `Infin
 
 ## Exact decimals on the other dialects
 
-DuckDB, MySQL and SQL Server have `DECIMAL(p, s)` and no `NUMERIC` of any precision, and their arithmetic does not always give PostgreSQL's (and Roc's) result. So a `Sql.Numeric` column needs `Def.numeric(c, p, s)` there, a captured value takes one fixed form, and each operation that the engine gets wrong is refused (03 R406 to R411):
+DuckDB, MySQL and SQL Server have `DECIMAL(p, s)` and no `NUMERIC` of any precision, and their arithmetic does not always give PostgreSQL's (and Roc's) result. So a `Sql.Numeric` column needs `Def.numeric(c, p, s)` there, a captured value takes one fixed form, and each operation that the engine gets wrong is refused:
 
 | Item | PostgreSQL | DuckDB | MySQL | SQL Server | SQLite |
 | --- | --- | --- | --- | --- | --- |
@@ -416,7 +416,7 @@ in_mood = |m| Sql.from(people).filter(|p| p.mood == m).select(|p| p.id).ready()
 | An enum's tag names are its labels exactly, and its `encoder_for` and `parser_for` write and read the label as text (`Sql.bind_text`, `parse_str`); a domain's read its base type (`parse_i32`) | A derived codec of an opaque type has no parameter form (`Bind({ message: "this value has no SQL parameter form", .. })`) |
 | An enum with a label that is not a tag name (`in_progress`) is an opaque `Str` with its own `parser_for` and `encoder_for` (`Sql.bind_text`) | A label mapping is not designed yet; `MigrateCli import` writes such a type ([Migrations](migrations.md#start-from-an-existing-database)) |
 | `name` is the SQL name as `format_type` writes it: `mood`, or `app.task_state` for a type outside the session's `search_path` | `verify!` compares the column's type in that form |
-| PostgreSQL, DuckDB and MySQL take the plugin; on SQLite and SQL Server the config does not compile (`plugin conflict: the plugin native_types ..`) | SQLite has no such types; SQL Server has no enums and cannot `CAST` to an alias type (03 R415) |
+| PostgreSQL, DuckDB and MySQL take the plugin; on SQLite and SQL Server the config does not compile (`plugin conflict: the plugin native_types ..`) | SQLite has no such types; SQL Server has no enums and cannot `CAST` to an alias type |
 
 On the other dialects:
 

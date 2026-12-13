@@ -1,7 +1,7 @@
-## A toy dialect written outside the package (05 §7.1, 03 R54): SQLite's
+## A toy dialect written outside the package: SQLite's
 ## spelling with named placeholders (`:p1`), a smaller parameter limit, and
 ## its own transaction statements. Its `Spec` fills every required field,
-## every `Adapter` field and every `Migrations` field (03 R110), including
+## every `Adapter` field and every `Migrations` field, including
 ## how a migration changes a table (`alter`) and which catalog `verify!`
 ## reads (`catalog`, SQLite's reader). SQLite runs its SQL, so the engine
 ## tests check it.
@@ -36,7 +36,7 @@ Toy :: {}.{
 			list_param: JsonArray,
 			default_in_values: Bool.False,
 			max_params: 999,
-			# SQLite applies two upsert rows with one key in turn (03 R168).
+			# SQLite applies two upsert rows with one key in turn.
 			repeated_upsert_key: EachInTurn,
 		},
 		migrations: {
