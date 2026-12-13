@@ -2,7 +2,7 @@
 
 A query is a chain of calls on a table handle. Each call takes a Roc lambda over the row. When the compiler builds your program, it reads each lambda, translates the chain to SQL for the dialect of the table's database type, and keeps only the finished SQL text. Run-time values become bound parameters.
 
-The examples of this page read two tables. Each row names itself in its key ([typed keys](types.md#typed-keys)):
+The examples of this page read two tables. Each row names itself in its key ([typed keys](keys.md)):
 
 <!-- snippet: guide/snippets/queries.roc#rows -->
 ```roc

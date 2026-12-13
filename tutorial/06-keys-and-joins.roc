@@ -2,7 +2,7 @@
 # A row type declared with `:=` can name itself in its key: `Sql.Key(Author)` is
 # the key of an author, never of a post. The compiler then stops you from
 # comparing keys of different tables. Under the hood a key is still an I64.
-# More: guide/types.md, "Typed keys".
+# More: guide/keys.md.
 # Run: roc tutorial/06-keys-and-joins.roc
 app [main!] {
 	cli_sql: "../adapters/basic-cli/main.roc",

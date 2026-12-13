@@ -1,6 +1,6 @@
 # Writes
 
-A table has one row type: its columns, the key too. `Sql.insert` takes that whole row; `Sql.insert_new` takes it less its key `id`, which the database makes. The examples use an `I64` key; a key can name its row instead ([typed keys](types.md#typed-keys)), and `insert_new` and `returning_one` work the same way.
+A table has one row type: its columns, the key too. `Sql.insert` takes that whole row; `Sql.insert_new` takes it less its key `id`, which the database makes. The examples use an `I64` key; a key can name its row instead ([typed keys](keys.md)), and `insert_new` and `returning_one` work the same way.
 
 <!-- snippet: guide/snippets/writes.roc#table -->
 ```roc
