@@ -13,7 +13,10 @@
 #
 # A statement that needs a capability that a dialect lacks is a type error
 # there, so the capability sections show only the dialects that have it.
-app [] { sql: "../../src/main.roc" }
+app [] {
+	roc: "nightly-reify-2026-12-08-2ceefc5",
+	sql: "../../src/main.roc",
+}
 
 import sql.Sql
 import sql.Postgres

@@ -1,6 +1,9 @@
 # Tables of PostgreSQL schemas: `Sql.table_in`.
 # Run: roc test guide/snippets/schemas.roc
-app [] { sql: "../../src/main.roc" }
+app [] {
+	roc: "nightly-reify-2026-12-08-2ceefc5",
+	sql: "../../src/main.roc",
+}
 
 import sql.Sql
 import sql.Postgres

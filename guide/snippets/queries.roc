@@ -1,6 +1,9 @@
 # Reads: each chain is a Roc lambda that the compiler translates to SQL for
 # the dialect of the table's database type. Run: roc guide/snippets/queries.roc
-app [] { sql: "../../src/main.roc" }
+app [] {
+	roc: "nightly-reify-2026-12-08-2ceefc5",
+	sql: "../../src/main.roc",
+}
 
 import sql.Sql
 import sql.Postgres
