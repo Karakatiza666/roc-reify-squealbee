@@ -47,7 +47,7 @@ top_posts = |min, n|
 | --- | --- |
 | `Sql.from(table)` | Starts a read |
 | `filter(\|r\| ..)` | `WHERE`. `==` keeps Roc's meaning for absent values: two absent values are equal |
-| `join`, `left_join`, `cross_join` | Joins. The join's lambda takes two rows; the lambdas after it take a tuple `(a, b)`. A `left_join` gives `Try(b, [Null])` for the absent side. `right_join` and `full_join` need the capability `right_join` (PostgreSQL; `Sqlite.right_join` for SQLite 3.39 and newer) |
+| `join`, `left_join`, `cross_join` | Joins. The join's lambda takes two rows; the lambdas after it take a tuple `(a, b)`. A `left_join` gives `Try(b, [Null])` for the absent side. `right_join` and `full_join` need the capability `right_join` (PostgreSQL, DuckDB and SQL Server have it; `Sqlite.right_join` adds it for SQLite 3.39 and newer; MySQL has none) |
 | `order_by(\|r\| key, Asc)`, `order_by_nulls(.., NullsLast)` | `ORDER BY`. An absent key comes first when ascending, last when descending, on both engines |
 | `limit(n)`, `offset(n)` | Bound parameters |
 | `select(\|r\| { .. })` | The result type: a record, a tuple or one value |
@@ -523,7 +523,3 @@ Each engine splits and runs the text by its own rules (03 R418, R419):
 | DuckDB | `duckdb_query` of the whole text | DuckDB stops at it. Outside a transaction each statement before it stays (each commits alone); inside `transaction!` nothing stays ([DuckDB](duckdb.md#scripts)) | A text with its own `BEGIN` that fails leaves an aborted transaction: the driver sends `ROLLBACK` |
 | MySQL | One `COM_QUERY` with `CLIENT_MULTI_STATEMENTS` | The server stops at it; the statements before it stay. Each DDL statement commits, also inside a transaction ([MySQL](mysql.md#scripts)) | No `DELIMITER` (a command of the `mysql` client, not SQL) |
 | SQL Server | One batch (a TDS `SQLBatch`) | Without `SET XACT_ABORT ON` a constraint error ends only its statement: the others before and after it stay. With it the batch stops, and inside a transaction the whole transaction rolls back ([SQL Server](mssql.md#scripts)) | No `GO`; `CREATE VIEW`, `PROCEDURE`, `FUNCTION`, `TRIGGER` and `SCHEMA` alone, one per script; balance `BEGIN TRANSACTION` and `COMMIT` (else error 266) |
-
-## Types
-
-See [types](types.md) for the column types and how they compare.

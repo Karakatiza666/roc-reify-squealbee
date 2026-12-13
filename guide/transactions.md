@@ -71,7 +71,7 @@ PostgreSQL and SQLite differ here:
 | PostgreSQL | The transaction is aborted. A body that ignores the error and returns `Ok` gets `ROLLBACK` for its `COMMIT`: the result is `Err(Db(RolledBack))`, and nothing is written |
 | SQLite | The transaction goes on; the other statements are written |
 
-The portable way: put a statement that may fail in `tx.savepoint!`. On its error the transaction goes back to the savepoint (`ROLLBACK TO`) and can go on, on both engines. `savepoint!` needs the capability `savepoints`, which `Postgres.Db` and `Sqlite.Db` have.
+The portable way: put a statement that may fail in `tx.savepoint!`. On its error the transaction goes back to the savepoint (`ROLLBACK TO`) and can go on, on both engines. `savepoint!` needs the capability `savepoints`, which PostgreSQL, SQLite, MySQL and SQL Server have and DuckDB has not ([DuckDB](duckdb.md)).
 
 <!-- snippet: guide/snippets/transactions.roc#savepoint -->
 ```roc

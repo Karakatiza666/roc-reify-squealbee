@@ -90,7 +90,7 @@ There are two ways to keep tables in schemas other than `public`:
 | `Sql.table("users")` and the setting `search_path` | `"users"`: the server finds it in the path | All the app's tables are in one schema, chosen per deployment |
 | `Sql.table_in("app", "users")` | `"app"."users"`, in every statement, the DDL and the plans | The app reads tables of several schemas, or two schemas have a table of one name |
 
-`Sql.table_in` needs the capability `schemas`, which only PostgreSQL has for now: on another dialect it is a type error (`tests/must-not-compile/table_in_sqlite.roc`). An empty schema stops the build.
+`Sql.table_in` needs the capability `schemas`, which PostgreSQL, DuckDB, MySQL and SQL Server have: on SQLite it is a type error (`tests/must-not-compile/table_in_sqlite.roc`). An empty schema stops the build.
 
 <!-- snippet: guide/snippets/schemas.roc#tables -->
 ```roc

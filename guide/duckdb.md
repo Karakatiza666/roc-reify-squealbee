@@ -1,8 +1,8 @@
 # DuckDB
 
-The dialect `Duckdb` (Phase 12.2) writes SQL for DuckDB 2.0.1. Its database type is `Duckdb.Db({})`. The package has no DuckDB driver for basic-cli or basic-webserver yet: an app gives `Sql.connect!` its own `Dialect.Driver`. The tests run DuckDB through `tests/relay_duckdb.py --lib` (libduckdb v2.0.1).
+The dialect `Duckdb` writes SQL for DuckDB 2.0.1. Its database type is `Duckdb.Db({})`. The package has no DuckDB driver for basic-cli or basic-webserver yet: an app gives `Sql.connect!` its own `Dialect.Driver`. The tests run DuckDB through `tests/relay_duckdb.py --lib` (libduckdb v2.0.1).
 
-Each gap of release 0.0.2 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
+What this engine does for each feature that release 0.0.2 added, next to the other engines: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
 
 ## What is different
 

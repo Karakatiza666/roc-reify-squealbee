@@ -1,10 +1,10 @@
 # MySQL
 
-The dialect `Mysql` (Phase 12.3) writes SQL for MySQL 8.4. Its database type is `Mysql.Db({})`. The package has no MySQL driver: an app gives `Sql.connect!` its own `Dialect.Driver` (03 R128). The tests run MySQL through `tests/relay_mysql.py` and the container of `scripts/mysql_local.sh`.
+The dialect `Mysql` writes SQL for MySQL 8.4. Its database type is `Mysql.Db({})`. The package has no MySQL driver: an app gives `Sql.connect!` its own `Dialect.Driver` (03 R128). The tests run MySQL through `tests/relay_mysql.py` and the container of `scripts/mysql_local.sh`.
 
 Each session starts with `SET time_zone = '+00:00'` and `SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin`. Placeholders are `?`, one for each use of a value.
 
-Each gap of release 0.0.2 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
+What this engine does for each feature that release 0.0.2 added, next to the other engines: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
 
 ## What is different
 

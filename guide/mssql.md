@@ -1,10 +1,10 @@
 # SQL Server
 
-The dialect `Mssql` (Phase 12.4) writes SQL for SQL Server 2022 (T-SQL). Its database type is `Mssql.Db({})`. The package has no SQL Server driver: an app gives `Sql.connect!` its own `Dialect.Driver` (03 R128). The tests run SQL Server through `tests/relay_mssql.py` and the container of `scripts/mssql_local.sh`.
+The dialect `Mssql` writes SQL for SQL Server 2022 (T-SQL). Its database type is `Mssql.Db({})`. The package has no SQL Server driver: an app gives `Sql.connect!` its own `Dialect.Driver` (03 R128). The tests run SQL Server through `tests/relay_mssql.py` and the container of `scripts/mssql_local.sh`.
 
 Placeholders are `@p1`, `@p2`, ..; one value used twice is one placeholder. The driver declares each parameter from its `Param` (`Int` is `BIGINT`, `Real` is `FLOAT`, `Text` is `NVARCHAR(MAX)`, `Bool` is `BIT`, `Bytes` is `VARBINARY(MAX)`); the SQL casts a value whose type that does not give (a date, a time, a timestamp, a decimal, bytes). A session needs `QUOTED_IDENTIFIER ON` and `ANSI_NULLS ON`, the default of every current client.
 
-Each gap of release 0.0.2 on this engine and the others: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
+What this engine does for each feature that release 0.0.2 added, next to the other engines: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
 
 ## What is different
 
