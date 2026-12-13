@@ -1,0 +1,3 @@
+SELECT "t1"."title" AS "value" FROM "posts" AS "t1" WHERE ((5 <= "t1"."score") AND (0 < instr("t1"."title", 'a'))) ORDER BY "t1"."score" DESC
+Lambdas
+SELECT "t1"."title" AS "value" FROM "posts" AS "t1" WHERE ((5 <= "t1"."score") AND (0 < strpos("t1"."title", 'a'))) ORDER BY "t1"."score" DESC

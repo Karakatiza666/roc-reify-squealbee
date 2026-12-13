@@ -39,6 +39,10 @@ top_posts = |min, n|
 
 ```
 
+## Tutorial
+
+New to squealbee? The [tutorial](tutorial/README.md) is seven short apps that run on in-memory SQLite, with no server. Each one adds one idea, from a first table to transactions.
+
 ## The guide
 
 The [guide index](guide/README.md) lists every section of every page. The [API reference](https://karakatiza666.github.io/roc-reify-squealbee/) gives each function and type of the five packages, from their doc comments (`roc docs`); the workflow `.github/workflows/docs.yml` builds it from `main`, and `scripts/api_docs.sh` builds the same pages locally, into `.tmp/api-docs/`.
