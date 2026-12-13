@@ -1,5 +1,6 @@
-# Typed keys (26): nominal rows whose keys name their row, a text key, a
-# composite key, an alias row with a marker, and keys at the program's edges.
+# Typed keys: nominal rows whose keys name their row, a text key, a given
+# UUID key, foreign keys, composite keys, a many-to-many join table, an alias
+# row with a marker, and keys at the program's edges.
 # Run: roc guide/snippets/keys.roc
 app [] {
 	roc: "nightly-reify-2026-12-08-2ceefc5",
@@ -15,7 +16,7 @@ Pg : Postgres.Db({})
 ## A nominal row (`:=`) names itself in its key. `Sql.Key(Author)` is
 ## stored as an `I64`; `Sql.KeyOf(Country, Str)` is a key stored as text.
 ## A foreign key has the type of the key it references, also to the row's
-## own table (`mentor`).
+## own table (`mentor`, which is nullable).
 Country := { code : Sql.KeyOf(Country, Str), name : Str }.{
 	parser_for : _
 }
@@ -66,10 +67,6 @@ post = |id| Sql.from(posts).filter(|p| p.id == id).ready_one()
 first_posts : Sql.Prepared(Pg, List(Post))
 first_posts = Sql.from(posts).filter(|p| p.author == Sql.Key.of(1)).ready()
 
-## The generated key of an insert is typed.
-add : Sql.Key(Author), Str -> Sql.Prepared(Pg, Sql.Key(Post))
-add = |who, title| Sql.insert_new(posts, { author: who, title, score: 0 }).returning_one(|p| p.id).ready()
-
 expect post_of_path("12").map_ok(|k| k.value()) == Ok(12)
 expect post_of_path("x").is_err()
 # snippet end: queries
@@ -112,22 +109,159 @@ order_schema = [
 # snippet: alias
 ## An alias row is fine for a table that no key points to and whose own key
 ## nothing compares: a log, a join table. Its foreign keys can still be
-## typed. A marker type (`Tags := []`) names a table whose rows stay aliases.
+## typed. A marker type (`Badges := []`) names a table whose rows stay aliases.
 Visit : { post : Sql.Key(Post), at : Sql.Timestamp }
 
 visits : Sql.Table(Pg, Visit)
 visits = Sql.table("visits")
 
-Tags := []
+Badges := []
 
-Tag : { id : Sql.Key(Tags), label : Str }
+Badge : { id : Sql.Key(Badges), label : Str }
+
+badges : Sql.Table(Pg, Badge)
+badges = Sql.table("badges")
+
+# snippet end: alias
+
+# snippet: generated
+## A generated key (`identity`) is left out of `insert_new`, and
+## `returning_one` gives it back, typed: a `Sql.Key(Post)`, not an `I64`.
+add : Sql.Key(Author), Str -> Sql.Prepared(Pg, Sql.Key(Post))
+add = |who, title| Sql.insert_new(posts, { author: who, title, score: 0 }).returning_one(|p| p.id).ready()
+
+# snippet end: generated
+
+# snippet: given
+## A key that the app gives: a UUID here, a text code above. The package
+## makes no UUID and the column has no default, so the app makes the value
+## and inserts the whole row, key included, with `Sql.insert`.
+Device := { id : Sql.KeyOf(Device, Sql.Uuid), label : Str }.{
+	parser_for : _
+	encoder_for : _
+}
+
+devices : Sql.Table(Pg, Device)
+devices = Sql.table("devices")
+
+device_schema : List(Sql.Defined(Pg))
+device_schema = [devices.define().primary_key(|d| d.id).done()]
+
+## A captured `Sql.KeyOf(Device, Sql.Uuid)` is refused by the compiler, so
+## capture the `Sql.Uuid` and make the key inside the lambda.
+register : Sql.Uuid, Str -> Sql.Prepared(Pg, Sql.Written)
+register = |raw, label| Sql.insert(devices, { id: Sql.KeyOf.of(raw), label }).ready()
+
+device : Sql.Uuid -> Sql.Prepared(Pg, Try(Device, [NotFound]))
+device = |raw| Sql.from(devices).filter(|d| d.id == Sql.KeyOf.of(raw)).ready_one()
+
+# snippet end: given
+
+# snippet: references
+## A foreign key may reference any unique key, not only the primary key. Both
+## sides have one type: here a key stored as text (`email`). A table of
+## another schema (`Sql.table_in`) is referenced as any other.
+Account := { id : Sql.Key(Account), email : Sql.KeyOf(Account, Str), name : Str }.{
+	parser_for : _
+}
+
+Login : { email : Sql.KeyOf(Account, Str), at : Sql.Timestamp }
+
+AuditEvent : { author : Sql.Key(Author), what : Str }
+
+accounts : Sql.Table(Pg, Account)
+accounts = Sql.table("accounts")
+
+logins : Sql.Table(Pg, Login)
+logins = Sql.table("logins")
+
+audit_events : Sql.Table(Pg, AuditEvent)
+audit_events = Sql.table_in("audit", "events")
+
+reference_schema : List(Sql.Defined(Pg))
+reference_schema = [
+	accounts.define().identity(|a| a.id).unique(|a| a.email).done(),
+	logins.define().references(|l| l.email, accounts, |a| a.email, Cascade).done(),
+	audit_events.define().references(|e| e.author, authors, |a| a.id, NoAction).done(),
+]
+
+# snippet end: references
+
+# snippet: composite_queries
+## A composite key is read pair by pair: `and` joins the tests. The pair
+## `(order, line)` of a refund is the pair of the line it refunds.
+refunds_of_line : Sql.Key(Order), I32 -> Sql.Prepared(Pg, List(Refund))
+refunds_of_line = |order_key, n| Sql.from(refunds).filter(|r| r.order == order_key and r.line == n).ready()
+
+refunded_lines : Sql.Prepared(Pg, List({ sku : Str, amount : I64 }))
+refunded_lines = Sql.from(lines)
+	.join(refunds, |l, r| l.order == r.order and l.line == r.line)
+	.select(|(l, r)| { sku: l.sku, amount: r.amount })
+	.ready()
+
+# snippet end: composite_queries
+
+# snippet: many_to_many
+## A join table: its primary key is the pair (post, tag), and each column is
+## the key of its parent. The row is an alias, because nothing points at it.
+Tag := { id : Sql.Key(Tag), label : Str }.{
+	parser_for : _
+}
+
+PostTag : { post : Sql.Key(Post), tag : Sql.Key(Tag) }
 
 tags : Sql.Table(Pg, Tag)
 tags = Sql.table("tags")
 
-# snippet end: alias
+post_tags : Sql.Table(Pg, PostTag)
+post_tags = Sql.table("post_tags")
+
+tag_schema : List(Sql.Defined(Pg))
+tag_schema = [
+	tags.define().identity(|t| t.id).unique(|t| t.label).done(),
+	post_tags.define()
+		.primary_key(|pt| (pt.post, pt.tag))
+		.references(|pt| pt.post, posts, |p| p.id, Cascade)
+		.references(|pt| pt.tag, tags, |t| t.id, Cascade)
+		.done(),
+]
+
+tag_post : Sql.Key(Post), Sql.Key(Tag) -> Sql.Prepared(Pg, Sql.Written)
+tag_post = |post_key, tag_key| Sql.insert(post_tags, { post: post_key, tag: tag_key }).ready()
+
+## The tags of one post, and the titles of the posts with one tag.
+tags_of : Sql.Key(Post) -> Sql.Prepared(Pg, List(Str))
+tags_of = |post_key|
+	Sql.from(post_tags)
+		.join(tags, |pt, t| pt.tag == t.id)
+		.filter(|(pt, _)| pt.post == post_key)
+		.select(|(_, t)| t.label)
+		.ready()
+
+titles_tagged : Sql.Key(Tag) -> Sql.Prepared(Pg, List(Str))
+titles_tagged = |tag_key|
+	Sql.from(posts)
+		.join(post_tags, |p, pt| p.id == pt.post)
+		.filter(|(_, pt)| pt.tag == tag_key)
+		.select(|(p, _)| p.title)
+		.ready()
+
+# snippet end: many_to_many
+
+# snippet: in_roc
+## A key in Roc code: `Sql.Key.of` makes one, `value()` takes it apart, and
+## keys of one row compare, sort and hash.
+post_key : I64 -> Sql.Key(Post)
+post_key = |n| Sql.Key.of(n)
+
+expect post_key(1) < post_key(2)
+expect [post_key(3), post_key(1)].sort_with(|a, b| a.order_relative_to(b)).map(|k| k.value()) == [1, 3]
+
+## In JSON a key is its stored value.
+expect Json.to_str({ id: post_key(5) }) == "{\"id\":5}"
+# snippet end: in_roc
 
 main! = |_args| {
-	echo!(Sql.schema_text(schema.concat(order_schema)))
+	echo!(Sql.schema_text(schema.concat(order_schema).concat(device_schema).concat(reference_schema).concat(tag_schema)))
 	Ok({})
 }

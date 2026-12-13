@@ -37,5 +37,5 @@ comments in it first, then run it.
 
 - A real app creates its tables with migrations, not with `Sql.create` at start-up: [migrations](../guide/migrations.md).
 - Connecting to PostgreSQL: [PostgreSQL](../guide/postgres.md).
-- The pages for each topic: [queries](../guide/queries.md), [writes](../guide/writes.md), [types](../guide/types.md), [transactions](../guide/transactions.md), [errors](../guide/errors.md).
+- The pages for each topic: [queries](../guide/queries.md), [writes](../guide/writes.md), [types](../guide/types.md), [keys](../guide/keys.md), [transactions](../guide/transactions.md), [errors](../guide/errors.md).
 - Other databases: [dialects and drivers](../guide/dialects.md).

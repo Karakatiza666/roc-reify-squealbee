@@ -52,7 +52,8 @@ The [guide index](guide/README.md) lists every section of every page. The [API r
 | [Setup](guide/setup.md) | The compiler, the bundles and their URLs, database types, connect, notes on this compiler |
 | [Queries](guide/queries.md) | Reads, joins, aggregates, subqueries, run-time values, shared bases, dynamic statements, raw SQL (`Sql.Unchecked`) |
 | [Writes](guide/writes.md) | Insert, upsert, update, delete, returning |
-| [Types](guide/types.md) | Typed keys (`Sql.Key(Author)`), column types for each dialect, `Postgres.Timestamptz`, `Sql.Numeric` on each dialect, native enum columns, lists, dates on SQLite |
+| [Keys and foreign keys](guide/keys.md) | Typed keys (`Sql.Key(Author)`), generated and given keys, the type of a key column, foreign keys and their actions, composite keys, many to many |
+| [Types](guide/types.md) | Column types for each dialect, `Postgres.Timestamptz`, `Sql.Numeric` on each dialect, native enum columns, lists, dates on SQLite |
 | [Transactions](guide/transactions.md) | `transaction!`, savepoints, retries, the outer `Conn` |
 | [Migrations](guide/migrations.md) | Snapshot and files, the CI check, deploy, `no-transaction` sections, plugin setup |
 | [Plugins](guide/plugins.md) | Plugin fields, shapes, the schema module, setup statements, config checks |

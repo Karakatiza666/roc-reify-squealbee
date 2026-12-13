@@ -4,7 +4,7 @@ A tour of the query API with no platform, no database and no server. It defines 
 
 ## What it shows
 
-- The schema with typed keys ([Typed keys](../../guide/types.md#typed-keys)), checks, foreign keys and a `unique_index`.
+- The schema with typed keys ([Keys and foreign keys](../../guide/keys.md)), checks, foreign keys and a `unique_index`.
 - Reads with filters, joins, a left join, a subquery, groups, a page and its total, a window function.
 - Inserts, updates and deletes.
 - `returning`, upserts and `distinct_on` where the dialect has them (a dialect without a capability is a type error, so those sections show only the dialects that have it).
