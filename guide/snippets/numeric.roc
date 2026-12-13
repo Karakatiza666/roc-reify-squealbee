@@ -1,6 +1,6 @@
 # `Sql.Numeric`: exact decimals of any size, with PostgreSQL's scales.
-# Run: roc test docs/guide/snippets/numeric.roc
-app [] { sql: "../../../src/main.roc" }
+# Run: roc test guide/snippets/numeric.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres

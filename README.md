@@ -6,7 +6,7 @@ Version 0.0.5.
 
 ## Example
 
-<!-- snippet: docs/guide/snippets/readme_example.roc#example -->
+<!-- snippet: guide/snippets/readme_example.roc#example -->
 ```roc
 # A function's type annotation is optional: the commented one can be left out.
 Pg : Postgres.Db({})
@@ -41,27 +41,27 @@ top_posts = |min, n|
 
 ## The guide
 
-The [guide index](docs/guide/README.md) lists every section of every page. The [API reference](https://karakatiza666.github.io/roc-reify-squealbee/) gives each function and type of the five packages, from their doc comments (`roc docs`); the workflow `.github/workflows/docs.yml` builds it from `main`, and `scripts/api_docs.sh` builds the same pages locally, into `.tmp/api-docs/`.
+The [guide index](guide/README.md) lists every section of every page. The [API reference](https://karakatiza666.github.io/roc-reify-squealbee/) gives each function and type of the five packages, from their doc comments (`roc docs`); the workflow `.github/workflows/docs.yml` builds it from `main`, and `scripts/api_docs.sh` builds the same pages locally, into `.tmp/api-docs/`.
 
 | Page | Topics |
 | --- | --- |
-| [Setup](docs/guide/setup.md) | The compiler, the bundles and their URLs, database types, connect, notes on this compiler |
-| [Queries](docs/guide/queries.md) | Reads, joins, aggregates, subqueries, run-time values, shared bases, dynamic statements, raw SQL (`Sql.Unchecked`) |
-| [Writes](docs/guide/writes.md) | Insert, upsert, update, delete, returning |
-| [Types](docs/guide/types.md) | Typed keys (`Sql.Key(Author)`), column types for each dialect, `Postgres.Timestamptz`, `Sql.Numeric` on each dialect, native enum columns, lists, dates on SQLite |
-| [Transactions](docs/guide/transactions.md) | `transaction!`, savepoints, retries, the outer `Conn` |
-| [Migrations](docs/guide/migrations.md) | Snapshot and files, the CI check, deploy, `no-transaction` sections, plugin setup |
-| [Plugins](docs/guide/plugins.md) | Plugin fields, shapes, the schema module, setup statements, config checks |
-| [SQLite](docs/guide/sqlite.md) | What differs on SQLite: the capabilities `json1` and `right_join`, no `Dec`, no `DEFAULT` in `VALUES`, the guard of an upsert with a repeated key, rebuild migrations, server errors, scripts, no `Sql.Numeric` |
-| [Dialects and drivers](docs/guide/dialects.md) | No driver for DuckDB, MySQL and SQL Server: a driver of your own or `to_sql()`; the 17 gaps of release 0.0.2 on each dialect; what a dialect of your own gives (`Spec`, `Adapter`, `Migrations`) |
-| [PostgreSQL driver](docs/guide/postgres.md) | TLS, login methods, SCRAM, errors, timeouts, the busy guard, drivers of your own |
-| [DuckDB](docs/guide/duckdb.md) | What differs on DuckDB 2.0.1: one writer process, no savepoints, aborted transactions, foreign key actions, identity as a sequence, upserts, migrations that copy a table, server errors, schemas, `DECIMAL`, lists, enums, scripts |
-| [MySQL](docs/guide/mysql.md) | What differs on MySQL 8.4: `Sql.create` and not `Sql.schema_text`, no `RETURNING`, `on_duplicate_key` on any unique key, binary text, long key values, DDL that is not transactional and what to do after a failed section, server errors, schemas as databases, `DECIMAL`, `Mysql.enum_type`, scripts |
-| [SQL Server](docs/guide/mssql.md) | What differs on SQL Server 2022: trailing spaces in text comparison (the one exception), `OUTPUT` and `MERGE`, identity as a sequence, no read-only transaction, transactional migrations with `sp_getapplock`, server errors, schemas, `DECIMAL`, scripts |
-| [basic-webserver](docs/guide/basic-webserver.md) | One `Conn` per request, 64 streams, `max_handlers`, crashes, the nonce |
-| [Errors](docs/guide/errors.md) | Every build-time error with its message and fix; the run-time errors |
+| [Setup](guide/setup.md) | The compiler, the bundles and their URLs, database types, connect, notes on this compiler |
+| [Queries](guide/queries.md) | Reads, joins, aggregates, subqueries, run-time values, shared bases, dynamic statements, raw SQL (`Sql.Unchecked`) |
+| [Writes](guide/writes.md) | Insert, upsert, update, delete, returning |
+| [Types](guide/types.md) | Typed keys (`Sql.Key(Author)`), column types for each dialect, `Postgres.Timestamptz`, `Sql.Numeric` on each dialect, native enum columns, lists, dates on SQLite |
+| [Transactions](guide/transactions.md) | `transaction!`, savepoints, retries, the outer `Conn` |
+| [Migrations](guide/migrations.md) | Snapshot and files, the CI check, deploy, `no-transaction` sections, plugin setup |
+| [Plugins](guide/plugins.md) | Plugin fields, shapes, the schema module, setup statements, config checks |
+| [SQLite](guide/sqlite.md) | What differs on SQLite: the capabilities `json1` and `right_join`, no `Dec`, no `DEFAULT` in `VALUES`, the guard of an upsert with a repeated key, rebuild migrations, server errors, scripts, no `Sql.Numeric` |
+| [Dialects and drivers](guide/dialects.md) | No driver for DuckDB, MySQL and SQL Server: a driver of your own or `to_sql()`; the 17 gaps of release 0.0.2 on each dialect; what a dialect of your own gives (`Spec`, `Adapter`, `Migrations`) |
+| [PostgreSQL driver](guide/postgres.md) | TLS, login methods, SCRAM, errors, timeouts, the busy guard, drivers of your own |
+| [DuckDB](guide/duckdb.md) | What differs on DuckDB 2.0.1: one writer process, no savepoints, aborted transactions, foreign key actions, identity as a sequence, upserts, migrations that copy a table, server errors, schemas, `DECIMAL`, lists, enums, scripts |
+| [MySQL](guide/mysql.md) | What differs on MySQL 8.4: `Sql.create` and not `Sql.schema_text`, no `RETURNING`, `on_duplicate_key` on any unique key, binary text, long key values, DDL that is not transactional and what to do after a failed section, server errors, schemas as databases, `DECIMAL`, `Mysql.enum_type`, scripts |
+| [SQL Server](guide/mssql.md) | What differs on SQL Server 2022: trailing spaces in text comparison (the one exception), `OUTPUT` and `MERGE`, identity as a sequence, no read-only transaction, transactional migrations with `sp_getapplock`, server errors, schemas, `DECIMAL`, scripts |
+| [basic-webserver](guide/basic-webserver.md) | One `Conn` per request, 64 streams, `max_handlers`, crashes, the nonce |
+| [Errors](guide/errors.md) | Every build-time error with its message and fix; the run-time errors |
 
-Each Roc block in this README and in the guide is a file under `docs/guide/snippets/` (or a cut of one). `scripts/all_tests.sh` compiles each file and fails when the text here differs from it.
+Each Roc block in this README and in the guide is a file under `guide/snippets/` (or a cut of one). `scripts/all_tests.sh` compiles each file and fails when the text here differs from it.
 
 ## Known limits
 
@@ -69,15 +69,15 @@ Read these before you use the package.
 
 | Limit | What it means for you | More |
 | --- | --- | --- |
-| Needs the `reify` fork of Roc | The upstream compiler cannot build the package. Use the pinned fork nightly, `nightly-reify-2026-11-30-dcc7c46` (`.roc-version`) | [Setup](docs/guide/setup.md) |
-| No TLS for PostgreSQL | Every byte to PostgreSQL is plain text. Use the driver only on the same host, on a private network that you control, or through a local TLS tunnel (`stunnel`, `ssh -L`, a cloud SQL proxy). Services that require TLS refuse the connection | [PostgreSQL driver](docs/guide/postgres.md#no-tls) |
-| No PostgreSQL pool on basic-webserver | Each request makes its own `Conn`: one login per request (about 5 ms on localhost). At most 64 open streams per process: the 65th connect is a `CapacityExhausted` error, which you answer with HTTP 503 | [basic-webserver](docs/guide/basic-webserver.md) |
-| A handler crash ends the basic-webserver process | A Roc `crash` in any handler stops the whole server. Return errors as values, and run the server under a supervisor that restarts it | [basic-webserver](docs/guide/basic-webserver.md#a-crash-ends-the-whole-server) |
-| No busy guard on the platforms' SQLite drivers | A transaction body that uses the outer `Conn` is refused on PostgreSQL (`Busy(InTransaction)`), but not yet on `SqliteCli` and `SqliteServer`. It waits for platform changes (basic-cli #560, basic-webserver #272) | [Transactions](docs/guide/transactions.md#do-not-use-the-outer-conn-in-the-body) |
-| SQLite rebuild migrations on basic-webserver | The pool keeps foreign keys on, so a migration that rebuilds a table is refused there. Apply SQLite migrations with the basic-cli tool before the server starts | [Migrations](docs/guide/migrations.md#sqlite-on-basic-webserver) |
-| PostgreSQL on basic-webserver: the driver's own wait is 30 s | The driver sends a cancel request when a read waits the platform's fixed 30 s. Give the config a `statement_timeout` under 30 s, so that the server ends a long statement first | [PostgreSQL driver](docs/guide/postgres.md#statement-timeouts-and-cancel-requests) |
-| PostgreSQL text order follows the database's locale | `ORDER BY` and `<` on text sort as in Roc (by bytes) only in a database made with the `C` locale. Equality is exact on any default collation | [PostgreSQL driver](docs/guide/postgres.md#text-order-follows-the-databases-collation) |
-| SCRAM without SASLprep | Use an ASCII password for PostgreSQL logins | [PostgreSQL driver](docs/guide/postgres.md#scram-passwords) |
+| Needs the `reify` fork of Roc | The upstream compiler cannot build the package. Use the pinned fork nightly, `nightly-reify-2026-11-30-dcc7c46` (`.roc-version`) | [Setup](guide/setup.md) |
+| No TLS for PostgreSQL | Every byte to PostgreSQL is plain text. Use the driver only on the same host, on a private network that you control, or through a local TLS tunnel (`stunnel`, `ssh -L`, a cloud SQL proxy). Services that require TLS refuse the connection | [PostgreSQL driver](guide/postgres.md#no-tls) |
+| No PostgreSQL pool on basic-webserver | Each request makes its own `Conn`: one login per request (about 5 ms on localhost). At most 64 open streams per process: the 65th connect is a `CapacityExhausted` error, which you answer with HTTP 503 | [basic-webserver](guide/basic-webserver.md) |
+| A handler crash ends the basic-webserver process | A Roc `crash` in any handler stops the whole server. Return errors as values, and run the server under a supervisor that restarts it | [basic-webserver](guide/basic-webserver.md#a-crash-ends-the-whole-server) |
+| No busy guard on the platforms' SQLite drivers | A transaction body that uses the outer `Conn` is refused on PostgreSQL (`Busy(InTransaction)`), but not yet on `SqliteCli` and `SqliteServer`. It waits for platform changes (basic-cli #560, basic-webserver #272) | [Transactions](guide/transactions.md#do-not-use-the-outer-conn-in-the-body) |
+| SQLite rebuild migrations on basic-webserver | The pool keeps foreign keys on, so a migration that rebuilds a table is refused there. Apply SQLite migrations with the basic-cli tool before the server starts | [Migrations](guide/migrations.md#sqlite-on-basic-webserver) |
+| PostgreSQL on basic-webserver: the driver's own wait is 30 s | The driver sends a cancel request when a read waits the platform's fixed 30 s. Give the config a `statement_timeout` under 30 s, so that the server ends a long statement first | [PostgreSQL driver](guide/postgres.md#statement-timeouts-and-cancel-requests) |
+| PostgreSQL text order follows the database's locale | `ORDER BY` and `<` on text sort as in Roc (by bytes) only in a database made with the `C` locale. Equality is exact on any default collation | [PostgreSQL driver](guide/postgres.md#text-order-follows-the-databases-collation) |
+| SCRAM without SASLprep | Use an ASCII password for PostgreSQL logins | [PostgreSQL driver](guide/postgres.md#scram-passwords) |
 
 
 ## Development
@@ -101,7 +101,7 @@ Inside this repository the packages import each other by relative path (`"../../
 | `postgres-wire/` | roc-postgres-wire, the PostgreSQL protocol, a package of its own with its own README, tests and scripts |
 | `external/` | Plugins and a dialect outside the package, with their own tests: what a third party writes |
 | `examples/` | `main.roc` (the query API, printed as the SQL of all five dialects), `shop/` (a JSON API on PostgreSQL and basic-webserver), `tasks/` (a command-line app on SQLite and basic-cli); each app with its migration tool and files. See [examples/README.md](examples/README.md) |
-| `docs/guide/` | The user guide ([index](docs/guide/README.md)) and its snippets |
+| `guide/` | The user guide ([index](guide/README.md)) and its snippets |
 | `docs/design/` | The design (`05-design.md`), the user's decisions (`03-decisions.md`), and the findings of each phase |
 | `tests/` | The test harness and its cases: differential, DDL, writes, runner, migrations, must-not-compile; the end-to-end apps of both platforms (`e2e/`, `search/`) |
 | `scripts/` | Tests, budget, CI, bundles, a private PostgreSQL 15 and SQLite 3.37.2 for local runs. Each heavy job runs in a memory-capped scope (`scripts/capped.sh`) |

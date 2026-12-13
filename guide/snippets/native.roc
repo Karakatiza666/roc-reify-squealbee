@@ -1,6 +1,6 @@
 # Native enum and domain columns on PostgreSQL (03 R305).
-# Run: roc test docs/guide/snippets/native.roc
-app [] { sql: "../../../src/main.roc" }
+# Run: roc test guide/snippets/native.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres

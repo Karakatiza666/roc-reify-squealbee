@@ -1,7 +1,7 @@
 # Typed keys (26): nominal rows whose keys name their row, a text key, a
 # composite key, an alias row with a marker, and keys at the program's edges.
-# Run: roc docs/guide/snippets/keys.roc
-app [] { sql: "../../../src/main.roc" }
+# Run: roc guide/snippets/keys.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres

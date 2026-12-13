@@ -4,7 +4,7 @@ A query is a chain of calls on a table handle. Each call takes a Roc lambda over
 
 The examples of this page read two tables. Each row names itself in its key ([typed keys](types.md#typed-keys)):
 
-<!-- snippet: docs/guide/snippets/queries.roc#rows -->
+<!-- snippet: guide/snippets/queries.roc#rows -->
 ```roc
 ## Each row names itself in its key: `Sql.Key(Author)` is the key of an
 ## author, never of a post. `parser_for : _` lets a read return the row;
@@ -27,7 +27,7 @@ posts = Sql.table("posts")
 
 ```
 
-<!-- snippet: docs/guide/snippets/queries.roc#read -->
+<!-- snippet: guide/snippets/queries.roc#read -->
 ```roc
 ## The run-time values (`min`, `n`) are captures of the lambdas, or the
 ## value of `limit`: each one becomes a bound parameter.
@@ -79,7 +79,7 @@ top_posts = |min, n|
 
 `ready_value()` ends a `totals`: an aggregate over every row gives exactly one row, also over no rows (`rows.len()` is 0), so the result has no `Try` and no list. After `group_by`, `select`, or a `filter`, `limit` or `offset` after `totals`, the read can give no row or several, and the build stops ([errors](errors.md)); use `ready_one()` there.
 
-<!-- snippet: docs/guide/snippets/queries.roc#one -->
+<!-- snippet: guide/snippets/queries.roc#one -->
 ```roc
 ## One row by key: the row, or `NotFound`.
 post : Sql.Key(Post) -> Sql.Prepared(Pg, Try(Post, [NotFound]))
@@ -119,7 +119,7 @@ Use these rather than `ready().map(|rows| ..)`: `Prepared.map` in a chain whose 
 
 PostgreSQL requires the `ORDER BY` to start with the `DISTINCT ON` expressions, so `distinct_on` writes `key` in `direction` at the front of the `ORDER BY`, before every sort key of the chain, also one given before it. An `order_by` after it decides which row each key keeps; without one, the engine keeps any row of the key.
 
-<!-- snippet: docs/guide/snippets/queries.roc#distinct_on -->
+<!-- snippet: guide/snippets/queries.roc#distinct_on -->
 ```roc
 ## The latest post of each author: `DISTINCT ON (author)`, then the highest
 ## id first within each author. Needs `distinct_on` (PostgreSQL, DuckDB).
@@ -144,7 +144,7 @@ On the other engines, the same rows come from a window function: number the rows
 
 `Sql.now(s)` is the database's clock, in UTC, as a `Sql.Timestamp`: the time the statement started (on PostgreSQL and DuckDB, the time its transaction started). It needs the scope `s`, so it is read in a lambda that gets one: `filter_with`, `select_with`, `clause_with` and `update_with` (an `update` whose two lambdas get the scope too). `Def.default_now(|r| r.column)` makes the clock a column's default: an insert that leaves the column out (a `?:` field of the insert type) gets the time of the insert.
 
-<!-- snippet: docs/guide/snippets/queries.roc#clock -->
+<!-- snippet: guide/snippets/queries.roc#clock -->
 ```roc
 ## `at` and `seen` take the database clock when an insert leaves them out.
 event_def : Sql.Defined(Pg)
@@ -185,7 +185,7 @@ On SQLite before 3.46, keep to one case mapping in an expression: each one is 26
 
 For a search that ignores the case of every letter, PostgreSQL has `Postgres.ilike(s, text, pattern)` (`ILIKE`, by the database's locale; a type error on the other dialects). Its pattern has wildcards: put a user's text through `Postgres.like_escaped` first, in the caller of the statement function. A value computed inside the statement function from a captured value becomes part of the lambda's description, and `like_escaped` has no SQL form (`` `Str.replace_each` has no SQL form ``).
 
-<!-- snippet: docs/guide/snippets/queries.roc#search -->
+<!-- snippet: guide/snippets/queries.roc#search -->
 ```roc
 ## A case-insensitive search of the ASCII letters, on every dialect: only `A`
 ## to `Z` change, as in Roc (`É` stays `É`).
@@ -205,7 +205,7 @@ expect search_pg("%${Postgres.like_escaped("50%_off")}%").to_sql().is_ok()
 
 A condition that several statements share, with a run-time value in it, is a plain row function that takes the value as an argument. Each statement writes its own lambda and calls the function inside it: the translator reads the function's body as part of the lambda, and the value is a capture of the statement's own chain, so it is bound as a parameter. A function of the row alone works the same way (`filter(visible)`), and so does one over an open record (`{ score : I32, ..r } -> Bool`), which fits every row type with that field.
 
-<!-- snippet: docs/guide/snippets/queries.roc#pieces -->
+<!-- snippet: guide/snippets/queries.roc#pieces -->
 ```roc
 ## A reusable condition: a row function that takes the run-time value as an
 ## argument. It has no SQL of its own; each statement calls it in its lambda.
@@ -254,7 +254,7 @@ Text compares by code point, case and accent exact, on every engine (binary coll
 
 `select_with(|s, r| ..)` can put another table's rows into a list field of each row: `other.rows(s).keep_if(..).map(..)`, with `sort_by(..)` or `sort_by_reversed(..)` for their order. The statement stays one statement: the list is a subquery that gives one JSON array for each row (`json_agg` on PostgreSQL, `json_group_array` on SQLite, `to_json(list(..))` on DuckDB, `JSON_ARRAYAGG` on MySQL, `FOR JSON PATH` on SQL Server), and `run!` decodes it into the list. A row with no related rows gets `[]`, never an absent value.
 
-<!-- snippet: docs/guide/snippets/queries.roc#nested -->
+<!-- snippet: guide/snippets/queries.roc#nested -->
 ```roc
 ## A post with its author and its comments, oldest first, in one statement.
 ## Each row's `comments` is one JSON array that the package decodes; a post
@@ -297,7 +297,7 @@ The rules:
 
 When a list needs a type that is refused, read the related rows with a second statement and put them together in Roc with `Sql.group_children(parents, parent_key, children, child_key)`:
 
-<!-- snippet: docs/guide/snippets/queries.roc#two_queries -->
+<!-- snippet: guide/snippets/queries.roc#two_queries -->
 ```roc
 ## The same in two statements, put together in Roc: the posts, then all
 ## their comments, each comment under the post it belongs to.
@@ -333,7 +333,7 @@ A run-time value given to the chain in another way (for example a sort direction
 
 When two statements start with the same joins and filters, write that base inside each chain. A base kept in a top-level value (or returned by a function) compiles, but it puts the translator in the program, as above (fork change F7: the cause is not known yet).
 
-<!-- snippet: docs/guide/snippets/queries.roc#bases -->
+<!-- snippet: guide/snippets/queries.roc#bases -->
 ```roc
 ## Two statements on the same base: write the base inside each chain.
 by_author : Sql.Key(Author) -> Sql.Prepared(Pg, List(Post))
@@ -358,7 +358,7 @@ Clauses combine: `Sql.Clause.any_of(clauses)` holds when one of them holds (`OR`
 
 A dynamic statement is put together when the program runs, so a clause of another query is an error then, not at build time. `p.checked()` gives that error before anything is sent (`Ok(p)` when the statement is sound): call it in a test, or once at start.
 
-<!-- snippet: docs/guide/snippets/queries.roc#combine -->
+<!-- snippet: guide/snippets/queries.roc#combine -->
 ```roc
 written_by : Sql.Key(Author) -> Sql.Clause(Pg, Post)
 written_by = |id| posts.clause(|p| p.author == id)
@@ -392,7 +392,7 @@ expect others_popular([Sql.Key.of(1), Sql.Key.of(2)], 3).to_sql().is_ok()
 
 A read is a `SELECT` or a set operation of the builder (row locks included). `Sql.Unchecked.query` counts as a write: the package cannot see what its text does. A failure inside a flight is the error of the step that failed, the same as when it runs alone.
 
-<!-- snippet: docs/guide/snippets/queries.roc#sequences -->
+<!-- snippet: guide/snippets/queries.roc#sequences -->
 ```roc
 ## Two reads: one round trip on PostgreSQL, and one snapshot, so the
 ## two lists agree. (`Sql.Unchecked.query` counts as a write.)
@@ -412,7 +412,7 @@ expect renamed(Sql.Key.of(1), "Ann").to_sql().map_ok(|steps| steps.map(|s| s.kin
 
 For a statement that the typed API cannot write, write the SQL text yourself. `Sql.Unchecked.query(text)` gives a `Prepared` whose rows decode into the result type, and `Sql.Unchecked.execute(text)` a `Prepared` of a statement with no rows (DDL, maintenance), whose result is the count of changed rows (`Sql.Written`). Run them as any statement: `conn.run!(..)`, `tx.run!(..)` in a transaction, `then`, `all`, `atomic`. They work on every dialect and every driver. The name `Unchecked` shows at each use, so a reviewer sees where no type checks the text.
 
-<!-- snippet: docs/guide/snippets/queries.roc#unchecked -->
+<!-- snippet: guide/snippets/queries.roc#unchecked -->
 ```roc
 ## SQL text of your own. Each `${..}` is a value, bound as a parameter;
 ## the rows decode into the annotated record type.
@@ -440,7 +440,7 @@ The text is a string literal. Each `${..}` in it is a value, a `Dialect.Param`: 
 
 A `Str` in a `${..}` is a type error (`Str` against `Dialect.Param`), and so is a `Str` given as the whole text: neither can paste text into the statement. For text that the program builds, such as a column chosen from a fixed list, give the parts with `Sql.Unchecked.pieces`. A `Text(s)` piece is sent as it is, and a `Value(param)` piece is bound:
 
-<!-- snippet: docs/guide/snippets/queries.roc#unchecked_pieces -->
+<!-- snippet: guide/snippets/queries.roc#unchecked_pieces -->
 ```roc
 ## Text that the program builds: give each part as a piece. A `Text` piece
 ## is sent as it is, so it must never hold text from outside the program.
@@ -472,7 +472,7 @@ On PostgreSQL the placeholders have no type, so the server infers each one from 
 
 `Sql.Unchecked.rows(text)` reads rows whose columns the program does not know when it is built, such as an admin page or an export: the result is `Sql.Unchecked.Rows`, `{ columns, rows }`, the column names in order and each row as `Dialect.Row` (a list of `{ name, cell }`). `columns` comes from the driver's reply when it gives the columns (PostgreSQL: also for no rows; [a driver of your own](postgres.md#a-driver-of-your-own)), else from the first row (none for no rows). `Sql.Unchecked.cell(row, name)` is one cell (`Err(NoColumn(name))` when the row has none), `Sql.Unchecked.cell_text(cell)` a cell as text (`NULL` as `""`, bytes as `\x` and hex, numbers and booleans as Roc writes them), and `Sql.Unchecked.read(row)` one row read into a type, as `query` reads it.
 
-<!-- snippet: docs/guide/snippets/queries.roc#raw_rows -->
+<!-- snippet: guide/snippets/queries.roc#raw_rows -->
 ```roc
 ## Rows of a shape known only when the program runs: the column names, and
 ## each row's cells. Here, one CSV line per row (no quoting, for brevity).
@@ -497,7 +497,7 @@ A raw SQL expression inside a lambda of a typed query (`Sql.Unchecked.expr`) is 
 
 `Sql.Unchecked.script(text)` sends a text of several statements as it is, with no values: seeds, fixtures, dumps. On PostgreSQL it is the simple protocol: the server splits the text, so a `;` inside a string or a function body is safe. Outside a transaction the statements are one implicit transaction (a failure keeps none of them) unless the text has its own `BEGIN` and `COMMIT`. The result is `{}`. The text is a string literal with no `${..}`, or `Sql.Unchecked.Script.from_text(text)` for a text the program reads, such as a fixture file; never text from a user.
 
-<!-- snippet: docs/guide/snippets/queries.roc#script -->
+<!-- snippet: guide/snippets/queries.roc#script -->
 ```roc
 ## A seed: several statements in one text, sent as it is. A `;` inside a
 ## string is safe: the server splits the text. A script has no values, so a

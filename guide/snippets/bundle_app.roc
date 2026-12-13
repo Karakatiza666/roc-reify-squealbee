@@ -1,12 +1,12 @@
 app [main!] {
-	cli_sql: "../../../adapters/basic-cli/main.roc",
+	cli_sql: "../../adapters/basic-cli/main.roc",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	sql: "../../../src/main.roc",
+	sql: "../../src/main.roc",
 }
 
 # snippet: body
 # The header above is for this repository. An app outside it names the
-# release bundles (docs/guide/snippets/bundle_header.txt), and
+# release bundles (guide/snippets/bundle_header.txt), and
 # scripts/bundle_test.sh builds this file with that header.
 import pf.OsStr
 import pf.Sqlite

@@ -2,7 +2,7 @@
 
 Status: design, written by the design agent on 2026-12-03 at `4e3fd2d`; second round (§10, option E2) the same day, after the user's review. Decisions R487 to R494 are in §5, R495 to R497 in §10.6; the implementation package (§8, and §10.5 for E2) copies them into [`03-decisions.md`](03-decisions.md).
 Binding input: the user's question. In their SurrealDB client, `Surreal.Error` was a nominal tag union; it did not merge with other errors through `?` in user code, and a plain (structural) tag union fixed that. Does this package have the same problem, and what should it do? A break is allowed in 0.0.3 (folded into 0.0.2, 03 R498).
-Read with: 03 R43, R233 (`tx.run!` tagged `Db`), 05 §3.9, §6.3, §10.1, [`docs/guide/errors.md`](../guide/errors.md).
+Read with: 03 R43, R233 (`tx.run!` tagged `Db`), 05 §3.9, §6.3, §10.1, [`docs/guide/errors.md`](../../guide/errors.md).
 
 ## How to read this document
 

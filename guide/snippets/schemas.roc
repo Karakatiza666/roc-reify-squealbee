@@ -1,6 +1,6 @@
 # Tables of PostgreSQL schemas: `Sql.table_in`.
-# Run: roc test docs/guide/snippets/schemas.roc
-app [] { sql: "../../../src/main.roc" }
+# Run: roc test guide/snippets/schemas.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres

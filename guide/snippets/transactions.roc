@@ -1,5 +1,5 @@
-# Transactions with logic between statements. Run: roc docs/guide/snippets/transactions.roc
-app [] { sql: "../../../src/main.roc" }
+# Transactions with logic between statements. Run: roc guide/snippets/transactions.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres
@@ -97,6 +97,6 @@ main! = |_args| {
 	_ = wrong!
 	_ = open_or_skip!
 	_ = counted!
-	echo!("transactions: see docs/guide/transactions.md")
+	echo!("transactions: see guide/transactions.md")
 	Ok({})
 }

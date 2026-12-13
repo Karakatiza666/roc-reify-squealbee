@@ -11,7 +11,7 @@ The package ships drivers for PostgreSQL and SQLite only (`PgCli`, `PgServer`, `
 | A driver | A `Dialect.Driver` record for your platform ([A driver of your own](postgres.md#a-driver-of-your-own)). Then `Sql.connect!`, `run!`, `transaction!` and `migrate!` work as on PostgreSQL |
 | The text | `to_sql()` gives the statements of a `Sql.Prepared`, and `params()` the values to bind; send them with a client of your own |
 
-<!-- snippet: docs/guide/snippets/engines.roc#body -->
+<!-- snippet: guide/snippets/engines.roc#body -->
 ```roc
 # DuckDB, MySQL and SQL Server have no driver in this package: write a
 # `Dialect.Driver` for your platform, or take the SQL and the parameters
@@ -97,7 +97,7 @@ Release 0.0.2 closed 17 gaps against another PostgreSQL client, on PostgreSQL (0
 | 14 | The reply check of `Sql.Unchecked.query` | Yes: names and types ([Raw SQL](queries.md#raw-sql-sqlunchecked)) | Names only: the platforms give no column types | Yes when the driver gives `Reply.columns` ([What a driver gives](duckdb.md#what-a-driver-gives-and-may-add)) | The same ([What a driver may add](mysql.md#what-a-driver-of-this-engine-may-add)) | The same ([What a driver may add](mssql.md#what-a-driver-of-this-engine-may-add)) |
 | 15 | Server trust, connect timeout | Yes ([Login methods](postgres.md#login-methods)) | None: no login | None: no login | Driver | Driver |
 | 16 | Rows of any shape (`Sql.Unchecked.rows`) | Yes ([Rows of any shape](queries.md#rows-of-any-shape)) | Yes | Yes | Yes | Yes |
-| 17 | The API reference | Yes: `roc docs` of every module ([README](../../README.md#the-guide)) | Yes | Yes | Yes | Yes |
+| 17 | The API reference | Yes: `roc docs` of every module ([README](../README.md#the-guide)) | Yes | Yes | Yes | Yes |
 
 ## A dialect of your own
 

@@ -34,7 +34,7 @@ Refused on every dialect: `U64`, `I128`, `U128`, records, tuples, unions with pa
 
 A key column can carry the row it belongs to: `Sql.Key(Author)` is the key of an author, never of a post. Then `p.author == a.id` is checked by the type checker, and so is every insert, filter and join through a key: a key of the wrong table is a type error at the line, and a `references` to the wrong table stops the build at `done()` with both key types named.
 
-<!-- snippet: docs/guide/snippets/keys.roc#rows -->
+<!-- snippet: guide/snippets/keys.roc#rows -->
 ```roc
 ## A nominal row (`:=`) names itself in its key. `Sql.Key(Author)` is
 ## stored as an `I64`; `Sql.KeyOf(Country, Str)` is a key stored as text.
@@ -81,7 +81,7 @@ schema = [
 | `identity` | Takes a `Sql.Key(Row)` or an `I64`; another type stops the build at `done()` |
 | `==`, `<`, `>`, `sort_by` | On two keys of one row type, in a lambda and in Roc |
 
-<!-- snippet: docs/guide/snippets/keys.roc#queries -->
+<!-- snippet: guide/snippets/keys.roc#queries -->
 ```roc
 ## The queries do not change. `p.author == a.id` compiles; `p.id == a.id`
 ## is a type error (`Sql.Key(Post)` is not `Sql.Key(Author)`).
@@ -118,7 +118,7 @@ A captured key stored as a `Sql.Uuid` (`Sql.KeyOf(Device, Sql.Uuid)`) is refused
 
 ### Composite keys
 
-<!-- snippet: docs/guide/snippets/keys.roc#composite -->
+<!-- snippet: guide/snippets/keys.roc#composite -->
 ```roc
 ## A composite key has no key type of its own: it is several columns. Each
 ## column that is a key of a parent is a `Sql.Key` of that parent, and
@@ -156,7 +156,7 @@ order_schema = [
 
 ### When an alias row is fine
 
-<!-- snippet: docs/guide/snippets/keys.roc#alias -->
+<!-- snippet: guide/snippets/keys.roc#alias -->
 ```roc
 ## An alias row is fine for a table that no key points to and whose own key
 ## nothing compares: a log, a join table. Its foreign keys can still be
@@ -205,7 +205,7 @@ The dialect pages give the other differences ([DuckDB](duckdb.md), [MySQL](mysql
 
 `==` and the four orders compare the instant, as PostgreSQL does. So two values with different offsets can be `==` and still have a different `to_str`. When the offset matters to you, compare `offset_minutes` too. `from_str` needs an offset (`Z`, `+02`, `+05:30`): a text with no offset names no instant, so it is refused. A value read from the database has offset 0: the session's time zone is UTC.
 
-<!-- snippet: docs/guide/snippets/timestamptz.roc#compare -->
+<!-- snippet: guide/snippets/timestamptz.roc#compare -->
 ```roc
 a = Postgres.Timestamptz.from_str("2026-11-25T12:00:00+02:00") ?? Postgres.Timestamptz.from_micros(0)
 
@@ -224,7 +224,7 @@ expect Postgres.Timestamptz.from_str("2026-11-25T10:00:00").is_err()
 
 `Sql.Numeric` is PostgreSQL's `numeric`: an exact number of any size that keeps its scale (`1.50` has two places). Use it where `Dec`'s 18 places or 20 integer digits do not fit, or where the scale is part of the value (money). The column is `NUMERIC`, of any precision; `Def.numeric(|r| r.total, 12, 2)` makes it `NUMERIC(12, 2)`, and PostgreSQL then rounds a value with more places to 2 and refuses one with more than 10 integer digits. DuckDB, MySQL and SQL Server need `Def.numeric` and refuse some operations; SQLite has no form ([Exact decimals on the other dialects](#exact-decimals-on-the-other-dialects)).
 
-<!-- snippet: docs/guide/snippets/numeric.roc#table -->
+<!-- snippet: guide/snippets/numeric.roc#table -->
 ```roc
 Invoice : { id : I64, total : Sql.Numeric, rate : Sql.Numeric }
 
@@ -253,7 +253,7 @@ The arithmetic is PostgreSQL's, in plain Roc too, so a lambda gives the same val
 | `/` | No: `Sql.Numeric` has no `div_by`, so it is a type error | PostgreSQL chooses the scale of a quotient by a rule of its own |
 | `from_str`, `to_str`, `from_i64`, `from_dec`, `to_dec`, `scale` | No (compute them before or after the statement) | `to_str` keeps the scale; `to_dec` rounds to 18 places |
 
-<!-- snippet: docs/guide/snippets/numeric.roc#values -->
+<!-- snippet: guide/snippets/numeric.roc#values -->
 ```roc
 num : Str -> Sql.Numeric
 num = |text| Sql.Numeric.from_str(text) ?? Sql.Numeric.from_i64(0)
@@ -297,7 +297,7 @@ A refused operation stops the build with `` `Sql.Numeric.times` has no exact for
 
 A tag union without payloads is a `TEXT` column with a `CHECK` of its tag names. A database made by hand often has its own types instead: an enum (`CREATE TYPE mood AS ENUM ..`) or a domain (`CREATE DOMAIN ..`). On PostgreSQL, `Postgres.native_type(proxy, name, Code.prim(T.is_eq))` maps a Roc type `T` of your own to such a type (`==` on it becomes SQL `=`), and the plugin `Postgres.native_types(types, setup)` adds the mappings and the statements that make the types to the config:
 
-<!-- snippet: docs/guide/snippets/native.roc#types -->
+<!-- snippet: guide/snippets/native.roc#types -->
 ```roc
 ## `CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')`: the labels are tag names.
 ## Opaque, so `==` (its own `is_eq`) reaches the translator by name; its
@@ -392,7 +392,7 @@ Pg : Sql.Db(App, Postgres.Caps({ native_types : {} }))
 
 A column of a mapped type is written with the type's name in DDL, with no `CHECK` of the package (the database checks the labels or the domain's rule), and a captured value binds with a cast to it:
 
-<!-- snippet: docs/guide/snippets/native.roc#table -->
+<!-- snippet: guide/snippets/native.roc#table -->
 ```roc
 Person : { id : I64, mood : Mood, age : Try(PositiveInt, [Null]) }
 

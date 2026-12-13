@@ -88,7 +88,7 @@ A driver gives a `DECIMAL` cell as `Text` of its digits with its scale (`3.37500
 
 `Mysql.enum_type(proxy, labels, equal)` makes a column of MySQL's inline enum type, `ENUM('Calm','Happy')`, for the plugin `Postgres.native_types(types, [])` (03 R417). The Roc type is an opaque type with its own codecs and `is_eq`, as for `Postgres.native_type` ([types](types.md#native-enum-and-domain-columns)). The database type has the capability `native_types`.
 
-<!-- snippet: docs/guide/snippets/mysql.roc#enum -->
+<!-- snippet: guide/snippets/mysql.roc#enum -->
 ```roc
 moods_config : Sql.Config
 moods_config = Mysql.config([Postgres.native_types([Mysql.enum_type(mood, ["Calm", "Happy"], Code.prim(Mood.is_eq))], [])])

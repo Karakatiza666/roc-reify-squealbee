@@ -2,7 +2,7 @@ name: API reference
 # The API reference of each package (scripts/api_docs.sh: `roc docs`, one
 # folder per package and an index page), on GitHub Pages. Before the first
 # run, set the repository's Pages source to "GitHub Actions". The user guide
-# is not on Pages: it is docs/guide/, read on GitHub.
+# is not on Pages: it is guide/, read on GitHub.
 on:
   push:
     branches: [main]

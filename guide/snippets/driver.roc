@@ -1,8 +1,8 @@
 # A driver of your own: a record of effects (`Dialect.Driver`).
 app [main!] {
-	cli_sql: "../../../adapters/basic-cli/main.roc",
+	cli_sql: "../../adapters/basic-cli/main.roc",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
-	sql: "../../../src/main.roc",
+	sql: "../../src/main.roc",
 }
 
 import pf.OsStr

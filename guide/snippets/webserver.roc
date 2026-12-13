@@ -1,10 +1,10 @@
 # A basic-webserver app with PostgreSQL: one `Conn` for each request.
-#   PGPASSWORD=.. roc docs/guide/snippets/webserver.roc
+#   PGPASSWORD=.. roc guide/snippets/webserver.roc
 app [Context, program] {
 	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst",
-	server_sql: "../../../adapters/basic-webserver/main.roc",
-	sql: "../../../src/main.roc",
+	server_sql: "../../adapters/basic-webserver/main.roc",
+	sql: "../../src/main.roc",
 }
 
 import pf.Env

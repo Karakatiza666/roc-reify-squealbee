@@ -35,7 +35,7 @@ if part core; then
 # Formatting of the package, the examples, the tests and the proposal's programs.
 # The design prototype (proto/) and the probes that run against it
 # (tests/*/proto/) are kept as they ran in 05, and are not formatted.
-find src examples tests docs/proposals docs/guide adapters -name '*.roc' -not -path '*/proto/*' -print0 | xargs -0 "$ROC" fmt --check
+find src examples tests docs/proposals guide adapters -name '*.roc' -not -path '*/proto/*' -print0 | xargs -0 "$ROC" fmt --check
 # The public package, and the internal one that only the tests use.
 roc_capped check src/main.roc
 roc_capped check src/internal.roc
@@ -183,14 +183,14 @@ E2E_PARTS=server scripts/e2e.sh
 fi
 if part docs-snippets; then
 # The user docs (05 §15.1, the snippet rule): each Roc block of README.md and
-# docs/guide/ is a file under docs/guide/snippets/ or a cut of one, and the
+# guide/ is a file under guide/snippets/ or a cut of one, and the
 # quoted messages of the error catalogue are those of the must-not-compile
 # cases (scripts/doc_snippets.py fails when a text differs). Every snippet app
 # compiles, and its expects pass; a shell snippet parses.
-python3 -I scripts/doc_snippets.py "$REPO" README.md docs/guide/*.md >"$TMPDIR/snippets.txt"
+python3 -I scripts/doc_snippets.py "$REPO" README.md guide/*.md >"$TMPDIR/snippets.txt"
 # Each relative link and anchor of the docs names a file and a heading that exist.
-python3 -I scripts/doc_links.py README.md docs/guide/*.md postgres-wire/README.md examples/README.md
-for f in docs/guide/snippets/*.roc; do
+python3 -I scripts/doc_links.py README.md guide/*.md postgres-wire/README.md examples/README.md
+for f in guide/snippets/*.roc; do
 	grep -q '^app ' "$f" || continue
 	roc_capped check "$f"
 	if grep -q '^expect ' "$f"; then

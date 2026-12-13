@@ -1,8 +1,8 @@
 # The snapshot check of CI, and the start of the app. CI runs:
-#   roc test docs/guide/snippets/snapshot_check.roc
+#   roc test guide/snippets/snapshot_check.roc
 app [] {
-	ext: "../../../external/src/main.roc",
-	sql: "../../../src/main.roc",
+	ext: "../../external/src/main.roc",
+	sql: "../../src/main.roc",
 }
 
 import sql.Sql

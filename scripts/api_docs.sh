@@ -95,7 +95,7 @@ td { border-top: 1px solid #ccc; padding: 0.4rem 0.8rem 0.4rem 0; vertical-align
 </head>
 <body>
 <h1>roc-reify-squealbee API reference</h1>
-<p>The reference of each package, made by <code>roc docs</code> from the doc comments of the source at <code>$version</code>. It can have changes that are not in a release yet. The user guide is <code>docs/guide/</code> in the repository.</p>
+<p>The reference of each package, made by <code>roc docs</code> from the doc comments of the source at <code>$version</code>. It can have changes that are not in a release yet. The user guide is <code>guide/</code> in the repository.</p>
 <table>
 $rows</table>
 </body>

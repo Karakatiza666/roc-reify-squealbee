@@ -1,5 +1,5 @@
-# The README example (the cut `example`), with a use site. Run: roc docs/guide/snippets/readme_example.roc
-app [] { sql: "../../../src/main.roc" }
+# The README example (the cut `example`), with a use site. Run: roc guide/snippets/readme_example.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres

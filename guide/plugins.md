@@ -20,7 +20,7 @@ An app with plugins names its own dialect type: a nominal type whose `sql_config
 
 Put the database type, the config and the schema list in one module. Import it in the program that runs the queries, and in the CI snapshot test ([migrations](migrations.md#the-ci-snapshot-check)). The checks of `define()` (below) run where the schema list is evaluated, so then they run for each database type that you use, also when the app itself has no schema list. A program that has queries and no schema list is not checked.
 
-<!-- snippet: docs/guide/snippets/AppDb.roc#module -->
+<!-- snippet: guide/snippets/AppDb.roc#module -->
 ```roc
 ## The database type, its config and its schema list, in one module. The app
 ## that runs the queries imports it, and so does the CI snapshot test
@@ -65,7 +65,7 @@ When a plugin of the config has transforms, list `Sql.shape(..)` of every table 
 
 The queries of the app then get the plugins' changes:
 
-<!-- snippet: docs/guide/snippets/plugins.roc#queries -->
+<!-- snippet: guide/snippets/plugins.roc#queries -->
 ```roc
 ## Soft delete adds `"deleted_at" IS NULL` to the read of `users`.
 names : {} -> Sql.Prepared(AppDb.Pg, List(Str))
@@ -77,7 +77,7 @@ names = |{}| Sql.from(AppDb.users).select(|u| u.name).ready()
 
 `Sql.setup({})` gives the plugins' setup statements, such as `CREATE EXTENSION IF NOT EXISTS vector`. They are not in the snapshot or the migration plan: write the same statements at the top of the first migration file, or of the file that adds the plugin ([migrations](migrations.md#plugin-setup-statements)).
 
-<!-- snippet: docs/guide/snippets/plugins.roc#setup -->
+<!-- snippet: guide/snippets/plugins.roc#setup -->
 ```roc
 ## `CREATE EXTENSION IF NOT EXISTS vector`: a constant, so it renders while
 ## the compiler runs. The snapshot and the migration plan do not have it.
@@ -89,7 +89,7 @@ setup = Sql.setup({})
 
 `Sql.config_problems(config, table, capabilities)` gives the same sentences as the check in `define()`: a capability of the type with no plugin in the config, and a table with no shape while a plugin has transforms. `Sql.conflicts(spec, plugins)` gives the conflicts between plugins. `[]` means no problem. Use them in a test or a tool, with no schema list:
 
-<!-- snippet: docs/guide/snippets/plugins.roc#check -->
+<!-- snippet: guide/snippets/plugins.roc#check -->
 ```roc
 ## The same checks as `define()`, from a test: no problem for this config.
 expect Sql.config_problems(AppDb.config, "users", ["pgvector", "soft_delete"]) == []

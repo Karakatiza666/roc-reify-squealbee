@@ -1,5 +1,5 @@
-# Writes. Run: roc docs/guide/snippets/writes.roc
-app [] { sql: "../../../src/main.roc" }
+# Writes. Run: roc guide/snippets/writes.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres

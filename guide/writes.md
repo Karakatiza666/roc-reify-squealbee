@@ -2,7 +2,7 @@
 
 A table has one row type: its columns, the key too. `Sql.insert` takes that whole row; `Sql.insert_new` takes it less its key `id`, which the database makes.
 
-<!-- snippet: docs/guide/snippets/writes.roc#table -->
+<!-- snippet: guide/snippets/writes.roc#table -->
 ```roc
 ## One row type per table: the columns, the key `id` too.
 User : { id : I64, email : Str, name : Str, bio ?: Str }
@@ -16,7 +16,7 @@ NewUser : { email : Str, name : Str, bio ?: Str }
 
 ```
 
-<!-- snippet: docs/guide/snippets/writes.roc#writes -->
+<!-- snippet: guide/snippets/writes.roc#writes -->
 ```roc
 ## One row; the database makes its `id`, and a `?:` field that is absent gets
 ## the column's default.
@@ -62,7 +62,7 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 
 `Sql.insert_new(table, row).returning_one(|r| ..)` is `RETURNING` for an insert of one row: `ready()` gives the value itself, not a list of one.
 
-<!-- snippet: docs/guide/snippets/writes.roc#returning_one -->
+<!-- snippet: guide/snippets/writes.roc#returning_one -->
 ```roc
 ## One row in, its generated id out: `Sql.Prepared(Pg, I64)`, with no list.
 create : NewUser -> Sql.Prepared(Pg, I64)
@@ -76,7 +76,7 @@ It needs the capability `returning`, as `returning` does. The build stops at the
 
 `Sql.insert_new` is for the common case, a generated key named `id`. For other cases an insert target, `Sql.Into(db, row, new)`, gives the inserts another record type, `new`; its methods `insert`, `insert_many` and `insert_from` are those of `Sql.insert`, `insert_many` and `insert_from`.
 
-<!-- snippet: docs/guide/snippets/writes.roc#targets -->
+<!-- snippet: guide/snippets/writes.roc#targets -->
 ```roc
 ## A key with another name, and a column the database always fills: a target
 ## whose insert type is the row less what the remover lambda takes out.

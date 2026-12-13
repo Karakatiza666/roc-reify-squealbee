@@ -5,8 +5,8 @@ Usage: python3 -I scripts/doc_snippets.py ROOT DOC.md [DOC.md ...]
 Every fenced `roc` block in a doc must come right after a marker line that
 names the file it is taken from, relative to ROOT:
 
-    <!-- snippet: docs/guide/snippets/connect.roc -->         the whole file
-    <!-- snippet: docs/guide/snippets/connect.roc#open -->    the lines between
+    <!-- snippet: guide/snippets/connect.roc -->         the whole file
+    <!-- snippet: guide/snippets/connect.roc#open -->    the lines between
                                                              `# snippet: open` and
                                                              `# snippet end: open`
 

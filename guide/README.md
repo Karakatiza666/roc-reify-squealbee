@@ -1,6 +1,6 @@
 # The guide
 
-The user guide of roc-reify-squealbee, page by page, with each section. The API reference (each function and type, from the doc comments) is a separate site: `scripts/api_docs.sh` builds it, and the workflow `.github/workflows/docs.yml` puts the reference of `main` on the project's GitHub Pages site ([README](../../README.md#the-guide)).
+The user guide of roc-reify-squealbee, page by page, with each section. The API reference (each function and type, from the doc comments) is a separate site: `scripts/api_docs.sh` builds it, and the workflow `.github/workflows/docs.yml` puts the reference of `main` on the project's GitHub Pages site ([README](../README.md#the-guide)).
 
 ## Start
 

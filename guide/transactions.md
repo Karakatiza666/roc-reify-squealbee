@@ -2,7 +2,7 @@
 
 `conn.transaction!(options, |tx| ..)` sends `BEGIN`, runs the body, then `COMMIT`. The body gets a `Sql.Tx(db)`, a different type from `Sql.Conn(db)`: `tx.run!` runs a statement in the transaction, `tx.savepoint!` nests, and a transaction cannot start on a `Tx`. The body's error is `Db(e)` for a database error or `App(e)` for your own; either one sends `ROLLBACK` and is the result. `tx.run!` gives its error tagged already, `Try(out, [Db(Sql.Error)])`, so `tx.run!(q)?` passes it on as it is. A helper that takes a `Sql.Tx(db)` returns `Try(a, [Db(Sql.Error)])` too, or a union with its own `App(..)`: then the body calls it with `?` as well.
 
-<!-- snippet: docs/guide/snippets/transactions.roc#body -->
+<!-- snippet: guide/snippets/transactions.roc#body -->
 ```roc
 ## The body gets `tx`, never the outer `conn`: every statement goes through `tx.run!`.
 transfer! : Sql.Conn(Pg), Str, Str, I64 => Try({}, [Db(Sql.Error), App([Insufficient]), TooManyRetries(Sql.Error)])
@@ -35,7 +35,7 @@ transfer! = |conn, from, to, amount| conn.transaction!(
 
 The body can see the outer `conn`, because Roc has no way to hide it. A statement on `conn` is not part of the transaction.
 
-<!-- snippet: docs/guide/snippets/transactions.roc#captured -->
+<!-- snippet: guide/snippets/transactions.roc#captured -->
 ```roc
 ## Wrong: the body uses the outer `conn`. That statement is not part of the
 ## transaction. It type-checks with no `map_err`, since `conn.run!` gives
@@ -73,7 +73,7 @@ PostgreSQL and SQLite differ here:
 
 The portable way: put a statement that may fail in `tx.savepoint!`. On its error the transaction goes back to the savepoint (`ROLLBACK TO`) and can go on, on both engines. `savepoint!` needs the capability `savepoints`, which `Postgres.Db` and `Sqlite.Db` have.
 
-<!-- snippet: docs/guide/snippets/transactions.roc#savepoint -->
+<!-- snippet: guide/snippets/transactions.roc#savepoint -->
 ```roc
 ## A statement that may fail, in a savepoint: on its error the transaction
 ## goes back to the savepoint and can go on, on PostgreSQL and SQLite alike.
@@ -97,7 +97,7 @@ A serialisation failure (`40001`), a deadlock (`40P01`), `SQLITE_BUSY` or `SQLIT
 
 Everything in the body runs again: an HTTP call, a message, a log line. Keep such effects out of the body, or look at `tx.attempt()` (1 on the first run).
 
-<!-- snippet: docs/guide/snippets/transactions.roc#retry -->
+<!-- snippet: guide/snippets/transactions.roc#retry -->
 ```roc
 ## A serialisation failure or a deadlock runs the whole body again. Effects
 ## other than database work repeat too: keep them out of the body, or look

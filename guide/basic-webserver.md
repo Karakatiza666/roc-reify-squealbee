@@ -6,7 +6,7 @@ The adapters for basic-webserver 0.22.0 are `SqliteServer` (the platform's SQLit
 
 Make the `Conn` in the handler, once for each request. Let it go at the end of the handler (`conn.close!()`, or return: the stream closes when the last reference to it goes). Never keep a `Conn` in the context, in a list or in another value that lives longer than the request. Two handlers on one PostgreSQL session would mix their statements and their transactions. A `Conn` in the context compiles: this is a rule of these docs, not of the types.
 
-<!-- snippet: docs/guide/snippets/webserver.roc#context -->
+<!-- snippet: guide/snippets/webserver.roc#context -->
 ```roc
 ## The context holds the config only: plain data. Never a `Conn`, and never
 ## a list of them: two handlers on one session mix their statements.
@@ -14,7 +14,7 @@ Context : { pg : PgServer.Config }
 
 ```
 
-<!-- snippet: docs/guide/snippets/webserver.roc#respond -->
+<!-- snippet: guide/snippets/webserver.roc#respond -->
 ```roc
 ## Make the `Conn` here, once for each request, and let it go at the end.
 respond! = |_request, context| {
@@ -54,7 +54,7 @@ Each `PgServer` connect is a new login, about 5 ms on localhost. basic-webserver
 
 `conn.ping!()` answers whether the database is there and the session is not in a transaction. On PostgreSQL it is one Sync ([`ping!`](postgres.md#ping)).
 
-<!-- snippet: docs/guide/snippets/webserver.roc#health -->
+<!-- snippet: guide/snippets/webserver.roc#health -->
 ```roc
 ## A health check: the database answers, and the session is not in a
 ## transaction. On PostgreSQL `ping!` is one Sync, with no statement.
@@ -86,7 +86,7 @@ The platform keeps at most 64 open TCP streams in one process, for all of the ap
 
 basic-webserver runs at most `max_handlers` handlers at once (default 32) and queues the rest. Set `max_handlers` above the number of requests that should hold a `Conn` at once. With the default 32, the 33rd request waits in the queue; it does not get a 503. With 80, 64 requests hold a stream and the 65th gets a 503 at once:
 
-<!-- snippet: docs/guide/snippets/webserver.roc#init -->
+<!-- snippet: guide/snippets/webserver.roc#init -->
 ```roc
 init! = || {
 	pg : PgServer.Config

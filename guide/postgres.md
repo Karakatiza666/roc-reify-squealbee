@@ -49,7 +49,7 @@ With `require_password: Bool.True`, a `trust` login is refused with `Connection(
 
 Use `scram-sha-256` in `pg_hba.conf`; PostgreSQL deprecates `md5`. With no TLS, a false server or a person on the path can ask for `md5` or cleartext to get the password; the default answers only SCRAM, so the password is never sent. Name the other methods only for a server that you control on a network that you trust:
 
-<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres -->
+<!-- snippet: guide/snippets/connect_cli.roc#postgres -->
 ```roc
 password = Env.var_str!(OsStr.from_str("PGPASSWORD")) ?? ""
 # SCRAM-SHA-256 only: the default.
@@ -66,7 +66,7 @@ legacy = { host: "127.0.0.1", port: 5432, user: "old", database: "app", password
 
 `application_name` names the session in `pg_stat_activity`. `settings` are run-time parameters that the driver sends with the login, in order, so they cost no round trip: `search_path`, `lock_timeout`, `idle_in_transaction_session_timeout`, `work_mem`, an extension's `pg_trgm.similarity_threshold`.
 
-<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_settings -->
+<!-- snippet: guide/snippets/connect_cli.roc#postgres_settings -->
 ```roc
 # The session's schemas and lock limit, its name in pg_stat_activity, and no login without a password.
 worker : PgCli.Config
@@ -92,7 +92,7 @@ There are two ways to keep tables in schemas other than `public`:
 
 `Sql.table_in` needs the capability `schemas`, which only PostgreSQL has for now: on another dialect it is a type error (`tests/must-not-compile/table_in_sqlite.roc`). An empty schema stops the build.
 
-<!-- snippet: docs/guide/snippets/schemas.roc#tables -->
+<!-- snippet: guide/snippets/schemas.roc#tables -->
 ```roc
 User : { id : I64, email : Str }
 
@@ -128,7 +128,7 @@ history = |email| Sql.from(users).join(entries, |u, e| e.user == u.id).filter(|(
 
 `PgCli.from_url` and `PgServer.from_url` read a libpq connection URL into a config, for an app that gets its database from the environment:
 
-<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_url -->
+<!-- snippet: guide/snippets/connect_cli.roc#postgres_url -->
 ```roc
 # DATABASE_URL=postgresql://app:secret@127.0.0.1:5432/app?application_name=shop&options=-c%20search_path%3Dshop
 url = Env.var_str!(OsStr.from_str("DATABASE_URL")) ?? "postgresql://app@127.0.0.1/app"
@@ -170,7 +170,7 @@ PgBouncer in transaction pooling mode (`pool_mode = transaction`) gives each tra
 
 `conn.prepare!(p)` prepares the statements of `p` on the session under a name, and gives a `Conn` that knows the names. From then on, `run!` of a statement with the same text sends only its values (Bind and Execute): the server does not parse or plan the text again. Use it in a worker that runs one statement many times. `p`'s values only fill the text, so any value does (`note_by_id(0)`).
 
-<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_prepare -->
+<!-- snippet: guide/snippets/connect_cli.roc#postgres_prepare -->
 ```roc
 note_by_id : I64 -> Sql.Prepared(Pg, Try(Note, [NotFound]))
 note_by_id = |id| Sql.from(pg_notes).filter(|n| n.id == id).ready_one()
@@ -225,7 +225,7 @@ There are two limits. The first is the server's, and it is the one to set:
 | `cancel_after` (ms, `PgCli` only; default 120,000) | The driver: the longest wait for a read of the stream | The driver sends a cancel request on a second TCP connection and waits 10 s more. The statement ends with `Timeout("canceling statement due to user request (SQLSTATE 57014)")`, and the session goes on. With no answer, `Connection`: let the `Conn` go |
 | (none) on `PgServer` | basic-webserver's own timeout of 30 s on each read | As `cancel_after`, after 30 s, and the driver reads once more for 30 s |
 
-<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres_timeout -->
+<!-- snippet: guide/snippets/connect_cli.roc#postgres_timeout -->
 ```roc
 # The server ends a statement after 30 s; the driver sends a cancel request when a read waits 60 s.
 timed : PgCli.Config
@@ -266,7 +266,7 @@ A connection (`Dialect.Connection`) has three optional fields; without them the 
 
 A reply (`Dialect.Reply`) has one optional field, `columns`: the reply's columns in order, each `{ name, type_name }` with the engine's name of its type (`int8`, `text`, `int4[]`; this package's PostgreSQL drivers give `oid:<n>` for a type they do not name). A driver that gives it lets `Sql.Unchecked.query` check a reply's shape also when it has no rows, and `Sql.Unchecked.rows` name the columns of an empty reply ([queries](queries.md#raw-sql-sqlunchecked)); without it only duplicate column names are checked. Give a reply that a helper builds its type (`Dialect.Reply`), as for the connection.
 
-<!-- snippet: docs/guide/snippets/driver.roc#driver -->
+<!-- snippet: guide/snippets/driver.roc#driver -->
 ```roc
 ## `acquire!` opens a connection, `shutdown!` ends the driver, and `sleep!`
 ## waits about `ms` milliseconds. `sleep!` is optional, but a PostgreSQL

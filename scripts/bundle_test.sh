@@ -20,11 +20,11 @@
 #        (PgServer): check, and on PGHOST also run;
 #      examples/tasks/ and examples/shop/ (the apps and their migration
 #        tools): check;
-#      the docs' app: the header of docs/guide/snippets/bundle_header.txt
+#      the docs' app: the header of guide/snippets/bundle_header.txt
 #        (the release URLs, here replaced by the local ones) with the body
-#        of docs/guide/snippets/bundle_app.roc, built and run;
+#        of guide/snippets/bundle_app.roc, built and run;
 #      the docs' engines app: the same header without the adapter, with the
-#        body of docs/guide/snippets/engines.roc (DuckDB, MySQL and SQL
+#        body of guide/snippets/engines.roc (DuckDB, MySQL and SQL
 #        Server from the bundle of the package), its expects and its run.
 # 4. Checks that every bundle came over HTTP (the server's log).
 #
@@ -199,32 +199,32 @@ echo "# the docs' app (DOC29): the release header with the local URLs, and its b
 app="$base/app"
 mkdir -p "$app"
 rel="https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/$VERSION"
-sed -e "s#$rel/basic-cli-[^\"]*#$CLI#" -e "s#$rel/squealbee-[^\"]*#$SQL#" docs/guide/snippets/bundle_header.txt >"$app/main.roc"
+sed -e "s#$rel/basic-cli-[^\"]*#$CLI#" -e "s#$rel/squealbee-[^\"]*#$SQL#" guide/snippets/bundle_header.txt >"$app/main.roc"
 if grep -q "<hash>" "$app/main.roc" || { [ -z "${URLS:-}" ] && grep -q "releases/download/$VERSION" "$app/main.roc"; }; then
-	echo "bundle_test.sh: docs/guide/snippets/bundle_header.txt names a bundle that this test does not fill in" >&2
+	echo "bundle_test.sh: guide/snippets/bundle_header.txt names a bundle that this test does not fill in" >&2
 	exit 1
 fi
 echo >>"$app/main.roc"
-sed -n '/^# snippet: body$/,$p' docs/guide/snippets/bundle_app.roc | sed '1d;/^# snippet end: body$/d' >>"$app/main.roc"
+sed -n '/^# snippet: body$/,$p' guide/snippets/bundle_app.roc | sed '1d;/^# snippet end: body$/d' >>"$app/main.roc"
 roc_capped "$app/main.roc" >"$base/app.txt"
 grep -q "from the bundles" "$base/app.txt"
-echo "ok    docs/guide/snippets/bundle_app.roc with the header of the docs"
+echo "ok    guide/snippets/bundle_app.roc with the header of the docs"
 
 echo "# the docs' engines app (DOC34): Duckdb, Mysql and Mssql from the bundle of the package"
 eng="$base/engines"
 mkdir -p "$eng"
-sed -e '/cli_sql:/d' -e "s#$rel/squealbee-[^\"]*#$SQL#" docs/guide/snippets/bundle_header.txt >"$eng/main.roc"
+sed -e '/cli_sql:/d' -e "s#$rel/squealbee-[^\"]*#$SQL#" guide/snippets/bundle_header.txt >"$eng/main.roc"
 if grep -q "<hash>" "$eng/main.roc" || { [ -z "${URLS:-}" ] && grep -q "releases/download/$VERSION" "$eng/main.roc"; }; then
 	echo "bundle_test.sh: the engines app names a bundle that this test does not fill in" >&2
 	exit 1
 fi
 echo >>"$eng/main.roc"
-sed -n '/^# snippet: body$/,$p' docs/guide/snippets/engines.roc | sed '1d;/^# snippet end: body$/d' >>"$eng/main.roc"
+sed -n '/^# snippet: body$/,$p' guide/snippets/engines.roc | sed '1d;/^# snippet end: body$/d' >>"$eng/main.roc"
 roc_capped test "$eng/main.roc" >"$base/engines.test.txt"
 roc_capped "$eng/main.roc" >"$base/engines.txt"
 grep -q 'FROM `users` AS `t1`' "$base/engines.txt"
 grep -q "FETCH NEXT 10 ROWS ONLY" "$base/engines.txt"
-echo "ok    docs/guide/snippets/engines.roc with the bundle of the package"
+echo "ok    guide/snippets/engines.roc with the bundle of the package"
 fi
 
 # Every bundle came over HTTP into the new cache.

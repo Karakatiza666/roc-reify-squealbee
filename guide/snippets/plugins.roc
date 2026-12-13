@@ -1,8 +1,8 @@
 # An app with plugins: the queries, the plugins' setup statements, and a check
-# of the config from a test. Run: roc test docs/guide/snippets/plugins.roc
+# of the config from a test. Run: roc test guide/snippets/plugins.roc
 app [] {
-	ext: "../../../external/src/main.roc",
-	sql: "../../../src/main.roc",
+	ext: "../../external/src/main.roc",
+	sql: "../../src/main.roc",
 }
 
 import sql.Sql

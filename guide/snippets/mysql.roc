@@ -1,6 +1,6 @@
 # An inline enum column on MySQL (03 R417).
-# Run: roc test docs/guide/snippets/mysql.roc
-app [] { sql: "../../../src/main.roc" }
+# Run: roc test guide/snippets/mysql.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Mysql

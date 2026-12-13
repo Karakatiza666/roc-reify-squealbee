@@ -1,6 +1,6 @@
 # Examples
 
-Run each one from the repository root. `roc` is the `reify` fork's compiler (see [Setup](../docs/guide/setup.md)).
+Run each one from the repository root. `roc` is the `reify` fork's compiler (see [Setup](../guide/setup.md)).
 
 | File | Platform | What it shows | How to run it |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ roc examples/tasks/migrate.roc -- up tasks.sqlite         # applies the files th
 roc test examples/tasks/migrate.roc                       # the snapshot check, for CI
 ```
 
-Read the file that `plan` wrote. `plan` takes `--drop`, `--rename table.from=to` and `--rename-table old=new`; see the [migrations guide](../docs/guide/migrations.md). The tool also has `verify` (compare only), `files` (write `Migrations.roc` again) and `squash`. The shop's tool is the same, and its `up` logs in to PostgreSQL with `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` (default `shop`).
+Read the file that `plan` wrote. `plan` takes `--drop`, `--rename table.from=to` and `--rename-table old=new`; see the [migrations guide](../guide/migrations.md). The tool also has `verify` (compare only), `files` (write `Migrations.roc` again) and `squash`. The shop's tool is the same, and its `up` logs in to PostgreSQL with `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` (default `shop`).
 
 ## The engines
 
@@ -42,7 +42,7 @@ roc examples/shop/server.roc
 docker stop shop-pg
 ```
 
-The server reads the same variables, and `HTTP_PORT` (default 8000). It also applies the migrations at start, so `up` is the step of a deploy that stops before the server when a file fails. Only `up` compares the database with the schema (`verify!`): the server leaves that check out, which keeps about 0.65 MB of code out of its binary. The driver sends no TLS: use it on the same host or a private network (see the [PostgreSQL driver](../docs/guide/postgres.md)).
+The server reads the same variables, and `HTTP_PORT` (default 8000). It also applies the migrations at start, so `up` is the step of a deploy that stops before the server when a file fails. Only `up` compares the database with the schema (`verify!`): the server leaves that check out, which keeps about 0.65 MB of code out of its binary. The driver sends no TLS: use it on the same host or a private network (see the [PostgreSQL driver](../guide/postgres.md)).
 
 ## How the apps are tested
 

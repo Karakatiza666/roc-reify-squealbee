@@ -1,6 +1,6 @@
 # Migrations
 
-The Roc schema is the source of truth. Each dialect of an app has a folder (`db/` for an app on one dialect; `db/postgres/` and `db/sqlite/` for one on both) with its snapshot (`schema.sql`: the DDL text of the schema that its migration files make) and its migration files. A person reads and commits each file. The migration tool of an app is `MigrateCli` of the basic-cli adapters: the app's `migrate.roc` gives it the schema, the files and a connection ([the migration tool](#the-migration-tool)). Each example app has one: `examples/shop/migrate.roc` (PostgreSQL) and `examples/tasks/migrate.roc` (SQLite) ([examples](../../examples/README.md#migrations)).
+The Roc schema is the source of truth. Each dialect of an app has a folder (`db/` for an app on one dialect; `db/postgres/` and `db/sqlite/` for one on both) with its snapshot (`schema.sql`: the DDL text of the schema that its migration files make) and its migration files. A person reads and commits each file. The migration tool of an app is `MigrateCli` of the basic-cli adapters: the app's `migrate.roc` gives it the schema, the files and a connection ([the migration tool](#the-migration-tool)). Each example app has one: `examples/shop/migrate.roc` (PostgreSQL) and `examples/tasks/migrate.roc` (SQLite) ([examples](../examples/README.md#migrations)).
 
 | Step | What you do | What runs |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ A check counts as the package's own, and is not listed, when it is the one the p
 
 The snapshot check is an `expect`. Put it in a file that CI runs with `roc test`, as part of the app's setup. Import the schema list from the module that the app imports too (see [plugins](plugins.md#keep-the-schema-list-in-one-module)), so the checks of the definitions run in CI for the same database type.
 
-<!-- snippet: docs/guide/snippets/snapshot_check.roc#files -->
+<!-- snippet: guide/snippets/snapshot_check.roc#files -->
 ```roc
 import "db/postgres/schema.sql" as snapshot : Str
 import "db/postgres/migrations/0001_init.sql" as m_0001_init : Str
@@ -115,7 +115,7 @@ migrations : Try(List(Sql.Migration), [Db(Sql.Error)])
 migrations = [("0001_init", m_0001_init)].map_try(|(name, text)| Sql.migration(name, text))
 ```
 
-<!-- snippet: docs/guide/snippets/snapshot_check.roc#ci -->
+<!-- snippet: guide/snippets/snapshot_check.roc#ci -->
 ```roc
 ## CI: the snapshot is the schema, so every schema change has a file.
 ## `pending_drops` lists what a `KeepData` file kept (in the database, no
@@ -130,7 +130,7 @@ expect migrations.is_ok()
 
 An app can also apply the files at start, and compare the database with the schema there. The comparison is optional: the tool's `up` makes it at deploy, and `verify!` brings the catalog readers into the app's binary (about 0.65 MB in the shop example, whose server leaves it out). To compare at start, print what `KeepData` kept and what `verify!` could not compare, and stop on other drift:
 
-<!-- snippet: docs/guide/snippets/snapshot_check.roc#start -->
+<!-- snippet: guide/snippets/snapshot_check.roc#start -->
 ```roc
 ## At start: apply the files the database does not have, then compare the
 ## database with the schema. Kept drift is printed; other drift stops the app.
@@ -172,7 +172,7 @@ Checks are matched by their text, not by their name: DuckDB names a check after 
 
 A SQLite migration that rebuilds a table needs foreign keys off on the connection of its transaction. basic-webserver's pool sets `PRAGMA foreign_keys = ON` on every pooled connection, so the runner refuses such a section there. Apply the SQLite files with the basic-cli tool's `up` command (one connection) before the server starts. The server can still call `conn.verify!(schema)`: it only reads.
 
-<!-- snippet: docs/guide/snippets/deploy.sh -->
+<!-- snippet: guide/snippets/deploy.sh -->
 ```bash
 #!/usr/bin/env bash
 # The deploy step of a basic-webserver app on SQLite. The basic-cli tool
@@ -190,7 +190,7 @@ exec bin/server
 
 The plan writes `CREATE INDEX` in the last section of a file, in a transaction. On a large table that locks writes while the index builds. To build it without that lock, move the index by hand into a section marked `-- reify: no-transaction`, as `DROP INDEX CONCURRENTLY IF EXISTS` then `CREATE INDEX CONCURRENTLY`:
 
-<!-- snippet: docs/guide/snippets/db/postgres/migrations/0001_init.sql -->
+<!-- snippet: guide/snippets/db/postgres/migrations/0001_init.sql -->
 ```sql
 -- reify-sql migration 0001_init dialect postgres from e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 CREATE EXTENSION IF NOT EXISTS vector;

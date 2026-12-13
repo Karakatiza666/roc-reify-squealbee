@@ -22,7 +22,7 @@ The release has five bundles. Each is a `.tar.zst` file on a GitHub release. The
 
 The bundles name each other by URL, so your header names only the bundles that your code imports. The compiler gets the others. Copy the URLs from the release page. This is the header of an app on basic-cli:
 
-<!-- snippet: docs/guide/snippets/bundle_header.txt -->
+<!-- snippet: guide/snippets/bundle_header.txt -->
 ```roc
 app [main!] {
 	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.5/basic-cli-Eyjwa6B6d3FKoDNQkKW57Gxsd65XB5DjJtWJikNh8buL.tar.zst",
@@ -33,10 +33,10 @@ app [main!] {
 
 The rest of that app (`scripts/bundle_test.sh` builds it with this header against the bundles):
 
-<!-- snippet: docs/guide/snippets/bundle_app.roc#body -->
+<!-- snippet: guide/snippets/bundle_app.roc#body -->
 ```roc
 # The header above is for this repository. An app outside it names the
-# release bundles (docs/guide/snippets/bundle_header.txt), and
+# release bundles (guide/snippets/bundle_header.txt), and
 # scripts/bundle_test.sh builds this file with that header.
 import pf.OsStr
 import pf.Sqlite
@@ -71,7 +71,7 @@ The compiler loads `http://` URLs only from `127.0.0.1`, `localhost` and `[::1]`
 
 A database type names the dialect and the capabilities (`Postgres.Db({})`, `Sqlite.Db({})`). Each table handle names its database type, so the compiler knows the dialect of every statement.
 
-<!-- snippet: docs/guide/snippets/connect_cli.roc#types -->
+<!-- snippet: guide/snippets/connect_cli.roc#types -->
 ```roc
 ## One database type for each database. The type names the dialect, so a
 ## statement of one database cannot run on a connection of the other.
@@ -93,7 +93,7 @@ lite_notes = Sql.table("notes")
 
 On basic-cli, open SQLite with the platform and give the database to `SqliteCli.driver`:
 
-<!-- snippet: docs/guide/snippets/connect_cli.roc#sqlite -->
+<!-- snippet: guide/snippets/connect_cli.roc#sqlite -->
 ```roc
 # `?` merges the database's errors, tagged `Db(..)`, with the platform's.
 db = Sqlite.open_in_memory!()?
@@ -107,7 +107,7 @@ lite.close!()
 
 PostgreSQL through `PgCli` (see [the PostgreSQL driver](postgres.md) for the limits):
 
-<!-- snippet: docs/guide/snippets/connect_cli.roc#postgres -->
+<!-- snippet: guide/snippets/connect_cli.roc#postgres -->
 ```roc
 password = Env.var_str!(OsStr.from_str("PGPASSWORD")) ?? ""
 # SCRAM-SHA-256 only: the default.
@@ -133,7 +133,7 @@ On basic-webserver, see [basic-webserver](basic-webserver.md).
 | `.map_err(\|e\| Db(e))` | `.map_err(Db)` | A tag is not a function on this compiler |
 | `conn.run!(p)?` in `main!` | `conn.run!(p) ? \|e\| Db(e)` | Since 0.0.2 every function that can fail with a `Sql.Error` gives it tagged, `[Db(Sql.Error)]`, so `?` joins it to the other errors of `main!` as it is ([errors](errors.md#run-time-errors)). Do not tag it again |
 
-<!-- snippet: docs/guide/snippets/record_field.roc#field -->
+<!-- snippet: guide/snippets/record_field.roc#field -->
 ```roc
 add : Str -> Sql.Prepared(Pg, Sql.Written)
 add = |owner| Sql.insert_new(visits, { owner: owner }).ready()

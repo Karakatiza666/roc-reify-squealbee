@@ -1,6 +1,6 @@
 # `Postgres.Timestamptz`: equal and ordered by the instant.
-# Run: roc test docs/guide/snippets/timestamptz.roc
-app [] { sql: "../../../src/main.roc" }
+# Run: roc test guide/snippets/timestamptz.roc
+app [] { sql: "../../src/main.roc" }
 
 import sql.Postgres
 
