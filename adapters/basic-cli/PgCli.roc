@@ -6,8 +6,7 @@ import pg.PgWire
 import pg_session.PgSession
 import sql.Dialect
 
-## The PostgreSQL driver of roc-reify-squealbee for basic-cli (05 §11, §15
-## Phase 10): `roc-postgres-wire` (postgres-wire/) over basic-cli's `Tcp`, with
+## The PostgreSQL driver of roc-reify-squealbee for basic-cli: `roc-postgres-wire` (postgres-wire/) over basic-cli's `Tcp`, with
 ## the session logic of `PgSession` (adapters/postgres/).
 ##
 ## ```roc
@@ -18,18 +17,18 @@ import sql.Dialect
 ## | Item | What the driver does |
 ## | --- | --- |
 ## | Connection | One TCP session per `acquire!`; `release!` sends Terminate |
-## | Authentication | trust and SCRAM-SHA-256 (nonce from `Random`); `md5` and cleartext only when `allow` names them (03 R92) |
+## | Authentication | trust and SCRAM-SHA-256 (nonce from `Random`); `md5` and cleartext only when `allow` names them |
 ## | Statements | The extended protocol, unnamed statement, text format |
-## | Parameters | `Bool` as `t`/`f`, `Bytes` as `\x` hex, the rest as text; type OID 0, so the server infers each type (03 R88) |
+## | Parameters | `Bool` as `t`/`f`, `Bytes` as `\x` hex, the rest as text; type OID 0, so the server infers each type |
 ## | Results | `int2`, `int4`, `int8`, `oid` as `Int`; `float4`, `float8` as `Real`; `bool`; `bytea` as `Bytes`; the rest as `Text` |
-## | Busy guard | A statement that does not come through a transaction's `Pinned` while its session is in a transaction is `InTransaction` (03 Q5, R33): the driver sends a Sync first and reads the status of ReadyForQuery |
-## | Backoff | `sleep!` is `Sleep.millis!` (03 R44) |
+## | Busy guard | A statement that does not come through a transaction's `Pinned` while its session is in a transaction is `InTransaction`: the driver sends a Sync first and reads the status of ReadyForQuery |
+## | Backoff | `sleep!` is `Sleep.millis!` |
 ## | Statement timeout | `statement_timeout` (ms): the server ends a longer statement; it is `Timeout`, and the session goes on |
 ## | Connect timeout | `connect_timeout` (ms, default 10,000), for the session and for a cancel request |
 ## | Session | `TimeZone` UTC, `application_name` and `settings` are startup parameters; `require_password` refuses `trust`; `from_url` reads a libpq URL |
 ## | Cancel | When a read waits `cancel_after` ms (default 120,000) with nothing, the driver sends a cancel request on a second TCP connection and waits 10 s more: the statement ends with `Timeout`, and the session goes on. With no answer then, `Connection`: let the `Conn` go |
 ##
-## No TLS (03 R91). Every byte is plain text on the network: statements,
+## No TLS. Every byte is plain text on the network: statements,
 ## parameters, rows and the login; a person on the network path can read and
 ## change them. SCRAM-SHA-256 keeps the password off the wire, but without
 ## channel binding it does not protect the session. Use the driver only to a

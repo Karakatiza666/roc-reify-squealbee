@@ -24,7 +24,7 @@ import sql.Dialect
 ## - so `conn.migrate!` refuses each file that rebuilds a table here (foreign
 ##   keys are on in its transaction). Apply the SQLite migrations with the
 ##   `up` command of a basic-cli tool such as `examples/tasks/migrate.roc`
-##   (one connection) before the server starts (03 R50); `conn.verify!`
+##   (one connection) before the server starts; `conn.verify!`
 ##   works here.
 ##
 ## Parameters bind by name: the platform binds `?1` as the parameter named
@@ -152,7 +152,7 @@ mode_of = |text|
 	}
 
 ## A platform failure as the driver's error. A constraint failure gets the
-## extended result code its message names (`2067` for a unique key, 05 §10.1).
+## extended result code its message names (`2067` for a unique key).
 failure : Sqlite.QueryError -> Dialect.DriverError
 failure = |e| match e {
 	SqliteErr(code, message) => Server({ code: code_of(code, message), message })

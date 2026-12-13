@@ -1,4 +1,4 @@
-## Tenancy (05 §7.5, §7.8): every table whose row has the column (such as
+## Tenancy: every table whose row has the column (such as
 ## `tenant_id`) is limited to one tenant, whose id exists only when the
 ## program runs. The transform runs at compile time, so it writes an `Extra`
 ## node named `tenant`; the connection holds the value
@@ -7,7 +7,7 @@
 ##
 ## Reads get `tenant_id = <tenant>` (in the `ON` of an outer join), `UPDATE`
 ## and `DELETE` get it in `WHERE`, and an `INSERT .. VALUES` or
-## `INSERT .. SELECT` writes the column (16 F-9.6).
+## `INSERT .. SELECT` writes the column.
 import sql.Ast
 import sql.Dialect
 import sql.Sql

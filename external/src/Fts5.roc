@@ -1,4 +1,4 @@
-## SQLite FTS5 (05 §7.8): full-text match, rank and highlight over a
+## SQLite FTS5: full-text match, rank and highlight over a
 ## virtual table, and the virtual table's `CREATE VIRTUAL TABLE` as setup DDL.
 ##
 ## FTS5 matches a table, not a column, and rejects a table alias: the

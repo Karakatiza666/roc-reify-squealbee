@@ -2,14 +2,14 @@ import sql.Dialect
 import sql.Mysql
 import Import
 
-## The MySQL reader of `MigrateCli import` (03 R412): the requests of
+## The MySQL reader of `MigrateCli import`: the requests of
 ## `verify!`'s catalog (`Mysql.catalog`: `information_schema` `TABLES`,
 ## `COLUMNS`, `TABLE_CONSTRAINTS` with `KEY_COLUMN_USAGE` and
 ## `REFERENTIAL_CONSTRAINTS`, `STATISTICS`, `CHECK_CONSTRAINTS`) and one of
 ## the indexes' key columns; the catalog of the session's database
-## (`DATABASE()`) and the databases named (`--schema`, 03 R404), read from
+## (`DATABASE()`) and the databases named (`--schema`), read from
 ## their rows; and the writer's profile. Each distinct `enum(..)` column
-## type is one enum, written with `Mysql.enum_type` (03 R417) and named
+## type is one enum, written with `Mysql.enum_type` and named
 ## after its first column. A key's `VARCHAR(255)` and `VARBINARY(255)` are
 ## the package's `Str` and `List(U8)` of a key column.
 MyImport :: [].{
@@ -112,7 +112,7 @@ table_of = |t, key_rows, index_rows| {
 	{ schema: t.schema, name: t.name, current: t.current, columns: $columns, keys: Import.live_keys(t, name_of), indexes, notes: $notes }
 }
 
-## The Roc type of a `COLUMN_TYPE` (03 R413).
+## The Roc type of a `COLUMN_TYPE`.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
 	ok = |r| { roc: r, numeric: "", note: "" }

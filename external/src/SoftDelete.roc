@@ -1,4 +1,4 @@
-## Soft delete (05 §7.8): every table whose row has the column (such as
+## Soft delete: every table whose row has the column (such as
 ## `deleted_at`) hides its deleted rows in every read, and a `DELETE` of it
 ## becomes an `UPDATE` that sets the column to the database clock in UTC
 ## (`Ast.Keyword(CurrentTimestamp)`, each dialect's form of `Sql.now`). An

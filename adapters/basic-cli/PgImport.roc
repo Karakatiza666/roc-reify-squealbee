@@ -1,7 +1,7 @@
 import sql.Dialect
 import Import
 
-## The PostgreSQL reader of `MigrateCli import` (03 R306, R412): the catalog
+## The PostgreSQL reader of `MigrateCli import`: the catalog
 ## requests of a PostgreSQL database, the catalog read from their rows, and
 ## the profile of the writer (`Import.module_text`): PostgreSQL's type map
 ## (`format_type`'s texts), enums and domains made by `CREATE` statements.

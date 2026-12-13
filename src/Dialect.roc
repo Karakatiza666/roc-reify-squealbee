@@ -1,4 +1,4 @@
-## What a dialect, a plugin and a driver provide (05 §7, §11).
+## What a dialect, a plugin and a driver provide.
 ##
 ## - `Spec`: everything the renderer needs about one SQL dialect, fixed at compile
 ##   time. `Postgres.spec` and `Sqlite.spec` are built from this module only, as a
@@ -9,7 +9,7 @@
 ##   `{ ..Dialect.standard, expr: |r, e| match e { .. => mine; _ => (Dialect.standard.expr)(r, e) } }`.
 ## - `Pieces`: rendered SQL before placeholders are numbered. Only the renderer
 ##   turns a `Slot` or `Extra` node into a placeholder; finishing numbers them.
-## - `Plugin`: the plugin record (05 §7.3): functions, types, nodes,
+## - `Plugin`: the plugin record: functions, types, nodes,
 ##   transforms, extras, DDL, connection statements and row transforms.
 ## - The transport types that a driver implements.
 ##
@@ -37,7 +37,7 @@ Dialect :: {}.{
 		## A literal as SQL text, or a refusal (a value the engine cannot hold).
 		literal : Ast.Literal -> Try(Dialect.Pieces, Dialect.RenderError),
 
-		## The null-safe comparison forms that null lowering produces (05 §5.4).
+		## The null-safe comparison forms that null lowering produces.
 		null_safe_eq : { same : Str, not_same : Str },
 
 		## The renderer: `Dialect.standard`, or a record that overrides some of its hooks.
@@ -46,10 +46,10 @@ Dialect :: {}.{
 		## Facts the pipeline and the runner need.
 		adapter : Dialect.Adapter,
 
-		## Facts the migration plan, the migration runner and `verify!` need (03 R110).
+		## Facts the migration plan, the migration runner and `verify!` need.
 		migrations : Dialect.Migrations,
 
-		## Optional, default false (03 R111): each placeholder use gets its own
+		## Optional, default false: each placeholder use gets its own
 		## entry of the slot plan, so a value read twice is bound twice. For
 		## MySQL's `?`, which cannot name a value twice.
 		positional_placeholders ?: Bool,
@@ -57,23 +57,22 @@ Dialect :: {}.{
 		## The capabilities the dialect itself provides: the field names of its `Caps` record.
 		capabilities : List(Str),
 
-		## The dialect's own column types, such as `Postgres.Timestamptz` (05 §8.3).
+		## The dialect's own column types, such as `Postgres.Timestamptz`.
 		types : List(Dialect.ColumnType),
 
 		## Optional: the dialect's own functions, lowered as a plugin's are, such
-		## as the comparisons of `Postgres.Timestamptz` (03 R24).
+		## as the comparisons of `Postgres.Timestamptz`.
 		functions ?: List(Dialect.Function),
 
 		## Optional, absent: none. Functions and operators of the package that
 		## have no exact form on this engine, by identity (`Code.prim`), each
 		## with the reason: a lambda that calls one stops the build with
-		## "`Sql.Numeric.times` has no exact form on mysql: <why>" (03 R408).
+		## "`Sql.Numeric.times` has no exact form on mysql: <why>".
 		## For an engine whose arithmetic gives another result than Roc's,
 		## such as `Sql.Numeric.times` on MySQL (its scale is capped at 30).
 		refused_prims ?: List({ prim : Code.PrimId, why : Str }),
 
-		## Optional, absent: none. The form of a captured `Sql.Numeric` (03
-		## R407): a value of a lambda has no column, so its placeholder has no
+		## Optional, absent: none. The form of a captured `Sql.Numeric`: a value of a lambda has no column, so its placeholder has no
 		## precision; with this field it is written as `DECIMAL(precision,
 		## scale)`, the widest form of the engine (DuckDB `{ precision: 38,
 		## scale: 18 }`). A value that does not fit that form (more places, or
@@ -82,29 +81,27 @@ Dialect :: {}.{
 		## renderer's matter (PostgreSQL `$1::NUMERIC`, or a refusal).
 		numeric_any ?: { precision : U16, scale : U16 },
 
-		## Statements a connection runs when it opens, before each plugin's
-		## (05 §11): `SET TimeZone = 'UTC'`, `PRAGMA foreign_keys = ON`.
+		## Statements a connection runs when it opens, before each plugin's:
+		## `SET TimeZone = 'UTC'`, `PRAGMA foreign_keys = ON`.
 		on_connect : List(Str),
 
-		## A server's failure as one of the kinds the package knows (05 §10.1),
+		## A server's failure as one of the kinds the package knows,
 		## from SQLSTATE or SQLite's extended result code.
 		classify : Dialect.ServerFailure -> Dialect.ServerError,
 	}
 
-	## An opaque Roc type with a column form (05 §7.3, §8.3): the package's
+	## An opaque Roc type with a column form: the package's
 	## `Sql.Date`, a dialect's or a plugin's type. It is recognised by its
 	## identity (`Code.type_id`); `name` is the type's full name, for messages
 	## and for a description made inside the type's own module.
 	ColumnType : { type : Code.TypeId, name : Str, sql_type : Ast.SqlType }
 
 	## Facts about a dialect at run time that are not spelling: transactions
-	## and binding (03 R110). Phase 1 reads `default_in_values` and
+	## and binding. The renderer reads `default_in_values` and
 	## `max_params`; the runner reads the rest.
 	##
-	## `begin_atomic` starts the transaction of an `atomic()` statement (05 §6.3:
-	## `BEGIN IMMEDIATE` on SQLite, which may write). `begin` gives the
-	## statements of `conn.transaction!` for the mode its options ask for (05
-	## §6.3, 14 F-7.3), or why the dialect has no form for that mode: the
+	## `begin_atomic` starts the transaction of an `atomic()` statement (`BEGIN IMMEDIATE` on SQLite, which may write). `begin` gives the
+	## statements of `conn.transaction!` for the mode its options ask for, or why the dialect has no form for that mode: the
 	## transaction then fails with `Unsupported` before `BEGIN`. `list_param` is
 	## how a list bound as one parameter is written: a JSON array (`json_each` on
 	## SQLite) or an array literal (`= ANY($1::T[])` on PostgreSQL).
@@ -123,7 +120,7 @@ Dialect :: {}.{
 		## Optional, absent: no limit. The most rows one statement of captured
 		## rows may have (`insert_many` of a list value, an insert or an upsert):
 		## `Batch.expand` ends a statement at `max_rows` rows as well as at
-		## `max_params` placeholders (SQL Server: 1,000, error 10738; 03 R184).
+		## `max_params` placeholders (SQL Server: 1,000, error 10738).
 		## The statements of one write run in one transaction.
 		max_rows ?: U64,
 
@@ -135,11 +132,11 @@ Dialect :: {}.{
 
 		## Optional, default true. False: the order of the rows a multi-row
 		## insert returns is not the input order, so such an insert with
-		## `returning` is one row per step, all in one transaction (03 R20).
+		## `returning` is one row per step, all in one transaction.
 		returning_in_order ?: Bool,
 
 		## Optional, default false. True: any error aborts the transaction, and
-		## the engine's `COMMIT` then succeeds with nothing kept (DuckDB, 03 R134).
+		## the engine's `COMMIT` then succeeds with nothing kept (DuckDB).
 		## Before `COMMIT` the runner checks that the transaction still runs a
 		## statement; when it does not, it sends `ROLLBACK` and the result is
 		## `Err(Db(RolledBack))`.
@@ -147,37 +144,37 @@ Dialect :: {}.{
 
 		## Optional, default `Refused`: the engine fails on two source rows of one
 		## upsert (`ON CONFLICT DO UPDATE`) with one conflict key (PostgreSQL
-		## 21000); captured rows split into several statements are checked
-		## (03 R167). `KeepsFirst` (DuckDB, 03 R147): it keeps the first row with
-		## no error; `EachInTurn` (SQLite, 03 R168): it applies the rows in turn
+		## 21000); captured rows split into several statements are checked.
+		## `KeepsFirst` (DuckDB): it keeps the first row with
+		## no error; `EachInTurn` (SQLite): it applies the rows in turn
 		## with no error. With either, `Batch.expand` refuses captured rows with a
 		## repeated key before it sends them, and the dialect guards a rendered
 		## upsert of several rows.
 		repeated_upsert_key ?: [Refused, KeepsFirst, EachInTurn],
 
-		## Optional, default true. False (DuckDB, 03 R150): an upsert of several
+		## Optional, default true. False (DuckDB): an upsert of several
 		## rows does not return its rows in input order, so an insert of captured
 		## rows with a conflict clause and `returning` is one row per step, all in
-		## one transaction (03 R20).
+		## one transaction.
 		upsert_returning_in_order ?: Bool,
 	}
 
-	## Facts of the migration plan and runner (05 §9, 03 R110).
+	## Facts of the migration plan and runner.
 	##
 	## - `transactional_ddl`: false when a DDL statement commits the open
 	##   transaction (MySQL).
 	## - `alter`: how a plan changes an existing table. `InPlace`: the
-	##   `ALTER TABLE` forms; `Rebuild`: SQLite's rebuild (05 §9.5); `Copy`: in
+	##   `ALTER TABLE` forms; `Rebuild`: SQLite's rebuild; `Copy`: in
 	##   place where the engine allows it, else a copy of the table in an
-	##   ordinary section (DuckDB, 03 R132).
+	##   ordinary section (DuckDB).
 	## - `rebuild_outside`: statements before and after a rebuild section,
-	##   outside its transaction (SQLite's pragmas, 05 §9.5).
+	##   outside its transaction (SQLite's pragmas).
 	## - `drop_dependents`: the plan drops the indexes and keys on a changed
 	##   column first and makes them again after (SQL Server).
 	## - `identity`: an identity column written in the column (`Inline`), or as
-	##   a sequence with a default (`Sequence`, 03 R116).
-	## - `lock`: how two runners are kept apart (05 §9.4).
-	## - `catalog`: what `verify!` reads (05 §9.6).
+	##   a sequence with a default (`Sequence`).
+	## - `lock`: how two runners are kept apart.
+	## - `catalog`: what `verify!` reads.
 	Migrations : {
 		transactional_ddl : Bool,
 		alter : [InPlace, Rebuild, Copy],
@@ -188,31 +185,31 @@ Dialect :: {}.{
 		catalog : Dialect.Catalog,
 
 		## Optional, default `EachChange`: one `AlterColumn` per change of a
-		## column. `WholeColumn` (MySQL, 03 R141): one `AlterColumn` per
+		## column. `WholeColumn` (MySQL): one `AlterColumn` per
 		## changed column, with `change: Whole(changes)`.
 		alter_column ?: [EachChange, WholeColumn],
 
 		## Optional, default `Bool.False`: with `identity: Sequence`, the
 		## sequence of a table of a schema is in that schema
-		## (`<schema>.<table>_<column>_seq`, DuckDB, 03 R447); without it the
+		## (`<schema>.<table>_<column>_seq`, DuckDB); without it the
 		## sequence has no schema (`Dialect.sequence_of`).
 		sequence_in_schema ?: Bool,
 
 		## Optional: the `CREATE TABLE IF NOT EXISTS` of the history table
-		## `_reify_sql_migration` in the dialect's spelling (19 G53). Default:
+		## `_reify_sql_migration` in the dialect's spelling. Default:
 		## PostgreSQL's text. The runner's other history statements quote
 		## their names with the dialect's `quote_ident`.
 		history_table ?: Str,
 
 		## Optional, default `Many`: a unique key lets many rows hold NULL in
-		## its nullable columns. `One` (SQL Server, 03 R180, R192): a unique
+		## its nullable columns. `One` (SQL Server): a unique
 		## key lets one row hold NULL, so `unique_index` writes a filtered
 		## index, `WHERE c IS NOT NULL` for each nullable column of its key,
 		## and lets many rows leave the key absent, as the other engines do.
 		unique_nulls ?: [Many, One],
 	}
 
-	## The runner's lock (05 §9.4). `poll`: a session lock taken before each
+	## The runner's lock. `poll`: a session lock taken before each
 	## transaction of the runner and around a `-- reify: no-transaction`
 	## section, tried again after a wait (`Err(None)`: none). `in_tx`:
 	## statements at the start of each section's transaction.
@@ -220,7 +217,7 @@ Dialect :: {}.{
 
 	## A session lock that the runner polls: `take` tries it once, `granted`
 	## reads the reply, `give` releases it. Nominal, because a function of a
-	## `Reply` in a record field meets fork issue F9 (16 F-9.1, 03 R63).
+	## `Reply` in a record field meets a known issue of the reify fork.
 	LockPoll :: { take : Dialect.Request, granted : Dialect.Reply -> Bool, give : Str }.{
 		from : { take : Dialect.Request, granted : Dialect.Reply -> Bool, give : Str } -> Dialect.LockPoll
 		from = |x| LockPoll.(x)
@@ -235,7 +232,7 @@ Dialect :: {}.{
 		give = |LockPoll.(x)| x.give
 	}
 
-	## The catalog that `verify!` reads (05 §9.6): the requests, and a reader
+	## The catalog that `verify!` reads: the requests, and a reader
 	## of their replies into the live tables. `column_type` gives a snapshot's
 	## column type as the catalog writes it (PostgreSQL's `format_type`), and
 	## `reports` says what the catalog shows: identity columns, SQLite's
@@ -263,14 +260,14 @@ Dialect :: {}.{
 		reports = |Catalog.(x)| x.reports
 	}
 
-	## A table as the live catalog shows it (05 §9.6). `ty` is the catalog's
+	## A table as the live catalog shows it. `ty` is the catalog's
 	## type text; `identity` and `strict` count only where `Catalog.reports`
 	## says the catalog shows them. `default` is the expression of the
 	## column's default as the catalog stores it, "" when it has none;
-	## `checks` are the table's `CHECK` constraints (03 R220). `schema` is the
+	## `checks` are the table's `CHECK` constraints. `schema` is the
 	## table's schema ("" from a reader without schemas); `current` says that
 	## it is the session's (`current_schema()`), where a table of `Sql.table`
-	## is (03 R304). A reader without schemas sets "" and `Bool.True`.
+	## is. A reader without schemas sets "" and `Bool.True`.
 	LiveTable : {
 		schema : Str,
 		current : Bool,
@@ -317,7 +314,7 @@ Dialect :: {}.{
 		_ => Bool.False
 	}
 
-	## How a transaction of `conn.transaction!` starts (05 §6.3): the isolation
+	## How a transaction of `conn.transaction!` starts: the isolation
 	## level (PostgreSQL; SQLite ignores it), SQLite's locking mode (PostgreSQL
 	## ignores it), and whether the transaction may write.
 	TxMode : {
@@ -350,7 +347,7 @@ Dialect :: {}.{
 		stmt = |r, s| (r.spec.compiler.stmt)(r, s)
 
 		## An expression. A placeholder of a `Sql.Numeric` value reaches the
-		## dialect's hook with the type `Dialect.slot_type` gives it (03 R407).
+		## dialect's hook with the type `Dialect.slot_type` gives it.
 		expr : Dialect.Renderer, Ast.Expr -> Try(Dialect.Pieces, Dialect.RenderError)
 		expr = |r, e| match e {
 			Slot(s) => (r.spec.compiler.expr)(r, Slot({ ..s, ty: Dialect.slot_type(r.spec, s.ty) }))
@@ -372,7 +369,7 @@ Dialect :: {}.{
 		ident = |r, name| (r.spec.quote_ident)(name).map_ok(Dialect.Pieces.text)
 
 		## A table's name with its schema, `"app"."users"`, or the name alone
-		## when `schema` is "" (03 R304). Every renderer writes a table's name
+		## when `schema` is "". Every renderer writes a table's name
 		## with it.
 		qualified : Dialect.Renderer, Str, Str -> Try(Dialect.Pieces, Dialect.RenderError)
 		qualified = |r, schema, name|
@@ -403,7 +400,7 @@ Dialect :: {}.{
 	}
 
 	## Why a statement has no SQL on this dialect. A render error inside a bound
-	## chain is a compile error once the translator runs it (Phase 2).
+	## chain is a compile error once the translator runs it.
 	RenderError := [
 		## The dialect has no form for this node.
 		NoForm({ what : Str, dialect : Str }),
@@ -411,7 +408,7 @@ Dialect :: {}.{
 		## The node needs a capability the config does not have.
 		NeedsCapability({ what : Str, capability : Str, dialect : Str }),
 
-		## The statement breaks a rule of the AST (05 §5.5), such as a 64-byte alias.
+		## The statement breaks a rule of the AST, such as a 64-byte alias.
 		Invalid(Str),
 
 		## More placeholders than `Adapter.max_params`.
@@ -431,7 +428,7 @@ Dialect :: {}.{
 
 	## Rendered SQL before placeholders are numbered. Opaque: a renderer can add text
 	## and combine pieces, but only the renderer of a `Slot` or `Extra` node makes a
-	## placeholder (05 §7.2). A plugin's node renderer receives its arguments as
+	## placeholder. A plugin's node renderer receives its arguments as
 	## pieces, so it can neither invent a placeholder nor see a value.
 	Pieces :: List([Text(Str), Placeholder({ from : [Input(U64), Extra(Str)], ty : Ast.SqlType })]).{
 
@@ -491,7 +488,7 @@ Dialect :: {}.{
 			{ sql: $sql, plan: $plan }
 		}
 
-		## As `finish`, for a dialect with `positional_placeholders` (03 R111):
+		## As `finish`, for a dialect with `positional_placeholders`:
 		## each placeholder use is its own entry of the slot plan, in text
 		## order, so an input read twice is bound twice.
 		finish_positional : Dialect.Pieces, (U64 -> Str) -> { sql : Str, plan : List({ from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }) }
@@ -525,7 +522,7 @@ Dialect :: {}.{
 		render : Dialect.Renderer, Ast.ExtNode, List(Dialect.Pieces) -> Try(Dialect.Pieces, Dialect.RenderError),
 	}
 
-	## What a transform knows besides the statement (05 §7.3): the dialect's
+	## What a transform knows besides the statement: the dialect's
 	## name, and the shapes of the tables the config lists (`Sql.shape`). The
 	## walkers are `Ast.map_selects` and `Ast.map_stmts`.
 	TransformContext : { dialect : Str, tables : List(Dialect.TableShape) }
@@ -535,7 +532,7 @@ Dialect :: {}.{
 	## table's handle, by `Sql.shape`.
 	TableShape : { name : Str, columns : List(Str), nullable : List(Str) }
 
-	## A plugin function that the translator lowers (05 §7.3): a function with
+	## A plugin function that the translator lowers: a function with
 	## no body, declared in the plugin's module, found by its identity
 	## (`Code.prim`). `name` names it in a conflict.
 	Function : { prim : Code.PrimId, name : Str, lower : Dialect.Lowering -> Try(Ast.Expr, Str) }
@@ -546,8 +543,8 @@ Dialect :: {}.{
 	## `Try(a, [Null])` may be absent; any other is present.
 	Lowering : { args : List(Ast.Expr), nullable : List(Bool), result : Code.Ty }
 
-	## A plugin (05 §7.3). Start from `Dialect.plugin(name, capability)` and set
-	## the fields it needs. What runs where (05 §7.4):
+	## A plugin. Start from `Dialect.plugin(name, capability)` and set
+	## the fields it needs. What runs where:
 	##
 	## | Field | Static statements | Dynamic statements |
 	## | --- | --- | --- |
@@ -566,7 +563,7 @@ Dialect :: {}.{
 		## The functions the translator lowers to AST nodes, by identity.
 		functions : List(Dialect.Function),
 
-		## The run-time values the plugin's transforms may ask for, by name and type (05 §7.5).
+		## The run-time values the plugin's transforms may ask for, by name and type.
 		extras : List({ name : Str, ty : Ast.SqlType }),
 
 		## How the plugin's own `Ext` nodes are spelled.
@@ -575,7 +572,7 @@ Dialect :: {}.{
 		## Statement transforms, in list order, run before null lowering and rendering.
 		transforms : List((Dialect.TransformContext, Ast.Stmt -> Ast.Stmt)),
 
-		## The plugin's opaque column types (05 §7.3), read by `define()..done()`
+		## The plugin's opaque column types, read by `define()..done()`
 		## and by the translator for a captured value. A value of one binds
 		## through its own `encoder_for : Sql.BindFormat -> ..` (`Sql.bind_text`).
 		types : List(Dialect.ColumnType),
@@ -585,8 +582,8 @@ Dialect :: {}.{
 		## `Sql.setup` renders them; a migration file holds them by hand.
 		ddl : List(Ast.Ddl),
 
-		## Statements a connection runs when it opens, after the dialect's
-		## (05 §7.3), such as `SET hnsw.ef_search = 40`.
+		## Statements a connection runs when it opens, after the dialect's,
+		## such as `SET hnsw.ef_search = 40`.
 		on_connect : List(Str),
 
 		## Rare: rewrites each result row before decoding, at run time.
@@ -595,7 +592,7 @@ Dialect :: {}.{
 
 	## A row transform (`Plugin.transform_row`): `Dialect.RowTransform.from(|row| ..)`.
 	## Nominal, because a plain function of a `Row` in `Plugin` breaks type
-	## inference elsewhere in the package (16 F-9.1).
+	## inference elsewhere in the package.
 	RowTransform :: { apply : Dialect.Row -> Dialect.Row }.{
 		from : (Dialect.Row -> Dialect.Row) -> Dialect.RowTransform
 		from = |f| RowTransform.({ apply: f })
@@ -605,13 +602,13 @@ Dialect :: {}.{
 	}
 
 	## What a dialect without a `NUMERIC` of any precision refuses: a
-	## `Sql.Numeric` column or value without `Def.numeric` (03 R298, R309).
+	## `Sql.Numeric` column or value without `Def.numeric`.
 	numeric_refused : Str
 	numeric_refused = "a `Sql.Numeric` without `Def.numeric` (an exact decimal of any precision: PostgreSQL's `NUMERIC`; DuckDB, MySQL and SQL Server need `Def.numeric(c, p, s)`)"
 
 	## The SQL type a placeholder of type `ty` takes on the dialect of `spec`:
 	## a `Sql.Numeric` value (precision 0), alone or as the item of a list,
-	## takes the form `numeric_any` when the spec sets it (03 R407); any
+	## takes the form `numeric_any` when the spec sets it; any
 	## other type is itself.
 	slot_type : Dialect.Spec, Ast.SqlType -> Ast.SqlType
 	slot_type = |spec, ty| match spec.?numeric_any {
@@ -647,7 +644,7 @@ Dialect :: {}.{
 		)
 	}
 
-	## A nested list (03 R250): `Call({ name: "json_list", args: [Scalar(Select(q))] })`,
+	## A nested list: `Call({ name: "json_list", args: [Scalar(Select(q))] })`,
 	## where `q` selects the element's columns from another table (each named
 	## by its path) with the order of `sort_by`. It is one JSON array of
 	## objects, one per row of `q` in its order, `[]` (never NULL) when `q`
@@ -693,14 +690,14 @@ Dialect :: {}.{
 	}
 
 	## The sequence of an identity column on a dialect with
-	## `Migrations.identity: Sequence` (03 R116): `<table>_<column>_seq`. The
+	## `Migrations.identity: Sequence`: `<table>_<column>_seq`. The
 	## schema, the plan and the dialect's compiler name it the same way.
 	sequence_name : Str, Str -> Str
 	sequence_name = |table, column| "${table}_${column}_seq"
 
 	## As `sequence_name`, for a table of the schema `schema`: the sequence is
-	## in that schema, `<schema>.<table>_<column>_seq`, as `nextval` reads it
-	## (03 R402); with `schema` "" it is `sequence_name`. A dialect's
+	## in that schema, `<schema>.<table>_<column>_seq`, as `nextval` reads it;
+	## with `schema` "" it is `sequence_name`. A dialect's
 	## `CreateSequence` writes the part before the first `.` as the schema.
 	sequence_name_in : Str, Str, Str -> Str
 	sequence_name_in = |schema, table, column| if (schema.is_empty()) Dialect.sequence_name(table, column) else "${schema}.${Dialect.sequence_name(table, column)}"
@@ -763,7 +760,7 @@ Dialect :: {}.{
 	## Every value a driver can return. A list column (an array) is `Text`
 	## of a JSON array: numbers and booleans as themselves, other elements as
 	## JSON strings of the text the column type's parser reads, `NULL` as
-	## `null` (03 R300). `Decode` reads it as a nested list.
+	## `null`. `Decode` reads it as a nested list.
 	Cell : [Null, Bool(Bool), Int(I64), Real(F64), Text(Str), Bytes(List(U8)), Typed({ type_name : Str, text : Str })]
 
 	Row : List({ name : Str, cell : Dialect.Cell })
@@ -774,8 +771,8 @@ Dialect :: {}.{
 	## `columns` (optional) is the reply's columns in order, also when it has
 	## no rows: each one's name and the engine's name of its type (PostgreSQL:
 	## `int8`, `text`, `timestamptz`, `int4[]`, `oid:<n>` for a type with no
-	## name here). `Sql.Unchecked.query` checks a reply's shape against it
-	## (03 R302); a driver that leaves it out keeps compiling.
+	## name here). `Sql.Unchecked.query` checks a reply's shape against it;
+	## a driver that leaves it out keeps compiling.
 	Reply : { rows : List(Dialect.Row), affected : U64, tag : Str, columns ?: List(Dialect.ColumnInfo) }
 
 	## A column of a reply: its name, and the engine's name of its type.
@@ -843,18 +840,17 @@ Dialect :: {}.{
 	## `Unique({ constraint, .. })` names the key that a write repeated, as
 	## the engine gives it: PostgreSQL, MySQL and SQL Server give the
 	## constraint's or the unique index's name (`users_email_unique`), MySQL
-	## its primary key as `users.PRIMARY` (03 R271); SQLite gives its columns
-	## (`users.email`); DuckDB names none, so it is `""` (03 R137).
+	## its primary key as `users.PRIMARY`; SQLite gives its columns
+	## (`users.email`); DuckDB names none, so it is `""`.
 	## `Sql.unique_columns` maps each to the schema's table and columns.
 	## `ForeignKey` and `Check` name the constraint, `NotNull` the column,
 	## where the engine says them. PostgreSQL's drivers give every field;
 	## on the other engines the classifier fills the empty `info` fields
 	## (`schema`, `table`, `column`, `constraint`, `detail`) from the English
-	## message (03 R397, R398): names stay `""` where the message has none
+	## message: names stay `""` where the message has none
 	## (DuckDB never names a constraint, SQLite never names a foreign key).
 	##
-	## A nominal type, the one payload of `Sql.Error` with a method (03
-	## R497): `s.info()` gives the `info` of any class. Its tags are written
+	## A nominal type, the one payload of `Sql.Error` with a method: `s.info()` gives the `info` of any class. Its tags are written
 	## without a qualifier, in patterns and in values.
 	ServerError := [
 		Unique({ constraint : Str, info : Dialect.ServerInfo }),
@@ -883,9 +879,8 @@ Dialect :: {}.{
 	}
 
 	## `InTransaction`: the connection is pinned by a transaction that is still
-	## open, and the statement did not come through its `Pinned` (05 §6.3, 03
-	## Q5). A driver that can tell reports it; the runner turns it into
-	## `Busy(InTransaction)` (14 F-7.1).
+	## open, and the statement did not come through its `Pinned`. A driver that can tell reports it; the runner turns it into
+	## `Busy(InTransaction)`.
 	DriverError : [Server(Dialect.ServerFailure), Connection(Str), Timeout(Str), Protocol(Str), InTransaction]
 
 	## A failure inside `run_all!`: the index of the request that failed
@@ -941,11 +936,11 @@ Dialect :: {}.{
 	}
 
 	## What an application builds from its platform's calls. The core imports no platform.
-	## `sleep!` (optional, 03 R44): waits the given milliseconds; `transaction!`
+	## `sleep!` (optional): waits the given milliseconds; `transaction!`
 	## calls it between the attempts of a retried transaction.
 	Driver : { acquire! : {} => Try(Dialect.Connection, Dialect.DriverError), shutdown! : {} => {}, sleep! ?: U64 => {} }
 
-	## SQLite's classification (05 §10.1), from the extended result code that a
+	## SQLite's classification, from the extended result code that a
 	## driver puts in `code` (`2067` is `SQLITE_CONSTRAINT_UNIQUE`), and from
 	## the message for the constraint's name: a unique key's columns
 	## (`UNIQUE constraint failed: users.email`), a check's name (`CHECK
@@ -955,7 +950,7 @@ Dialect :: {}.{
 	## engine can use it.
 	##
 	## The message also fills the `info` fields that the driver left empty
-	## (03 R397; a field the driver gave stays): a unique key's `table` and
+	## (a field the driver gave stays): a unique key's `table` and
 	## `column` (`a, b` for a key of two columns), a NOT NULL column's
 	## `table` and `column`, a check's `constraint`. A unique expression
 	## index (`UNIQUE constraint failed: index 'k'`) fills none.
@@ -984,7 +979,7 @@ Dialect :: {}.{
 		}
 	}
 
-	## PostgreSQL's classification (05 §10.1), from SQLSTATE. A key's or a
+	## PostgreSQL's classification, from SQLSTATE. A key's or a
 	## check's name is the field `constraint` (the ErrorResponse's `n`); for a
 	## driver that leaves it out, a unique key's name is the last
 	## double-quoted name of the message (`duplicate key value violates
@@ -1016,7 +1011,7 @@ after_dot : Str -> Str
 after_dot = |text| text.split_on(".").last() ?? text
 
 ## `info` with its empty `table`, `column` and `constraint` taken from what
-## SQLite's message named (03 R397): a field the driver gave stays.
+## SQLite's message named: a field the driver gave stays.
 lite_filled : Dialect.ServerInfo, { table : Str, column : Str }, Str -> Dialect.ServerInfo
 lite_filled = |info, place, constraint| {
 	..info,
@@ -1173,7 +1168,7 @@ first_output = |s| match s {
 }
 
 ## `NOT IN` over a set that may hold NULL is empty, so `NOT (v IN (q))` renders
-## as `NOT EXISTS`, comparing with the null-safe form (05 §5.5).
+## as `NOT EXISTS`, comparing with the null-safe form.
 not_in : Dialect.Renderer, { value : Ast.Expr, body : Ast.Stmt } -> Out
 not_in = |r, i| {
 	name = first_output(i.body)?
@@ -1444,7 +1439,7 @@ limit_text = |r, limit, offset| {
 }
 
 ## An output value. An integer literal is typed, because a recursive CTE fixes
-## its column type from the seed (05 §5.5).
+## its column type from the seed.
 output : Dialect.Renderer, Ast.Expr -> Out
 output = |r, e| match e {
 	Literal(Int(_)) => r.expr(Cast({ value: e, to: BigInt }))
@@ -1524,7 +1519,7 @@ select_text = |r, q| {
 ## A set operation's arm. A nested set operation, and an arm with its own
 ## `ORDER BY`, `LIMIT`, `OFFSET` or `WITH`, is wrapped in a derived table: the
 ## engines group `A UNION B INTERSECT C` differently, and SQLite rejects a
-## parenthesised arm (05 §5.5).
+## parenthesised arm.
 arm : Dialect.Renderer, Ast.Stmt -> Out
 arm = |r, s| {
 	wrap = match s {
@@ -1565,7 +1560,7 @@ compound_text = |r, c| {
 }
 
 ## A column of the written table, in `RETURNING`: unqualified, because SQLite
-## rejects the alias there (05 §5.5).
+## rejects the alias there.
 unqualified : Ast.Expr, List(Str) -> Ast.Expr
 unqualified = |e, names| match e {
 	Column(c) if names.contains(c.source) => Column({ ..c, source: "" })
@@ -1733,7 +1728,7 @@ column_def = |r, c| {
 	Ok(cat([r.ident(c.name)?, t(" "), r.sql_type(c.ty)?, generated, not_null, default].concat(checks)))
 }
 
-## A column `CHECK` for what the Roc type allows beyond the SQL type (05 §8.2).
+## A column `CHECK` for what the Roc type allows beyond the SQL type.
 ## A range that the column type has exactly is left out: `I16` in a `SMALLINT`
 ## needs none. A dialect that stores narrower types wider (SQLite) rewrites the
 ## type before this runs, so its ranges are written.

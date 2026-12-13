@@ -1,4 +1,4 @@
-## Inserts whose rows exist only when the program runs (05 §3.7, §5.5, §11):
+## Inserts whose rows exist only when the program runs:
 ## `Sql.insert(t, form)` and `Sql.insert_many(t, forms)` with a captured record
 ## or list of records.
 ##
@@ -9,24 +9,23 @@
 ## compiler runs, as for every other statement, but produces a `Template`: the
 ## finished text of the statement's parts, with a mark where each row value
 ## goes. When the statement runs, `expand` only joins those parts and numbers
-## the placeholders, so the renderer does not reach the program (08 §7).
+## the placeholders, so the renderer does not reach the program.
 ##
 ## `expand` gives one statement per run of consecutive rows of one shape, and
 ## splits a run into statements of at most `max_params` placeholders. The rows
 ## stay in input order across the statements, so a `RETURNING` reads them in
-## input order (12 F-5.4). The runner sends a template's statements in one
-## transaction when there are several (12 F-5.5).
+## input order. The runner sends a template's statements in one
+## transaction when there are several.
 ##
-## The rows of a captured list upsert are checked for a repeated key (03 R147,
-## R166, R167): always on a dialect that does not refuse it in one statement,
+## The rows of a captured list upsert are checked for a repeated key: always on a dialect that does not refuse it in one statement,
 ## else when the rows become more than one statement. A repeat is refused before
 ## `expand` returns, so nothing is sent. The check is a function value in the
 ## template (`KeyCheck`), so a program without such an upsert does not hold its
 ## code. A captured insert whose `RETURNING` order is not the input order is one
-## row per step (`one_row_steps`, 03 R145, R150).
+## row per step (`one_row_steps`).
 ##
 ## This is run-time code: matches only, no function arguments in a walk, no
-## `==` on an AST value or a `Code.Value` (08 §7). Internal: `Render` builds
+## `==` on an AST value or a `Code.Value`. Internal: `Render` builds
 ## templates, `Sql` expands them.
 import Ast
 
@@ -42,31 +41,31 @@ Batch :: {}.{
 
 	## A column of the insert and how each row fills it: from a field of the row
 	## (`index` in the record value, `optional` for a `?:` field, `key` for a
-	## cell of the conflict key that `Keys` compares, 03 R166), with an
+	## cell of the conflict key that `Keys` compares), with an
 	## expression a transform wrote (`Fixed`, the same in every row), or never
 	## (`Default`, a transform's absent cell). `parts` is the cell as text, with
 	## `Cell` where the row's value goes.
 	Column : { name : Str, cell : [Field({ index : U64, optional : Bool, ty : Ast.SqlType, key : Bool }), Fixed, Default], parts : List(Batch.Part) }
 
-	## When the rows of a captured list upsert are checked (03 R166, R167):
+	## When the rows of a captured list upsert are checked:
 	## `Always`, or only when they become more than one statement (`Split`).
 	When : [Always, Split]
 
-	## The repeated-key check (03 R166): reached only through a template that
+	## The repeated-key check: reached only through a template that
 	## `Render.template` writes for a captured list upsert, so a program without
-	## one does not hold its code (08 §7 item 5). Nominal, as `Dialect.RowTransform`.
+	## one does not hold its code. Nominal, as `Dialect.RowTransform`.
 	KeyCheck :: { run : List(Batch.Column), List(List(Code.Value)) -> Try({}, Str) }.{
 		run : Batch.KeyCheck, List(Batch.Column), List(List(Code.Value)) -> Try({}, Str)
 		run = |KeyCheck.(c), columns, rows| (c.run)(columns, rows)
 	}
 
-	## The one value of `KeyCheck`: the check of 03 R147 (3).
+	## The one value of `KeyCheck`: the check of repeated keys.
 	key_check : Batch.KeyCheck
 	key_check = KeyCheck.({ run: repeats })
 
 	## `expand`, reached only through a value that the payload of a captured
 	## insert holds (`Sql.write_ready` writes it while the compiler runs), so a
-	## program without one does not hold its code (03 R166, R171; 08 §7 item 5).
+	## program without one does not hold its code.
 	## Nominal, as `KeyCheck`.
 	Expander :: { run : Batch.Template, Code.Value, U64 -> Try({ steps : List(Batch.Step), cells : List(Code.Value) }, Str) }.{
 		run : Batch.Expander, Batch.Template, Code.Value, U64 -> Try({ steps : List(Batch.Step), cells : List(Code.Value) }, Str)
@@ -77,8 +76,8 @@ Batch :: {}.{
 	expander : Batch.Expander
 	expander = Expander.({ run: Batch.expand })
 
-	## Everything `expand` needs, as data: no functions (05 §14.2), except the
-	## key check of a captured list upsert (03 R166).
+	## Everything `expand` needs, as data: no functions, except the
+	## key check of a captured list upsert.
 	##
 	## `head` is the text before the column list (`INSERT INTO "t" AS "t1"`),
 	## `tail` the text after the rows (`ON CONFLICT ..`, `RETURNING ..`).
@@ -87,15 +86,15 @@ Batch :: {}.{
 	## `Code.Ty`, the order of a record's values: a row that the compiler
 	## encoded (`Code.Binds`, a row with a column type of the package) is read
 	## back with them (`Bind.decoded`).
-	## `repeat_check` (03 R147, R166): `Off`; `Keys`, `check` compares the bound
+	## `repeat_check`: `Off`; `Keys`, `check` compares the bound
 	## forms of the cells marked `key` in `columns` (a list here would add its
-	## reference counts to every program with a captured insert, 20 F-12.2b2.1);
+	## reference counts to every program with a captured insert);
 	## `AnyTwo`, a key that cannot be compared, so two or more rows are refused.
 	## `when` as `When`.
-	## `one_row_steps` (03 R145, R150): one row per statement.
-	## `max_rows` (03 R184): the most rows of one statement, from
+	## `one_row_steps`: one row per statement.
+	## `max_rows`: the most rows of one statement, from
 	## `Adapter.max_rows` (the largest `U64` when the dialect has no limit).
-	## `names`, `before`, `after`, `empty` (SQL Server, 19 G27, G29): a
+	## `names`, `before`, `after`, `empty` (SQL Server): a
 	## statement is `head [(names)] before rows after tail`, or `head empty
 	## tail` with no columns. Usually `" VALUES "`, `""`, `" DEFAULT VALUES"`;
 	## `OUTPUT ..` goes in `before`; a `MERGE` source has no names here (the
@@ -223,11 +222,11 @@ rebased_parts = |parts, offset, inputs_at| parts.map(
 	},
 )
 
-## The text of the refusal: the text of the guard of 03 R136.
+## The text of the refusal: the text of the repeated-key guard.
 repeated_text : Str
 repeated_text = "reify: ON CONFLICT DO UPDATE would change one row twice"
 
-## The template's check of the rows (03 R166): `Split` only when the rows are
+## The template's check of the rows: `Split` only when the rows are
 ## more than one statement.
 checked : Batch.Template, List(List(Code.Value)), U64 -> Try({}, Str)
 checked = |t, rows, statements| {
@@ -249,10 +248,10 @@ applies = |w, statements| match w {
 	Split => statements > 1
 }
 
-## The check of 03 R147: `Err` when two rows of an upsert could change one row.
+## The check of repeated keys: `Err` when two rows of an upsert could change one row.
 ## A row with a `NULL` key cell never conflicts; a key cell the row leaves out
 ## (`DEFAULT`) has no known value, so it is refused when there are two rows.
-## Reached only through `key_check` (03 R166).
+## Reached only through `key_check`.
 repeats : List(Batch.Column), List(List(Code.Value)) -> Try({}, Str)
 repeats = |columns, rows| {
 	var $keys = []
@@ -311,7 +310,7 @@ row_key = |columns, row| {
 ## A value's bound form as `Bind.param` writes it for the types of one bound
 ## form (`Render.one_bound_form`): `Err` for `NULL` and for a value that does not
 ## bind. Not `Bind.param` itself, which added about 60 KB to every program with
-## a captured insert (20 F-12.2b.5).
+## a captured insert.
 bound : Code.Value -> Try(Str, [Null])
 bound = |value| match value {
 	Tag("Ok", [inner]) | Wrap(inner) => bound(inner)
@@ -340,13 +339,13 @@ byte_items = |items| {
 }
 
 ## A key cell: its kind, its byte count, `:`, its text. Texts, not byte lists:
-## a `List.concat` of bytes added about 21 KB to a program that had none (20 F-12.2b.5).
+## a `List.concat` of bytes added about 21 KB to a program that had none.
 with_cell : Str, Str -> Str
 with_cell = |kind, text| "${kind}${text.count_utf8_bytes().to_str()}:${text}"
 
 ## The key texts in order: a bottom-up merge sort written as loops. A
 ## `List.sort_with` here added about 190 KB to every program with a captured
-## insert (20 F-12.2b.5).
+## insert.
 sorted_keys : List(Str) -> List(Str)
 sorted_keys = |keys| {
 	n = keys.len()

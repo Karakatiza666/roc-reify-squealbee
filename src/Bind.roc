@@ -1,17 +1,17 @@
-## Inputs to parameters (05 §11, binding): the value of each placeholder of a
+## Inputs to parameters (binding): the value of each placeholder of a
 ## step, taken from its slot plan, converted to a `Dialect.Param`.
 ##
 ## A plan entry says where a value comes from: `Input(k)`, the `k`th captured
 ## input of the bound chain (`Code.Value`, in slot order); `Pre(k)`, an input
 ## that sequencing (`then`, `all`) fixed earlier; `Extra(name)`, a value that a
-## plugin's transform asked for and the connection holds (05 §7.5). Its SQL type
+## plugin's transform asked for and the connection holds. Its SQL type
 ## says what the value must become.
 ##
 ## A `Code.Value` follows the Roc type of the captured value: an integer is an
 ## `Int` (`I128`), a nominal value a `Wrap` of its backing, a `Try(a, [Null])`
 ## a `Tag` (`Ok` with the value, or `Err`, which binds SQL `NULL`).
 ##
-## This is run-time code (08 §7): matches only, no function arguments in a walk.
+## This is run-time code: matches only, no function arguments in a walk.
 ## Internal: `Sql`'s runner calls it.
 import Ast
 import Dialect
@@ -360,7 +360,7 @@ read_items = |bytes, at, names| {
 ## writes it) is exactly a value of `DECIMAL(precision, scale)`: no more
 ## places than `scale` (trailing zeros do not count) and no more integer
 ## digits than `precision - scale` (leading zeros do not count). A value that
-## does not fit is refused, never rounded (03 R407).
+## does not fit is refused, never rounded.
 fitted : Str, { precision : U16, scale : U16 } -> Try({}, Str)
 fitted = |s, n| {
 	(whole, part) = match s.drop_prefix("-").drop_prefix("+").split_first(".") {
@@ -417,7 +417,7 @@ byte = |v| match v {
 }
 
 ## An item of a list bound as a JSON array: an integer, a float, a boolean,
-## or a string (a `Dec` as its text, 03 R361).
+## or a string (a `Dec` as its text).
 json_item : Code.Value -> Try(Str, Str)
 json_item = |v| match v {
 	Int(n) => Ok(n.to_str())
@@ -430,7 +430,7 @@ json_item = |v| match v {
 }
 
 ## An item of a PostgreSQL array literal: an integer, a float, `t` or `f`, or
-## a double-quoted string (a `Dec` as its text, 03 R361).
+## a double-quoted string (a `Dec` as its text).
 array_item : Code.Value -> Try(Str, Str)
 array_item = |v| match v {
 	Int(n) => Ok(n.to_str())

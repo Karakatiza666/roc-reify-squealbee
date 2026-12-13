@@ -1,8 +1,8 @@
-## The translator (05 §5.1): a lambda's description (`Code`) to an AST
+## The translator: a lambda's description (`Code`) to an AST
 ## expression, or a refusal at the node that has no SQL form.
 ##
 ## It runs while the compiler runs, inside a bound chain, so its own size and
-## shape do not reach a program (08 §4). Internal: `Sql`'s builders call it.
+## shape do not reach a program. Internal: `Sql`'s builders call it.
 ##
 ## What a lambda's values mean is an `Ev`:
 ## - `S(e)`: a value that is always present (a required column, a literal, a
@@ -11,7 +11,7 @@
 ##   `Try(a, [Null])` column, a captured `Try(a, [Null])`, `MAX` of a group,
 ##   `lag`. SQL `NULL` is Roc's `Err(Null)`.
 ## - `K(e)`: `Ok(x)` with `x` present, so known not to be absent. Equality
-##   with it is one-sided (05 §5.4).
+##   with it is one-sided.
 ## - `Row`, `Opt`, `Tup`, `Rec`: a table's row, an outer-joined row (present
 ##   when its marker test holds), a joined pair, a record.
 ## - `L`: a list of rows: a group's (aggregates) or a table's (a subquery),
@@ -46,7 +46,7 @@ Translate :: {}.{
 	## What a translation reads besides the lambda: the forms of the builtins
 	## and of `Sql`'s own functions, keyed by `Code.prim`, and whether the
 	## dialect has a form for `Dec` (`Err` with the reason when it has none:
-	## SQLite until the storage choices of 05 §8 exist, 03 R5).
+	## SQLite for now).
 	##
 	## `stored` is `Err` with a description of the clause when the lambda is
 	## kept in the database (a schema definition's check or default): it runs
@@ -60,7 +60,7 @@ Translate :: {}.{
 	## one is lowered by the plugin, with its arguments translated first.
 	##
 	## `refused` are the functions that have no exact form on the dialect
-	## named `dialect` (`Spec.refused_prims`, 03 R408): a call of one stops the
+	## named `dialect` (`Spec.refused_prims`): a call of one stops the
 	## build with the reason, before `prims` and `functions` are looked at.
 	Env : { prims : List({ prim : Code.PrimId, form : Builtins.Form }), dec : Try({}, Str), stored : Try({}, Str), types : List(Translate.ColumnType), functions : List(Translate.Function), refused : List({ prim : Code.PrimId, why : Str }), dialect : Str }
 
@@ -71,7 +71,7 @@ Translate :: {}.{
 	ColumnType : { type : Code.TypeId, name : Str, sql_type : Ast.SqlType }
 
 	## Translates one lambda. Its parameters mean `params`, in order. A clause
-	## with no SQL form stops the build at the node that has none (05 §10.2),
+	## with no SQL form stops the build at the node that has none,
 	## with the reason. When the program runs the translator, it is an `Err`.
 	lowered : Code(f), Translate.Env, List(Translate.Ev) -> Try(Translate.Ev, Str)
 	lowered = |code, env, params| {
@@ -170,7 +170,7 @@ Translate :: {}.{
 		_ => Err("an ORDER BY key must be columns or expressions, or a record or tuple of them")
 	}
 
-	## Where an `ORDER BY` key's absent rows go (03 R3). By default they come
+	## Where an `ORDER BY` key's absent rows go. By default they come
 	## first when ascending and last when descending, on every dialect (the
 	## engines' own defaults differ); `NullsFirst` and `NullsLast` say so
 	## explicitly. A key that is never absent has nothing to place, so it gets
@@ -240,7 +240,7 @@ Translate :: {}.{
 		_ => Bool.False
 	}
 
-	## The SQL type of a Roc type that has a column form (05 §8.2).
+	## The SQL type of a Roc type that has a column form.
 	sql_type : Code.Ty -> Try(Ast.SqlType, Str)
 	sql_type = |ty| match ty {
 		I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 => Ok(BigInt)
@@ -302,7 +302,7 @@ Translate :: {}.{
 		_ => Row({ alias, table: "" })
 	}
 
-	## A table's shape for plugin transforms (05 §7.3): its columns, the
+	## A table's shape for plugin transforms: its columns, the
 	## fields of its row type, and the ones that may be absent.
 	shape_of : Str, Code.Ty -> { name : Str, columns : List(Str), nullable : List(Str) }
 	shape_of = |name, ty| match ty {
@@ -318,7 +318,7 @@ Translate :: {}.{
 		_ => { name, columns: [], nullable: [] }
 	}
 
-	## What a patch writes (05 §3.7): each column of the row type `ty` whose
+	## What a patch writes: each column of the row type `ty` whose
 	## value in the patch's result is not the column itself, with that value.
 	## A `?:` field the result leaves out is written NULL. Only changed fields
 	## are written; a patch that changes none is refused.
@@ -367,7 +367,7 @@ Translate :: {}.{
 	}
 
 	## Renumbers the aliases of a statement that another chain built, before it
-	## is nested in this one (05 §5.6): its tables and derived tables become
+	## is nested in this one: its tables and derived tables become
 	## `t<start>`, `t<start + 1>`, .., in order of appearance, so no alias of the
 	## outer statement is reused inside it and a correlated reference cannot bind
 	## to the wrong table. Returns the statement and the next free number.
@@ -399,7 +399,7 @@ fail = |why| { why, at: Anywhere }
 
 ## The first node of the description that a failure names: the call of the
 ## refused function, or the read of the refused field. `Code.Tree` carries no
-## node index (fork change F2), so the node is found by what it is.
+## node index (a change of the fork), so the node is found by what it is.
 locate : Code.Graph, [Prim(Code.PrimId), Field(Str), DecLit, Capture(U32), Anywhere] -> Try({ row : U32, node : U32 }, [NotFound])
 locate = |g, at| {
 	matches = |n| match (at, n.op) {
@@ -447,7 +447,7 @@ tr = |cx, t| match t {
 	Arg(_) | Out(_) => Err(fail("a loop or a value with several outputs has no SQL form"))
 }
 
-## A captured value: a placeholder of the value's SQL type (05 §5.3).
+## A captured value: a placeholder of the value's SQL type.
 slot : Cx, U32 -> Try(Translate.Ev, Fail)
 slot = |cx, k| {
 	match cx.env.stored {
@@ -591,7 +591,7 @@ op = |cx, o, args, ty| match o {
 	Derived(name, _) => Err(fail("the derived `${name}` has no SQL form"))
 }
 
-## A read of a `Dec` field where the dialect has no form for `Dec` (03 R5).
+## A read of a `Dec` field where the dialect has no form for `Dec`.
 dec_read : Cx, Code.Ty, Str -> Try({}, Fail)
 dec_read = |cx, ty, name| match cx.env.dec {
 	Err(why) if Translate.has_dec(ty) => Err({ why, at: Field(name) })
@@ -751,7 +751,7 @@ known = |cx, p, args, ty| match cx.env.prims.find_first(|e| e.prim == p.id) {
 		}
 }
 
-## A plugin function (05 §7.3): its arguments translated, the `Sql.Scope`
+## A plugin function: its arguments translated, the `Sql.Scope`
 ## witness left out and a whole row passed as `RowRef`, then the plugin's
 ## lowering. A result of type `Try(a, [Null])` may be absent.
 plugin_call : Cx, { owner : Str, method : Str, id : Code.PrimId, evidence : List(Code.Evidence) }, Translate.Function, List(Code.Tree), Code.Ty -> Try(Translate.Ev, Fail)
@@ -788,7 +788,7 @@ plugin_call = |cx, p, f, args, ty| {
 
 ## `a == b` keeps Roc's meaning (03 U7): two present values, `Eq`; one
 ## nullable, `MaybeEq`, which null lowering makes `=` or null-safe by polarity;
-## two nullable, the null-safe `Same` (05 §5.4).
+## two nullable, the null-safe `Same`.
 equal : Translate.Ev, Translate.Ev -> Try(Translate.Ev, Fail)
 equal = |a, b| {
 	x = ex(a)?
@@ -811,7 +811,7 @@ is_int = |t| match t {
 }
 
 ## `COALESCE(CAST(SUM(x) AS T), 0)`: Roc's sum of nothing is 0, and the engines
-## give `SUM` different result types (05 §5.5). The cast follows the Roc type:
+## give `SUM` different result types. The cast follows the Roc type:
 ## `BIGINT` for an integer, `DOUBLE PRECISION` for a float, `NUMERIC` for a `Dec`.
 summed : Ast.Expr, Code.Ty -> Try(Ast.Expr, Fail)
 summed = |agg, ty| {
@@ -1030,7 +1030,7 @@ form = |cx, which, vals, ty| match (which, vals) {
 }
 
 ## `translate(s, 'AB..Z', 'ab..z')`: only the 26 ASCII letters change, as in
-## Roc, whatever the engine's locale (05 §8.5). SQLite and MySQL, which have
+## Roc, whatever the engine's locale. SQLite and MySQL, which have
 ## no `translate`, write it as nested `REPLACE`s.
 ascii_case : Ast.Expr, [Lower, Upper] -> Ast.Expr
 ascii_case = |s, to| {
@@ -1124,7 +1124,7 @@ outputs_at = |ev, ty, prefix| {
 	}
 }
 
-## A nested list (03 R250): another table's rows read whole into a field of
+## A nested list: another table's rows read whole into a field of
 ## the result, `t.rows(s).keep_if(..).sort_by(..).map(..)`. Its column is
 ## `json_list` of a subquery that selects the element's columns, each named by
 ## its path as `outputs` names them, in the order of `sort_by`; each dialect
@@ -1141,7 +1141,7 @@ nested_list = |l, item, name| match l.kind {
 	}
 }
 
-## The element types of a nested list (03 R251): the values every engine
+## The element types of a nested list: the values every engine
 ## writes into JSON in a form that reads back exactly. One of them, or a
 ## record or a tuple of them; each may be nullable.
 element_ok : Code.Ty -> Try({}, Str)
@@ -1169,7 +1169,7 @@ element_ok = |ty| match ty {
 	_ => Err("the type ${ty.name()} has no form in a nested list")
 }
 
-## Output columns sorted by their alias, in byte order (a loop sort, 08 §7 item 5).
+## Output columns sorted by their alias, in byte order (a loop sort).
 by_alias : List({ alias : Str, value : Ast.Expr }) -> List({ alias : Str, value : Ast.Expr })
 by_alias = |cols| Sort.by_text(cols, cols.map(|c| c.alias))
 

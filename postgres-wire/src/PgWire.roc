@@ -64,7 +64,7 @@ PgWire :: [].{
 	## The startup parameters. `password` is used only when the server asks.
 	## `nonce` is the SCRAM client nonce: printable ASCII without `,`, from a
 	## source of randomness of the platform. `allow` lists the password methods
-	## the client answers; absent, only SCRAM-SHA-256 (03 R92). With no TLS, a
+	## the client answers; absent, only SCRAM-SHA-256. With no TLS, a
 	## false server can ask for `md5` or cleartext to read the password.
 	## `statement_timeout` (milliseconds) is sent as the session's
 	## `statement_timeout`: the server cancels a statement that runs longer,
@@ -777,7 +777,7 @@ expect {
 }
 expect PgWire.decode('?', []).is_err()
 
-## Refuses a password method that the login does not allow (03 R92).
+## Refuses a password method that the login does not allow.
 allowed : List(PgWire.Method), PgWire.Method, Str -> Try({}, PgWire.Error)
 allowed = |allow, method, name| {
 	known = allow.any(
@@ -790,7 +790,7 @@ allowed = |allow, method, name| {
 }
 
 ## A failed SCRAM login with a password that is not ASCII: the client does not
-## apply SASLprep, so say so (03 R85).
+## apply SASLprep, so say so.
 sasl_hint : PgWire.ServerError, Bool, Str -> PgWire.ServerError
 sasl_hint = |e, scram, password|
 	if scram and password.to_utf8().any(|b| b > 127) {

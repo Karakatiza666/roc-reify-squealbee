@@ -43,7 +43,7 @@ A unique expression index (`UNIQUE constraint failed: index 'k'`) fills no field
 
 ## Exact decimals
 
-SQLite has no exact decimal type: a `NUMERIC` column stores a value as an integer or a REAL, and text order is wrong for numbers. So the build stops for a `Sql.Numeric` column (with or without `Def.numeric`) and for a captured `Sql.Numeric`, with `` `Sql.Numeric` (SQLite has no exact decimal type; store an I64 in fixed units, or use another dialect) has no form on sqlite ``, and for a `Dec` with `Dec (SQLite has no exact decimal type; ..)`. `Def.numeric(c, 39, 18)` is `Dec`'s own form, so it gives `Dec`'s text. Store an `I64` in fixed units (cents), or an `F64` where rounding is fine.
+SQLite has no exact decimal type: a `NUMERIC` column stores a value as an integer or a REAL, and text order is wrong for numbers. So the build stops for a `Sql.Numeric` column (with or without `Def.numeric`) and for a captured `Sql.Numeric`, with `` `Sql.Numeric` (SQLite has no exact decimal type; store an I64 in fixed units, or use another dialect) has no form on sqlite ``, and for a `Dec` with `Dec (SQLite has no exact decimal type yet; ..)`. `Def.numeric(c, 39, 18)` is `Dec`'s own form, so it gives `Dec`'s text. Store an `I64` in fixed units (cents), or an `F64` where rounding is fine.
 
 ## What a driver may add
 

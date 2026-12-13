@@ -1,7 +1,7 @@
 ## The structured query AST: plain data with no functions, so it can be compared,
-## printed, walked by transforms and stored as a compile-time constant (05 §5.2).
+## printed, walked by transforms and stored as a compile-time constant.
 ##
-## The translator (Phase 2) and the builders produce it; the plugin transforms
+## The translator and the builders produce it; the plugin transforms
 ## rewrite it; null lowering and the dialect's renderer read it. A plugin's own
 ## syntax is an `Ext` node whose children stay in `args`, so a generic walk
 ## still reaches them.
@@ -10,9 +10,9 @@
 ## - A `Column` with an empty `source` is an unqualified name: an output name in
 ##   the `ORDER BY` of a compound, or a column of an index.
 ## - `Slot.at` counts the captured inputs of the bound chain from 0; finishing
-##   numbers the placeholders densely by first use (05 §4.6).
+##   numbers the placeholders densely by first use.
 ## - `Compare.MaybeEq` is the equality of one nullable and one required operand,
-##   which null lowering turns into `Eq` or `Same` by polarity (05 §5.4).
+##   which null lowering turns into `Eq` or `Same` by polarity.
 Ast :: {}.{
 
 	## A statement.
@@ -92,7 +92,7 @@ Ast :: {}.{
 	## `DEFAULT` where the dialect has it in `VALUES`, else an omitted column.
 	Cell : [Value(Ast.Expr), Default]
 
-	## `ON CONFLICT`. `DO UPDATE` needs a `target` (05 §5.5).
+	## `ON CONFLICT`. `DO UPDATE` needs a `target`.
 	Conflict : {
 		target : List(Str),
 		action : [Nothing, Set(List({ column : Str, value : Ast.Expr }))],
@@ -112,7 +112,7 @@ Ast :: {}.{
 	}
 
 	## `DELETE`. A joined delete names its other rows in `using`; it renders as
-	## `WHERE EXISTS` on every dialect (05 §5.5).
+	## `WHERE EXISTS` on every dialect.
 	Delete : {
 		ctes : List(Ast.Cte),
 		schema : Str,
@@ -133,7 +133,7 @@ Ast :: {}.{
 		## A captured input of the bound chain.
 		Slot({ at : U64, ty : Ast.SqlType }),
 
-		## A run-time value a transform asked for by name (05 §7.5).
+		## A run-time value a transform asked for by name.
 		Extra({ name : Str, ty : Ast.SqlType }),
 		Literal(Ast.Literal),
 
@@ -141,7 +141,7 @@ Ast :: {}.{
 		Keyword([CurrentTimestamp, CurrentDate, CurrentTime]),
 		Not(Ast.Expr),
 
-		## Flat lists: a long conjunction does not nest (05 §5.5).
+		## Flat lists: a long conjunction does not nest.
 		And(List(Ast.Expr)),
 		Or(List(Ast.Expr)),
 		Compare({ op : [Eq, Ne, Lt, Le, Gt, Ge, Same, NotSame, MaybeEq], left : Ast.Expr, right : Ast.Expr }),
@@ -153,13 +153,13 @@ Ast :: {}.{
 		## A scalar function. `name` is a plain SQL name, or `||`.
 		Call({ name : Str, args : List(Ast.Expr), distinct : Bool }),
 
-		## An aggregate. `sum` and `avg` render with the casts of 05 §5.5.
+		## An aggregate. `sum` and `avg` render with the casts of each dialect.
 		Aggregate({ name : Str, args : List(Ast.Expr), distinct : Bool, filter : Try(Ast.Expr, [None]) }),
 		Window({ call : Ast.Expr, over : Ast.WindowSpec }),
 		Cast({ value : Ast.Expr, to : Ast.SqlType }),
 		InList({ value : Ast.Expr, items : List(Ast.Expr) }),
 
-		## Membership in a list bound as one parameter (05 §5.3).
+		## Membership in a list bound as one parameter.
 		InSlot({ value : Ast.Expr, at : U64, item : Ast.SqlType }),
 		InQuery({ value : Ast.Expr, body : Ast.Stmt }),
 		Exists(Ast.Stmt),
@@ -221,7 +221,7 @@ Ast :: {}.{
 		## `table` is the index's table: MySQL writes `DROP INDEX .. ON ..`; the others ignore it.
 		DropIndex({ schema : Str, name : Str, table : Str }),
 
-		## The statements of a migration plan (05 §9, 03 R112). The plan reads
+		## The statements of a migration plan. The plan reads
 		## snapshots as text, so the parts that come from a snapshot are its
 		## text in the canonical spelling (`Ast.SnapTable`). `Dialect.standard`
 		## writes PostgreSQL's forms; another dialect's compiler spells them its way.
@@ -234,13 +234,13 @@ Ast :: {}.{
 		AddConstraint({ schema : Str, table : Str, constraint : Ast.SnapConstraint }),
 
 		## `kind` is the snapshot constraint's: MySQL drops a primary key and a
-		## foreign key (with its index) by kind (03 R156); the others ignore it.
+		## foreign key (with its index) by kind; the others ignore it.
 		DropConstraint({ schema : Str, table : Str, name : Str, kind : [PrimaryKey, Unique, ForeignKey, Check] }),
 		RenameTable({ schema : Str, from : Str, to : Str }),
 		RenameConstraint({ schema : Str, table : Str, from : Str, to : Str }),
 		RenameIndex({ schema : Str, table : Str, from : Str, to : Str }),
 
-		## `CREATE SCHEMA IF NOT EXISTS`: before the first table of a schema (03 R304).
+		## `CREATE SCHEMA IF NOT EXISTS`: before the first table of a schema.
 		CreateSchema({ name : Str }),
 
 		## `ALTER TABLE .. SET SCHEMA`: the table `table` of `schema` moves to the schema `to`.
@@ -252,7 +252,7 @@ Ast :: {}.{
 		is_eq : _
 	}
 
-	## A table of a snapshot (05 §9.1), read: its schema ("" for none), name,
+	## A table of a snapshot, read: its schema ("" for none), name,
 	## columns, constraints, and SQLite's `STRICT`.
 	SnapTable : { schema : Str, name : Str, columns : List(Ast.SnapColumn), constraints : List(Ast.SnapConstraint), strict : Bool }
 
@@ -272,15 +272,15 @@ Ast :: {}.{
 	## What an `AlterColumn` changes. `Type`: `convert` is true when a value
 	## may not convert without loss, so the plan asks a person to check it.
 	## `Whole`: every change of one column in one node (`Migrations.alter_column:
-	## WholeColumn`, 03 R141), in the order `EachChange` writes them.
+	## WholeColumn`), in the order `EachChange` writes them.
 	ColumnChange : [DropDefault, SetDefault, DropIdentity, AddIdentity, Type({ convert : Bool }), DropNotNull, SetNotNull, Whole(List(Ast.OneChange))]
 
 	## One change of a column: a `ColumnChange` other than `Whole`.
 	OneChange : [DropDefault, SetDefault, DropIdentity, AddIdentity, Type({ convert : Bool }), DropNotNull, SetNotNull]
 
 	## `Identity` is the table's generated key: `GENERATED BY DEFAULT AS IDENTITY` on
-	## PostgreSQL, exactly `INTEGER PRIMARY KEY` on SQLite (05 §5.5). `checks` are
-	## what the Roc type allows beyond the SQL type (05 §8.2), which the dialect
+	## PostgreSQL, exactly `INTEGER PRIMARY KEY` on SQLite. `checks` are
+	## what the Roc type allows beyond the SQL type, which the dialect
 	## writes as column `CHECK`s where its column type does not already say it.
 	ColumnDef : {
 		name : Str,
@@ -290,7 +290,7 @@ Ast :: {}.{
 		generated : [No, Identity, Stored(Ast.Expr)],
 		checks : List(Ast.ColumnCheck),
 
-		## Whether the column is in a key or an index (03 R112): MySQL and SQL
+		## Whether the column is in a key or an index: MySQL and SQL
 		## Server give such a text column a bounded type. The others ignore it.
 		keyed : Bool,
 	}
@@ -336,7 +336,7 @@ Ast :: {}.{
 		locks: [],
 	}
 
-	## The package-supplied walker (05 §7.3): rewrites every `SELECT` of a statement,
+	## The package-supplied walker: rewrites every `SELECT` of a statement,
 	## however deep: CTE bodies, set operation arms, derived tables, subqueries in
 	## any expression, `INSERT .. SELECT`, `UPDATE .. FROM` and `DELETE` sources.
 	## Inner statements are rewritten first; `f` receives the CTE names in scope.
@@ -350,7 +350,7 @@ Ast :: {}.{
 		},
 	)
 
-	## The package-supplied walker for every statement (05 §7.3): as
+	## The package-supplied walker for every statement: as
 	## `map_selects`, but `f` receives each statement of any kind (`SELECT`,
 	## a set operation, `INSERT`, `UPDATE`, `DELETE`), inner ones first and
 	## the whole statement last, so a transform can rewrite writes too

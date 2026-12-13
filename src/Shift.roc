@@ -1,10 +1,10 @@
-## Renumbers the captured inputs of a dynamic statement's parts (05 §4.7).
+## Renumbers the captured inputs of a dynamic statement's parts.
 ##
 ## A `Clause`, an `Order` and the base of a `Dynamic` are each translated on
 ## their own, while the compiler runs, so each numbers its slots from 0. When a
 ## dynamic statement is put together at run time, each part's inputs follow
 ## the inputs before it, so every `Slot` and `InSlot` of the part moves up by
-## their count. Run-time code (08 §7): the walk is first-order, with explicit
+## their count. Run-time code: the walk is first-order, with explicit
 ## `match` and `for` loops and no function arguments, and compares no AST
 ## values. Internal: `Sql` calls it.
 import Ast

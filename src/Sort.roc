@@ -1,7 +1,7 @@
-## Stable sorts written as loops, for run-time code (08 §7 item 5, 03 R171):
+## Stable sorts written as loops, for run-time code:
 ## a `List.sort_with` brings the builtin sort, about 200 KB of code per
 ## element type. The order is given by keys, not by a comparator, so that no
-## function is passed down (08 §7 item 2): each item has a key, and items
+## function is passed down: each item has a key, and items
 ## with equal keys keep their order.
 ##
 ## Run-time code. Internal: `Canon`, `Sqlite` and `Translate` call it.

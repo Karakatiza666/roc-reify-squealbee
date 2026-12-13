@@ -1,11 +1,11 @@
-## The row format (05 §4.4, §4.6, §8.4): a result row, as a driver returns it,
+## The row format: a result row, as a driver returns it,
 ## read into the Roc type of a statement's result through the compiler-derived
 ## `parser_for` of that type.
 ##
 ## A result's columns are named by their path in the result type (`name`,
 ## `0.name`, `author.id`, `value` for a result that is one value), as
 ## `Translate.outputs` names them, and an outer-joined row adds a `__present`
-## column (05 §4.4). The format walks the type the way the derived parser asks:
+## column. The format walks the type the way the derived parser asks:
 ## a record reads the columns under its prefix, a tuple item `<i>.`, a value its
 ## one column. So a join's nested pairs, a left-joined `Try(row, [Null])` and a
 ## nullable `Try(a, [Null])` field all decode from the flat row.
@@ -15,13 +15,13 @@
 ## the column. Which columns are of the first kind is read from the result type
 ## while the compiler runs (`nullable_columns`), so the format knows it per row.
 ##
-## Only lossless conversions are made (05 §8.4): an integer for an integer type
+## Only lossless conversions are made: an integer for an integer type
 ## in its range, a real or an integer for a float, `TRUE`/`FALSE` or the integers
 ## 0 and 1 for a `Bool`, text for `Str`, bytes for `List(U8)`. Anything else is a
 ## `Decode` error that names the column, the type expected and the value found.
 ##
 ## This is run-time code: no `==` on an AST value, no function arguments in a
-## recursive walk (08 §7). Internal: `Sql` builds the decoder of each statement.
+## recursive walk. Internal: `Sql` builds the decoder of each statement.
 import Dialect
 
 Decode :: {}.{
@@ -38,7 +38,7 @@ Decode :: {}.{
 	## - `frames`: the records and tuples being read, innermost last, each with
 	##   its own prefix and, for a record, the field names still to read;
 	## - `items`: the bytes of a `List(U8)` being read, one cell each;
-	## - `rows`: the elements of a nested list being read (03 R250), each a
+	## - `rows`: the elements of a nested list being read, each a
 	##   row of its own, and `saved` the row they came from, to go back to.
 	State :: {
 		cols : List({ name : Str, cell : Dialect.Cell }),
@@ -134,7 +134,7 @@ Decode :: {}.{
 		}
 
 		## `NUMERIC` as text (PostgreSQL), or an integer. `NaN` and `Infinity`
-		## are not Dec values, so they are decode errors (05 §8.2).
+		## are not Dec values, so they are decode errors.
 		parse_dec : Decode.Format, Decode.State -> Try({ value : Dec, rest : Decode.State }, Decode.Problem)
 		parse_dec = |_, state| {
 			t = take(state)?
@@ -148,7 +148,7 @@ Decode :: {}.{
 		}
 
 		## The text of an exact number (`Sql.Numeric`): `NUMERIC` or `DECIMAL`
-		## as text with its scale (`3.37500`), or an integer (03 R409). A real is
+		## as text with its scale (`3.37500`), or an integer. A real is
 		## refused: its digits are not exact.
 		parse_decimal_text : Decode.Format, Decode.State -> Try({ value : Str, rest : Decode.State }, Decode.Problem)
 		parse_decimal_text = |_, state| {
@@ -236,7 +236,7 @@ Decode :: {}.{
 		skip_record_field : Decode.Format, Decode.State -> Try(Decode.State, Decode.Problem)
 		skip_record_field = |_, Decode.State.(s)| Ok(Decode.State.({ ..s, prefix: s.frames.last().map_ok(|f| f.prefix) ?? "" }))
 
-		## A list is a `List(U8)` read from bytes, or a nested list (03 R250):
+		## A list is a `List(U8)` read from bytes, or a nested list:
 		## a column that `nullable_columns` marks `<name>[json]`, whose text is
 		## a JSON array. Each element of the array is read as a row of its own:
 		## an object's keys (a nested object's as `key.inner`) are its columns,
@@ -284,7 +284,7 @@ Decode :: {}.{
 		parse_list_after_item : Decode.Format, Decode.State -> Try([Continue(Decode.State), Done(Decode.State)], Decode.Problem)
 		parse_list_after_item = |_, state| Ok(Continue(state))
 
-		## A tag union without payloads, stored as the tag's name (05 §8.3).
+		## A tag union without payloads, stored as the tag's name.
 		parse_tag_union : Decode.Format, Encoding.ParseTagUnionSpec(a, Decode.Format, Decode.State, Decode.Problem), Decode.State -> Try({ value : a, rest : Decode.State }, Decode.Problem)
 		parse_tag_union = |format, spec, state| {
 			t = take(state)?
@@ -331,7 +331,7 @@ Decode :: {}.{
 	}
 
 	## The reply's shape against the result type `ty`, before any row is
-	## read (`Sql.Unchecked.query`, 03 R302): two columns of one name are
+	## read (`Sql.Unchecked.query`): two columns of one name are
 	## refused. When the driver gives the reply's columns (`Reply.columns`), a
 	## required field with no column is refused also when there are no rows,
 	## and so is a field whose Roc type cannot read the column's type. A type
@@ -781,7 +781,7 @@ kind_words = |kind| match kind {
 ## Whether a field of `kind` reads a column of the type `type_name`, as the
 ## drivers give its cells (an integer type as `Int`, a float as `Real`,
 ## `bool` as `Bool`, `bytea` as `Bytes`, every other type as text). The
-## names are PostgreSQL's and the other engines' (03 R421), in any ASCII
+## names are PostgreSQL's and the other engines', in any ASCII
 ## case, with a `(..)` part (`decimal(10,2)`, `varchar(50)`) or `unsigned`
 ## left out; a name it does not know passes.
 fits : Kind, Str -> Bool

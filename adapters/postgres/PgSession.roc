@@ -10,18 +10,18 @@ import sql.Dialect
 ##
 ## | Item | What the session does |
 ## | --- | --- |
-## | Login | trust; SCRAM-SHA-256; `md5` and cleartext only when `allow` names them (03 R92) |
+## | Login | trust; SCRAM-SHA-256; `md5` and cleartext only when `allow` names them |
 ## | Statements | The extended protocol, unnamed statement, text format; a statement of `conn.prepare!` by its name (Bind and Execute), prepared again once when the session lost it (26000) |
-## | Parameters | `Bool` as `t`/`f`, `Bytes` as `\x` hex, the rest as text; type OID 0 (03 R88) |
-## | Results | `int2`, `int4`, `int8`, `oid` as `Int`; `float4`, `float8` as `Real`; `bool`; `bytea` as `Bytes`; a one-dimensional array of `bool`, an integer, a float, `text`, `varchar`, `bpchar`, `numeric`, a date or time type, `uuid` or `jsonb` as `Text` of a JSON array (03 R300); the rest as `Text` |
-## | Busy guard | An unpinned statement first sends a Sync; a status other than idle is `InTransaction` (03 Q5, R33, R80) |
+## | Parameters | `Bool` as `t`/`f`, `Bytes` as `\x` hex, the rest as text; type OID 0 |
+## | Results | `int2`, `int4`, `int8`, `oid` as `Int`; `float4`, `float8` as `Real`; `bool`; `bytea` as `Bytes`; a one-dimensional array of `bool`, an integer, a float, `text`, `varchar`, `bpchar`, `numeric`, a date or time type, `uuid` or `jsonb` as `Text` of a JSON array; the rest as `Text` |
+## | Busy guard | An unpinned statement first sends a Sync; a status other than idle is `InTransaction` |
 ## | Flights | `run_all!` sends several statements and one Sync in one write (`PgWire.pipeline!`): unpinned, after the busy guard's Sync, 2 round trips for any number of statements, one implicit transaction |
 ## | Scripts | `script!` sends a text of several statements with the simple protocol (`PgWire.simple!`) |
 ## | Status | `status!` is a Sync alone (`PgWire.status!`), for `conn.ping!()` |
 ## | Statement timeout | `statement_timeout` (ms) is a startup parameter; the server ends a longer statement with 57014 |
 ## | Errors | 57014 (a statement timeout or a cancel request) is `Timeout`, and the session stays usable; a server error with a constraint names it in its message, where `Postgres` reads it for `Unique` |
 ##
-## There is no TLS (03 R91): every byte, the login included, is plain text on
+## There is no TLS: every byte, the login included, is plain text on
 ## the network. SCRAM-SHA-256 keeps the password off the wire, but without
 ## channel binding it does not protect the session. Use it only to a server on
 ## the same host, on a private network you control, or through a local TLS
@@ -30,7 +30,7 @@ import sql.Dialect
 PgSession :: [].{
 
 	## Where and how to log in. `allow` lists the password methods the driver
-	## answers; absent, only SCRAM-SHA-256 (03 R92). Add `Md5` or `Cleartext`
+	## answers; absent, only SCRAM-SHA-256. Add `Md5` or `Cleartext`
 	## only for a server you cannot change: without TLS, a false server can ask
 	## for them to read the password. `statement_timeout` (milliseconds) is
 	## the session's `statement_timeout`: the server ends a longer statement,
@@ -271,7 +271,7 @@ PgSession :: [].{
 
 	## The statements of `Postgres`' `on_connect` that the login already did:
 	## `TimeZone` is a startup parameter, which PgBouncer keeps on every server
-	## connection, where a `SET` would reach one (03 R376).
+	## connection, where a `SET` would reach one.
 	preset : List(Str)
 	preset = ["SET TimeZone = 'UTC'"]
 
@@ -280,7 +280,7 @@ PgSession :: [].{
 	## `DEALLOCATE` or `DISCARD ALL`, or behind a pool without prepared
 	## statements), it prepares the request's text again and runs it once more,
 	## in one write (`PgWire.prepare_execute!`): behind PgBouncer that is one
-	## unit, so it runs on the server connection that parsed it (03 R375).
+	## unit, so it runs on the server connection that parsed it.
 	run_named! : PgWire.Transport, Str, Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)
 	run_named! = |stream, name, request| {
 		params = request.params.map(param)
@@ -479,7 +479,7 @@ reply = |r| {
 	columns: r.columns.map(|c| { name: c.name, type_name: type_name(c.oid) }),
 }
 
-## The name of a column's type from its OID (03 R302): the built-in types the
+## The name of a column's type from its OID: the built-in types the
 ## package reads, their one-dimensional arrays as `<elem>[]`, else `oid:<n>`.
 type_name : U32 -> Str
 type_name = |oid| match oid {

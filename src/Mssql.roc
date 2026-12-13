@@ -1,11 +1,11 @@
-## The SQL Server dialect (2022: 19 §1, 03 R108). Built only from the public
+## The SQL Server dialect (2022). Built only from the public
 ## `Sql`, `Dialect` and `Ast` surface, as a third-party dialect would be.
 ##
-## The package is a query builder only for SQL Server (03 R128): it writes the
+## The package is a query builder only for SQL Server: it writes the
 ## SQL, the types and the migrations; the application gives the `Dialect.Driver`.
-## The spelling is `Dialect.standard` with the lowerings of 19 §4: predicates and
-## values in their own contexts (03 R114), `[..]` identifiers (at most 128
-## characters), `@pN` placeholders with slot casts (03 R133), `OFFSET .. FETCH`,
+## The spelling is `Dialect.standard` with these lowerings: predicates and
+## values in their own contexts, `[..]` identifiers (at most 128
+## characters), `@pN` placeholders with slot casts, `OFFSET .. FETCH`,
 ## no `ORDER BY` in a subquery without a limit, `FILTER` as `CASE`, `COUNT_BIG`
 ## and the casts of `SUM` and `AVG`, `NULLS FIRST`/`LAST` as a key, `CONCAT`,
 ## `WITH` without `RECURSIVE` and `OPTION (MAXRECURSION 0)`, `OUTPUT` for
@@ -18,16 +18,16 @@ import Ast
 Mssql :: {}.{
 
 	## The capabilities of SQL Server 2022. `extra` adds a plugin's. No
-	## `row_locks` (table hints only) and no `distinct_on` (19 §3.5, 03 R113).
-	## `schemas`: `Sql.table_in` (03 R402, R405).
+	## `row_locks` (table hints only) and no `distinct_on`.
+	## `schemas`: `Sql.table_in`.
 	Caps(extra) : { mssql : {}, returning : {}, right_join : {}, on_conflict : {}, savepoints : {}, schemas : {}, ..extra }
 
 	## The database type of an application with no plugins: `Ms : Mssql.Db({})`.
 	Db(extra) : Sql.Db(Mssql.Plain, Mssql.Caps(extra))
 
 	## Placeholders are `@p1`, `@p2` (reuse allowed). The driver declares each
-	## parameter from its `Param` (19 G21); the compiler casts a slot whose type
-	## the declaration does not give, and every bytes slot (19 G22, 03 R133).
+	## parameter from its `Param`; the compiler casts a slot whose type
+	## the declaration does not give, and every bytes slot.
 	spec : Dialect.Spec
 	spec = {
 		name: "mssql",
@@ -77,8 +77,7 @@ Mssql :: {}.{
 		refused_prims: Mssql.refused_prims,
 	}
 
-	## The `Sql.Numeric` operations a lambda cannot use on SQL Server (03
-	## R408): `+`, `-`, `*` and `round_to`. The comparisons and unary `-`
+	## The `Sql.Numeric` operations a lambda cannot use on SQL Server: `+`, `-`, `*` and `round_to`. The comparisons and unary `-`
 	## (which keeps its operand's type) stay; do the arithmetic in Roc after
 	## the read, or use `Dec`.
 	refused_prims : List({ prim : Code.PrimId, why : Str })
@@ -92,13 +91,13 @@ Mssql :: {}.{
 		]
 	}
 
-	## The collation of every text column and literal: case and accent exact
-	## (19 G17, 03 R115). No collation counts trailing spaces (03 R129).
+	## The collation of every text column and literal: case and accent exact.
+	## No collation counts trailing spaces.
 	collation : Str
 	collation = "Latin1_General_100_BIN2"
 
 	## A bracket identifier, `]` doubled. SQL Server allows 128 characters
-	## (UTF-16 units); a longer name is refused, never cut (19 G23).
+	## (UTF-16 units); a longer name is refused, never cut.
 	ident : Str -> Try(Str, Dialect.RenderError)
 	ident = |s| {
 		bytes = s.to_utf8()
@@ -114,9 +113,9 @@ Mssql :: {}.{
 		}
 	}
 
-	## A literal: booleans `1` and `0` (19 G25; a predicate context writes
+	## A literal: booleans `1` and `0` (a predicate context writes
 	## `(1 = 1)`), a float with `E0` (a plain `1.5` is a `DECIMAL`), text
-	## `N'..'` with the binary collation (19 G26), bytes `0x..`.
+	## `N'..'` with the binary collation, bytes `0x..`.
 	literal : Ast.Literal -> Try(Dialect.Pieces, Dialect.RenderError)
 	literal = |l| {
 		text = match l {
@@ -134,7 +133,7 @@ Mssql :: {}.{
 		Ok(t(text))
 	}
 
-	## The `BEGIN TRANSACTION` of `conn.transaction!` (19 G42, G43). T-SQL keeps
+	## The `BEGIN TRANSACTION` of `conn.transaction!`. T-SQL keeps
 	## the isolation level for the session, so `leave` sets the default again.
 	## A read-only transaction has no form: refused before `BEGIN`.
 	begin : Dialect.TxMode -> Try(Dialect.TxStart, Str)
@@ -155,12 +154,12 @@ Mssql :: {}.{
 		}
 	}
 
-	## SQL Server's classification (19 §2.8): the driver puts the error number
-	## in `code`. The names are read from the message (03 R397, R398): a key's
+	## SQL Server's classification: the driver puts the error number
+	## in `code`. The names are read from the message: a key's
 	## or a constraint's name, the table's schema and name, the column, and
 	## the duplicate value in `detail`; a field the driver gave is kept. A
 	## 547 names the referenced table for an `INSERT` or `UPDATE` (`FOREIGN
-	## KEY`), the referencing table for a `DELETE` (`REFERENCE`, 03 R400). A
+	## KEY`), the referencing table for a `DELETE` (`REFERENCE`). A
 	## message in another language leaves the names "".
 	classify : Dialect.ServerFailure -> Dialect.ServerError
 	classify = |f| {
@@ -200,7 +199,7 @@ Mssql :: {}.{
 		}
 	}
 
-	## The runners' lock (19 G48, 03 R118): an application lock owned by the
+	## The runners' lock: an application lock owned by the
 	## session, polled; result 0 or 1 is granted.
 	migration_lock : Dialect.MigrationLock
 	migration_lock = {
@@ -214,14 +213,14 @@ Mssql :: {}.{
 		in_tx: [],
 	}
 
-	## The catalog that `verify!` reads (19 G50): `sys.tables`, `sys.columns`,
+	## The catalog that `verify!` reads: `sys.tables`, `sys.columns`,
 	## the keys and the indexes, of every schema but SQL Server's own; a table
-	## of `SCHEMA_NAME()` is the session's (03 R402). Identity is a sequence
+	## of `SCHEMA_NAME()` is the session's. Identity is a sequence
 	## default, which the catalog does not show as identity.
 	catalog : Dialect.Catalog
 	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.False, strict: Bool.False } })
 
-	## The standard renderer with SQL Server's differences (19 §4).
+	## The standard renderer with SQL Server's differences.
 	compiler : Dialect.Compiler
 	compiler = {
 		..Dialect.standard,
@@ -383,14 +382,14 @@ object_name = |text| match text.split_first(".") {
 }
 
 ## `The duplicate key value is (V).`, the end of a 2627 or 2601: a data
-## value, so it goes to `detail` only (03 R137, R397).
+## value, so it goes to `detail` only.
 duplicate_value : Str -> Str
 duplicate_value = |message| match message.split_first("The duplicate key value is ") {
 	Ok(x) => "The duplicate key value is ${x.after}"
 	Err(_) => ""
 }
 
-## The info with the names a message gave, where the driver left "" (03 R397).
+## The info with the names a message gave, where the driver left "".
 filled : Dialect.ServerInfo, { schema : Str, table : Str }, Str, Str, Str -> Dialect.ServerInfo
 filled = |i, object, column, constraint, detail| {
 	keep = |given, found| if (given == "") found else given
@@ -405,7 +404,7 @@ filled = |i, object, column, constraint, detail| {
 }
 
 ## Whether the renderer writes the canonical snapshot (`Sql.schema_text`
-## replaces `quote_ident` by `Dialect.sql_ident`, 03 R143).
+## replaces `quote_ident` by `Dialect.sql_ident`).
 canonical : Dialect.Renderer -> Bool
 canonical = |r| (r.spec.quote_ident)("x") == Ok("\"x\"")
 
@@ -415,18 +414,18 @@ is_no_condition = |on| match on {
 	_ => Bool.False
 }
 
-## `(1 = 1)`: TRUE in a predicate context (19 G20).
+## `(1 = 1)`: TRUE in a predicate context.
 true_test : Ast.Expr
 true_test = Compare({ op: Eq, left: Literal(Int(1)), right: Literal(Int(1)) })
 
 # ------------------------------------------------------------------ contexts
 
-## The statement with each expression in its context (19 G19, G20, 03 R114):
+## The statement with each expression in its context:
 ## a value in a predicate position is `(x = 1)`, a predicate in a value
 ## position is `CASE WHEN p THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END`.
 ## Exact polarity makes `p` never unknown there, so `ELSE` is right. A
 ## subquery loses an `ORDER BY` with no limit, which T-SQL refuses and which
-## has no meaning there (19 G9). The walk is idempotent: a nested statement
+## has no meaning there. The walk is idempotent: a nested statement
 ## that the renderer reaches again is already fixed.
 fixed : Ast.Stmt -> Ast.Stmt
 fixed = |s| match s {
@@ -498,7 +497,7 @@ fix_select = |q| {
 fix_ctes : List(Ast.Cte) -> List(Ast.Cte)
 fix_ctes = |ctes| ctes.map(|c| { ..c, body: nested(c.body) })
 
-## A statement inside another: no `ORDER BY` without a limit (19 G9).
+## A statement inside another: no `ORDER BY` without a limit.
 nested : Ast.Stmt -> Ast.Stmt
 nested = |s| match s {
 	Select(q) if q.limit.is_err() and q.offset.is_err() => fixed(Select({ ..q, order_by: [] }))
@@ -590,8 +589,7 @@ value = |e| match e {
 # ------------------------------------------------------------------ expressions
 
 ## A slot, cast where the declaration of its `Param` does not give its type;
-## a bytes slot always, so that a `NULL` goes into a bytes column (19 G22,
-## 03 R133); text with the binary collation (03 R115).
+## a bytes slot always, so that a `NULL` goes into a bytes column; text with the binary collation.
 slot : Dialect.Renderer, Ast.Expr, Ast.SqlType -> Try(Dialect.Pieces, Dialect.RenderError)
 slot = |r, e, ty| {
 	mark = (Dialect.standard.expr)(r, e)?
@@ -611,8 +609,8 @@ json_type = |r, ty| match ty {
 	_ => r.sql_type(ty)
 }
 
-## `COUNT_BIG` for `count` (19 G3); `FILTER (WHERE f)` as `agg(CASE WHEN f
-## THEN x END)`, `COUNT(*)` counting `1` (19 G2).
+## `COUNT_BIG` for `count`; `FILTER (WHERE f)` as `agg(CASE WHEN f
+## THEN x END)`, `COUNT(*)` counting `1`.
 aggregate : Dialect.Renderer, { name : Str, args : List(Ast.Expr), distinct : Bool, filter : Try(Ast.Expr, [None]) } -> Try(Dialect.Pieces, Dialect.RenderError)
 aggregate = |r, a| {
 	name = if (a.name == "count") "COUNT_BIG" else a.name
@@ -627,7 +625,7 @@ aggregate = |r, a| {
 }
 
 ## A window call: `NULL` placement; no `GROUPS` frame, no `EXCLUDE`, no
-## `RANGE` with an offset (19 G5); a ranking function, `lag` and `lead`
+## `RANGE` with an offset; a ranking function, `lag` and `lead`
 ## need an `ORDER BY` (`ORDER BY (SELECT NULL)` when there is none).
 window : Dialect.Renderer, { call : Ast.Expr, over : Ast.WindowSpec } -> Try(Dialect.Pieces, Dialect.RenderError)
 window = |r, w| {
@@ -669,7 +667,7 @@ rebuilt = |r, parts| {
 
 ## Orderings with SQL Server's `NULL` placement: `NULL` sorts first
 ## ascending and last descending, so `Asc` with `Last` and `Desc` with
-## `First` add the key `CASE WHEN x IS NULL THEN 1 ELSE 0 END` before `x` (19 G4).
+## `First` add the key `CASE WHEN x IS NULL THEN 1 ELSE 0 END` before `x`.
 nulls_placed : List(Ast.Ordering) -> List(Ast.Ordering)
 nulls_placed = |os| os.join_map(
 	|o| match (o.direction, o.nulls) {
@@ -692,7 +690,7 @@ window_spec = |r, w| match w.frame {
 
 # ------------------------------------------------------------------ statements
 
-## The CTEs: `WITH` with no `RECURSIVE` keyword (19 G7).
+## The CTEs: `WITH` with no `RECURSIVE` keyword.
 ctes_text : Dialect.Renderer, List(Ast.Cte) -> Try(Dialect.Pieces, Dialect.RenderError)
 ctes_text = |r, ctes|
 	if ctes.is_empty() {
@@ -711,11 +709,11 @@ ctes_text = |r, ctes|
 	}
 
 ## The end of a statement with a recursive CTE: no depth limit (the default
-## stops at 100 levels, 19 G7).
+## stops at 100 levels).
 option_text : List(Ast.Cte) -> Dialect.Pieces
 option_text = |ctes| if (ctes.any(|c| c.recursive)) t(" OPTION (MAXRECURSION 0)") else t("")
 
-## `OFFSET n ROWS FETCH NEXT m ROWS ONLY`; `LIMIT` alone is `OFFSET 0 ROWS` (19 G13).
+## `OFFSET n ROWS FETCH NEXT m ROWS ONLY`; `LIMIT` alone is `OFFSET 0 ROWS`.
 paging : Dialect.Renderer, Try(Ast.Expr, [None]), Try(Ast.Expr, [None]) -> Try(Dialect.Pieces, Dialect.RenderError)
 paging = |r, limit, offset| {
 	skip = match offset {
@@ -800,7 +798,7 @@ pseudo = |e, names, table| match e {
 	other => Ast.map_children(other, |x| pseudo(x, names, table), |s| s)
 }
 
-## ` OUTPUT INSERTED.[c] AS [a], ..` (19 G27).
+## ` OUTPUT INSERTED.[c] AS [a], ..`.
 output_text : Dialect.Renderer, List({ alias : Str, value : Ast.Expr }), List(Str), Str -> Try(Dialect.Pieces, Dialect.RenderError)
 output_text = |r, rs, names, table|
 	if rs.is_empty() {
@@ -820,7 +818,7 @@ filter_text = |r, filter| match filter {
 
 ## The filter of an index. A filtered index takes only simple comparisons
 ## joined by `AND`, with no `NOT` (error 156), so the test that a column is
-## present, `NOT (c IS NULL)`, is written `c IS NOT NULL` (03 R192). Any other
+## present, `NOT (c IS NULL)`, is written `c IS NOT NULL`. Any other
 ## filter is written as a `WHERE`.
 index_filter : Dialect.Renderer, Try(Ast.Expr, [None]) -> Try(Dialect.Pieces, Dialect.RenderError)
 index_filter = |r, filter| match filter {
@@ -848,7 +846,7 @@ insert_ctes = |x| match x.rows {
 	other => { ctes: x.ctes, rows: other }
 }
 
-## An insert: no table alias (19 G30), `OUTPUT` after the columns, an upsert as `MERGE`.
+## An insert: no table alias, `OUTPUT` after the columns, an upsert as `MERGE`.
 insert : Dialect.Renderer, Ast.Insert -> Try(Dialect.Pieces, Dialect.RenderError)
 insert = |r, x| {
 	moved = insert_ctes(x)
@@ -893,7 +891,7 @@ is_default = |cell| match cell {
 	Value(_) => Bool.False
 }
 
-## An upsert (19 G29, 03 R122): `MERGE INTO t WITH (HOLDLOCK) AS t1 USING
+## An upsert: `MERGE INTO t WITH (HOLDLOCK) AS t1 USING
 ## (VALUES ..) AS reify_src (..) ON t1.k = reify_src.k WHEN MATCHED [AND f]
 ## THEN UPDATE SET .. WHEN NOT MATCHED THEN INSERT (..) VALUES (..) [OUTPUT ..];`.
 ## `HOLDLOCK` stops two concurrent upserts from both inserting. A column that
@@ -947,7 +945,7 @@ merge = |r, x, c| {
 }
 
 ## An update. With an alias or another table (`update_from`): `UPDATE t1 SET
-## .. FROM t AS t1, o AS t2` (19 G32); `OUTPUT` after `SET`.
+## .. FROM t AS t1, o AS t2`; `OUTPUT` after `SET`.
 update : Dialect.Renderer, Ast.Update -> Try(Dialect.Pieces, Dialect.RenderError)
 update = |r, x| {
 	sets = Dialect.Pieces.join(x.set.map_try(|a| Ok(cat([r.ident(a.column)?, t(" = "), r.expr(a.value)?])))?, ", ")
@@ -960,7 +958,7 @@ update = |r, x| {
 	Ok(cat([ctes_text(r, x.ctes)?, t("UPDATE "), target, t(" SET "), sets, output, from, filter_text(r, x.filter)?, option_text(x.ctes)]))
 }
 
-## A delete: `DELETE t1 FROM t AS t1 WHERE ..` (19 G33), `OUTPUT DELETED..`
+## A delete: `DELETE t1 FROM t AS t1 WHERE ..`, `OUTPUT DELETED..`
 ## before `FROM`. A joined delete is `WHERE EXISTS`, as on every dialect.
 delete : Dialect.Renderer, Ast.Delete -> Try(Dialect.Pieces, Dialect.RenderError)
 delete = |r, x| {
@@ -995,7 +993,7 @@ widest : List(Str) -> U64
 widest = |names| names.fold(1, |m, n| if (n.count_utf8_bytes() > m) n.count_utf8_bytes() else m)
 
 ## A column's type: text with the binary collation; text and bytes in a key
-## or an index are bounded (19 §2.5, G41); a tag union is `NVARCHAR(n)`.
+## or an index are bounded; a tag union is `NVARCHAR(n)`.
 column_type : Dialect.Renderer, Ast.ColumnDef -> Try(Dialect.Pieces, Dialect.RenderError)
 column_type = |r, c| {
 	tags = c.checks.join_map(
@@ -1016,16 +1014,16 @@ column_type = |r, c| {
 }
 
 ## A column definition. Each default is named `<t>_<c>_default` and each
-## check `<t>_<c>_check` (19 G37); JSON text is checked with `ISJSON` (19 §2.5).
-## Identity is the canonical form in a snapshot (03 R143); elsewhere the
-## schema gives a sequence default (19 G36).
+## check `<t>_<c>_check`; JSON text is checked with `ISJSON`.
+## Identity is the canonical form in a snapshot; elsewhere the
+## schema gives a sequence default.
 column_def : Dialect.Renderer, Str, Ast.ColumnDef -> Try(Dialect.Pieces, Dialect.RenderError)
 column_def = |r, table, c| {
 	name = r.ident(c.name)?
 	generated = match c.generated {
 		No => t("")
 		Identity if canonical(r) => t(" GENERATED BY DEFAULT AS IDENTITY")
-		Identity => return Err(NoForm({ what: "an identity column outside the schema (it is a sequence, 19 G36)", dialect: r.dialect() }))
+		Identity => return Err(NoForm({ what: "an identity column outside the schema (it is a sequence)", dialect: r.dialect() }))
 		Stored(_) => return Err(NoForm({ what: "a stored generated column", dialect: r.dialect() }))
 	}
 	not_null = if (c.nullable) t("") else t(" NOT NULL")
@@ -1061,7 +1059,7 @@ column_def = |r, table, c| {
 	Ok(cat([name, t(" "), column_type(r, c)?, generated, not_null, default, check]))
 }
 
-## `RESTRICT` is `NO ACTION`: the same with no deferred checks (19 G38).
+## `RESTRICT` is `NO ACTION`: the same with no deferred checks.
 action_text : Ast.RefAction -> Str
 action_text = |a| match a {
 	NoAction | Restrict => "NO ACTION"
@@ -1089,7 +1087,7 @@ index_key = |r, e| match e {
 }
 
 ## A table's name in a statement built as text: `[s].[t]`, or `[t]` when
-## `schema` is "" (the session's, 03 R304).
+## `schema` is "" (the session's).
 table_text : Dialect.Renderer, Str, Str -> Try(Str, Dialect.RenderError)
 table_text = |r, schema, name|
 	if schema.is_empty() {
@@ -1099,7 +1097,7 @@ table_text = |r, schema, name|
 	}
 
 ## The name of an object of a schema as a T-SQL text: `N'[s].[t]'` (`N'[t]'`
-## for the session's), for `OBJECT_ID` and `sp_rename` (03 R405).
+## for the session's), for `OBJECT_ID` and `sp_rename`.
 object_text : Dialect.Renderer, Str, Str -> Try(Str, Dialect.RenderError)
 object_text = |r, schema, name| {
 	quoted = table_text(r, schema, name)?
@@ -1129,8 +1127,7 @@ drop_column_constraints = |r, schema, table, column, kinds| {
 }
 
 ## The CHECK constraints of a table that read a column, kept in `@reify_add`
-## and dropped: a type change refuses a column that a CHECK reads (5074, 03
-## R153). `EXEC (@reify_add)` makes them again after the change.
+## and dropped: a type change refuses a column that a CHECK reads (5074). `EXEC (@reify_add)` makes them again after the change.
 kept_checks : Dialect.Renderer, Str, Str, Str -> Try(Str, Dialect.RenderError)
 kept_checks = |r, schema, table, column| {
 	target = table_text(r, schema, table)?.replace_each("'", "''")
@@ -1146,7 +1143,7 @@ bare_type = |ty| match ty.split_first(" CONSTRAINT ") {
 	Err(_) => ty
 }
 
-## A snapshot column as SQL Server runs it: identity is a sequence default (19 G36).
+## A snapshot column as SQL Server runs it: identity is a sequence default.
 column_text : Str, Ast.SnapColumn -> Str
 column_text = |table, c|
 	if c.identity {
@@ -1255,7 +1252,7 @@ type_text : Str
 type_text = "LOWER(CASE WHEN y.name IN (N'nvarchar', N'nchar') THEN y.name + N'(' + CASE WHEN c.max_length = -1 THEN N'max' ELSE CAST(c.max_length / 2 AS NVARCHAR(10)) END + N')' WHEN y.name IN (N'varbinary', N'binary', N'varchar', N'char') THEN y.name + N'(' + CASE WHEN c.max_length = -1 THEN N'max' ELSE CAST(c.max_length AS NVARCHAR(10)) END + N')' WHEN y.name IN (N'decimal', N'numeric') THEN y.name + N'(' + CAST(c.precision AS NVARCHAR(10)) + N',' + CAST(c.scale AS NVARCHAR(10)) + N')' WHEN y.name IN (N'datetime2', N'time', N'datetimeoffset') THEN y.name + N'(' + CAST(c.scale AS NVARCHAR(10)) + N')' ELSE y.name END)"
 
 ## The schemas `verify!` reads: every one but SQL Server's own (`sys`,
-## `INFORMATION_SCHEMA`, `guest` and the `db_*` roles, 03 R402), with
+## `INFORMATION_SCHEMA`, `guest` and the `db_*` roles), with
 ## `t` a `sys.tables` row.
 user_schemas : Str
 user_schemas = "t.is_ms_shipped = 0 AND SCHEMA_NAME(t.schema_id) NOT IN (N'sys', N'INFORMATION_SCHEMA', N'guest') AND SCHEMA_NAME(t.schema_id) NOT LIKE N'db[_]%'"
@@ -1327,7 +1324,7 @@ Ms : Mssql.Db({})
 users : Sql.Table(Ms, { id : I64 })
 users = Sql.table("users")
 
-## A table of the schema `app` (03 R402).
+## A table of the schema `app`.
 app_users : Sql.Table(Ms, { id : I64, name : Str })
 app_users = Sql.table_in("app", "users")
 
