@@ -2,13 +2,13 @@ import sql.Dialect
 import sql.Duckdb
 import Import
 
-## The DuckDB reader of `MigrateCli import` (03 R412): the requests of
+## The DuckDB reader of `MigrateCli import`: the requests of
 ## `verify!`'s catalog (`Duckdb.catalog`: `duckdb_tables()`,
 ## `duckdb_columns()`, `duckdb_constraints()`, `duckdb_indexes()`), one of
 ## the indexes' expressions and one of the enum types (`duckdb_types()`);
 ## the catalog of the session's schema and the schemas named, read from
 ## their rows; and the writer's profile. An `ENUM(..)` column is the enum
-## type with the same labels (as `verify!` reads it, 03 R416), written as
+## type with the same labels (as `verify!` reads it), written as
 ## PostgreSQL's (`Postgres.native_type`, `CREATE TYPE`). DuckDB keeps no
 ## name of a key, so the module's keys get the package's names.
 DuckImport :: [].{
@@ -67,7 +67,7 @@ enum_request : Str
 enum_request = "SELECT schema_name AS \"schema\", type_name AS \"name\", schema_name = current_schema() AS \"current\", array_to_string(list_transform(labels, lambda x: concat(chr(39), replace(x, chr(39), chr(39) || chr(39)), chr(39))), ',') AS \"labels\" FROM duckdb_types() WHERE database_name = current_database() AND logical_type = 'ENUM' AND NOT internal ORDER BY 1, 2"
 
 ## A table of the catalog: a column whose default is `nextval('..')` is an
-## identity (the package's `identity` on DuckDB is a sequence, 03 R116).
+## identity (the package's `identity` on DuckDB is a sequence).
 table_of : Dialect.LiveTable, List(Dialect.Row), List(Import.Enum) -> Import.Table
 table_of = |t, index_rows, enums| {
 	var $notes = []
@@ -120,7 +120,7 @@ expression_items = |text| {
 	}
 }
 
-## The Roc type of a type of `duckdb_columns()` (03 R413).
+## The Roc type of a type of `duckdb_columns()`.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
 	ok = |r| { roc: r, numeric: "", note: "" }

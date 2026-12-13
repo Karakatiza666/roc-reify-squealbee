@@ -1,4 +1,4 @@
-## camelCase fields over snake_case columns (05 §7.8): a transform renames
+## camelCase fields over snake_case columns: a transform renames
 ## each column of a table (`displayName` becomes `display_name`) in reads,
 ## writes and the package's DDL. The output alias of a read keeps the field
 ## name, so the decoder and the types do not change. A column of a derived
@@ -74,7 +74,7 @@ aliases = |src, scope| match src {
 ## Every expression of a select renamed, and the `ON` of its joins. A
 ## subquery's own tables were renamed when the walk reached it; this reaches
 ## into it for the correlated columns of `own` (aliases are unique across a
-## statement, 05 §5.6).
+## statement).
 select : Ast.Select, List(Str) -> Ast.Select
 select = |q, own|
 	if own.is_empty() {

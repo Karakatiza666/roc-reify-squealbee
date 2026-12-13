@@ -5,8 +5,8 @@ import pg.PgWire
 import pg_session.PgSession
 import sql.Dialect
 
-## The PostgreSQL driver of roc-reify-squealbee for basic-webserver 0.22.0
-## (05 §11, 03 R82): `roc-postgres-wire` (postgres-wire/) over the platform's
+## The PostgreSQL driver of roc-reify-squealbee for basic-webserver 0.22.0:
+## `roc-postgres-wire` (postgres-wire/) over the platform's
 ## `Tcp`, with the session logic of `PgSession` (adapters/postgres/).
 ##
 ## ```roc
@@ -26,13 +26,13 @@ import sql.Dialect
 ## | Same stream twice | The platform answers `StreamBusy` when two handlers use one stream at once; the driver reports it as a `Connection` error. One session per `Conn` makes this happen only for a `Conn` shared between handlers |
 ## | Timeouts | The platform's: 30 s for connect, read and write. `statement_timeout` (ms) is the server's limit for each statement: a longer one is `Timeout`, and the session goes on |
 ## | Cancel | When a read waits the platform's 30 s with nothing, the driver sends a cancel request on a second TCP stream and reads once more (30 s): the statement ends with `Timeout`. With no answer, `Connection`: let the `Conn` go. Set `statement_timeout` below 30 s, so that the server's limit acts first |
-## | Large messages | The platform reads at most 8 MiB at once; the driver reads a larger message in parts of 8 MiB (03 R102) |
-## | Login | SCRAM-SHA-256 by default; `md5` and cleartext only with `allow` (03 R92). Nonce from `/dev/urandom` |
+## | Large messages | The platform reads at most 8 MiB at once; the driver reads a larger message in parts of 8 MiB |
+## | Login | SCRAM-SHA-256 by default; `md5` and cleartext only with `allow`. Nonce from `/dev/urandom` |
 ## | Busy guard | As `PgCli`: an unpinned statement inside a transaction is `InTransaction` |
-## | Backoff | `sleep!` is `Sleep.millis!` (03 R44, R82) |
-## | Migrations | `conn.migrate!` runs on the one session of its `Conn` (03 R82: the session lock and the transactions share a session) |
+## | Backoff | `sleep!` is `Sleep.millis!` |
+## | Migrations | `conn.migrate!` runs on the one session of its `Conn` (the session lock and the transactions share a session) |
 ##
-## There is no TLS (03 R91): statements, parameters, rows and the login are
+## There is no TLS: statements, parameters, rows and the login are
 ## plain text on the network, and a person on the path can read and change
 ## them. SCRAM-SHA-256 keeps the password off the wire, but does not protect
 ## the session. Use the driver only to a server on the same host, on a
@@ -43,7 +43,7 @@ PgServer :: [].{
 
 	## `PgSession.Config`: the login, `statement_timeout`, `application_name`,
 	## `settings` and `require_password`. The connect timeout is the
-	## platform's 30 s (03 R207).
+	## platform's 30 s.
 	Config : PgSession.Config
 
 	## A config from a libpq connection URL, as `PgCli.from_url`, except that

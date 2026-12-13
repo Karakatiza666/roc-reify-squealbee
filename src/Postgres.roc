@@ -78,7 +78,7 @@ Postgres :: {}.{
 	## `Sql.now` gives a `Sql.Timestamp`.
 	now_tz : Sql.Scope(Sql.Db(d, c)) -> Postgres.Timestamptz
 
-	## The `BEGIN` of `conn.transaction!` (05 §6.3): the isolation level and
+	## The `BEGIN` of `conn.transaction!`: the isolation level and
 	## `READ ONLY` go on `BEGIN` itself (`SET TRANSACTION` must come first, so
 	## it is never sent). `sqlite_mode` does not apply.
 	##
@@ -97,7 +97,7 @@ Postgres :: {}.{
 		{ begin: text, enter: [], leave: [] }
 	}
 
-	## The migration runners' lock (05 §9.4, 03 R82): the session advisory
+	## The migration runners' lock: the session advisory
 	## lock `pg_try_advisory_lock(k)`, polled before each transaction of the
 	## runner, and `pg_advisory_xact_lock(k)` at the start of each section's
 	## transaction, on the same key.
@@ -113,14 +113,14 @@ Postgres :: {}.{
 		in_tx: ["SELECT pg_advisory_xact_lock(${lock_key})"],
 	}
 
-	## The catalog that `verify!` reads (05 §9.6): `pg_class`, `pg_attribute`,
-	## `pg_attrdef`, `pg_constraint` and `pg_index` of every schema but PostgreSQL's own (03 R304).
+	## The catalog that `verify!` reads: `pg_class`, `pg_attribute`,
+	## `pg_attrdef`, `pg_constraint` and `pg_index` of every schema but PostgreSQL's own.
 	## Column types are `format_type`'s text, so a snapshot's type is
 	## compared in that form; defaults and checks are `pg_get_expr`'s text.
 	catalog : Dialect.Catalog
 	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: pg_type, reports: { identity: Bool.True, strict: Bool.False } })
 
-	## A point in time with an offset: `TIMESTAMPTZ` (05 §8.3, 03 R24). SQLite
+	## A point in time with an offset: `TIMESTAMPTZ`. SQLite
 	## has no such type. PostgreSQL stores the instant only, and the session is
 	## in UTC (`SET TimeZone = 'UTC'`), so a value read back has offset 0. Two
 	## values are equal, and ordered, by their instant, as in PostgreSQL.
@@ -214,7 +214,7 @@ Postgres :: {}.{
 	}
 
 	## A quoted identifier. PostgreSQL truncates a name longer than 63 bytes, so two
-	## long aliases could collide: refused (05 §5.5).
+	## long aliases could collide: refused.
 	quote_ident : Str -> Try(Str, Dialect.RenderError)
 	quote_ident = |name| {
 		n = name.count_utf8_bytes()
@@ -250,7 +250,7 @@ Postgres :: {}.{
 	config_with = |plugins, tables| Sql.config_with(Postgres.spec, plugins, tables)
 
 	## A column type that the database defines (`CREATE TYPE mood AS ENUM ..`,
-	## `CREATE DOMAIN ..`), for the plugin of `native_types` (03 R305): a
+	## `CREATE DOMAIN ..`), for the plugin of `native_types`: a
 	## column of the Roc type `t` is written `name` in DDL, with no `CHECK` of
 	## the package, and a captured value binds as `$n::name`. `t` is an opaque
 	## type of your own over a tag union without payloads whose tag names are
@@ -287,12 +287,11 @@ Postgres :: {}.{
 
 	## The plugin of the database's own column types (`native_type`) and the
 	## statements that make them (`CREATE TYPE`, `CREATE DOMAIN`), which
-	## `Sql.setup` runs in order; a migration file holds them by hand (03
-	## R62). Its capability is `native_types`:
+	## `Sql.setup` runs in order; a migration file holds them by hand. Its capability is `native_types`:
 	## `Sql.Db(AppDialect, Postgres.Caps({ native_types : {} }))`. PostgreSQL,
-	## DuckDB (`CREATE TYPE .. AS ENUM`, 03 R416) and MySQL (with
-	## `Mysql.enum_type` and no setup statement, 03 R417); on SQLite and SQL
-	## Server it is a plugin conflict (03 R415).
+	## DuckDB (`CREATE TYPE .. AS ENUM`) and MySQL (with
+	## `Mysql.enum_type` and no setup statement); on SQLite and SQL
+	## Server it is a plugin conflict.
 	native_types : List(Postgres.NativeType), List(Str) -> Dialect.Plugin
 	native_types = |types, setup| {
 		..Dialect.plugin("native_types", "native_types"),
@@ -370,7 +369,7 @@ catalog_requests = [
 	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", c.conname::text AS \"name\", pg_get_expr(c.conbin, c.conrelid) AS \"check\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE ${user_schemas} AND c.contype = 'c' ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
 
-## The schemas `verify!` reads: every one but PostgreSQL's own (03 R304).
+## The schemas `verify!` reads: every one but PostgreSQL's own.
 ## `Migrate.drift` compares the session's and those the definitions name.
 user_schemas : Str
 user_schemas = "left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'"

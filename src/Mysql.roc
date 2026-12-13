@@ -1,15 +1,15 @@
-## The MySQL dialect (8.4 LTS: 19 §1, 03 R108). Built only from the public
+## The MySQL dialect (8.4 LTS). Built only from the public
 ## `Sql`, `Dialect` and `Ast` surface, as a third-party dialect would be.
 ##
-## The package is a query builder only for MySQL (03 R128): it writes the SQL,
+## The package is a query builder only for MySQL: it writes the SQL,
 ## the types and the migrations; the application gives the `Dialect.Driver`.
-## The spelling is `Dialect.standard` with the lowerings of 19 §4: backtick
+## The spelling is `Dialect.standard` with these lowerings: backtick
 ## identifiers (at most 64 characters), positional `?`, MySQL's `CAST`
 ## targets, `FILTER` as `CASE`, `NULLS FIRST`/`LAST` as a key, `CONCAT`,
 ## `<=>`, a derived table for a `LIMIT` inside `IN`, the recursion hint, the
 ## CTEs of an insert after its columns, `ON DUPLICATE KEY UPDATE`, binary
 ## `NO PAD` text columns, `AUTO_INCREMENT`, and the plan's statements with the
-## snapshot's identifiers spelled again (03 R140, R141).
+## snapshot's identifiers spelled again.
 import Sql
 import Dialect
 import Ast
@@ -20,16 +20,16 @@ import Postgres
 Mysql :: {}.{
 
 	## The capabilities of MySQL 8.4. `extra` adds a plugin's. No `returning`,
-	## no `on_conflict`, no `right_join` (no `FULL JOIN`), no `distinct_on`
-	## (19 §3.5, 03 R113). `schemas`: a schema of `Sql.table_in` is a MySQL
-	## database (03 R402, R404).
+	## no `on_conflict`, no `right_join` (no `FULL JOIN`), no `distinct_on`.
+	## `schemas`: a schema of `Sql.table_in` is a MySQL
+	## database.
 	Caps(extra) : { mysql : {}, row_locks : {}, on_duplicate_key : {}, savepoints : {}, schemas : {}, ..extra }
 
 	## The database type of an application with no plugins: `My : Mysql.Db({})`.
 	Db(extra) : Sql.Db(Mysql.Plain, Mysql.Caps(extra))
 
-	## Placeholders are `?`, one per use (03 R111). The compiler casts a slot
-	## whose type a bound text does not say (19 G22).
+	## Placeholders are `?`, one per use. The compiler casts a slot
+	## whose type a bound text does not say.
 	spec : Dialect.Spec
 	spec = {
 		name: "mysql",
@@ -75,12 +75,12 @@ Mysql :: {}.{
 		numeric_any: { precision: 65, scale: 30 },
 	}
 
-	## The options of every table: InnoDB, binary `NO PAD` text (19 G40).
+	## The options of every table: InnoDB, binary `NO PAD` text.
 	table_options : Str
 	table_options = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
 
 	## A backtick identifier, backticks doubled. MySQL allows 64 characters;
-	## a longer name is refused, never cut (19 G23).
+	## a longer name is refused, never cut.
 	ident : Str -> Try(Str, Dialect.RenderError)
 	ident = |s| {
 		bytes = s.to_utf8()
@@ -98,7 +98,7 @@ Mysql :: {}.{
 
 	## A literal: booleans `TRUE` and `FALSE`, a float with `e0` (a plain
 	## `1.5` is a `DECIMAL`), bytes `X'..'`. A text with `\` is hex, so that
-	## `sql_mode` (`NO_BACKSLASH_ESCAPES`) cannot change it (19 G26).
+	## `sql_mode` (`NO_BACKSLASH_ESCAPES`) cannot change it.
 	literal : Ast.Literal -> Try(Dialect.Pieces, Dialect.RenderError)
 	literal = |l| {
 		text = match l {
@@ -122,7 +122,7 @@ Mysql :: {}.{
 		Ok(t(text))
 	}
 
-	## The `START TRANSACTION` of `conn.transaction!` (19 G42, G43). MySQL takes
+	## The `START TRANSACTION` of `conn.transaction!`. MySQL takes
 	## the isolation level only before the transaction, so `begin` is
 	## `SET TRANSACTION ..` and `enter` starts it.
 	begin : Dialect.TxMode -> Dialect.TxStart
@@ -141,15 +141,15 @@ Mysql :: {}.{
 		}
 	}
 
-	## MySQL's classification (19 §2.8): the driver puts the error number in
-	## `code`. The names are read from the English message (03 R397, R398)
+	## MySQL's classification: the driver puts the error number in
+	## `code`. The names are read from the English message
 	## and fill the `info` fields that the driver left empty; a value goes
 	## only to `detail`. A server in another language still classifies by the
 	## number, with the names `""`.
 	##
 	## | Code | Class | `info` filled |
 	## | --- | --- | --- |
-	## | 1062 | `Unique`: the key, or `<table>.PRIMARY` (03 R271) | `table`, `constraint`, `detail` (`Duplicate entry '..'`) |
+	## | 1062 | `Unique`: the key, or `<table>.PRIMARY` | `table`, `constraint`, `detail` (`Duplicate entry '..'`) |
 	## | 1451, 1452 | `ForeignKey`: the constraint | `schema`, `table` (the referencing table), `column`, `constraint` |
 	## | 3819 | `Check`: the constraint | `constraint` |
 	## | 1048, 1364 | `NotNull`: the column | `column` |
@@ -199,7 +199,7 @@ Mysql :: {}.{
 		}
 	}
 
-	## The runners' lock (19 G48, 03 R118): a named session lock, polled.
+	## The runners' lock: a named session lock, polled.
 	migration_lock : Dialect.MigrationLock
 	migration_lock = {
 		poll: Ok(
@@ -212,13 +212,13 @@ Mysql :: {}.{
 		in_tx: [],
 	}
 
-	## The catalog that `verify!` reads (19 G50): `information_schema` of
+	## The catalog that `verify!` reads: `information_schema` of
 	## `DATABASE()`. It shows `AUTO_INCREMENT` as identity. The index of a
 	## key or a foreign key has the key's name and is not an index of the schema.
 	catalog : Dialect.Catalog
 	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.True, strict: Bool.False } })
 
-	## The standard renderer with MySQL's differences (19 §4).
+	## The standard renderer with MySQL's differences.
 	compiler : Dialect.Compiler
 	compiler = {
 		..Dialect.standard,
@@ -308,8 +308,8 @@ Mysql :: {}.{
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Mysql.spec, plugins, tables)
 
-	## A column of MySQL's inline enum type, `ENUM('happy','in_progress')`
-	## (03 R417): a column of the Roc type `t` is written with that type, with
+	## A column of MySQL's inline enum type, `ENUM('happy','in_progress')`:
+	## a column of the Roc type `t` is written with that type, with
 	## no `CHECK` of the package; a captured value binds as text (MySQL
 	## compares an enum with its label) and has no cast. `t` is as for
 	## `Postgres.native_type`: an opaque type over a tag union of the labels or
@@ -340,8 +340,8 @@ Mysql :: {}.{
 	plain_config : Sql.Config
 	plain_config = Mysql.config([])
 
-	## A snapshot text (03 R112, R143: identifiers in double quotes) with
-	## MySQL's backtick identifiers (03 R140). String literals (`'..'`, with
+	## A snapshot text (identifiers in double quotes) with
+	## MySQL's backtick identifiers. String literals (`'..'`, with
 	## `''` and `\` escapes) are kept as they are. A text the reader cannot
 	## read is `Err`, and the plan asks a person for the statement.
 	respell : Str -> Try(Str, Str)
@@ -424,7 +424,7 @@ cat = |ps| Dialect.Pieces.concat(ps)
 idents : Dialect.Renderer, List(Str) -> Try(Dialect.Pieces, Dialect.RenderError)
 idents = |r, names| Ok(Dialect.Pieces.join(names.map_try(|n| r.ident(n))?, ", "))
 
-## The info with the fields the message gave, where the driver gave none (03 R397).
+## The info with the fields the message gave, where the driver gave none.
 filled : Dialect.ServerInfo, { schema : Str, table : Str, column : Str, constraint : Str, detail : Str } -> Dialect.ServerInfo
 filled = |i, x| {
 	..i,
@@ -521,11 +521,11 @@ key_name = |message| match message.split_last("for key '") {
 }
 
 ## Whether the renderer writes the canonical snapshot (`Sql.schema_text`
-## replaces `quote_ident` by `Dialect.sql_ident`, 03 R143).
+## replaces `quote_ident` by `Dialect.sql_ident`).
 canonical : Dialect.Renderer -> Bool
 canonical = |r| (r.spec.quote_ident)("x") == Ok("\"x\"")
 
-## A slot, cast where the bound value's text does not say its type (19 G22).
+## A slot, cast where the bound value's text does not say its type.
 slot : Dialect.Renderer, Ast.Expr, Ast.SqlType -> Try(Dialect.Pieces, Dialect.RenderError)
 slot = |r, e, ty| {
 	mark = (Dialect.standard.expr)(r, e)?
@@ -540,7 +540,7 @@ slot = |r, e, ty| {
 	}
 }
 
-## A `CAST` target: MySQL has no `BIGINT`, `TEXT` or `DOUBLE PRECISION` target (19 G3).
+## A `CAST` target: MySQL has no `BIGINT`, `TEXT` or `DOUBLE PRECISION` target.
 cast_type : Dialect.Renderer, Ast.SqlType -> Try(Dialect.Pieces, Dialect.RenderError)
 cast_type = |r, ty| match ty {
 	Boolean | SmallInt | Integer | BigInt => Ok(t("SIGNED"))
@@ -590,8 +590,7 @@ enum_text = |labels| {
 }
 
 ## `DECIMAL(p, s)` of `Def.numeric`: MySQL allows a precision of 65 and a
-## scale of 30 at most; above them the column is refused, never clamped (03
-## R406). A precision of 0 (no `Def.numeric`) has no form.
+## scale of 30 at most; above them the column is refused, never clamped. A precision of 0 (no `Def.numeric`) has no form.
 decimal : Dialect.Renderer, { precision : U16, scale : U16 } -> Try(Dialect.Pieces, Dialect.RenderError)
 decimal = |r, n| {
 	form = "DECIMAL(${n.precision.to_str()}, ${n.scale.to_str()})"
@@ -612,7 +611,7 @@ json_type = |r, ty| match ty {
 	_ => r.sql_type(ty)
 }
 
-## `FILTER (WHERE f)` as `agg(CASE WHEN f THEN x END)`; `COUNT(*)` counts `1` (19 G2).
+## `FILTER (WHERE f)` as `agg(CASE WHEN f THEN x END)`; `COUNT(*)` counts `1`.
 aggregate : Dialect.Renderer, { name : Str, args : List(Ast.Expr), distinct : Bool, filter : Try(Ast.Expr, [None]) } -> Try(Dialect.Pieces, Dialect.RenderError)
 aggregate = |r, a| match a.filter {
 	Err(_) => (Dialect.standard.expr)(r, Aggregate(a))
@@ -625,7 +624,7 @@ aggregate = |r, a| match a.filter {
 
 ## Orderings with MySQL's `NULL` placement: `NULL` sorts first ascending and
 ## last descending, so `Asc` with `Last` and `Desc` with `First` add the key
-## `(x IS NULL)` before `x` (19 G4).
+## `(x IS NULL)` before `x`.
 nulls_placed : List(Ast.Ordering) -> List(Ast.Ordering)
 nulls_placed = |os| os.join_map(
 	|o| match (o.direction, o.nulls) {
@@ -634,7 +633,7 @@ nulls_placed = |os| os.join_map(
 	},
 )
 
-## A window's spec: `NULL` placement; no `GROUPS` frame and no `EXCLUDE` (19 G5).
+## A window's spec: `NULL` placement; no `GROUPS` frame and no `EXCLUDE`.
 window_spec : Dialect.Renderer, Ast.WindowSpec -> Try(Ast.WindowSpec, Dialect.RenderError)
 window_spec = |r, w| match w.frame {
 	Ok({ units: Groups, .. }) => Err(NoForm({ what: "a GROUPS window frame", dialect: r.dialect() }))
@@ -697,12 +696,12 @@ ctes_text = |r, ctes|
 		Ok(cat([t("WITH ${recursive}"), Dialect.Pieces.join(parts, ", "), t(" ")]))
 	}
 
-## The hint that lifts the recursion limit of 1,000 levels (19 G7).
+## The hint that lifts the recursion limit of 1,000 levels.
 depth_hint : Str
 depth_hint = "/*+ SET_VAR(cte_max_recursion_depth = 4294967295) */ "
 
 ## A `SELECT`: `NULL` placement, `OFFSET` alone, the lock forms MySQL has,
-## and the recursion hint after the main `SELECT` (19 G4, G7, G13).
+## and the recursion hint after the main `SELECT`.
 select : Dialect.Renderer, Ast.Select -> Try(Dialect.Pieces, Dialect.RenderError)
 select = |r, q| {
 	for l in q.locks {
@@ -778,8 +777,8 @@ upsert_expr = |e, table| match e {
 }
 
 ## An insert: no table alias (MySQL reads `AS` after `VALUES` as a row
-## alias, 19 G30); the CTEs after the column list (19 G8); the upsert as
-## `.. AS new ON DUPLICATE KEY UPDATE ..` (19 G29). No `RETURNING`.
+## alias); the CTEs after the column list; the upsert as
+## `.. AS new ON DUPLICATE KEY UPDATE ..`. No `RETURNING`.
 insert : Dialect.Renderer, Ast.Insert -> Try(Dialect.Pieces, Dialect.RenderError)
 insert = |r, x| {
 	if !x.returning.is_empty() {
@@ -840,7 +839,7 @@ insert = |r, x| {
 }
 
 ## An update. With another table (`update_from`): `UPDATE t, o AS t2 SET t.c = ..`,
-## the target's columns qualified (19 G32).
+## the target's columns qualified.
 update : Dialect.Renderer, Ast.Update -> Try(Dialect.Pieces, Dialect.RenderError)
 update = |r, x| match x.from {
 	Err(_) => (Dialect.standard.stmt)(r, Update(x))
@@ -874,7 +873,7 @@ widest : List(Str) -> U64
 widest = |names| names.fold(1, |m, n| if (n.count_utf8_bytes() > m) n.count_utf8_bytes() else m)
 
 ## A column's type: text and bytes in a key or an index are bounded, a tag
-## union is `VARCHAR(n)` (19 §2.5, G41).
+## union is `VARCHAR(n)`.
 column_type : Dialect.Renderer, Ast.ColumnDef -> Try(Dialect.Pieces, Dialect.RenderError)
 column_type = |r, c| {
 	tags = c.checks.join_map(
@@ -892,8 +891,8 @@ column_type = |r, c| {
 }
 
 ## A column definition. A `Bool` is a `TINYINT` with `IN (0, 1)`; each check
-## is named `<t>_<c>_check`, so that a plan can drop it (19 G37). Identity is
-## `AUTO_INCREMENT`, or the canonical form in a snapshot (03 R143).
+## is named `<t>_<c>_check`, so that a plan can drop it. Identity is
+## `AUTO_INCREMENT`, or the canonical form in a snapshot.
 column_def : Dialect.Renderer, Str, Ast.ColumnDef -> Try(Dialect.Pieces, Dialect.RenderError)
 column_def = |r, table, c| {
 	name = r.ident(c.name)?
@@ -948,8 +947,8 @@ action_text = |r, a| match a {
 ## A foreign key of a table of the database `schema` to a table of
 ## `Sql.table` (`ref_schema` ""): MySQL reads the unqualified name in the
 ## referencing table's own database, not the session's (error 1824), and the
-## package does not know the session's name at build time, so it is refused
-## (03 R459). The snapshot text (`canonical`) keeps it; its plan refuses it.
+## package does not know the session's name at build time, so it is refused.
+## The snapshot text (`canonical`) keeps it; its plan refuses it.
 session_reference : Dialect.Renderer, Str, Str -> Try({}, Dialect.RenderError)
 session_reference = |r, schema, ref_schema|
 	if !canonical(r) and !schema.is_empty() and ref_schema.is_empty() {
@@ -970,7 +969,7 @@ table_constraint = |r, k| match k {
 	}
 }
 
-## The index of a foreign key, with the key's name (03 R156). MySQL silently
+## The index of a foreign key, with the key's name. MySQL silently
 ## drops only an index that it made itself, so with this one a foreign key
 ## never takes an index of the schema, which then can always be dropped.
 fk_index : Dialect.Renderer, Str, List(Str) -> Try(Str, Dialect.RenderError)
@@ -997,7 +996,7 @@ spelled = |r, text| match Mysql.respell(text) {
 column_text : Dialect.Renderer, Ast.SnapColumn -> Try(Str, Dialect.RenderError)
 column_text = |r, c| spelled(r, c.text.replace_first(" GENERATED BY DEFAULT AS IDENTITY", " AUTO_INCREMENT"))
 
-## A snapshot column without its `CHECK` (the plan drops and adds it apart, 03 R141).
+## A snapshot column without its `CHECK` (the plan drops and adds it apart).
 unchecked : Ast.SnapColumn -> Ast.SnapColumn
 unchecked = |c|
 	if c.checks == "" {
@@ -1123,7 +1122,7 @@ ddl = |r, d| match d {
 rows_request : Str, List(Str) -> Dialect.Request
 rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
 
-## The databases `verify!` reads: every one but MySQL's own (03 R402). A
+## The databases `verify!` reads: every one but MySQL's own. A
 ## table of `DATABASE()` is the session's (`current`).
 user_databases : Str -> Str
 user_databases = |column| "${column} NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')"
@@ -1137,7 +1136,7 @@ catalog_requests = [
 	rows_request("SELECT t.TABLE_SCHEMA AS `schema`, t.TABLE_NAME AS `table`, c.CONSTRAINT_NAME AS `name`, c.CHECK_CLAUSE AS `check` FROM information_schema.CHECK_CONSTRAINTS AS c JOIN information_schema.TABLE_CONSTRAINTS AS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND t.CONSTRAINT_TYPE = 'CHECK' WHERE ${user_databases("c.CONSTRAINT_SCHEMA")} ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
 
-## The live tables of every user database (03 R402): `schema` is the
+## The live tables of every user database: `schema` is the
 ## database, `current` that it is `DATABASE()`; `ref_schema` is the
 ## referenced table's database.
 live_tables : List(Dialect.Reply) -> List(Dialect.LiveTable)
@@ -1176,7 +1175,7 @@ live_tables = |replies| {
 	)
 }
 
-## A column's default as an expression (03 R223): `COLUMN_DEFAULT` of an
+## A column's default as an expression: `COLUMN_DEFAULT` of an
 ## expression default (`DEFAULT (..)`, which the package writes) is MySQL's
 ## escaped text; that of a literal default is the bare value, a number as it
 ## is and any other value as a string.
@@ -1191,7 +1190,7 @@ default_text = |value, expression|
 	}
 
 ## A snapshot type as `COLUMN_TYPE` writes it: lower case, no collation. An
-## enum keeps its labels as they are: `enum('Calm','it''s')` (03 R417).
+## enum keeps its labels as they are: `enum('Calm','it''s')`.
 catalog_type : Str -> Str
 catalog_type = |ty|
 	if is_enum(ty) {

@@ -1,5 +1,5 @@
-## The default and `CHECK` texts of `verify!`, read into one canonical form
-## (03 R220 to R222). Each engine stores these texts rewritten: PostgreSQL adds
+## The default and `CHECK` texts of `verify!`, read into one canonical form.
+## Each engine stores these texts rewritten: PostgreSQL adds
 ## casts and writes `IN` as `= ANY (ARRAY[..])`, SQL Server writes `IN` as `OR`
 ## in another order and puts each literal in parentheses, MySQL writes
 ## `NOT (a = b)` as `a <> b` and puts a charset before each string, DuckDB and

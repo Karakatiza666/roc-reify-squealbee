@@ -2,7 +2,7 @@ import sql.Dialect
 import sql.Sqlite
 import Import
 
-## The SQLite reader of `MigrateCli import` (03 R412): the requests of
+## The SQLite reader of `MigrateCli import`: the requests of
 ## `verify!`'s catalog (`Sqlite.catalog`: `pragma_table_list`,
 ## `pragma_table_xinfo`, `pragma_foreign_key_list`, `pragma_index_list`,
 ## the `CREATE TABLE` texts for the checks) and one of the indexes' key
@@ -10,7 +10,7 @@ import Import
 ## SQLite has no schemas and no enums. A `STRICT` table's types are exact
 ## (`INTEGER`, `REAL`, `TEXT`, `BLOB`); a table that is not `STRICT` is
 ## listed. An `INTEGER` column with the package's check of a narrower type
-## is that type (03 R471): a `Bool`, `I32` or `U8` column of the package
+## is that type: a `Bool`, `I32` or `U8` column of the package
 ## comes back as it was written.
 SqliteImport :: [].{
 
@@ -72,7 +72,7 @@ table_of = |t, index_rows| {
 	{ schema: "main", name: t.name, current: Bool.True, columns, keys: Import.live_keys(t, |_| "").map(|k| if (k.kind == "f") { ..k, ref_schema: "main" } else k), indexes: Import.indexes_of(index_rows, "main", t.name), notes }
 }
 
-## The Roc type of a declared type (03 R413).
+## The Roc type of a declared type.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
 	ok = |r| { roc: r, numeric: "", note: "" }

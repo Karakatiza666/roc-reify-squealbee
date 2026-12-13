@@ -2,7 +2,7 @@ import sql.Dialect
 import sql.Mssql
 import Import
 
-## The SQL Server reader of `MigrateCli import` (03 R412): the requests of
+## The SQL Server reader of `MigrateCli import`: the requests of
 ## `verify!`'s catalog (`Mssql.catalog`: `sys.tables`, `sys.columns`,
 ## `sys.types`, `sys.default_constraints`, `sys.key_constraints`,
 ## `sys.foreign_keys`, `sys.indexes`, `sys.check_constraints`), one of the
@@ -10,11 +10,11 @@ import Import
 ## the catalog of the session's schema (`SCHEMA_NAME()`) and the schemas
 ## named, read from their rows; and the writer's profile. SQL Server has no
 ## enums. A column whose default is `NEXT VALUE FOR [s]` is an identity
-## (the package's `identity` is a sequence, 03 R116); an `IDENTITY` column
+## (the package's `identity` is a sequence); an `IDENTITY` column
 ## and a column of an alias type (its base type) are listed. A key's
 ## `NVARCHAR(450)` and `VARBINARY(900)` are the package's `Str` and
 ## `List(U8)` of a key column, and the filtered unique index that the
-## package writes for nullable columns (03 R192) is a `unique_index`.
+## package writes for nullable columns is a `unique_index`.
 MsImport :: [].{
 
 	## The writer's profile of SQL Server.
@@ -146,7 +146,7 @@ table_of = |t, key_rows, index_rows, column_rows| {
 	{ schema: t.schema, name: t.name, current: t.current, columns: $columns, keys: Import.live_keys(t, name_of), indexes, notes: $notes }
 }
 
-## The Roc type of a type as `verify!`'s catalog writes it (03 R413).
+## The Roc type of a type as `verify!`'s catalog writes it.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
 	ok = |r| { roc: r, numeric: "", note: "" }

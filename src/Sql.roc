@@ -2,17 +2,17 @@
 ##
 ## The database type `Db(dialect, caps)`, the requirement a dialect type meets,
 ## the `Config` a dialect type returns (with the plugin conflict check), table
-## handles, the read builders and their states (05 §4.3), `Prepared`, `Conn`
+## handles, the read builders and their states, `Prepared`, `Conn`
 ## and the error type; table definitions (`table.define()..done()`, `Def`,
 ## `Defined`, `schema_text`) and the column types `Date`, `Time`, `Timestamp`,
-## `Uuid` and `JsonOf` (05 §3.1, §4.2, §8).
+## `Uuid` and `JsonOf`.
 ##
 ## A read is a chain that starts at `Sql.from(table)` and ends in `ready()`.
 ## Each lambda in it is translated while the compiler runs (`Translate`), and
 ## `ready()` renders the statement for the one dialect the `db` type names,
 ## also while the compiler runs: a clause with no SQL form, and a statement the
-## dialect cannot render, stop the build (05 §4.8, 07 F-1.4). Captured values
-## become placeholders. Writes arrive in Phase 5, the runner in Phases 4 to 7.
+## dialect cannot render, stop the build. Captured values
+## become placeholders. Writes and the runner follow.
 import Ast
 import Batch
 import Bind
@@ -69,7 +69,7 @@ Sql :: {}.{
 
 	## As `config`, with the shapes of the tables that the plugins' transforms
 	## see (`Sql.shape`), so that a transform such as soft delete finds the
-	## tables that have its column without a list of its own (05 §7.3).
+	## tables that have its column without a list of its own.
 	config_with : Dialect.Spec, List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |spec, plugins, tables| match Sql.conflicts(spec, plugins) {
 		[] => Config.({ spec, plugins, capabilities: spec.capabilities.concat(plugins.map(|p| p.capability)), tables })
@@ -84,8 +84,8 @@ Sql :: {}.{
 
 	## What a table's definition finds wrong with its database type and config,
 	## each as a sentence: a capability of the type with no plugin in the
-	## config (05 §4.1, 03 R67), and a table with no shape while a plugin has
-	## transforms (03 R61). `define()..done()` crashes on one, so a schema list
+	## config, and a table with no shape while a plugin has
+	## transforms. `define()..done()` crashes on one, so a schema list
 	## in a top-level constant stops the build.
 	config_problems : Sql.Config, Str, List(Str) -> List(Str)
 	config_problems = |cfg, table_name, caps| {
@@ -102,7 +102,7 @@ Sql :: {}.{
 	}
 
 	## The conflicts between a dialect and its plugins, each as a sentence. Empty
-	## when the plugins can be used together (05 §7.6).
+	## when the plugins can be used together.
 	conflicts : Dialect.Spec, List(Dialect.Plugin) -> List(Str)
 	conflicts = |spec, plugins| {
 		var $found = []
@@ -170,7 +170,7 @@ Sql :: {}.{
 	}
 
 	## The config of the dialect that a table's database type names. Read at
-	## compile time by the builders of Phase 2, which start from a table.
+	## compile time by the builders, which start from a table.
 	config_of : Sql.Table(Sql.Db(d, c), row) -> Sql.Config where [d.Sql.Dialect]
 	config_of = |_table| {
 		D : d
@@ -181,10 +181,10 @@ Sql :: {}.{
 	## its rows, and the start of `dynamic()`, evaluated with the handle (a
 	## table constant is evaluated while the compiler runs), so that
 	## `dynamic()`, which runs when the program runs, need not build them at
-	## each call site (13 F-6.2, §3).
+	## each call site.
 	## `row` is the record a `SELECT` yields and the record `Sql.insert` takes;
 	## `Sql.insert_new` takes it less its key `id`, and `without` and `into`
-	## make an insert target with another insert type (25, 03 R501).
+	## make an insert target with another insert type.
 	Table(db, row) :: { schema : Str, name : Str, ty : Box(Code.Ty), dyn : Box(Sql.DynBody) }.{
 		code_primitives = Sql.cut
 
@@ -196,7 +196,7 @@ Sql :: {}.{
 		schema : Table(db, row) -> Str
 		schema = |Table.(t)| t.schema
 
-		## A condition over this table's rows as a value (05 §3.8, §4.7): its
+		## A condition over this table's rows as a value: its
 		## own translation, while the compiler runs, holding its own captured
 		## values. A `Dynamic` statement of the table takes it with `filter`:
 		##
@@ -213,7 +213,7 @@ Sql :: {}.{
 
 		## A condition as a value, with the `Sql.Scope` of the table's
 		## database: what a subquery (`rows(s)`) and a plugin function in the
-		## lambda need (03 R6, 05 §3.8).
+		## lambda need.
 		clause_with : Table(Sql.Db(d, c), row), Code.Binds(Code((Sql.Scope(Sql.Db(d, c)), row -> Bool)), Bind.Format) -> Sql.Clause(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		clause_with = |tbl, code| {
 			D : d
@@ -224,9 +224,9 @@ Sql :: {}.{
 			clause_built(b, ty, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev]))
 		}
 
-		## A sort key as a value (05 §4.7). Its direction is chosen when the
+		## A sort key as a value. Its direction is chosen when the
 		## program runs, by `Dynamic.order`; a key that may be absent is placed
-		## as `order_by` places it (03 R3).
+		## as `order_by` places it.
 		order : Table(Sql.Db(d, c), row), Code(row -> k) -> Sql.Order(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		order = |tbl, code| {
 			D : d
@@ -238,7 +238,7 @@ Sql :: {}.{
 		}
 
 		## A sort key as a value, with its absent rows placed explicitly,
-		## whichever the direction (03 R3).
+		## whichever the direction.
 		order_nulls : Table(Sql.Db(d, c), row), Code(row -> k), [NullsFirst, NullsLast] -> Sql.Order(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		order_nulls = |tbl, code, nulls| {
 			D : d
@@ -250,7 +250,7 @@ Sql :: {}.{
 		}
 
 		## A statement of every row of the table, which the program completes
-		## when it runs (05 §3.8): `filter` with clauses, `order` with sort
+		## when it runs: `filter` with clauses, `order` with sort
 		## keys, `limit`, `offset`, then `ready()` or `ready_paged()`.
 		dynamic : Table(Sql.Db(d, c), row) -> Sql.Dynamic(Sql.Db(d, c), row) where [d.Sql.Dialect]
 		dynamic = |Table.(t)| Dynamic.(Code.Bound.of(t.dyn))
@@ -259,31 +259,30 @@ Sql :: {}.{
 		## is `EXISTS`, `.len()` is a `COUNT(*)` subquery, `.contains(x)` is `IN`.
 		## `s` is the `Sql.Scope` that `filter_with` and `select_with` give their
 		## lambda: it ties the table to the outer query's database, so a table
-		## of another database is a type error (03 R6).
+		## of another database is a type error.
 		## It exists only in reified code: outside a clause it does not run.
 		rows : Table(db, row), Sql.Scope(db) -> List(row)
 
 		## An insert target whose insert type is what `remove` returns: the row
-		## less the fields it takes out (25 §4, §5, 03 R505). For a key with
+		## less the fields it takes out. For a key with
 		## another name than `id`, and for columns the database always fills:
 		##
 		## shipment_new = shipments.without(|{ shipment_id: _, sent_at: _, ..r }| r)
 		##
 		## `remove` is never called; only its type is used. Put the target in a
 		## top-level constant: at the call, a literal that leaves out a `?:`
-		## field fixes the type first and is a type error (25 F-25.6).
+		## field fixes the type first and is a type error.
 		without : Table(db, row), (row -> new) -> Sql.Into(db, row, new)
 		without = |Table.(t), _remove| SqlInto.({ schema: t.schema, name: t.name })
 
 		## An insert target with the insert type of its annotation, for a column
-		## with a default that an insert leaves out only sometimes (`?:` there,
-		## 25 §4.2, 03 R506):
+		## with a default that an insert leaves out only sometimes (`?:` there):
 		##
 		## user_new : Sql.Into(Pg, User, { email : Str, name : Str, active ?: Bool })
 		## user_new = users.into()
 		##
 		## Each field of the insert type must be a column of the row with the
-		## same type (05 §4.2 rule 1): checked here, so a top-level target with
+		## same type: checked here, so a top-level target with
 		## a wrong field stops the build. `Def.insert_type` checks the rest.
 		into : Table(db, row) -> Sql.Into(db, row, new)
 		into = |Table.(t)| {
@@ -294,7 +293,7 @@ Sql :: {}.{
 			into_target(t.schema, t.name, Code.ty_of(row_proxy), Code.ty_of(new_proxy))
 		}
 
-		## The table's definition (05 §3.1, §4.2): its keys, defaults, checks,
+		## The table's definition: its keys, defaults, checks,
 		## foreign keys and indexes, each written as a lambda over the row, then
 		## `done()`. The row type gives the columns, `?:` the nullable ones.
 		##
@@ -323,11 +322,11 @@ Sql :: {}.{
 	}
 
 	## A handle for the table `name` in the schema `schema`: `"app"."users"`
-	## in every statement, its DDL and the migration plans (03 R304). A table
+	## in every statement, its DDL and the migration plans. A table
 	## of `Sql.table` has no schema: the session's schema finds it
 	## (PostgreSQL's `search_path`). Needs the capability `schemas`:
-	## PostgreSQL, DuckDB, MySQL (where a schema is a database) and SQL Server
-	## (03 R402); SQLite has none. An empty schema, or a byte 0 in either
+	## PostgreSQL, DuckDB, MySQL (where a schema is a database) and SQL Server;
+	## SQLite has none. An empty schema, or a byte 0 in either
 	## name, stops the build (a table handle is a top-level constant).
 	##
 	## audit_log : Sql.Table(Pg, Entry)
@@ -357,7 +356,7 @@ Sql :: {}.{
 	Def(db, row) : SqlDef(db, row)
 
 	## An insert target: a table and the record its inserts take, made by
-	## `table.without(remover)` or `table.into()` (25 §3.1, 03 R505, R506).
+	## `table.without(remover)` or `table.into()`.
 	## Its methods `insert`, `insert_many` and `insert_from` are those of
 	## `Sql.insert`, `insert_many` and `insert_from` with `new` in place of the
 	## row; the result is the table's `Sql.Insert(db, row)`.
@@ -377,10 +376,10 @@ Sql :: {}.{
 		statements = |Defined.(t)| t.pre_texts.append(t.create_text).concat(t.index_texts)
 	}
 
-	## The snapshot text of a schema for its one dialect (05 §9.1, 03 Q8): the
+	## The snapshot text of a schema for its one dialect: the
 	## `CREATE TABLE` of each table, then each `CREATE INDEX`, one statement per
 	## line, each ending in `;`. The tables are in list order, except that a
-	## table comes after the tables it references (03 R12).
+	## table comes after the tables it references.
 	##
 	## The checks of the whole list run here: two definitions of one table, a
 	## foreign key to a table the list does not define, or to columns that are
@@ -394,11 +393,11 @@ Sql :: {}.{
 	}
 
 	## The statements of a schema, for an empty database: a `CREATE SCHEMA IF
-	## NOT EXISTS` for each schema of `Sql.table_in` (03 R304), then each `CREATE TABLE`
+	## NOT EXISTS` for each schema of `Sql.table_in`, then each `CREATE TABLE`
 	## and `CREATE INDEX` of `schema_text`, in its order, as the steps of one
 	## atomic statement. For tests and throwaway databases: an application
 	## creates and changes its tables with reviewed migration files and
-	## `conn.migrate!` (05 §9), which keep a history. A problem of the list,
+	## `conn.migrate!`, which keep a history. A problem of the list,
 	## such as references in a cycle, is `Unsupported` with the reason.
 	create : List(Sql.Defined(db)) -> Sql.Prepared(db, {})
 	create = |defs| {
@@ -409,7 +408,7 @@ Sql :: {}.{
 		Prepared.(Code.Bound.of(Box.box(payload)))
 	}
 
-	## The plugins' setup statements (`Dialect.Plugin.ddl`, 05 §7.3) for the
+	## The plugins' setup statements (`Dialect.Plugin.ddl`) for the
 	## dialect of `db`, in plugin order, as the steps of one atomic statement:
 	## `CREATE EXTENSION`, FTS5's `CREATE VIRTUAL TABLE`. Run it before
 	## `create`; an application writes the same statements at the top of its
@@ -478,7 +477,7 @@ Sql :: {}.{
 
 	## The plan from the snapshot `previous` (the text of `schema_text` that
 	## the migrations so far make, "" for an empty database) to the schema,
-	## for the schema's one dialect (03 Q8: an app on two dialects plans each
+	## for the schema's one dialect (an app on two dialects plans each
 	## with its own snapshot). Only what changed is in it.
 	##
 	## | Change | PostgreSQL | SQLite |
@@ -496,7 +495,7 @@ Sql :: {}.{
 	##
 	## With `KeepData` a dropped table or column stays in the database and in
 	## the snapshot; a kept NOT NULL column with no default becomes nullable,
-	## so that inserts without it work (03 R47). A drop and an add of the
+	## so that inserts without it work. A drop and an add of the
 	## same type in one table is a `MaybeRenamed` warning:
 	## `plan.renaming(table, from, to)` makes it a `RENAME COLUMN`, which
 	## keeps the values. A dropped and a new table with the same columns is a
@@ -515,7 +514,7 @@ Sql :: {}.{
 		}
 	}
 
-	## Whether the snapshot is the schema (03 Q4): `Ok` with the tables and
+	## Whether the snapshot is the schema: `Ok` with the tables and
 	## columns that a `KeepData` file kept and the schema dropped, else a
 	## `Migration` error with `Unplanned` and the statements that a new file
 	## needs. For an `expect` next to the schema, which CI runs:
@@ -581,7 +580,7 @@ Sql :: {}.{
 
 		## The plan with the table `from` renamed to `to` (`ALTER TABLE ..
 		## RENAME TO`) instead of dropped and made again: the rows stay, and
-		## the foreign keys of other tables follow it (03 R46). On PostgreSQL
+		## the foreign keys of other tables follow it. On PostgreSQL
 		## the primary key, the column checks, and the constraints and
 		## indexes named `<from>_..` are renamed after it. Rename the tables
 		## before the columns: `renaming` names a table by its new name. A
@@ -632,12 +631,11 @@ Sql :: {}.{
 	drift_text : Sql.Drift -> Str
 	drift_text = |d| Migrate.drift_text(d)
 
-	## `verify!`'s drift split by the snapshot (03 R76): `kept` is each
+	## `verify!`'s drift split by the snapshot: `kept` is each
 	## `ExtraTable` or `ExtraColumn` that `Sql.check(..).pending_drops` lists
 	## (what a `KeepData` file kept: in the database, not in the schema), and
 	## each `ExtraCheck` that reads a kept column; `not_compared` is each
-	## `NotCompared` (a default or check text that `verify!` cannot read,
-	## 03 R222), which is not drift; `other` is the rest. A deploy step prints
+	## `NotCompared` (a default or check text that `verify!` cannot read), which is not drift; `other` is the rest. A deploy step prints
 	## the first two and fails on the third.
 	##
 	## agreed = Sql.check(snapshot, schema)?
@@ -657,16 +655,16 @@ Sql :: {}.{
 		{ kept: drift.keep_if(is_kept), not_compared: drift.keep_if(is_note), other: drift.drop_if(|d| is_kept(d) or is_note(d)) }
 	}
 
-	## Which key of `schema` a unique violation is about (03 R270): the table
+	## Which key of `schema` a unique violation is about: the table
 	## and the columns of the primary key, `unique` or `unique_index` that a
 	## `Server(Unique({ constraint, .. }))` names, the same on every dialect.
 	## When the error's `info` names the table (every engine but DuckDB; with
 	## its schema on PostgreSQL and SQL Server), a key of that table is
 	## preferred. It reads the names that the package gives keys in DDL
 	## (`<t>_pkey`, `<t>_<columns>_unique`), MySQL's `<t>.PRIMARY` and
-	## SQLite's `<t>.<column>` list. DuckDB names no key (03 R137) but its
-	## columns: the one key with exactly those columns, else `Unnamed`
-	## (R401). A key
+	## SQLite's `<t>.<column>` list. DuckDB names no key but its
+	## columns: the one key with exactly those columns, else `Unnamed`.
+	## A key
 	## that the schema does not define, such as an index made by hand, is
 	## `NotInSchema` with the engine's name; another error is `NotUnique`.
 	## A table of `Sql.table_in` is `table: "<schema>.<name>"`.
@@ -702,12 +700,12 @@ Sql :: {}.{
 		_ => Err(NotUnique)
 	}
 
-	## A calendar date: `DATE` on PostgreSQL, `TEXT` (`YYYY-MM-DD`) on SQLite
-	## (05 §8.3). Years 1 to 9999 of the proleptic Gregorian calendar.
+	## A calendar date: `DATE` on PostgreSQL, `TEXT` (`YYYY-MM-DD`) on SQLite.
+	## Years 1 to 9999 of the proleptic Gregorian calendar.
 	##
 	## A result column of this type decodes from the engine's text. A lambda
 	## can compare it (`==`, `<`, `>`, ..), and a captured date binds as a
-	## parameter (`Code.Binds`, 12 F-5.9).
+	## parameter (`Code.Binds`).
 	Date :: { days : I64 }.{
 
 		## `==`, also in a lambda.
@@ -851,7 +849,7 @@ Sql :: {}.{
 		from_date_time = |Date.(d), Time.(t)| Timestamp.({ micros: d.days * 86_400_000_000 + t.micros })
 
 		## The timestamp from a date and a time joined by `T` or a space, with no
-		## offset or with `Z`. A text with another offset is refused (05 §8.3).
+		## offset or with `Z`. A text with another offset is refused.
 		from_str : Str -> Try(Sql.Timestamp, [InvalidDate])
 		from_str = |text| Clock.parse_timestamp(text).map_ok(|m| Timestamp.({ micros: m }))
 
@@ -863,7 +861,7 @@ Sql :: {}.{
 		micros : Sql.Timestamp -> I64
 		micros = |Timestamp.(t)| t.micros
 
-		## `YYYY-MM-DDTHH:MM:SS.ffffffZ`, the one form SQLite stores (05 §8.3).
+		## `YYYY-MM-DDTHH:MM:SS.ffffffZ`, the one form SQLite stores.
 		to_str : Sql.Timestamp -> Str
 		to_str = |Timestamp.(t)| Clock.timestamp_text(t.micros)
 
@@ -901,8 +899,7 @@ Sql :: {}.{
 	}
 
 	## A UUID: `UUID`, or `TEXT` (lowercase canonical) on SQLite. Only the
-	## canonical lowercase form parses, because SQLite compares text exactly
-	## (05 §8.3).
+	## canonical lowercase form parses, because SQLite compares text exactly.
 	Uuid :: { text : Str }.{
 
 		## `==`, also in a lambda.
@@ -939,7 +936,7 @@ Sql :: {}.{
 		}
 	}
 
-	## A typed key (26 R521): a key column of the table whose row is `t`,
+	## A typed key: a key column of the table whose row is `t`,
 	## stored as a `k`. `Sql.Key(t)` is the common form, stored as an `I64`;
 	## `Sql.KeyOf(t, Str)` or `Sql.KeyOf(t, Sql.Uuid)` for other keys.
 	##
@@ -950,7 +947,7 @@ Sql :: {}.{
 	## stops the build at `done()`.
 	##
 	## The SQL form is the storage type's: the same column type, the same
-	## placeholder, the same text in a lambda (26 R513). A key is not a
+	## placeholder, the same text in a lambda. A key is not a
 	## number: `Sql.Key.of(1)` makes one from a literal, and `k.value()`
 	## gives the stored value back (for an HTTP path, a log, a test).
 	KeyOf(t, k) := k.{
@@ -1000,7 +997,7 @@ Sql :: {}.{
 
 		## Written by hand, not derived: with the derived parser, a build of
 		## an app that reads a row whose own key names it and that has another
-		## key crashes the compiler (26 F-26.41).
+		## key crashes the compiler.
 		parser_for : encoding -> (state -> Try({ value : Sql.KeyOf(t, k), rest : state }, err))
 			where [k.parser_for : encoding -> (state -> Try({ value : k, rest : state }, err))]
 		parser_for = |encoding| {
@@ -1013,7 +1010,7 @@ Sql :: {}.{
 		}
 	}
 
-	## A key stored as an `I64`, the common form (26 R521).
+	## A key stored as an `I64`, the common form.
 	Key(t) : Sql.KeyOf(t, I64)
 
 	## An exact decimal number of any size, with its scale (`1.50` keeps two
@@ -1021,15 +1018,15 @@ Sql :: {}.{
 	## or `NUMERIC(p, s)` with `Def.numeric`. For money and other values where
 	## `Dec`'s 18 places or 20 integer digits do not fit. In a lambda: `+`, `-`,
 	## `*`, unary `-`, the comparisons and `round_to`, with PostgreSQL's scales,
-	## so plain Roc gives what the database gives; there is no `/` (03 R299).
+	## so plain Roc gives what the database gives; there is no `/`.
 	##
 	## On DuckDB, MySQL and SQL Server a column needs `Def.numeric` and is
 	## `DECIMAL(p, s)` (precision at most 38; MySQL 65 and scale 30), and a
 	## captured value is bound in the engine's widest form (`DECIMAL(38, 18)`;
 	## MySQL `DECIMAL(65, 30)`): a value that does not fit is a `Bind` error,
-	## never rounded (03 R406, R407). Some operations have no exact form there
+	## never rounded. Some operations have no exact form there
 	## and stop the build: `*` on MySQL; `+`, `-`, `*` and `round_to` on SQL
-	## Server (03 R408). SQLite has no exact decimal type: refused (03 R411).
+	## Server. SQLite has no exact decimal type: refused.
 	Numeric :: { value : Decimal }.{
 
 		## The number from its text, `-12.340`: a sign, digits, a point.
@@ -1098,7 +1095,7 @@ Sql :: {}.{
 		to_inspect = |x| x.to_str()
 
 		## A captured number binds as its text, cast to `NUMERIC` (PostgreSQL)
-		## or to the dialect's widest `DECIMAL` (`Spec.numeric_any`, 03 R407).
+		## or to the dialect's widest `DECIMAL` (`Spec.numeric_any`).
 		encoder_for : Bind.Format -> (Sql.Numeric, List(U8) -> Try(List(U8), []))
 		encoder_for = |_| |Numeric.(x), out| Bind.Format.encode_str(x.value.to_str(), out)
 
@@ -1119,9 +1116,9 @@ Sql :: {}.{
 	}
 
 	## A JSON document holding an `a`: `JSONB`, or `TEXT CHECK (json_valid(..))`
-	## on SQLite, which needs the capability `json1`. (05 §8.3 calls it
-	## `Sql.Json`; a type named `Json` in `Sql` would shadow the builtin `Json`,
-	## a warning that fails every build, 03 R9.) A result column decodes with
+	## on SQLite, which needs the capability `json1`. (The name `Sql.Json` is not
+	## used: a type named `Json` in `Sql` would shadow the builtin `Json`,
+	## a warning that fails every build.) A result column decodes with
 	## `Encoding.Json` into the `a`.
 	JsonOf(a) :: { value : a }.{
 
@@ -1160,7 +1157,7 @@ Sql :: {}.{
 		}
 	}
 
-	## The column types of the package itself (05 §8.3).
+	## The column types of the package itself.
 	column_types : List(Dialect.ColumnType)
 	column_types = [
 		{ type: Code.type_id(date_proxy), name: "Sql.Date", sql_type: Date },
@@ -1186,34 +1183,34 @@ Sql :: {}.{
 	## `Write` (every other statement, and `Sql.Unchecked.query` and `execute`,
 	## whose text the package cannot see into) or `Script`
 	## (`Sql.Unchecked.script`). The runner sends a sequence of reads in one
-	## round trip where the driver can (03 R286, R287).
+	## round trip where the driver can.
 	Step : { sql : Str, plan : List(Sql.Slot), columns : List(Str), kind : [Read, Write, Script] }
 
 	## What a `Prepared` holds: its steps, the inputs that sequencing fixed
 	## (`pre`), the decoder of the replies and the nullable columns it reads
 	## (`nullable`, data: a decoder that `ready()` writes is a top-level
-	## function with no captures, 03 R201), whether the steps run in one
+	## function with no captures), whether the steps run in one
 	## transaction (`atomic()`), and the steps whose text depends on rows that
 	## exist only when the program runs (`batches`: an insert of a captured
-	## record or list, by step index; 12 F-5.2). Such a step becomes one or more
+	## record or list, by step index). Such a step becomes one or more
 	## statements when the statement runs, and their replies one reply; its
 	## `expand` writes it out, so only a program with such a step holds that
-	## code (03 R166).
+	## code.
 	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Str), List(Dialect.Reply) -> Try(out, Sql.Error), nullable : List(Str), atomic : Bool, batches : List({ step : U64, template : Batch.Template, expand : Batch.Expander }) }
 
-	## What a result type provides so that its rows decode (03 R15): the derived
+	## What a result type provides so that its rows decode: the derived
 	## `parser_for` of the row format, which every record, tuple, `Try(a, [Null])`,
 	## union without payloads and column type of this package has. A helper that
 	## is generic over the row writes `where [row.Sql.Readable]`.
 	row.Readable : where [row.Decode.Readable]
 
 	## A finished statement: text rendered at compile time for the dialect of `db`,
-	## its slot plan and its decoder, behind `Box` (05 §4.6). The `Box` keeps
-	## optimised builds near linear in the number of statements (05 §14).
+	## its slot plan and its decoder, behind `Box`. The `Box` keeps
+	## optimised builds near linear in the number of statements.
 	Prepared(db, out) :: Code.Bound(Box(Try(Sql.Payload(out), Sql.Error))).{
 
 		## The statements and their plans, with no connection. An insert of a
-		## captured record or list (12 F-5.2) is written out for its rows, as it
+		## captured record or list is written out for its rows, as it
 		## will run: one statement per run of rows of one shape and per
 		## `max_params`, and every placeholder of it reads `Pre(k)`.
 		to_sql : Prepared(db, out) -> Try(List(Sql.Step), [Db(Sql.Error)])
@@ -1241,14 +1238,14 @@ Sql :: {}.{
 		}
 
 		## The values of each step's placeholders, in order, bound as `run!` binds
-		## them (05 §4.6), with no connection. A value a transform asks for
+		## them, with no connection. A value a transform asks for
 		## (`with_extra`) is not here, so a statement that needs one is a `Bind`
 		## error; `params_with` takes those values.
 		params : Prepared(Sql.Db(d, c), out) -> Try(List(List(Dialect.Param)), [Db(Sql.Error)]) where [d.Sql.Dialect]
 		params = |p| p.params_with([])
 
 		## As `params`, with the values that transforms ask for by name, as a
-		## connection holds them (`Conn.with_extra`, 05 §7.5).
+		## connection holds them (`Conn.with_extra`).
 		params_with : Prepared(Sql.Db(d, c), out), List({ name : Str, value : Dialect.Param }) -> Try(List(List(Dialect.Param)), [Db(Sql.Error)]) where [d.Sql.Dialect]
 		params_with = |Prepared.(b), extras| {
 			D : d
@@ -1270,8 +1267,7 @@ Sql :: {}.{
 		inputs : Prepared(db, out) -> List(Code.Value)
 		inputs = |Prepared.(b)| b.inputs()
 
-		## Two statements: the first's result and the second's (05 §3.9,
-		## §6.2). Each keeps its own text. When both only read, they go in one
+		## Two statements: the first's result and the second's. Each keeps its own text. When both only read, they go in one
 		## round trip where the driver can (PostgreSQL: one flight, one
 		## snapshot). With a write they run one after the other, so the first
 		## stays done when the second fails; add `.atomic()` for all or
@@ -1285,8 +1281,8 @@ Sql :: {}.{
 			Prepared.(Code.Bound.of(Box.box(both)))
 		}
 
-		## The steps in one transaction: any failure rolls all of them back
-		## (05 §3.9). A sequence that holds an atomic statement runs in one
+		## The steps in one transaction: any failure rolls all of them back.
+		## A sequence that holds an atomic statement runs in one
 		## transaction as a whole. With a driver that has `run_all!`
 		## (PostgreSQL) the steps go in one round trip, as one implicit
 		## transaction; else the runner sends `BEGIN`, the steps, `COMMIT`.
@@ -1310,8 +1306,8 @@ Sql :: {}.{
 		)
 	}
 
-	## Several statements of one result type: each one's result, in order
-	## (05 §3.9). As with `then`, statements that all only read go in one
+	## Several statements of one result type: each one's result, in order.
+	## As with `then`, statements that all only read go in one
 	## round trip where the driver can; with a write they run one after the
 	## other (`.atomic()` for all or nothing).
 	all : List(Sql.Prepared(db, a)) -> Sql.Prepared(db, List(a))
@@ -1329,10 +1325,10 @@ Sql :: {}.{
 	}
 
 	## A page of rows and the number of rows of the whole query: the result of
-	## `ready_paged()` (05 §3.10, 03 Q7).
+	## `ready_paged()`.
 	Page(a) : { rows : List(a), total : U64 }
 
-	## The two-query form of a nested list, in plain Roc (03 R254): each
+	## The two-query form of a nested list, in plain Roc: each
 	## parent with its children, the children whose `child_key` equals the
 	## parent's `parent_key`. Parents keep their order, and the children of
 	## each keep theirs (sort them in the query). A child whose key matches no
@@ -1368,7 +1364,7 @@ Sql :: {}.{
 	ClauseBody : { expr : Ast.Expr, having : Bool, shape : Str, held : List(Code.Value) }
 
 	## What a sort key holds: its orderings for each direction, with the
-	## placement of absent values already chosen (03 R3), and the shape of its
+	## placement of absent values already chosen, and the shape of its
 	## query. Internal.
 	OrderBody : { asc : List(Ast.Ordering), desc : List(Ast.Ordering), shape : Str }
 
@@ -1377,12 +1373,12 @@ Sql :: {}.{
 	## result's nullable columns, for the decoder), the inputs of that chain
 	## (`held`, once the first step has moved them there), and the parts
 	## appended since, in order, each with its own inputs. A step copies only
-	## this small record (05 §14.2). Internal.
+	## this small record. Internal.
 	##
 	## The start of `table.dynamic()` is only the table's name and row type
 	## (`TableRows`): that call has no lambda, so it is not a bound chain and
 	## may run when the program runs, where building the `SELECT` at each use
-	## would copy the builders into every call site (13 F-6.2). `ready()`
+	## would copy the builders into every call site. `ready()`
 	## builds it, in the one function every use shares.
 	DynBody : {
 		start : Box({ base : [Select(Ast.Select), TableRows({ schema : Str, name : Str, ty : Box(Code.Ty) })], shape : Str, nullable : List(Str) }),
@@ -1398,7 +1394,7 @@ Sql :: {}.{
 		Offset(U64),
 	]
 
-	## A condition as a value (05 §4.7): `table.clause(|r| ..)`,
+	## A condition as a value: `table.clause(|r| ..)`,
 	## `query.clause(|r| ..)` or `selected.clause(|o| ..)`, translated while the
 	## compiler runs. A captured value is an input of the clause, bound when
 	## the statement runs.
@@ -1417,7 +1413,7 @@ Sql :: {}.{
 		all_of = |clauses| Clause.(Code.Bound.of(Box.box(clauses_joined(clauses, All))))
 
 		## The condition that holds where `clause` does not: Roc's `!`, so
-		## a test of an absent value keeps Roc's meaning (05 §5.4):
+		## a test of an absent value keeps Roc's meaning:
 		## `negated(t.clause(|p| p.team == Ok("red")))` holds for a row with
 		## no team.
 		negated : Sql.Clause(db, row) -> Sql.Clause(db, row)
@@ -1430,11 +1426,11 @@ Sql :: {}.{
 		}
 	}
 
-	## A sort key as a value (05 §4.7): `table.order(|r| ..)`. Its direction is
+	## A sort key as a value: `table.order(|r| ..)`. Its direction is
 	## an argument of `Dynamic.order`, chosen when the program runs.
 	Order(db, row) :: Code.Bound(Box(Sql.OrderBody))
 
-	## A statement that the program completes when it runs (05 §3.8, §4.7):
+	## A statement that the program completes when it runs:
 	## `table.dynamic()`, `query.dynamic()` or `selected.dynamic()`, evaluated
 	## while the compiler runs, then `filter`, `order`, `limit` and `offset`,
 	## then `ready()` or `ready_paged()`, which render it for the dialect of
@@ -1466,20 +1462,20 @@ Sql :: {}.{
 		ready : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), List(row)) where [d.Sql.Dialect, row.Sql.Readable]
 		ready = |dy| Prepared.(dyn_ready(Box.box(dy)))
 
-		## A page and its total (05 §3.10, 03 Q7): the statement and
+		## A page and its total: the statement and
 		## `SELECT COUNT(*)` over it without its `ORDER BY`, `LIMIT` and
 		## `OFFSET`, sharing one input list.
 		ready_paged : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), Sql.Page(row)) where [d.Sql.Dialect, row.Sql.Readable]
 		ready_paged = |dy| Prepared.(dyn_ready_paged(Box.box(dy)))
 
-		## The first row, or `NotFound` when there is none, as `Query.ready_one`
-		## (03 R230): `LIMIT 1` (a placeholder) unless the statement has a
+		## The first row, or `NotFound` when there is none, as `Query.ready_one`:
+		## `LIMIT 1` (a placeholder) unless the statement has a
 		## limit of its own.
 		ready_one : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), Try(row, [NotFound])) where [d.Sql.Dialect, row.Sql.Readable]
 		ready_one = |dy| Prepared.(dyn_ready_one(Box.box(dy)))
 
 		## The one row, `NotFound` when there is none, or `MoreThanOne`, as
-		## `Query.ready_single` (03 R297): `LIMIT 2` (a placeholder) unless the
+		## `Query.ready_single`: `LIMIT 2` (a placeholder) unless the
 		## statement has a limit of its own.
 		ready_single : Sql.Dynamic(Sql.Db(d, c), row) -> Sql.Prepared(Sql.Db(d, c), Try(row, [NotFound, MoreThanOne])) where [d.Sql.Dialect, row.Sql.Readable]
 		ready_single = |dy| Prepared.(dyn_ready_single(Box.box(dy)))
@@ -1503,7 +1499,7 @@ Sql :: {}.{
 	## the plugin transforms, null lowering and the renderer of the dialect that
 	## `db` names, and keeps the finished steps, their slot plans and `read`, the
 	## decoder. A render error is kept as `Unsupported`, so the value is total;
-	## inside a bound chain (Phase 2) the translator reports it at compile time.
+	## inside a bound chain the translator reports it at compile time.
 	##
 	## Called directly, it is the escape hatch for a statement the builders cannot
 	## express, and the way the package's tests render hand-built ASTs. Its
@@ -1519,7 +1515,7 @@ Sql :: {}.{
 		Prepared.(Code.Bound.of(Box.box(payload)))
 	}
 
-	## The escape hatch (05 §2.2, §3.13): SQL text that you write, with its
+	## The escape hatch: SQL text that you write, with its
 	## values bound as parameters, and a typed result. The name `Unchecked`
 	## shows at each place that uses it, so a reviewer sees where no type
 	## checks the text.
@@ -1569,8 +1565,8 @@ Sql :: {}.{
 		## error when the statement runs. Before any row is read, two columns
 		## of one name are a `Decode` error; when the driver gives the reply's
 		## columns (the PostgreSQL drivers; a driver of DuckDB, MySQL or SQL
-		## Server can, 03 R421), so are a field with no column and a column
-		## whose type the field cannot read, also when there are no rows (03 R302).
+		## Server can), so are a field with no column and a column
+		## whose type the field cannot read, also when there are no rows.
 		query : Sql.Unchecked.Raw -> Sql.Prepared(Sql.Db(d, c), List(row)) where [d.Sql.Dialect, row.Sql.Readable]
 		query = |raw| {
 			D : d
@@ -1581,9 +1577,9 @@ Sql :: {}.{
 			Prepared.(Code.Bound.of(Box.box(Ok({ steps: [x.step], pre: x.pre, read: read_unchecked, nullable: Decode.nullable_columns(ty), atomic: Bool.False, batches: [] }))))
 		}
 
-		## Rows read as they come (03 R301): the column names in order, and
+		## Rows read as they come: the column names in order, and
 		## each row's cells by name. `columns` is the reply's columns when the
-		## driver gives them (PostgreSQL; 03 R421), else the names of the first row
+		## driver gives them (PostgreSQL), else the names of the first row
 		## (none for a reply with no rows).
 		Rows : { columns : List(Str), rows : List(Dialect.Row) }
 
@@ -1658,7 +1654,7 @@ Sql :: {}.{
 		## transaction unless the text has its own `BEGIN` and `COMMIT`. A
 		## driver whose connection has no `script!` gives `Unsupported`. On
 		## the other engines the driver's `script!` sends the text, and the
-		## engine's rules apply (03 R418, R419): SQLite and DuckDB keep the
+		## engine's rules apply: SQLite and DuckDB keep the
 		## statements before a failure, MySQL commits each DDL statement, and
 		## SQL Server runs it as one batch (no `GO`).
 		##
@@ -1708,7 +1704,7 @@ Sql :: {}.{
 	}
 
 	## A query as a derived table: `SELECT .. FROM (<query>) AS "t1"`. The
-	## query's aliases are renumbered so that none is reused (05 §5.6).
+	## query's aliases are renumbered so that none is reused.
 	from_query : Sql.Selected(db, a) -> Sql.Query(db, a)
 	from_query = |inner| {
 		proxy : Code.Proxy(a)
@@ -1751,7 +1747,7 @@ Sql :: {}.{
 	}
 
 	## CTEs being declared. Offers more CTEs (`and_cte`) and the main query
-	## (`then_from`). (05 §3.5 names them `with_cte` and `from`; a method of a
+	## (`then_from`). (The natural names `with_cte` and `from` are not used: a method of a
 	## type inside `Sql` cannot share a name with an item of `Sql`.)
 	With(db) :: { ctes : List(Ast.Cte), next : U64, err : List(Str), cfg : Try(Sql.Config, [None]) }.{
 		and_cte : Sql.With(db), Sql.Table(db, a), Sql.Selected(db, a) -> Sql.With(db)
@@ -1793,7 +1789,7 @@ Sql :: {}.{
 		filter = |Query.(b), code| Query.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [b.ev])))
 
 		## `WHERE`, with the `Sql.Scope` of this query: what a table's `rows(s)`
-		## (a subquery) and a plugin function inside the lambda need (03 R6).
+		## (a subquery) and a plugin function inside the lambda need.
 		filter_with : Sql.Query(db, row), Code.Binds(Code((Sql.Scope(db), row -> Bool)), Bind.Format) -> Sql.Query(db, row)
 		filter_with = |Query.(b), code| Query.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev])))
 
@@ -1816,7 +1812,7 @@ Sql :: {}.{
 		}
 
 		## `RIGHT JOIN .. ON`: the rows so far may be absent. Needs `right_join`
-		## (SQLite 3.39 and newer, 05 §3.2).
+		## (SQLite 3.39 and newer).
 		right_join : Sql.Query(Sql.Db(d, { right_join : {}, ..c }), row), Sql.Table(Sql.Db(d, { right_join : {}, ..c }), b), Code.Binds(Code((row, b -> Bool)), Bind.Format) -> Sql.Query(Sql.Db(d, { right_join : {}, ..c }), (Try(row, [Null]), b))
 		right_join = |Query.(q), tbl, code| {
 			proxy : Code.Proxy(b)
@@ -1857,14 +1853,14 @@ Sql :: {}.{
 		select = |Query.(b), code| Selected.(adopt(b, Translate.lowered(code, env_for(b.cfg), [b.ev])))
 
 		## The projection, with the `Sql.Scope` of this query, for subqueries
-		## (`rows(s)`) in the output (03 R6).
+		## (`rows(s)`) in the output.
 		select_with : Sql.Query(db, row), Code.Binds(Code((Sql.Scope(db), row -> out)), Bind.Format) -> Sql.Selected(db, out)
 		select_with = |Query.(b), code| Selected.(adopt(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev])))
 
 		## A projection with window functions: only here is the `Win` witness,
-		## so a window function anywhere else is a type error (05 §4.5). The
+		## so a window function anywhere else is a type error. The
 		## lambda also gets the `Sql.Scope` of this query, for subqueries
-		## (`rows(s)`) next to the window functions (03 R7):
+		## (`rows(s)`) next to the window functions:
 		## `select_w(|w, s, p| { r: Sql.rank(w, ..), n: teams.rows(s).len() })`.
 		select_w : Sql.Query(db, row), Code((Sql.Win(row), Sql.Scope(db), row -> out)) -> Sql.Selected(db, out)
 		select_w = |Query.(b), code| Selected.(adopt(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, Translate.witness, b.ev])))
@@ -1885,12 +1881,12 @@ Sql :: {}.{
 		totals = |Query.(b), code| Selected.({ ..adopt(b, Translate.lowered(code, env_for(b.cfg), [Translate.group(b.ev)])), grouped: Bool.True })
 
 		## `ORDER BY`. A key that may be absent puts its absent rows first when
-		## ascending and last when descending, on every dialect (03 R3).
+		## ascending and last when descending, on every dialect.
 		order_by : Sql.Query(db, row), Code(row -> k), [Asc, Desc] -> Sql.Query(db, row)
 		order_by = |Query.(b), code, direction| Query.(add_order(b, Translate.lowered(code, env_for(b.cfg), [b.ev]), direction, ByDirection))
 
 		## `ORDER BY .. NULLS FIRST` or `NULLS LAST`: where a key's absent rows go,
-		## said explicitly (03 R3). `order_by(k, Asc)` is
+		## said explicitly. `order_by(k, Asc)` is
 		## `order_by_nulls(k, Asc, NullsFirst)`, and `Desc` is `NullsLast`.
 		order_by_nulls : Sql.Query(db, row), Code(row -> k), [Asc, Desc], [NullsFirst, NullsLast] -> Sql.Query(db, row)
 		order_by_nulls = |Query.(b), code, direction, nulls| Query.(add_order(b, Translate.lowered(code, env_for(b.cfg), [b.ev]), direction, explicit(nulls)))
@@ -1951,7 +1947,7 @@ Sql :: {}.{
 		## the query has a limit of its own, which it keeps. More rows than one
 		## are not an error: the first one in the query's order is the result,
 		## so a filter on a unique key gives the row of that key, and
-		## `order_by(..).ready_one()` gives the top row (03 R230).
+		## `order_by(..).ready_one()` gives the top row.
 		ready_one : Sql.Query(db, row) -> Sql.Prepared(db, Try(row, [NotFound])) where [row.Sql.Readable]
 		ready_one = |Query.(b)| {
 			proxy : Code.Proxy(row)
@@ -1965,7 +1961,7 @@ Sql :: {}.{
 		## the chain has a `limit` of its own, so the engine stops at the second
 		## row. For a lookup that must find at most one row (a key you believe
 		## unique, a join that must not repeat a row); `ready_one` is the first
-		## row of any number (03 R297).
+		## row of any number.
 		ready_single : Sql.Query(db, row) -> Sql.Prepared(db, Try(row, [NotFound, MoreThanOne])) where [row.Sql.Readable]
 		ready_single = |Query.(b)| {
 			proxy : Code.Proxy(row)
@@ -1974,7 +1970,7 @@ Sql :: {}.{
 			ready_of(b.cfg, body_of(two_only(b), ty), Decode.nullable_columns(ty), read_single)
 		}
 
-		## A page and its total (05 §3.10, 03 Q7): two statements rendered while
+		## A page and its total: two statements rendered while
 		## the compiler runs, the query and `SELECT COUNT(*)` over the query
 		## without its `ORDER BY`, `LIMIT` and `OFFSET`, sharing one input list.
 		ready_paged : Sql.Query(db, row) -> Sql.Prepared(db, Sql.Page(row)) where [row.Sql.Readable]
@@ -1985,9 +1981,9 @@ Sql :: {}.{
 			paged_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_paged)
 		}
 
-		## A condition over this query's rows as a value (05 §3.8): the query
+		## A condition over this query's rows as a value: the query
 		## (a join, say) is written again in each clause, so the clause's
-		## columns are those of the `Dynamic` it filters (03 Q3).
+		## columns are those of the `Dynamic` it filters.
 		clause : Sql.Query(db, row), Code.Binds(Code(row -> Bool), Bind.Format) -> Sql.Clause(db, row)
 		clause = |Query.(b), code| {
 			proxy : Code.Proxy(row)
@@ -1995,7 +1991,7 @@ Sql :: {}.{
 			clause_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]))
 		}
 
-		## A condition as a value, with the `Sql.Scope` of this query (03 R6).
+		## A condition as a value, with the `Sql.Scope` of this query.
 		clause_with : Sql.Query(db, row), Code.Binds(Code((Sql.Scope(db), row -> Bool)), Bind.Format) -> Sql.Clause(db, row)
 		clause_with = |Query.(b), code| {
 			proxy : Code.Proxy(row)
@@ -2012,7 +2008,7 @@ Sql :: {}.{
 			order_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]), ByDirection)
 		}
 
-		## A sort key with its absent rows placed explicitly (03 R3).
+		## A sort key with its absent rows placed explicitly.
 		order_nulls : Sql.Query(db, row), Code(row -> k), [NullsFirst, NullsLast] -> Sql.Order(db, row)
 		order_nulls = |Query.(b), code, nulls| {
 			proxy : Code.Proxy(row)
@@ -2020,8 +2016,8 @@ Sql :: {}.{
 			order_built(b, Code.ty_of(proxy), Translate.lowered(code, env_for(b.cfg), [b.ev]), explicit(nulls))
 		}
 
-		## This query as a statement that the program completes when it runs
-		## (05 §3.8, §4.7). The query is evaluated while the compiler runs.
+		## This query as a statement that the program completes when it runs.
+		## The query is evaluated while the compiler runs.
 		dynamic : Sql.Query(db, row) -> Sql.Dynamic(db, row)
 		dynamic = |Query.(b)| {
 			proxy : Code.Proxy(row)
@@ -2050,7 +2046,7 @@ Sql :: {}.{
 		filter : Sql.Selected(db, out), Code.Binds(Code(out -> Bool), Bind.Format) -> Sql.Selected(db, out)
 		filter = |Selected.(b), code| Selected.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [b.ev])))
 
-		## A filter over the result, with the `Sql.Scope` of this query (03 R6).
+		## A filter over the result, with the `Sql.Scope` of this query.
 		filter_with : Sql.Selected(db, out), Code.Binds(Code((Sql.Scope(db), out -> Bool)), Bind.Format) -> Sql.Selected(db, out)
 		filter_with = |Selected.(b), code| Selected.(add_filter(b, Translate.lowered(code, env_for(b.cfg), [Translate.witness, b.ev])))
 
@@ -2072,7 +2068,7 @@ Sql :: {}.{
 
 		## `SELECT DISTINCT ON (key)`: one row for each value of `key`, a field
 		## of the result or a record or tuple of them; absent values are one
-		## key. Needs `distinct_on` (PostgreSQL, DuckDB; 03 R191). The `ORDER
+		## key. Needs `distinct_on` (PostgreSQL, DuckDB). The `ORDER
 		## BY` starts with `key` in `direction`, before every other sort key, as
 		## PostgreSQL requires; an `order_by` after it picks the row each key
 		## keeps: `.distinct_on(|r| r.author, Asc).order_by(|r| r.at, Desc)`
@@ -2116,8 +2112,7 @@ Sql :: {}.{
 			ready_of(b.cfg, body_of(b, ty), Decode.nullable_columns(ty), read_list)
 		}
 
-		## The first row, or `NotFound` when there is none, as `Query.ready_one`
-		## (03 R230).
+		## The first row, or `NotFound` when there is none, as `Query.ready_one`.
 		ready_one : Sql.Selected(db, out) -> Sql.Prepared(db, Try(out, [NotFound])) where [out.Sql.Readable]
 		ready_one = |Selected.(b)| {
 			proxy : Code.Proxy(out)
@@ -2127,7 +2122,7 @@ Sql :: {}.{
 		}
 
 		## The one row, `NotFound` when there is none, or `MoreThanOne`, as
-		## `Query.ready_single` (03 R297).
+		## `Query.ready_single`.
 		ready_single : Sql.Selected(db, out) -> Sql.Prepared(db, Try(out, [NotFound, MoreThanOne])) where [out.Sql.Readable]
 		ready_single = |Selected.(b)| {
 			proxy : Code.Proxy(out)
@@ -2141,7 +2136,7 @@ Sql :: {}.{
 		## is absent). Only after `totals`: after `aggregate` or `select`, or
 		## with a `filter` (`HAVING`), `limit` or `offset` after `totals`, the
 		## read can give no row or several, and the build stops; use
-		## `ready_one` or `ready` there (03 R232).
+		## `ready_one` or `ready` there.
 		ready_value : Sql.Selected(db, out) -> Sql.Prepared(db, out) where [out.Sql.Readable]
 		ready_value = |Selected.(b)| {
 			proxy : Code.Proxy(out)
@@ -2150,7 +2145,7 @@ Sql :: {}.{
 			ready_of(b.cfg, body_of(one_total(b), ty), Decode.nullable_columns(ty), read_value)
 		}
 
-		## A page and its total (05 §3.10, 03 Q7).
+		## A page and its total.
 		ready_paged : Sql.Selected(db, out) -> Sql.Prepared(db, Sql.Page(out)) where [out.Sql.Readable]
 		ready_paged = |Selected.(b)| {
 			proxy : Code.Proxy(out)
@@ -2193,7 +2188,7 @@ Sql :: {}.{
 		}
 	}
 
-	## A set operation (05 §3.6). Both arms have one record type, so the output
+	## A set operation. Both arms have one record type, so the output
 	## columns line up by name. Offers more set operations, `order_by` over the
 	## output columns, `limit`, `offset` and `ready`.
 	Compound(db, out) :: { cfg : Sql.Config, body : Try(Ast.Compound, Str), next : U64 }.{
@@ -2227,7 +2222,7 @@ Sql :: {}.{
 			nest_compound(c, Except, s, Code.ty_of(proxy))
 		}
 
-		## `ORDER BY` an output column (05 §5.5: names only).
+		## `ORDER BY` an output column (names only).
 		order_by : Sql.Compound(db, out), Code(out -> k), [Asc, Desc] -> Sql.Compound(db, out)
 		order_by = |Compound.(c), code, direction| {
 			proxy : Code.Proxy(out)
@@ -2257,8 +2252,7 @@ Sql :: {}.{
 			ready_of(c.cfg, c.body.map_ok(|x| Compound(x)), Decode.nullable_columns(Code.ty_of(proxy)), read_list)
 		}
 
-		## The first row, or `NotFound` when there is none, as `Query.ready_one`
-		## (03 R230).
+		## The first row, or `NotFound` when there is none, as `Query.ready_one`.
 		ready_one : Sql.Compound(db, out) -> Sql.Prepared(db, Try(out, [NotFound])) where [out.Sql.Readable]
 		ready_one = |Compound.(c)| {
 			proxy : Code.Proxy(out)
@@ -2267,7 +2261,7 @@ Sql :: {}.{
 		}
 
 		## The one row, `NotFound` when there is none, or `MoreThanOne`, as
-		## `Query.ready_single` (03 R297).
+		## `Query.ready_single`.
 		ready_single : Sql.Compound(db, out) -> Sql.Prepared(db, Try(out, [NotFound, MoreThanOne])) where [out.Sql.Readable]
 		ready_single = |Compound.(c)| {
 			proxy : Code.Proxy(out)
@@ -2275,7 +2269,7 @@ Sql :: {}.{
 			ready_of(c.cfg, c.body.map_ok(|x| Compound(two_of_compound(x))), Decode.nullable_columns(Code.ty_of(proxy)), read_single)
 		}
 
-		## A page and its total (05 §3.10, 03 Q7).
+		## A page and its total.
 		ready_paged : Sql.Compound(db, out) -> Sql.Prepared(db, Sql.Page(out)) where [out.Sql.Readable]
 		ready_paged = |Compound.(c)| {
 			proxy : Code.Proxy(out)
@@ -2304,7 +2298,7 @@ Sql :: {}.{
 		}
 
 		## The first row, locked, or `NotFound` when there is none, as
-		## `Query.ready_one` (03 R230).
+		## `Query.ready_one`.
 		ready_one : Sql.Locked(db, row) -> Sql.Prepared(db, Try(row, [NotFound])) where [row.Sql.Readable]
 		ready_one = |Locked.(b)| {
 			proxy : Code.Proxy(row)
@@ -2314,7 +2308,7 @@ Sql :: {}.{
 		}
 
 		## The one row, locked, `NotFound` when there is none, or
-		## `MoreThanOne`, as `Query.ready_single` (03 R297).
+		## `MoreThanOne`, as `Query.ready_single`.
 		ready_single : Sql.Locked(db, row) -> Sql.Prepared(db, Try(row, [NotFound, MoreThanOne])) where [row.Sql.Readable]
 		ready_single = |Locked.(b)| {
 			proxy : Code.Proxy(row)
@@ -2334,7 +2328,7 @@ Sql :: {}.{
 
 	## A row into the table: `INSERT .. VALUES`. The row is the table's whole
 	## row, its key too: for a table with no generated key, and for a composite
-	## key (25 §5, 03 R504); a row whose key `id` the database makes is
+	## key; a row whose key `id` the database makes is
 	## `insert_new`. A captured record binds each field; a `?:` field it
 	## leaves out gets the column's default (`DEFAULT`, or the column left out
 	## on SQLite).
@@ -2346,8 +2340,8 @@ Sql :: {}.{
 		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, Code.ty_of(proxy), Bool.False))
 	}
 
-	## A row whose key `id` the database makes: the table's row less `id`
-	## (25 §3.1, 03 R502). `Sql.insert_new(orders, { customer: c, qty: 2 })`;
+	## A row whose key `id` the database makes: the table's row less `id`.
+	## `Sql.insert_new(orders, { customer: c, qty: 2 })`;
 	## `.returning_one(|o| o.id)` gives the new key. A table with no field
 	## `id` is a type error here: use `insert`, or a target of `without`.
 	insert_new : Sql.Table(Sql.Db(d, c), { id : k, ..new }), Code.Binds(Code(new), Bind.Format) -> Sql.Insert(Sql.Db(d, c), { id : k, ..new }) where [d.Sql.Dialect]
@@ -2387,7 +2381,7 @@ Sql :: {}.{
 
 	## `UPDATE .. SET .. WHERE`: the rows for which `test` holds become what
 	## `patch` returns. A patch is `row -> row`, written as a record update
-	## (`|u| { ..u, name: n }`); only the fields it changes are written (05 §3.7).
+	## (`|u| { ..u, name: n }`); only the fields it changes are written.
 	update : Sql.Table(Sql.Db(d, c), row), Code.Binds(Code(row -> Bool), Bind.Format), Code.Binds(Code(row -> row), Bind.Format) -> Sql.Update(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	update = |tbl, test, patch| {
 		D : d
@@ -2449,7 +2443,7 @@ Sql :: {}.{
 
 	## A joined delete: the rows of the table for which some row of `other`
 	## makes `test` hold. It renders `DELETE .. WHERE EXISTS (..)` on every
-	## dialect (05 §5.5).
+	## dialect.
 	delete_using : Sql.Table(Sql.Db(d, c), row), Sql.Table(Sql.Db(d, c), other), Code.Binds(Code((row, other -> Bool)), Bind.Format) -> Sql.Delete(Sql.Db(d, c), row) where [d.Sql.Dialect]
 	delete_using = |tbl, other, test| {
 		D : d
@@ -2476,7 +2470,7 @@ Sql :: {}.{
 		## or tuple of columns, with a unique index) is taken becomes what
 		## `patch` returns. `patch` reads the row there (`old`) and the row the
 		## insert proposed (`new`, SQL's `excluded`); only changed fields are written.
-		## Needs `on_conflict` (MySQL has no upsert with a conflict target, 03 R122).
+		## Needs `on_conflict` (MySQL has no upsert with a conflict target).
 		on_conflict : Sql.Insert(Sql.Db(d, { on_conflict : {}, ..c }), row), Code(row -> k), Code.Binds(Code((row, row -> row)), Bind.Format) -> Sql.Insert(Sql.Db(d, { on_conflict : {}, ..c }), row)
 		on_conflict = |Insert.(w), key, patch| {
 			proxy : Code.Proxy(row)
@@ -2498,7 +2492,7 @@ Sql :: {}.{
 			Insert.(with_conflict(w, target, Ok(Nothing)))
 		}
 
-		## MySQL's `ON DUPLICATE KEY UPDATE` (03 R122): a row that a unique
+		## MySQL's `ON DUPLICATE KEY UPDATE`: a row that a unique
 		## key of the table (any of them, not one named key) refuses becomes
 		## what `patch` returns. `patch` reads the row there (`old`) and the
 		## row the insert proposed (`new`); only changed fields are written.
@@ -2526,7 +2520,7 @@ Sql :: {}.{
 		## `Prepared(db, I64)`). Needs `returning`. The build stops when the
 		## insert can write another number of rows than one: `insert_many`
 		## of a list the program has when it runs, `insert_from`, or
-		## `on_conflict_ignore` (03 R231).
+		## `on_conflict_ignore`.
 		returning_one : Sql.Insert(Sql.Db(d, { returning : {}, ..c }), row), Code(row -> out) -> Sql.ReturningOne(Sql.Db(d, { returning : {}, ..c }), out)
 		returning_one = |Insert.(w), code| {
 			proxy : Code.Proxy(out)
@@ -2572,7 +2566,7 @@ Sql :: {}.{
 	}
 
 	## A write with `RETURNING`. Offers `ready`: the rows, in the order the
-	## engine returns them (an insert's: input order, 12 F-5.4).
+	## engine returns them (an insert's: input order).
 	Returning(db, out) :: Sql.Write.{
 		ready : Sql.Returning(db, out) -> Sql.Prepared(db, List(out)) where [out.Sql.Readable]
 		ready = |Returning.(w)| {
@@ -2583,7 +2577,7 @@ Sql :: {}.{
 	}
 
 	## An insert of one row with `RETURNING` (`returning_one`). Offers
-	## `ready`: the one written row, with no list (03 R231).
+	## `ready`: the one written row, with no list.
 	ReturningOne(db, out) :: Sql.Write.{
 		ready : Sql.ReturningOne(db, out) -> Sql.Prepared(db, out) where [out.Sql.Readable]
 		ready = |ReturningOne.(w)| {
@@ -2631,13 +2625,12 @@ Sql :: {}.{
 	cut : List(Code.PrimId)
 	cut = [Code.prim(Sql.null), Code.prim(Sql.max_of), Code.prim(Sql.min_of), Code.prim(Sql.avg_of), Code.prim(Sql.count_distinct)]
 
-	## Window functions (05 §3.4). Only `select_w` supplies the `Win` witness.
+	## Window functions. Only `select_w` supplies the `Win` witness.
 	Win(row) :: {}
 
 	## The witness of a query's database inside a lambda: `filter_with` and
 	## `select_with` give it, and `Table.rows` needs it, so a subquery reads a
-	## table of the outer query's database only (03 R6; 05 §4.5 also gives it
-	## to plugin functions). No value of it exists outside reified code.
+	## table of the outer query's database only. No value of it exists outside reified code.
 	Scope(db) :: {}
 
 	## The database clock, in UTC: `filter_with(|s, e| e.at <= Sql.now(s))`.
@@ -2650,7 +2643,7 @@ Sql :: {}.{
 	now : Sql.Scope(db) -> Sql.Timestamp
 
 	## A window: `Sql.over(w).partition(p.author).order_desc(p.score)`. A key
-	## that may be absent is placed as `order_by` places it (03 R3);
+	## that may be absent is placed as `order_by` places it;
 	## `order_asc_nulls(k, NullsLast)` and `order_desc_nulls(k, NullsFirst)`
 	## say where explicitly.
 	Over :: {}.{
@@ -2769,7 +2762,7 @@ Sql :: {}.{
 		},
 	]
 
-	## Opens a connection of database type `db` from a driver (05 §11): it takes
+	## Opens a connection of database type `db` from a driver: it takes
 	## a connection from the driver, then runs the dialect's session statements
 	## (`PRAGMA foreign_keys = ON` on SQLite, `SET TimeZone = 'UTC'` on
 	## PostgreSQL), then each plugin's `on_connect`.
@@ -2785,17 +2778,17 @@ Sql :: {}.{
 		}
 	}
 
-	## A connection to a database of type `db` (05 §3.9, §11): a statement of
+	## A connection to a database of type `db`: a statement of
 	## another database is a type error at `run!`. It holds the values that
-	## plugins' transforms ask for (`with_extra`, 05 §7.5).
-	## `sleep!` is the driver's wait between the attempts of a transaction
-	## (03 R44); none when the driver has no `sleep!`.
+	## plugins' transforms ask for (`with_extra`).
+	## `sleep!` is the driver's wait between the attempts of a transaction;
+	## none when the driver has no `sleep!`.
 	Conn(db) :: ConnState.{
 
 		## Runs a statement of the same database and decodes its result: binds
 		## each step's placeholders, runs the steps in order (in one
 		## transaction when the statement is `atomic()`), and reads the replies.
-		## Its error is tagged `Db(..)`, as `tx.run!`'s is (03 R488), so `?`
+		## Its error is tagged `Db(..)`, as `tx.run!`'s is, so `?`
 		## merges it with the other errors of `main!` or a handler:
 		## `rows = conn.run!(q)?`; match it as `Err(Db(Server(Unique(u))))`,
 		## or `Err(Db(e)) => Sql.error_text(e)`.
@@ -2811,8 +2804,8 @@ Sql :: {}.{
 			}
 		}
 
-		## The connection with the value a transform asks for under `name`
-		## (05 §7.5). A plugin wraps it in a typed function, so application
+		## The connection with the value a transform asks for under `name`.
+		## A plugin wraps it in a typed function, so application
 		## code does not spell the name: `Tenancy.scoped(conn, tenant_id)`.
 		with_extra : Conn(db), Str, Dialect.Param -> Conn(db)
 		with_extra = |Conn.(c), name, value| Conn.({ ..c, extras: c.extras.drop_if(|x| x.name == name).append({ name, value }) })
@@ -2834,7 +2827,7 @@ Sql :: {}.{
 		## without named statements (`prepare!` and `execute_named!`) returns the
 		## connection unchanged, and the statements run as before. The steps of
 		## an `atomic()` payload or of a sequence of reads go in one flight
-		## (`run_all!`), unnamed. Only on `Conn` (03 R303).
+		## (`run_all!`), unnamed. Only on `Conn`.
 		##
 		## ```roc
 		## conn2 = conn.prepare!(by_id(0))?
@@ -2857,7 +2850,7 @@ Sql :: {}.{
 		close! = |Conn.(c)| (c.connection.release!)({})
 
 		## Runs `body!` in one transaction, with application logic between its
-		## statements (05 §3.9, §6.3): `BEGIN` in the mode `options` asks for,
+		## statements: `BEGIN` in the mode `options` asks for,
 		## the body, then `COMMIT`. The body receives a `Tx`, a different type
 		## from `Conn` (03 U8): it runs statements with `tx.run!`, and can nest
 		## `tx.savepoint!`, but cannot start another transaction.
@@ -2873,14 +2866,13 @@ Sql :: {}.{
 		##   body should do database work only.
 		## - A `COMMIT` that the server answers with `ROLLBACK` (PostgreSQL,
 		##   after a statement of the body failed and the body went on) is
-		##   `Err(Db(RolledBack))`, the same tag as for `atomic()` (03 R43). It
+		##   `Err(Db(RolledBack))`, the same tag as for `atomic()`. It
 		##   is not retried.
 		## - PostgreSQL aborts the transaction when a statement fails; SQLite
 		##   does not. Let any error end the body, or recover in a
 		##   `tx.savepoint!`, which behaves the same on both.
 		## - A `Conn` captured by the body is not part of the transaction. A
-		##   driver that can tell returns `Busy(InTransaction)` for it (14
-		##   F-7.1).
+		##   driver that can tell returns `Busy(InTransaction)` for it.
 		##
 		## ```roc
 		## conn.transaction!(
@@ -2950,7 +2942,7 @@ Sql :: {}.{
 		}
 
 		## Applies the migration files that the database does not have, in
-		## the order of the list (05 §9.4). The first transaction makes the
+		## the order of the list. The first transaction makes the
 		## history table `_reify_sql_migration` (`IF NOT EXISTS`) and reads
 		## it. Each section of a file is one transaction (`conn.transaction!`,
 		## so a busy or serialisation failure runs it again) that takes the
@@ -2959,7 +2951,7 @@ Sql :: {}.{
 		## the section's statements: a crash between sections goes on at the
 		## next one, and a second runner skips what the first did.
 		##
-		## A SQLite rebuild section (05 §9.5) turns foreign keys off before
+		## A SQLite rebuild section turns foreign keys off before
 		## its transaction and on after it, on every path; inside, it saves
 		## the table's indexes and triggers, runs its statements, drops the
 		## old table, renames the new one, makes the indexes and triggers
@@ -2977,7 +2969,7 @@ Sql :: {}.{
 		migrate! = |conn, migrations| migrate_files!(conn, migrations).map_err(|e| Db(e))
 
 		## Records the migration file as applied, and runs none of its
-		## statements (03 R306): for a database that already has what the file
+		## statements: for a database that already has what the file
 		## makes, such as the first plan of a schema that `MigrateCli import`
 		## read from it. Check first that the database is the schema
 		## (`verify!`). It makes the history table when there is none and
@@ -2987,7 +2979,7 @@ Sql :: {}.{
 		adopt! : Conn(db), Sql.Migration => Try({}, [Db(Sql.Error)])
 		adopt! = |conn, file| adopt_file!(conn, file).map_err(|e| Db(e))
 
-		## The differences between a schema and the live database (05 §9.6):
+		## The differences between a schema and the live database:
 		## missing and extra tables, columns and indexes, a column whose type
 		## or nullability differs, primary, unique and foreign keys, SQLite's
 		## `STRICT`, column defaults and `CHECK`s. It reads the catalog
@@ -2996,14 +2988,14 @@ Sql :: {}.{
 		## `information_schema` or `sys` on the others). Defaults and checks
 		## are compared in a canonical form, since each engine stores them
 		## rewritten; a text it cannot read is `NotCompared`, which
-		## `Sql.kept_drift` keeps apart from the drift (03 R220 to R222). A
+		## `Sql.kept_drift` keeps apart from the drift. A
 		## column or table that a `KeepData` file kept is reported as extra.
 		## For CI after the files are applied, and as a start-up check.
 		verify! : Conn(db), List(Sql.Defined(db)) => Try(List(Sql.Drift), [Db(Sql.Error)])
 		verify! = |Conn.(c), defs| verify_defs!(c, defs).map_err(|e| Db(e))
 	}
 
-	## The options of `conn.transaction!` (05 §6.3). Every field has a
+	## The options of `conn.transaction!`. Every field has a
 	## default, so `{}` is a transaction with up to 3 retries, the server's
 	## isolation level, `BEGIN IMMEDIATE` on SQLite, and writes allowed.
 	##
@@ -3022,7 +3014,7 @@ Sql :: {}.{
 		read_only : Bool ?? Bool.False,
 	}
 
-	## A connection inside a transaction of `conn.transaction!` (05 §6.3, 03
+	## A connection inside a transaction of `conn.transaction!` (03
 	## U8): a different type from `Conn`, so a function can say that it must
 	## run in a transaction (`Sql.Tx(db)`), and a transaction cannot be
 	## started on it (only `savepoint!` nests).
@@ -3037,7 +3029,7 @@ Sql :: {}.{
 
 		## Which attempt of the transaction this is: 1, then 2 after the first
 		## retry, and so on. For logs, and for a body that must know that it
-		## runs again (05 §6.3: a retry runs the whole body).
+		## runs again (a retry runs the whole body).
 		attempt : Tx(db) -> U64
 		attempt = |Tx.(t)| t.attempt
 
@@ -3047,8 +3039,7 @@ Sql :: {}.{
 		## passes it on as it is: `rows = tx.run!(q)?`. A statement that is all
 		## or nothing by itself (`atomic()`, or an insert split into several
 		## statements) runs inside a savepoint, so it stays all or nothing when
-		## the body goes on after its failure; no second `BEGIN` is sent (14
-		## F-7.5).
+		## the body goes on after its failure; no second `BEGIN` is sent.
 		run! : Tx(db), Sql.Prepared(db, out) => Try(out, [Db(Sql.Error)])
 		run! = |Tx.(t), Prepared.(b)| match Box.unbox(b.value()) {
 			Err(e) => Err(Db(e))
@@ -3064,7 +3055,7 @@ Sql :: {}.{
 		## body's statements and, on PostgreSQL, makes the transaction usable
 		## again; the error is the result, and the transaction goes on.
 		## Savepoints nest; each level has its own name (`sp_1`, `sp_2`, ..).
-		## Needs `savepoints` (DuckDB has none, 03 R119).
+		## Needs `savepoints` (DuckDB has none).
 		# Generic over the body: the statements are the non-generic `sp_open!`,
 		# `sp_release!` and `sp_undo!` (13 F-6.11).
 		savepoint! : Tx(Sql.Db(d, { savepoints : {}, ..c })), (Tx(Sql.Db(d, { savepoints : {}, ..c })) => Try(a, [Db(Sql.Error), App(e)])) => Try(a, [Db(Sql.Error), App(e)])
@@ -3086,19 +3077,19 @@ Sql :: {}.{
 			}
 		}
 
-		## The transaction with the value a transform asks for under `name`
-		## (05 §7.5), as `Conn.with_extra`. The transaction starts with the
+		## The transaction with the value a transform asks for under `name`,
+		## as `Conn.with_extra`. The transaction starts with the
 		## connection's values.
 		with_extra : Tx(db), Str, Dialect.Param -> Tx(db)
 		with_extra = |Tx.(t), name, value| Tx.({ ..t, extras: t.extras.drop_if(|x| x.name == name).append({ name, value }) })
 	}
 
-	## One error type for every phase (05 §10.1). Every function that can
-	## fail with it returns it tagged, `Try(a, [Db(Sql.Error)])` (03 R488):
+	## One error type for every phase. Every function that can
+	## fail with it returns it tagged, `Try(a, [Db(Sql.Error)])`:
 	## `connect!`, `run!`, `transaction!`, `migrate!`, `plan`, `to_sql` and
 	## the others. So `?` merges it with an app's own errors, and a match
 	## reads `Err(Db(Server(Unique(u))))` or `Err(Db(e)) => Sql.error_text(e)`.
-	## A plain tag union (03 R495): it has no methods; its text is
+	## A plain tag union: it has no methods; its text is
 	## `Sql.error_text(e)`, and what the server said is `s.info()` on the
 	## `s` of `Server(s)` (`Dialect.ServerError.info`).
 	Error : [
@@ -3125,7 +3116,7 @@ Sql :: {}.{
 	]
 
 	## The error as text for a log or a message to a developer, one fact
-	## per line (03 R496). A server error's first line names its class and
+	## per line. A server error's first line names its class and
 	## its key, then one line per field that the server gave (`detail`,
 	## `hint`, `position`, `context`, `table`, `column`, `data_type`,
 	## `constraint`; a name that the first line has is not repeated):
@@ -3187,9 +3178,9 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	code_primitives = Sql.cut
 
 	## The table's generated key: `GENERATED BY DEFAULT AS IDENTITY` on
-	## PostgreSQL, `INTEGER PRIMARY KEY` on SQLite (05 §5.5). It is the
+	## PostgreSQL, `INTEGER PRIMARY KEY` on SQLite. It is the
 	## primary key; `Sql.insert_new` leaves it out. Its column is an `I64`
-	## or a `Sql.Key(t)`; `done()` refuses another type (26 R515).
+	## or a `Sql.Key(t)`; `done()` refuses another type.
 	identity : Sql.Def(db, row), Code(row -> k) -> Sql.Def(db, row)
 	identity = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `identity`", |dr, cols| { ..dr, identity: dr.identity.concat(cols) }))
 
@@ -3204,9 +3195,9 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	unique = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `unique`", |dr, cols| { ..dr, uniques: dr.uniques.append(cols) }))
 
 	## A unique index: `CREATE UNIQUE INDEX "<table>_<columns>_unique"`, a field
-	## or a record or tuple of fields (03 R192). Many rows may leave a nullable
+	## or a record or tuple of fields. Many rows may leave a nullable
 	## column of the key absent, on every engine: on SQL Server, where a unique
-	## key holds one NULL (03 R180), the index is filtered to the rows whose
+	## key holds one NULL, the index is filtered to the rows whose
 	## key columns are all present (`WHERE c IS NOT NULL`). A foreign key
 	## cannot reference it (SQL Server refuses a filtered index there), so the
 	## checks of a schema list refuse one; use `unique` for such a key. An
@@ -3278,7 +3269,7 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## `DECIMAL(p, s)` with a precision of at most 38, MySQL with a precision
 	## of at most 65 and a scale of at most 30; a larger one stops the build,
 	## never clamped, except `(39, 18)`, `Dec`'s form (`DECIMAL(38, 18)` on
-	## DuckDB and SQL Server, 03 R406). SQLite refuses every `Sql.Numeric`.
+	## DuckDB and SQL Server). SQLite refuses every `Sql.Numeric`.
 	numeric : Sql.Def(db, row), Code(row -> v), U16, U16 -> Sql.Def(db, row)
 	numeric = |SqlDef.(d), path, precision, scale| {
 		env = stored_env(d.cfg, "the column of `numeric`")
@@ -3296,7 +3287,7 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## A rule every row keeps: `CONSTRAINT "<name>" CHECK (..)`. The lambda is
 	## an ordinary Roc function of the row, so a program can call it too; the
 	## database rejects a row for which it is false, with Roc's meaning of `==`
-	## on absent values (05 §5.4).
+	## on absent values.
 	check : Sql.Def(db, row), Str, Code(row -> Bool) -> Sql.Def(db, row)
 	check = |SqlDef.(d), name, code| {
 		env = stored_env(d.cfg, "a `check`")
@@ -3337,7 +3328,7 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	}
 
 	## An insert target of this table whose insert type `done()` checks
-	## against the row (05 §4.2 rules 1 to 4, 25 §4.3, 03 R507): each field a
+	## against the row: each field a
 	## column of the same type, a required field not the identity, and each
 	## column it leaves out, or makes `?:`, nullable, the identity or with a
 	## default. Optional; may be given for more than one target.
@@ -3350,7 +3341,7 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 		SqlDef.({ ..d, draft: { ..d.draft, inserts: d.draft.inserts.append(Code.ty_of(proxy)) } })
 	}
 
-	## The checked definition. The checks of 05 §4.2 run here: the insert
+	## The checked definition. The checks run here: the insert
 	## types of `insert_type` against the row type, the keys, and that each
 	## column type has a form on this dialect. A problem stops the build where the definition is
 	## evaluated, naming the table and the field.
@@ -3454,7 +3445,7 @@ cte_schema : Str, Str -> List(Str)
 cte_schema = |schema, name| if (schema.is_empty()) [] else ["the CTE `${name}` is named by a handle of `Sql.table_in`; a CTE has no schema: name it with `Sql.table(\"${name}\")`"]
 
 ## How a row of type `ty` under `alias` is known to be present after an outer
-## join: one of its required columns is not NULL (05 §4.4). The row type is the
+## join: one of its required columns is not NULL. The row type is the
 ## schema, so a required field is a `NOT NULL` column.
 marker : Code.Ty, Str -> Try(Ast.Expr, Str)
 marker = |ty, alias| match ty {
@@ -3513,8 +3504,8 @@ add_filter = |b, t| match t {
 
 ## What the translator reads for a chain of this config: the forms, and
 ## whether the dialect has a form for `Dec`. It has one when it can write
-## `Dec`'s SQL type; SQLite cannot until the storage choices of 05 §8 exist,
-## so a `Dec` literal, column read, capture or result is refused (03 R5).
+## `Dec`'s SQL type; SQLite cannot yet,
+## so a `Dec` literal, column read, capture or result is refused.
 env_for : Sql.Config -> Translate.Env
 env_for = |cfg| {
 	dec = match Dialect.renderer(cfg.spec(), cfg.plugins()).sql_type(Numeric({ precision: 39, scale: 18 })) {
@@ -3545,7 +3536,7 @@ add_order = |b, t, direction, placement| match t {
 }
 
 ## `DISTINCT ON (key)`, and `key` in `direction` at the front of the `ORDER
-## BY` (03 R191): PostgreSQL requires the `ORDER BY` to start with the `DISTINCT
+## BY`: PostgreSQL requires the `ORDER BY` to start with the `DISTINCT
 ## ON` expressions, so the builder writes them there. A second `distinct_on`
 ## replaces the keys and goes in front again, so the rule still holds.
 set_distinct_on : Sql.Build, Try(Translate.Ev, Str), [Asc, Desc] -> Sql.Build
@@ -3568,7 +3559,7 @@ set_limit = |b, t, which| match t.map_ok(Translate.expr) {
 	Ok(Err(why)) | Err(why) => note(b, why)
 }
 
-## The first row only (`ready_one`, 03 R230): `LIMIT 1` when the read has no
+## The first row only (`ready_one`): `LIMIT 1` when the read has no
 ## limit of its own. A read with a limit keeps it; the decoder takes its first
 ## row either way.
 first_only : Sql.Build -> Sql.Build
@@ -3584,7 +3575,7 @@ first_of_compound = |c| match c.limit {
 	Err(_) => { ..c, limit: Ok(Literal(Int(1))) }
 }
 
-## At most two rows (`ready_single`, 03 R297): `LIMIT 2` when the read has no
+## At most two rows (`ready_single`): `LIMIT 2` when the read has no
 ## limit of its own, so the engine stops at the row that makes it more than
 ## one. A read with a limit keeps it.
 two_only : Sql.Build -> Sql.Build
@@ -3600,7 +3591,7 @@ two_of_compound = |c| match c.limit {
 	Err(_) => { ..c, limit: Ok(Literal(Int(2))) }
 }
 
-## The read of `ready_value` (03 R232), or the reason it can give another
+## The read of `ready_value`, or the reason it can give another
 ## number of rows than one: only `totals` with nothing after it that can drop
 ## its one row gives exactly one.
 one_total : Sql.Build -> Sql.Build
@@ -3617,7 +3608,7 @@ one_total = |b| {
 	}
 }
 
-## The insert of `returning_one` (03 R231), or the reason it can write another
+## The insert of `returning_one`, or the reason it can write another
 ## number of rows than one, refused at the `returning_one` lambda.
 one_insert : Sql.Write, Code(f) -> Sql.Write
 one_insert = |w, code| {
@@ -3725,7 +3716,7 @@ joined = |b, side, kind, on| {
 
 ## `WHERE key IN (<query>)`. When the key or the query's column may be absent,
 ## Roc's `==` decides membership, so it is `EXISTS` with the null-safe form,
-## which is never NULL (07 F-1.10).
+## which is never NULL.
 in_query : Sql.Build, Try(Translate.Ev, Str), Try(Ast.Stmt, Str) -> Sql.Build
 in_query = |b, key, body| match (key, body) {
 	(Ok(k), Ok(stmt)) => {
@@ -3771,7 +3762,7 @@ set_op = |a, op, b, ty| match (body_of(a, ty), body_of(b, ty)) {
 }
 
 ## A set operation of a set operation and another read. The renderer wraps
-## the nested one in a derived table (05 §5.5).
+## the nested one in a derived table.
 nest_compound : { cfg : Sql.Config, body : Try(Ast.Compound, Str), next : U64 }, [Union, UnionAll, Intersect, IntersectAll, Except, ExceptAll], Sql.Build, Code.Ty -> Sql.Compound(db, out)
 nest_compound = |c, op, b, ty| match (c.body, body_of(b, ty)) {
 	(Ok(x), Ok(y)) => {
@@ -3798,10 +3789,9 @@ compound_limit = |c, n, which| match (c.body, n.map_ok(Translate.expr)) {
 }
 
 ## The finished statement of a read: transforms, null lowering, the dialect's
-## renderer and the slot plan, run while the compiler runs (05 §5.1). A
+## renderer and the slot plan, run while the compiler runs. A
 ## statement with no SQL form, and one the dialect cannot render (such as a
-## list parameter without `json1`), stops the build with the reason (07
-## F-1.4). It is a crash, not `Code.refuse_or`: `ready_of` has no `Code` of
+## list parameter without `json1`), stops the build with the reason. It is a crash, not `Code.refuse_or`: `ready_of` has no `Code` of
 ## the chain to refuse at. A clause refusal comes here as an `Err` at run time.
 ready_of : Sql.Config, Try(Ast.Stmt, Str), List(Str), (List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
 ready_of = |cfg, body, nullable, read| {
@@ -3815,7 +3805,7 @@ ready_of = |cfg, body, nullable, read| {
 	}
 }
 
-## A page and its total, rendered while the compiler runs (05 §3.10, 03 Q7):
+## A page and its total, rendered while the compiler runs:
 ## the read, then `counted(read)`, as two steps of one `Prepared` sharing its
 ## inputs. A refusal stops the build, as in `ready_of`.
 paged_of : Sql.Config, Try(Ast.Stmt, Str), List(Str), (List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
@@ -3831,7 +3821,7 @@ paged_of = |cfg, body, nullable, read| {
 }
 
 ## `SELECT COUNT(*)` over a read without its `ORDER BY`, `LIMIT` and `OFFSET`:
-## the number of rows of all its pages (05 §3.10). The read is a derived
+## the number of rows of all its pages. The read is a derived
 ## table, so its own aliases stay in their own scope.
 counted : Ast.Stmt -> Ast.Stmt
 counted = |stmt| {
@@ -3846,7 +3836,7 @@ counted = |stmt| {
 
 ## The decoder of a page and its total: the rows of the first reply, and the
 ## one row of `COUNT(*)` of the second. A top-level function with no captures,
-## as every decoder that `ready()` writes into its bound value (03 R201).
+## as every decoder that `ready()` writes into its bound value.
 read_paged : List(Str), List(Dialect.Reply) -> Try(Sql.Page(row), Sql.Error) where [row.Sql.Readable]
 read_paged = |nullable, replies| match replies {
 	[page, count] => {
@@ -3874,7 +3864,7 @@ read_paged = |nullable, replies| match replies {
 ## the same tables whose outputs have the same names but compute them
 ## differently are not told apart. A table's `dynamic()` may be evaluated when
 ## the program runs (a chain with no lambda is not bound), so this is cheap
-## and first-order (08 §7).
+## and first-order.
 shape_of : Sql.Build, Code.Ty -> Str
 shape_of = |b, ty| {
 	var $parts = [
@@ -3915,7 +3905,7 @@ source_shape = |s| match s {
 ## without a presence test), a filter over a window function, and what the
 ## dialect cannot render (a list parameter without `json1`, `ORDER BY` a
 ## constant). So a dynamic statement's parts are refused where they are
-## written, while the compiler runs (05 §4.8), and not when the program runs.
+## written, while the compiler runs, and not when the program runs.
 build_checked : Sql.Build, Code.Ty -> {}
 build_checked = |b, ty| {
 	stmt = match body_of(b, ty) {
@@ -3968,22 +3958,21 @@ dynamic_built = |b, ty| {
 	Dynamic.(Code.Bound.of(Box.box({ start: Box.box({ base: Select(sel), shape: shape_of(b, ty), nullable: Decode.nullable_columns(ty) }), held: [], parts: [] })))
 }
 
-## The start of `table.dynamic()`, built by `Sql.table` with the handle
-## (13 F-6.2, §3).
+## The start of `table.dynamic()`, built by `Sql.table` with the handle.
 dyn_table : Str, Str, Box(Code.Ty) -> Box(Sql.DynBody)
 dyn_table = |schema, name, ty| Box.box({ start: Box.box({ base: TableRows({ schema, name, ty }), shape: "", nullable: [] }), held: [], parts: [] })
 
 ## Every change of a dynamic statement goes through these functions, which
 ## only append. The call site boxes the `Code.Bound` records and makes one
-## call; the function does all the work (13 §3, F-6.11). They are not
-## generic, so every call site shares one copy of each (13 F-6.2). Three
+## call; the function does all the work. They are not
+## generic, so every call site shares one copy of each. Three
 ## things keep them out of line, and each one is necessary:
 ## - the boxes: an unboxed record lets Roc's SpecConstr copy the worker into
 ##   each call site;
 ## - more than 32 LIR statements: a smaller body is a wrapper, which LLVM
 ##   inlines everywhere;
 ## - the call to `moved`, which calls itself: a body that calls nothing is a
-##   leaf, which LLVM also inlines everywhere (04 §11.2).
+##   leaf, which LLVM also inlines everywhere.
 dyn_filtered : Box(Code.Bound(Box(Sql.DynBody))), Box(Code.Bound(Box(Try(Sql.ClauseBody, Str)))) -> Code.Bound(Box(Sql.DynBody))
 dyn_filtered = |boxed, clause| {
 	d = Box.unbox(boxed)
@@ -4026,7 +4015,7 @@ dyn_bounded = |boxed, part| {
 ## The statement a dynamic value describes, and its inputs in slot order: the
 ## base's, then each clause's and each sort key's in the order they were
 ## appended, each part's slots moved past the inputs before it; then the
-## `LIMIT` and `OFFSET` values (05 §4.7). Clauses join the base's filter as one
+## `LIMIT` and `OFFSET` values. Clauses join the base's filter as one
 ## conjunction, as a static chain's `filter`s do, so the text is the text of
 ## the equivalent static chain.
 dyn_stmt : Sql.Config, Sql.DynBody, List(Code.Value) -> Try({ stmt : Ast.Stmt, inputs : List(Code.Value), nullable : List(Str) }, Sql.Error)
@@ -4104,16 +4093,16 @@ dyn_stmt = |cfg, d, bound| {
 }
 
 ## A dynamic statement finished when the program runs: the rendering half of
-## the pipeline for the dialect of `db` (05 §5.1), with its steps' inputs in
+## the pipeline for the dialect of `db`, with its steps' inputs in
 ## `pre` (a `Prepared` built at run time has no bound inputs). A refusal is an
 ## `Unsupported` error of the statement, not a crash.
 ##
 ## `dyn_ready` and `dyn_ready_paged` add only the decoder. Neither reads
 ## `Code.ty_of` (which would make each use of `ready()` its own copy): the
 ## value carries the decoder's nullable columns. `dyn_rendered` takes no
-## function and is not generic, so every use shares it (13 F-6.2; 08 §7).
+## function and is not generic, so every use shares it.
 ##
-## Each use of `ready()` keeps one call to them (13 §3, F-6.11): the
+## Each use of `ready()` keeps one call to them: the
 ## argument is boxed (SpecConstr), the early `return` stops Roc from
 ## inlining the one call of each specialisation in `ready()` (which is then
 ## copied into each use), the loop stops LLVM from treating it as a wrapper,
@@ -4148,7 +4137,7 @@ dyn_ready_paged = |boxed| {
 	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: read_paged, nullable: x.nullable, atomic: Bool.False, batches: [] })))
 }
 
-## `Dynamic.ready_one` (03 R230): `LIMIT 1` as a part, unless the statement
+## `Dynamic.ready_one`: `LIMIT 1` as a part, unless the statement
 ## has a limit, then the decoder of the first row. Built as `dyn_ready` is.
 dyn_ready_one : Box(Sql.Dynamic(Sql.Db(d, c), row)) -> Code.Bound(Box(Try(Sql.Payload(Try(row, [NotFound])), Sql.Error))) where [d.Sql.Dialect, row.Sql.Readable]
 dyn_ready_one = |boxed| {
@@ -4166,7 +4155,7 @@ dyn_ready_one = |boxed| {
 	Code.Bound.of(Box.box(Ok({ steps: $steps, pre: x.pre, read: read_head, nullable: x.nullable, atomic: Bool.False, batches: [] })))
 }
 
-## `Dynamic.ready_single` (03 R297): `LIMIT 2` as a part, unless the
+## `Dynamic.ready_single`: `LIMIT 2` as a part, unless the
 ## statement has a limit, then the decoder of the one row. Built as
 ## `dyn_ready_one` is.
 dyn_ready_single : Box(Sql.Dynamic(Sql.Db(d, c), row)) -> Code.Bound(Box(Try(Sql.Payload(Try(row, [NotFound, MoreThanOne])), Sql.Error))) where [d.Sql.Dialect, row.Sql.Readable]
@@ -4274,14 +4263,14 @@ inserted_from = |schema, table, query, ty| {
 	}
 }
 
-## The target of `Table.into`, when its insert type passes rule 1 of 05 §4.2.
+## The target of `Table.into`, when its insert type passes the insert type check.
 into_target : Str, Str, Code.Ty, Code.Ty -> Sql.Into(db, row, new)
 into_target = |schema, name, row_ty, new_ty| match Schema.insert_fields(row_ty, new_ty) {
 	Ok(_) => SqlInto.({ schema, name })
 	Err(why) => crash "Sql.Table.into: the table `${name}`: ${why}"
 }
 
-## A record type less one field (`insert_new`: the row less `id`, 03 R503).
+## A record type less one field (`insert_new`: the row less `id`).
 without_field : Code.Ty, Str -> Code.Ty
 without_field = |ty, name| match ty {
 	Record(fields) => Record(fields.drop_if(|f| f.name == name))
@@ -4448,7 +4437,7 @@ clauses_joined = |clauses, how| {
 	}
 }
 
-## What a patch writes, or the build stops at the patch (05 §10.2): its result
+## What a patch writes, or the build stops at the patch: its result
 ## must be the row as a record, and it must change a field.
 patch_of : Code(f), Try(Translate.Ev, Str), Code.Ty, Str, Str -> Try(List({ column : Str, value : Ast.Expr }), Str)
 patch_of = |code, result, ty, alias, hint| match result {
@@ -4547,25 +4536,25 @@ write_ready = |w, nullable, read| match w.err {
 read_returned : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
 read_returned = |nullable, replies| replies.map_try(|reply| Decode.rows(reply, nullable).map_err(decode_error)).map_ok(|xs| xs.join_map(|x| x))
 
-## The decoder of a read: one reply, each row as a `row` (05 §4.6), with the
+## The decoder of a read: one reply, each row as a `row`, with the
 ## nullable columns of the result type (`nullable`, data that `ready()` keeps
 ## in the payload while the compiler runs).
 ##
 ## Every decoder that a bound value holds is a top-level function with no
-## captures, and its data is a field of the payload (03 R201). A closure that a
+## captures, and its data is a field of the payload. A closure that a
 ## generic function returns (`|nullable| |replies| ..`) would be a different
 ## function at every call site of a chain whose lambda captures a run-time
 ## value, and the compiler (since roc-lang/roc#13116) then specialises every
-## user function that takes the `Prepared` once per site (21 §11).
+## user function that takes the `Prepared` once per site.
 read_list : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
 read_list = |nullable, replies| match replies {
 	[reply] => Decode.rows(reply, nullable).map_err(decode_error)
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
 }
 
-## The decoder of `Sql.Unchecked.query` (03 R302): the reply's shape against
+## The decoder of `Sql.Unchecked.query`: the reply's shape against
 ## the row type (`Decode.shape`), then its rows. A top-level function with no
-## captures (03 R201).
+## captures.
 read_unchecked : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
 read_unchecked = |nullable, replies| match replies {
 	[reply] => {
@@ -4579,7 +4568,7 @@ read_unchecked = |nullable, replies| match replies {
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
 }
 
-## The decoder of `Sql.Unchecked.rows` (03 R301): the rows as they came, and
+## The decoder of `Sql.Unchecked.rows`: the rows as they came, and
 ## the column names from the reply's columns or its first row.
 read_raw_rows : List(Str), List(Dialect.Reply) -> Try(Sql.Unchecked.Rows, Sql.Error)
 read_raw_rows = |_, replies| match replies {
@@ -4604,8 +4593,8 @@ hex_text = |bs| {
 	Str.from_utf8($out) ?? ""
 }
 
-## The decoder of `ready_one` (03 R230): the first row of the one reply, or
-## `NotFound` when it has none. A top-level function with no captures (03 R201).
+## The decoder of `ready_one`: the first row of the one reply, or
+## `NotFound` when it has none. A top-level function with no captures.
 # Written with `rows.first()`, not a match on `read_list`'s result with the
 # pattern `Ok([first, ..])`: that form makes `roc build` (088b758) crash
 # with SIGSEGV in `boxy_lowering` for a PostgreSQL chain whose lambda captures
@@ -4624,9 +4613,9 @@ read_head = |nullable, replies| match replies {
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
 }
 
-## The decoder of `ready_single` (03 R297): the one row of the one reply,
+## The decoder of `ready_single`: the one row of the one reply,
 ## `NotFound` when it has none, `MoreThanOne` when it has more (counted
-## before any row is decoded). A top-level function with no captures (03 R201).
+## before any row is decoded). A top-level function with no captures.
 read_single : List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound, MoreThanOne]), Sql.Error) where [row.Sql.Readable]
 read_single = |nullable, replies| match replies {
 	[reply] =>
@@ -4645,7 +4634,7 @@ read_single = |nullable, replies| match replies {
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
 }
 
-## The decoder of `ready_value` (03 R232): the one row of the one reply. Any
+## The decoder of `ready_value`: the one row of the one reply. Any
 ## other number of rows is a `Protocol` error: an aggregate over every row
 ## gives one row.
 read_value : List(Str), List(Dialect.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
@@ -4655,7 +4644,7 @@ read_value = |nullable, replies| match read_list(nullable, replies) {
 	Err(e) => Err(e)
 }
 
-## The decoder of `returning_one` (03 R231): the one row that the insert
+## The decoder of `returning_one`: the one row that the insert
 ## returned. Any other number of rows is a `Protocol` error.
 read_returned_one : List(Str), List(Dialect.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
 read_returned_one = |nullable, replies| match read_returned(nullable, replies) {
@@ -4783,7 +4772,7 @@ rebased = |step, offset, inputs_at| {
 }
 
 ## Two payloads as one: the first's steps, then the second's, with every
-## input in `pre` (05 §6.2), and a decoder that splits the replies.
+## input in `pre`, and a decoder that splits the replies.
 sequenced : Sql.Payload(a), List(Code.Value), Sql.Payload(b), List(Code.Value), (a, b -> c) -> Sql.Payload(c)
 sequenced = |p, p_inputs, q, q_inputs, combine| {
 	first = settled(p, p_inputs)
@@ -4814,7 +4803,7 @@ sequenced = |p, p_inputs, q, q_inputs, combine| {
 ## `atomic()` statement, the statements of a transaction for its options,
 ## how a list binds, how savepoints are written, whether an error aborts the
 ## transaction, how a server failure is classified, and what the migration
-## runner and `verify!` need (05 §9): the dialect's name (a file's header
+## runner and `verify!` need: the dialect's name (a file's header
 ## names it), the runners' lock, the statements around a rebuild's
 ## transaction, how a plan alters a table, and the catalog.
 Facts : {
@@ -4830,16 +4819,16 @@ Facts : {
 	alter : [InPlace, Rebuild, Copy],
 
 	## False: DDL commits the open transaction (MySQL), so every section runs
-	## on the no-transaction path of 05 §9.4 (03 R117).
+	## on the no-transaction path.
 	transactional_ddl : Bool,
 
 	## The history table's `CREATE TABLE IF NOT EXISTS`, and how the runner
-	## quotes the history's names (19 G53).
+	## quotes the history's names.
 	history_table : Str,
 	quote : Str -> Str,
 	catalog : Dialect.Catalog,
 
-	## The plugins' `transform_row`, in plugin order (05 §7.3).
+	## The plugins' `transform_row`, in plugin order.
 	rows : List(Dialect.RowTransform),
 }
 
@@ -4917,7 +4906,7 @@ ConnState : {
 	prepared : List(Named),
 }
 
-## A text that `Conn.prepare!` prepared on the session, and its name (03 R303).
+## A text that `Conn.prepare!` prepared on the session, and its name.
 Named : { sql : Str, name : Str }
 
 ## A transaction's pinned connection, and how many savepoints are open.
@@ -5039,7 +5028,7 @@ run_payload! = |c, p, inputs| {
 
 ## The payload without its decoder. The code that expands, binds and sends a
 ## statement takes this, so a program holds one copy of it for all its result
-## types, not one per type (03 R171, 23 §26).
+## types, not one per type.
 core_of : Sql.Payload(out) -> Sql.Payload({})
 core_of = |p| { steps: p.steps, pre: p.pre, read: |_, _| Ok({}), nullable: p.nullable, atomic: p.atomic, batches: p.batches }
 
@@ -5099,7 +5088,7 @@ expect prepared_texts([plain("A"), plain("B"), plain("A"), plain("C")], [Read, S
 
 ## Prepares each text that the connection does not have yet, with the
 ## driver's `prepare!`. A driver without `prepare!` and `execute_named!`
-## leaves the connection as it is (03 R303).
+## leaves the connection as it is.
 conn_prepare! : ConnState, List(Str) => Try(ConnState, Sql.Error)
 conn_prepare! = |c, texts| match (c.connection.?prepare!, c.connection.?execute_named!) {
 	(Ok(prepare!), Ok(_)) => {
@@ -5142,7 +5131,7 @@ named_execute = |execute!, named, prepared| match named {
 
 ## A payload inside a transaction (`tx.run!`): the same requests on the
 ## pinned connection. A payload that is all or nothing by itself runs inside
-## a savepoint instead of a second `BEGIN` (14 F-7.5).
+## a savepoint instead of a second `BEGIN`.
 tx_payload! : TxState, Sql.Payload(out), List(Code.Value) => Try(out, Sql.Error)
 tx_payload! = |t, p, inputs| {
 	replies = tx_core!(t, core_of(p), inputs)?
@@ -5269,7 +5258,7 @@ is_read = |k| match k {
 script_reply : Dialect.Reply
 script_reply = { rows: [], affected: 0, tag: "" }
 
-## A script on a driver whose connection has no `script!` (03 R289).
+## A script on a driver whose connection has no `script!`.
 no_script : Sql.Error
 no_script = Unsupported("this driver cannot run a script: its connection has no `script!`")
 
@@ -5302,12 +5291,12 @@ run_steps! = |execute!, script, classify, requests, kinds| {
 	Ok($replies)
 }
 
-## A flight's failure as the error of its step alone (03 R285: the index is dropped).
+## A flight's failure as the error of its step alone (the index is dropped).
 flight_error : Dialect.StepFailure, (Dialect.ServerFailure -> Dialect.ServerError) -> Sql.Error
 flight_error = |f, classify| driver_error(f.error, classify)
 
 ## Whether a sequence that is not `atomic()` goes in one flight: two or more
-## steps, all of them reads (03 R286). A sequence with a write runs step by
+## steps, all of them reads. A sequence with a write runs step by
 ## step, so an earlier write stays when a later step fails.
 flies : List(StepKind) -> Bool
 flies = |kinds| kinds.len() >= 2 and kinds.all(is_read)
@@ -5327,7 +5316,7 @@ tx_sequence! = |t, requests, kinds| match t.pinned.?run_all! {
 	_ => run_steps!(named_execute(t.pinned.execute!, t.pinned.?execute_named!, t.prepared), t.pinned.?script!, t.facts.classify, requests, kinds)
 }
 
-## The requests in one transaction (05 §6.3). With the driver's `run_all!`,
+## The requests in one transaction. With the driver's `run_all!`,
 ## one call: the driver's unit is the transaction (PostgreSQL: one implicit
 ## transaction, one round trip). Else, or when a step is a script: `BEGIN`
 ## (the dialect's text), each request, `COMMIT`. A failure sends `ROLLBACK`
@@ -5385,7 +5374,7 @@ tx_start : Facts, Sql.TxOptions -> Try(Dialect.TxStart, Str)
 tx_start = |facts, o| (facts.tx_begin)({ isolation: o.isolation, sqlite_mode: o.sqlite_mode, read_only: o.read_only })
 
 ## The wait after failed attempt `n` of a transaction, when the driver can
-## wait (03 R44): 10 ms, doubled per attempt, at most 1 s.
+## wait: 10 ms, doubled per attempt, at most 1 s.
 backoff_ms : U64 -> U64
 backoff_ms = |n| if (n >= 8) 1000 else (10 * (2.U64).pow(n - 1)).min(1000)
 
@@ -5394,8 +5383,8 @@ expect backoff_ms(2) == 20
 expect backoff_ms(7) == 640
 expect backoff_ms(8) == 1000
 
-## A failure that a new attempt of the whole transaction may not meet again
-## (05 §6.3): a serialisation failure (`40001`), a deadlock (`40P01`),
+## A failure that a new attempt of the whole transaction may not meet again:
+## a serialisation failure (`40001`), a deadlock (`40P01`),
 ## `SQLITE_BUSY` and `SQLITE_BUSY_SNAPSHOT`.
 retryable : Sql.Error -> Bool
 retryable = |e| match e {
@@ -5430,7 +5419,7 @@ tx_open! = |c, mode, attempt| {
 ## open after a busy `COMMIT`, and on PostgreSQL the `ROLLBACK` only warns.
 ## A failed `leave` statement is followed by `ROLLBACK`, then every `leave`
 ## statement once more: `PRAGMA query_only = OFF` must run on every exit
-## path, so that the connection does not stay read-only (03 R39).
+## path, so that the connection does not stay read-only.
 tx_commit! : TxState, Dialect.TxStart => Try({}, [Failed(Sql.Error), RolledBack])
 tx_commit! = |t, mode| {
 	if t.facts.error_aborts {
@@ -5469,12 +5458,11 @@ tx_commit! = |t, mode| {
 	}
 }
 
-## On a dialect whose errors abort the transaction (`Adapter.error_aborts`,
-## 03 R134): whether the transaction still runs a statement. The engine then
+## On a dialect whose errors abort the transaction (`Adapter.error_aborts`): whether the transaction still runs a statement. The engine then
 ## answers its `COMMIT` with success and keeps nothing, so a body that went
 ## on after a failed statement must end in `ROLLBACK`. Roc keeps no state
 ## between the body's statements, so the runner asks the engine once, before
-## `COMMIT` (03 R142): a server error means the transaction was aborted;
+## `COMMIT`: a server error means the transaction was aborted;
 ## any other driver error means its state is not known.
 tx_probe! : TxState => Try({}, [Aborted, Lost(Dialect.DriverError)])
 tx_probe! = |t| match (t.pinned.execute!)({ sql: "SELECT 1 AS \"alive\"", params: [], columns: ["alive"], returns_rows: Bool.True }) {
@@ -5486,7 +5474,7 @@ tx_probe! = |t| match (t.pinned.execute!)({ sql: "SELECT 1 AS \"alive\"", params
 ## The mode's `leave` statements, then `ROLLBACK`. Their failures are
 ## ignored: the transaction ends either way (a lost connection ends it on the
 ## server). `tx_open!` calls it when an `enter` statement fails too, so the
-## `leave` statements run on every exit path (03 R39).
+## `leave` statements run on every exit path.
 tx_rollback! : TxState, Dialect.TxStart => {}
 tx_rollback! = |t, mode| {
 	for text in mode.leave {
@@ -5550,7 +5538,7 @@ sp_undo! = |t| {
 }
 
 ## The requests of an all-or-nothing payload inside a transaction: in a
-## savepoint, undone when one fails (14 F-7.5). With the pinned connection's
+## savepoint, undone when one fails. With the pinned connection's
 ## `run_all!` (and no script among them), the savepoint, the requests and its
 ## release are one flight; a failed request is undone as below (one more
 ## round trip, on failure only).
@@ -5726,7 +5714,7 @@ mig_result = |r| match r {
 	Err(TooManyRetries(e)) => Err(e)
 }
 
-## A `-- reify: no-transaction` section (05 §9.4): under the session lock
+## A `-- reify: no-transaction` section: under the session lock
 ## (PostgreSQL), the history row is read; when the section is not done,
 ## its statements run one by one with no transaction, then a transaction
 ## records it (`Record`, which reads the row again). The lock is released
@@ -5765,7 +5753,7 @@ mig_outside_locked! = |c, run_job!, file, k| {
 ## (50 ms) between tries, at most 12,000 tries (10 minutes with a driver
 ## that waits). A waiting statement would hold a snapshot, and another
 ## runner's `CREATE INDEX CONCURRENTLY` waits for every snapshot, so a
-## blocking lock deadlocks with it (17 F-10.5). SQLite: nothing.
+## blocking lock deadlocks with it. SQLite: nothing.
 mig_lock! : ConnState => Try({}, Sql.Error)
 mig_lock! = |c| match c.facts.lock.poll {
 	Err(None) => Ok({})
@@ -5845,8 +5833,7 @@ mig_job! = |t, job| {
 	}
 }
 
-## The statements of a SQLite rebuild section inside its transaction (05
-## §9.5). Foreign keys are off (the runner turned them off outside); with
+## The statements of a SQLite rebuild section inside its transaction. Foreign keys are off (the runner turned them off outside); with
 ## them on, `DROP TABLE` would delete or refuse the rows that reference the
 ## table, so a connection where they are still on (a pool that ran the
 ## pragma on another connection) is refused before anything changes.

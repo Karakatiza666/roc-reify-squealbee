@@ -1,4 +1,4 @@
-## Exact decimal numbers of any size for `Sql.Numeric` (03 R298): a sign,
+## Exact decimal numbers of any size for `Sql.Numeric`: a sign,
 ## the digits of the unscaled value and a scale, with the arithmetic of
 ## PostgreSQL's `numeric`, so that a lambda run as plain Roc and the same
 ## lambda run by the database agree (03 U7):

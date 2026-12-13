@@ -1,9 +1,9 @@
-## The rendering half of the pipeline (05 §5.1): plugin transforms, null
+## The rendering half of the pipeline: plugin transforms, null
 ## lowering by polarity, the split into one step per row shape, rendering with
 ## the dialect's compiler, and finishing (dense placeholders and the slot plan).
 ##
-## One function, `finished`, runs it. `ready()` calls it at compile time (Phase 2)
-## and `Dynamic.rendered` at run time (Phase 6), so both regimes give the same text.
+## One function, `finished`, runs it. `ready()` calls it at compile time
+## and `Dynamic.rendered` at run time, so both regimes give the same text.
 import Ast
 import Batch
 import Dialect
@@ -17,7 +17,7 @@ Render :: {}.{
 	Step : { sql : Str, plan : List({ from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }), columns : List(Str), kind : [Read, Write, Script] }
 
 	## The statement as finished steps for the dialect of `spec`, with `plugins`;
-	## `tables` are the table shapes the transforms see (05 §7.3).
+	## `tables` are the table shapes the transforms see.
 	finished : Dialect.Spec, List(Dialect.Plugin), List(Dialect.TableShape), Ast.Stmt -> Try(List(Render.Step), Dialect.RenderError)
 	finished = |spec, plugins, tables, stmt| {
 		context = { dialect: spec.name, tables }
@@ -43,7 +43,7 @@ Render :: {}.{
 	}
 
 	## `Read` for a `SELECT` or a set operation (row locks included) whose
-	## CTEs are reads too; `Write` for every other statement (03 R287).
+	## CTEs are reads too; `Write` for every other statement.
 	kind_of : Ast.Stmt -> [Read, Write, Script]
 	kind_of = |s| if (Render.reads_only(s)) Read else Write
 
@@ -76,10 +76,8 @@ Render :: {}.{
 	}
 
 	## The steps of a statement: `by_shape`, then, on a dialect whose
-	## `RETURNING` does not keep the input order (`Adapter.returning_in_order`,
-	## 03 R121), one row per step for a multi-row insert that returns rows.
-	## Where only an upsert loses the order (`Adapter.upsert_returning_in_order`,
-	## 03 R150), a multi-row `DO NOTHING` that returns rows is one row per step;
+	## `RETURNING` does not keep the input order (`Adapter.returning_in_order`), one row per step for a multi-row insert that returns rows.
+	## Where only an upsert loses the order (`Adapter.upsert_returning_in_order`), a multi-row `DO NOTHING` that returns rows is one row per step;
 	## a multi-row `DO UPDATE` is not split, as that would drop the dialect's
 	## repeated-key guard (the dialect refuses it with `RETURNING`).
 	shapes : Dialect.Spec, Ast.Stmt -> List(Ast.Stmt)
@@ -118,9 +116,9 @@ Render :: {}.{
 
 	## On a dialect without `DEFAULT` in `VALUES`, an insert whose rows leave out
 	## different fields becomes several inserts, each naming only the columns its
-	## rows have (05 §5.5): one per run of consecutive rows of one shape, so the
+	## rows have: one per run of consecutive rows of one shape, so the
 	## rows stay in input order across the steps and a `RETURNING` reads them in
-	## that order (12 F-5.4). A shape with no column left is `DEFAULT VALUES`,
+	## that order. A shape with no column left is `DEFAULT VALUES`,
 	## one row per step.
 	by_shape : Dialect.Spec, Ast.Stmt -> List(Ast.Stmt)
 	by_shape = |spec, s| match s {
@@ -283,7 +281,7 @@ Render :: {}.{
 		})
 	}
 
-	## Null lowering (05 §5.4, 03 U7): `MaybeEq` becomes `Eq` where the context
+	## Null lowering (03 U7): `MaybeEq` becomes `Eq` where the context
 	## keeps a row only when the test is TRUE (Pos), and the null-safe `Same`
 	## where NULL would change the answer: under one `NOT` (Neg) and wherever the
 	## comparison is a value (Exact). `NOT` swaps Pos and Neg; `AND` and `OR` pass
@@ -293,7 +291,7 @@ Render :: {}.{
 	## Written first-order: no function is passed to `List.map`, `Try.map_ok` or
 	## `Ast.map_children`, and no closure captures the polarity. Each such call
 	## makes the compiler specialise and inline a copy of the callee per function
-	## argument, which made this code about a million LLVM instructions (08).
+	## argument, which made this code about a million LLVM instructions.
 	lower_nulls : Ast.Stmt -> Ast.Stmt
 	lower_nulls = |s| match s {
 		Select(q) => Select(Render.lower_select(q))
@@ -583,7 +581,7 @@ Render :: {}.{
 	}
 }
 
-## The check of a template's rows (03 R147, R166, R167): `Off` for a single
+## The check of a template's rows: `Off` for a single
 ## record (one row cannot repeat a key) and unless the insert is `DO UPDATE`
 ## with a target; `Keys` with the places of the key's bare field cells of one
 ## bound form per value (`template` marks them `key`); `AnyTwo` when a key
@@ -628,9 +626,8 @@ repeat_check = |spec, ins, row, columns, many| {
 	if ($places.is_empty()) AnyTwo(when) else Keys($places, when)
 }
 
-## Whether two equal SQL values of this type always bind in one form (03 R147
-## (5)): the bound text of a date, a time, a timestamp and a UUID has one fixed
-## width form (05 §8.3). A float, a `NUMERIC` (two values round to one), a
+## Whether two equal SQL values of this type always bind in one form: the bound text of a date, a time, a timestamp and a UUID has one fixed
+## width form. A float, a `NUMERIC` (two values round to one), a
 ## `TIMESTAMPTZ` (one instant at two offsets), JSON, a list and a plugin's type
 ## do not.
 one_bound_form : Ast.SqlType -> Bool
@@ -702,7 +699,7 @@ split_at_values = |bare, whole| {
 	}
 }
 
-## The insert with `OUTPUT` before its rows (SQL Server, 19 G27): the text of
+## The insert with `OUTPUT` before its rows (SQL Server): the text of
 ## the second between the head and ` DEFAULT VALUES` is `mid`.
 output_cut : List(Batch.Part), List(Batch.Part) -> Try({ head : List(Batch.Part), mid : List(Batch.Part), tail : List(Batch.Part) }, [None])
 output_cut = |bare, whole| {
@@ -739,7 +736,7 @@ output_cut = |bare, whole| {
 	}
 }
 
-## The upsert whose rows are the source of a `MERGE` (SQL Server, 19 G29):
+## The upsert whose rows are the source of a `MERGE` (SQL Server):
 ## the dialect writes ` USING DEFAULT VALUES` where the rows go; the text after
 ## it names them.
 source_cut : List(Batch.Part), Dialect.RenderError -> Try({ head : List(Batch.Part), tail : List(Batch.Part) }, Dialect.RenderError)
@@ -765,7 +762,7 @@ source_cut = |whole, e| {
 }
 
 ## Whether a written cell is `DEFAULT`. A match, not `cell == Default`: `==` on
-## a cell derives the equality of the whole `Ast.Expr`, a large function (08).
+## a cell derives the equality of the whole `Ast.Expr`, a large function.
 is_default : Ast.Cell -> Bool
 is_default = |cell| match cell {
 	Default => Bool.True

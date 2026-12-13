@@ -1,6 +1,6 @@
 import sql.Dialect
 
-## The writer of `MigrateCli import` (03 R306, R412): the catalog of any
+## The writer of `MigrateCli import`: the catalog of any
 ## dialect (tables, columns, keys, indexes, enums, domains), and the Roc
 ## module written from it through a dialect's `Profile`. Each dialect's
 ## reader (PgImport, SqliteImport, DuckImport, MyImport, MsImport) gives
@@ -9,8 +9,7 @@ import sql.Dialect
 ##
 ## The module has, per table, a row type and a `define()` chain, and for a
 ## table with a column that the database fills other than an identity `id`
-## an insert type and its target (25 §4.4, 03 R509). With typed keys (26
-## R526, the default), a table whose primary key is one column of an
+## an insert type and its target. With typed keys (the default), a table whose primary key is one column of an
 ## integer, text or UUID type has a nominal row whose key names it
 ## (`Sql.Key(Schema.People)`), and each foreign key column has the type of
 ## the column it references; per enum a tag union (labels that are tag names) or an opaque
@@ -49,11 +48,11 @@ Import :: [].{
 	## none), and why it differs from the database's column ("" when it does not).
 	Mapped : { roc : Str, numeric : Str, note : Str }
 
-	## What the writer needs of a dialect (03 R412):
+	## What the writer needs of a dialect:
 	## - `title`: the engine's name in the module's header;
 	## - `dialect_module`: the package module of the dialect (`Postgres`, `Sqlite`, ..);
 	## - `schemas`: whether the dialect has schemas (`Sql.table_in`);
-	## - `scalar`: the Roc type of a catalog type text (03 R413);
+	## - `scalar`: the Roc type of a catalog type text;
 	## - `natives`: how an enum is written: `Created` (`Postgres.native_type`
 	##   and its `CREATE TYPE` statement), `Inline` (`Mysql.enum_type`);
 	## - `native_kinds`: what the native types are, for a comment;
@@ -62,7 +61,7 @@ Import :: [].{
 	## - `package_checks`: an integer column with the check that the package
 	##   writes for a narrower Roc type (`<t>_<c>_check`: `IN (0, 1)` for a
 	##   `Bool`, the range of an `I8`, `U8`, `U16`, `U32`) is written with that
-	##   type, and the check is not listed (03 R471);
+	##   type, and the check is not listed;
 	## - `one_integer`: every integer column has one type (SQLite's
 	##   `INTEGER`), so the check alone says the Roc type (`I16`, `I32` too).
 	Profile : {
@@ -219,7 +218,7 @@ Import :: [].{
 
 	## The Roc module `module_name` for the catalog (read from the schemas
 	## `schemas`) of the dialect of `profile`, and what it could not write,
-	## with typed keys (26 R526).
+	## with typed keys.
 	module_text : Import.Profile, Str, List(Str), Import.Catalog -> { text : Str, unwritten : List(Str) }
 	module_text = |profile, module_name, schemas, cat| Import.module_text_with(profile, module_name, schemas, cat, { typed_keys: Bool.True })
 
@@ -644,7 +643,7 @@ column_of : Import.Profile, List({ sql : Str, roc : Str, tags : Bool }), Import.
 column_of = |profile, types, t, c| package_type(profile, t, c, column_type(c, types, profile.scalar))
 
 ## An integer column with the check that the package writes for a narrower
-## Roc type (03 R471): the check `<t>_<c>_check` is `c IN (0, 1)` (a `Bool`)
+## Roc type: the check `<t>_<c>_check` is `c IN (0, 1)` (a `Bool`)
 ## or `c BETWEEN lo AND hi` (SQL Server: `c >= lo AND c <= hi`) with the
 ## range of an `I8`, `U8`, `U16` or `U32`, and the column's type is the one
 ## the package writes for it; on SQLite (`one_integer`) also an `I16` and an
@@ -695,7 +694,7 @@ squeezed = |text| {
 	Str.from_utf8(kept) ?? text
 }
 
-## The stored types a typed key may have (26 R526).
+## The stored types a typed key may have.
 key_storage : List(Str)
 key_storage = ["I64", "I32", "I16", "Str", "Sql.Uuid"]
 
