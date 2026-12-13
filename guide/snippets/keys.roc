@@ -2,7 +2,10 @@
 # UUID key, foreign keys, composite keys, a many-to-many join table, an alias
 # row with a marker, and keys at the program's edges.
 # Run: roc guide/snippets/keys.roc
-app [] { sql: "../../src/main.roc" }
+app [] {
+	roc: "nightly-reify-2026-12-08-2ceefc5",
+	sql: "../../src/main.roc",
+}
 
 import sql.Sql
 import sql.Postgres

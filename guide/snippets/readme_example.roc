@@ -1,5 +1,8 @@
 # The README example (the cut `example`), with a use site. Run: roc guide/snippets/readme_example.roc
-app [] { sql: "../../src/main.roc" }
+app [] {
+	roc: "nightly-reify-2026-12-08-2ceefc5",
+	sql: "../../src/main.roc",
+}
 
 import sql.Sql
 import sql.Postgres

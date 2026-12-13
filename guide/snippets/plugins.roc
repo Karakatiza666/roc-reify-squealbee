@@ -2,6 +2,7 @@
 # of the config from a test. Run: roc test guide/snippets/plugins.roc
 app [] {
 	ext: "../../external/src/main.roc",
+	roc: "nightly-reify-2026-12-08-2ceefc5",
 	sql: "../../src/main.roc",
 }
 

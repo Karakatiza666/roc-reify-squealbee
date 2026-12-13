@@ -4,7 +4,7 @@
 
 | Item | Version |
 | --- | --- |
-| Compiler | The `reify` fork of Roc, [Karakatiza666/roc](https://github.com/Karakatiza666/roc), nightly `nightly-reify-2026-11-30-dcc7c46` (the file `.roc-version`). The upstream compiler cannot build the package: the translator needs the fork's `Code` reflection |
+| Compiler | The `reify` fork of Roc, [Karakatiza666/roc](https://github.com/Karakatiza666/roc), nightly `nightly-reify-2026-12-08-2ceefc5` (the file `.roc-version`). The upstream compiler cannot build the package: the translator needs the fork's `Code` reflection |
 | Platform | basic-cli 0.28.1 or basic-webserver 0.22.0 (the adapters), or your own driver |
 | Database | PostgreSQL 15 or newer; SQLite 3.37 or newer (`json1` is optional, [SQLite](sqlite.md)); DuckDB 2.0.1 with a driver of your own ([DuckDB](duckdb.md)); MySQL 8.4 with a driver of your own ([MySQL](mysql.md)); SQL Server 2022 with a driver of your own ([SQL Server](mssql.md)). The package has no driver for DuckDB, MySQL and SQL Server ([Dialects and drivers](dialects.md)) |
 
@@ -27,9 +27,12 @@ The bundles name each other by URL, so your header names only the bundles that y
 app [main!] {
 	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.5/basic-cli-Eyjwa6B6d3FKoDNQkKW57Gxsd65XB5DjJtWJikNh8buL.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	roc: "nightly-reify-2026-12-08-2ceefc5",
 	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.5/squealbee-CLJbXoKNJM9FfvFUipWJp3mu1rANutGzL8BcKV463HvN.tar.zst",
 }
 ```
+
+The `roc:` entry names the compiler that the file is written for. A different compiler still builds the app, with a warning ("roc version mismatch"); `roc fmt` rewrites the pin to the version that runs it. The entry is for apps: the packages in this repository have none, because the app's pin is the one that counts.
 
 The rest of that app (`scripts/bundle_test.sh` builds it with this header against the bundles):
 

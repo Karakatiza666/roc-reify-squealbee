@@ -1,7 +1,10 @@
 # This compiler reads `{ name }` (a record with one field, written with the
 # field's name only) as a block that returns `name`, not as a record.
 # Write the field and its value: `{ name: name }` (Karakatiza666/roc#14).
-app [] { sql: "../../src/main.roc" }
+app [] {
+	roc: "nightly-reify-2026-12-08-2ceefc5",
+	sql: "../../src/main.roc",
+}
 
 import sql.Sql
 import sql.Postgres
