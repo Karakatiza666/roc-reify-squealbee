@@ -3,7 +3,7 @@
 # statement becomes on each of the five dialects. Read the Roc code, then the
 # script that it prints.
 #
-#   roc examples/main.roc
+#   roc examples/sql-tour/main.roc
 #
 # Each table handle and statement below is generic over the database: the
 # `show_*` function that takes a statement names its database type, and the
@@ -13,7 +13,7 @@
 #
 # A statement that needs a capability that a dialect lacks is a type error
 # there, so the capability sections show only the dialects that have it.
-app [] { sql: "../src/main.roc" }
+app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
 import sql.Postgres

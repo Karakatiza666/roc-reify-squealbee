@@ -104,7 +104,7 @@ Inside this repository the packages import each other by relative path (`"../../
 | `adapters/` | The drivers: `basic-cli/` (`SqliteCli`, `PgCli`), `basic-webserver/` (`SqliteServer`, `PgServer`), `postgres/` (`PgSession`, and the driver's tests) |
 | `postgres-wire/` | roc-postgres-wire, the PostgreSQL protocol, a package of its own with its own README, tests and scripts |
 | `external/` | Plugins and a dialect outside the package, with their own tests: what a third party writes |
-| `examples/` | `main.roc` (the query API, printed as the SQL of all five dialects), `shop/` (a JSON API on PostgreSQL and basic-webserver), `tasks/` (a command-line app on SQLite and basic-cli); each app with its migration tool and files. See [examples/README.md](examples/README.md) |
+| `examples/` | one folder for each example, each with its own README: `sql-tour/` (the query API, printed as the SQL of all five dialects), `shop/` (a JSON API on PostgreSQL and basic-webserver), `tasks/` (a command-line app on SQLite and basic-cli); the apps with their migration tool and files. See [examples/README.md](examples/README.md) |
 | `guide/` | The user guide ([index](guide/README.md)) and its snippets |
 | `docs/design/` | The design (`05-design.md`), the user's decisions (`03-decisions.md`), and the findings of each phase |
 | `tests/` | The test harness and its cases: differential, DDL, writes, runner, migrations, must-not-compile; the end-to-end apps of both platforms (`e2e/`, `search/`) |

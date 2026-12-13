@@ -88,12 +88,12 @@ roc_capped tests/migrate/main.roc >"$TMPDIR/migrate_plans.txt"
 diff "$TMPDIR/migrate_plans.txt" tests/expected/migrate_plans.txt
 fi
 if part apps; then
-# Every example app at the top of examples/, and the programs of the tests that
+# The tour app (examples/sql-tour/), and the programs of the tests that
 # print a golden output (the two-dialect migration tool of tests/snapshot/, and
 # tests/types/), must check, pass its expects and print its golden output (a
 # file with no `app` header, such as tests/snapshot/Blog.roc, is a module of
 # them).
-for f in examples/*.roc tests/snapshot/*.roc tests/types/*.roc; do
+for f in examples/sql-tour/*.roc tests/snapshot/*.roc tests/types/*.roc; do
 	grep -q '^app ' "$f" || continue
 	roc_capped check "$f"
 	roc_capped test "$f"
@@ -134,7 +134,7 @@ roc_capped test adapters/basic-cli/main.roc
 roc_capped check adapters/basic-webserver/main.roc
 roc_capped check adapters/postgres/tests/driver.roc
 roc_capped check adapters/postgres/tests/differential.roc
-# The example apps (examples/README.md): each app and its migration tool check
+# The example apps (examples/README.md, one folder each): each app and its migration tool check
 # and pass their expects (the tools' expects are the snapshot checks, which
 # scripts/snapshot_check.sh runs too). scripts/examples.sh runs them against
 # their engines (scripts/ci_local.sh, CI).
@@ -190,7 +190,7 @@ if part docs-snippets; then
 # compiles, and its expects pass; a shell snippet parses.
 python3 -I scripts/doc_snippets.py "$REPO" README.md guide/*.md >"$TMPDIR/snippets.txt"
 # Each relative link and anchor of the docs names a file and a heading that exist.
-python3 -I scripts/doc_links.py README.md guide/*.md tutorial/README.md postgres-wire/README.md examples/README.md
+python3 -I scripts/doc_links.py README.md guide/*.md tutorial/README.md postgres-wire/README.md examples/README.md examples/sql-tour/README.md examples/tasks/README.md examples/shop/README.md
 for f in guide/snippets/*.roc; do
 	grep -q '^app ' "$f" || continue
 	roc_capped check "$f"

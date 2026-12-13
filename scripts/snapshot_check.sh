@@ -6,7 +6,7 @@
 # snapshot (db/postgres/, db/sqlite/). The check is an `expect` in the app's
 # migration tool, next to them, `expect Sql.check(snapshot, schema).is_ok()`,
 # one per dialect; this script runs `roc test` on every such app: each `*.roc`
-# file at the top of examples/, of each app folder under examples/, and of
+# file of each app folder under examples/ and of
 # tests/snapshot/ that contains `Sql.check(`. An application copies the
 # migrate.roc of an example app (examples/shop/, PostgreSQL; examples/tasks/,
 # SQLite) and runs the same `roc test` in its CI.
@@ -40,7 +40,7 @@ step() {
 }
 if step checks; then
 apps=()
-for dir in "$REPO/examples" "$REPO"/examples/*/ "$REPO/tests/snapshot"; do
+for dir in "$REPO"/examples/*/ "$REPO/tests/snapshot"; do
 	[ -d "$dir" ] || continue
 	while IFS= read -r -d '' f; do
 		grep -q 'Sql\.check(' "$f" && grep -q '^app ' "$f" && apps+=("$f")

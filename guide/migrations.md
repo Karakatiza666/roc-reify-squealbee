@@ -1,6 +1,6 @@
 # Migrations
 
-The Roc schema is the source of truth. Each dialect of an app has a folder (`db/` for an app on one dialect; `db/postgres/` and `db/sqlite/` for one on both) with its snapshot (`schema.sql`: the DDL text of the schema that its migration files make) and its migration files. A person reads and commits each file. The migration tool of an app is `MigrateCli` of the basic-cli adapters: the app's `migrate.roc` gives it the schema, the files and a connection ([the migration tool](#the-migration-tool)). Each example app has one: `examples/shop/migrate.roc` (PostgreSQL) and `examples/tasks/migrate.roc` (SQLite) ([examples](../examples/README.md#migrations)).
+The Roc schema is the source of truth. Each dialect of an app has a folder (`db/` for an app on one dialect; `db/postgres/` and `db/sqlite/` for one on both) with its snapshot (`schema.sql`: the DDL text of the schema that its migration files make) and its migration files. A person reads and commits each file. The migration tool of an app is `MigrateCli` of the basic-cli adapters: the app's `migrate.roc` gives it the schema, the files and a connection ([the migration tool](#the-migration-tool)). Each example app has one: `examples/shop/migrate.roc` (PostgreSQL) and `examples/tasks/migrate.roc` (SQLite) ([examples](../examples/tasks/README.md#migrations)).
 
 | Step | What you do | What runs |
 | --- | --- | --- |
