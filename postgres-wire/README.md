@@ -10,7 +10,7 @@ Read these before you use the package.
 
 | Limit | What it means for you |
 | --- | --- |
-| Compiler | Tested only with the `reify` fork of Roc, `nightly-reify-2026-11-30-dcc7c46` (the file `.roc-version`). Other compilers are not tested |
+| Compiler | Tested only with the `reify` fork of Roc, `nightly-reify-2026-12-08-2ceefc5` (the file `.roc-version`). Other compilers are not tested |
 | No TLS | Every byte is plain text on the network. Use it only on the same host, on a private network that you control, or through a local TLS tunnel (see "No TLS" below) |
 | Login methods | SCRAM-SHA-256 by default. `md5` and cleartext only when you name them in `allow` |
 | No SASLprep | With SCRAM, use an ASCII password (see "Login") |
@@ -30,6 +30,7 @@ A program on basic-cli that runs one statement:
 app [main!] {
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
 	pg: "../src/main.roc",
+	roc: "nightly-reify-2026-12-08-2ceefc5",
 }
 
 import pf.Duration
