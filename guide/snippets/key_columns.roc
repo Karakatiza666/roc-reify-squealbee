@@ -1,6 +1,9 @@
 # The column type of a key, on each dialect (guide/keys.md). The expects check
 # the table of the guide. Run: roc test guide/snippets/key_columns.roc
-app [] { sql: "../../src/main.roc" }
+app [] {
+	roc: "nightly-reify-2026-12-08-2ceefc5",
+	sql: "../../src/main.roc",
+}
 
 import sql.Sql
 import sql.Postgres
