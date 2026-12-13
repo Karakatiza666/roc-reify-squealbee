@@ -1,0 +1,5 @@
+new ids: 1, 2
+bumped 1 row
+deleted 1 row
+Hello: 13
+Lambdas: 9

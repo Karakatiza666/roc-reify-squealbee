@@ -14,8 +14,9 @@
 # platforms), and on the other SQLite builds in scripts/ci_local.sh.
 #
 # PARTS="core apps mnc drivers e2e e2e-server e2e-uniques e2e-dialects docs-snippets docs-snapshot
-# docs-migrate-tool" runs only the named parts (default: all of them). `docs`
-# names the three docs parts. Locally each
+# docs-migrate-tool tutorial" runs only the named parts (default: all of them). `docs`
+# names the three docs parts. `tutorial` (not one of them) runs the seven apps
+# of tutorial/ and compares each one's output with tutorial/expected/. Locally each
 # part fits in one capped job of at most 600 s, where the whole run does not.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
@@ -35,7 +36,7 @@ if part core; then
 # Formatting of the package, the examples, the tests and the proposal's programs.
 # The design prototype (proto/) and the probes that run against it
 # (tests/*/proto/) are kept as they ran in 05, and are not formatted.
-find src examples tests docs/proposals guide adapters -name '*.roc' -not -path '*/proto/*' -print0 | xargs -0 "$ROC" fmt --check
+find src examples tests docs/proposals guide tutorial adapters -name '*.roc' -not -path '*/proto/*' -print0 | xargs -0 "$ROC" fmt --check
 # The public package, and the internal one that only the tests use.
 roc_capped check src/main.roc
 roc_capped check src/internal.roc
@@ -189,7 +190,7 @@ if part docs-snippets; then
 # compiles, and its expects pass; a shell snippet parses.
 python3 -I scripts/doc_snippets.py "$REPO" README.md guide/*.md >"$TMPDIR/snippets.txt"
 # Each relative link and anchor of the docs names a file and a heading that exist.
-python3 -I scripts/doc_links.py README.md guide/*.md postgres-wire/README.md examples/README.md
+python3 -I scripts/doc_links.py README.md guide/*.md tutorial/README.md postgres-wire/README.md examples/README.md
 for f in guide/snippets/*.roc; do
 	grep -q '^app ' "$f" || continue
 	roc_capped check "$f"
@@ -197,7 +198,23 @@ for f in guide/snippets/*.roc; do
 		roc_capped test "$f"
 	fi
 done
+for f in tutorial/*.roc; do
+	roc_capped check "$f"
+	if grep -q '^expect ' "$f"; then
+		roc_capped test "$f"
+	fi
+done
 grep '\.sh$' "$TMPDIR/snippets.txt" | while read -r f; do bash -n "$f"; done
+fi
+if part tutorial; then
+# The tutorial's apps (tutorial/): each one runs on an in-memory SQLite and its
+# output must equal tutorial/expected/NN-name.txt. The seven builds fit one
+# capped job of 600 s; run the part by itself.
+for f in tutorial/*.roc; do
+	name="$(basename "$f" .roc)"
+	roc_capped "$f" >"$TMPDIR/tutorial_$name.txt"
+	diff "$TMPDIR/tutorial_$name.txt" "tutorial/expected/$name.txt"
+done
 fi
 if part docs-snapshot; then
 # The snapshot check (03 Q4): every app's `expect Sql.check(..)`, and a schema
