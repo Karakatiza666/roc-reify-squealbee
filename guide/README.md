@@ -4,6 +4,8 @@ The user guide of roc-reify-squealbee, page by page, with each section. The API 
 
 ## Start
 
+New to squealbee? Read the [tutorial](../tutorial/README.md) first: seven short apps that teach the basics this guide builds on.
+
 | Page | Sections |
 | --- | --- |
 | [Setup](setup.md) | [What you need](setup.md#what-you-need); [The packages](setup.md#the-packages); [Database types](setup.md#database-types); [Connect and run](setup.md#connect-and-run); [Notes on this compiler](setup.md#notes-on-this-compiler) |
