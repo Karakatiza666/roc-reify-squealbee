@@ -1,7 +1,7 @@
 import pf.Sqlite
 import sql.Dialect
 
-## A `Dialect.Driver` over basic-cli's SQLite (0.28.1, which bundles SQLite
+## A `Dialect.Driver` over basic-cli's SQLite (0.29.0, which bundles SQLite
 ## 3.49): the connection of `Sql.connect!` for a database the application
 ## opened with `Sqlite.open!`.
 ##

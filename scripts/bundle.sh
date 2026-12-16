@@ -47,7 +47,7 @@ for d in "$wire_dir" "$sql_dir"; do
 	find "$d" -maxdepth 1 -name '*.tar.zst' -delete
 done
 mkdir -p "$stage" "$cache/roc/packages"
-# The platforms (basic-cli 0.28.1, basic-webserver 0.22.0) and the package
+# The platforms (basic-cli 0.29.0, basic-webserver 0.22.0) and the package
 # they need (roc-lang/http 1.0.0), from the
 # repository's cache (filled by the tests); nothing is downloaded.
 for h in 7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q 6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS; do

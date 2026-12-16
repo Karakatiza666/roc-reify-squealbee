@@ -207,7 +207,7 @@ jobs:
         run: python3 -I tests/writes.py tests/expected/writes.jsonl mysql
 
   # The end-to-end reads of Phase 4, writes of Phase 5, transactions of Phase 7 and
-  # migrations of Phase 8 (tests/e2e/): the apps of basic-cli 0.28.1
+  # migrations of Phase 8 (tests/e2e/): the apps of basic-cli 0.29.0
   # and basic-webserver 0.22.0 on the SQLite each bundles, then basic-cli's app in
   # pipe mode against SQLite 3.37.2 without JSON1 and the runner's SQLite
   # (tests/e2e.py). The test job also runs the first part (scripts/all_tests.sh).

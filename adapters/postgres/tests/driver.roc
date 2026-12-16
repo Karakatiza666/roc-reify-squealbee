@@ -18,7 +18,7 @@
 # Prints one line per check; exits 1 when one fails.
 app [main!] {
 	cli_sql: "../../basic-cli/main.roc",
-	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
 	pg: "../../../postgres-wire/src/main.roc",
 	pg_session: "../main.roc",
 	sql: "../../../src/main.roc",

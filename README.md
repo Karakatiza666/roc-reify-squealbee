@@ -90,7 +90,7 @@ Read these before you use the package.
 | Item | Value |
 | --- | --- |
 | Compiler | the `reify` branch of [Karakatiza666/roc](https://github.com/Karakatiza666/roc) at `874f20a2fe` (`nightly-reify-2026-12-16-874f20a`), pinned in `.roc-version` |
-| Engines in CI | PostgreSQL 15; PostgreSQL 15 with pgvector; SQLite 3.37.2 built without JSON1; the current SQLite; the SQLite of basic-cli 0.28.1 and basic-webserver 0.22.0; DuckDB 2.0.1; MySQL 8.4. SQL Server 2022 runs in `scripts/ci_local.sh` only |
+| Engines in CI | PostgreSQL 15; PostgreSQL 15 with pgvector; SQLite 3.37.2 built without JSON1; the current SQLite; the SQLite of basic-cli 0.29.0 and basic-webserver 0.22.0; DuckDB 2.0.1; MySQL 8.4. SQL Server 2022 runs in `scripts/ci_local.sh` only |
 | Tests | `scripts/all_tests.sh`; the CI steps on this machine: `scripts/ci_local.sh [--budget]` |
 | API reference | `scripts/api_docs.sh [OUT]`: `roc docs` for each of the five packages, and an index page |
 | Bundles | `scripts/bundle.sh` builds the five release bundles; `scripts/bundle_test.sh` serves them on `127.0.0.1` and builds the consumers against their URLs |

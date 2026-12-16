@@ -7,7 +7,7 @@
 # The checks of tests/e2e/cli*.roc are one app per engine (23 §27), each
 # built in its own job: cli_lite (SQLite), cli_pg, cli_duck, cli_my, cli_ms.
 # Without LIBRARY: builds tests/e2e/cli_lite.roc and tests/search/cli.roc
-# (basic-cli 0.28.1) and tests/e2e/server.roc (basic-webserver 0.22.0) and
+# (basic-cli 0.29.0) and tests/e2e/server.roc (basic-webserver 0.22.0) and
 # runs each on the SQLite that its platform bundles (3.49).
 # With LIBRARY (a libsqlite3 shared library, or `system`): builds cli_lite.roc
 # and tests/search/cli.roc and runs each in pipe mode against each LIBRARY (tests/e2e.py), such as
@@ -199,10 +199,10 @@ if [ -n "${E2E_BUILD_ONLY:-}" ]; then
 fi
 if [ "$#" = 0 ]; then
 	if e2e_part cli; then
-	echo "# basic-cli 0.28.1"
+	echo "# basic-cli 0.29.0"
 	# Its transaction checks make a database file in the current directory.
 	(cd "$out" && "$CAPPED" 4G 120 ./cli_lite)
-	echo "# search, basic-cli 0.28.1"
+	echo "# search, basic-cli 0.29.0"
 	"$CAPPED" 4G 120 "$out/search"
 	fi
 	if e2e_part server; then

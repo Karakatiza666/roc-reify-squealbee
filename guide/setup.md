@@ -5,7 +5,7 @@
 | Item | Version |
 | --- | --- |
 | Compiler | The `reify` fork of Roc, [Karakatiza666/roc](https://github.com/Karakatiza666/roc), nightly `nightly-reify-2026-12-16-874f20a` (the file `.roc-version`). The upstream compiler cannot build the package: the translator needs the fork's `Code` reflection |
-| Platform | basic-cli 0.28.1 or basic-webserver 0.22.0 (the adapters), or your own driver |
+| Platform | basic-cli 0.29.0 or basic-webserver 0.22.0 (the adapters), or your own driver |
 | Database | PostgreSQL 15 or newer; SQLite 3.37 or newer (`json1` is optional, [SQLite](sqlite.md)); DuckDB 2.0.1 with a driver of your own ([DuckDB](duckdb.md)); MySQL 8.4 with a driver of your own ([MySQL](mysql.md)); SQL Server 2022 with a driver of your own ([SQL Server](mssql.md)). The package has no driver for DuckDB, MySQL and SQL Server ([Dialects and drivers](dialects.md)) |
 
 ## The packages
@@ -26,7 +26,7 @@ The bundles name each other by URL, so your header names only the bundles that y
 ```roc
 app [main!] {
 	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.5/basic-cli-Eyjwa6B6d3FKoDNQkKW57Gxsd65XB5DjJtWJikNh8buL.tar.zst",
-	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst",
+	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
 	roc: "nightly-reify-2026-12-16-874f20a",
 	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.5/squealbee-CLJbXoKNJM9FfvFUipWJp3mu1rANutGzL8BcKV463HvN.tar.zst",
 }
