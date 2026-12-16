@@ -1,7 +1,7 @@
 # Reads: each chain is a Roc lambda that the compiler translates to SQL for
 # the dialect of the table's database type. Run: roc guide/snippets/queries.roc
 app [] {
-	roc: "nightly-reify-2026-12-08-2ceefc5",
+	roc: "nightly-reify-2026-12-16-874f20a",
 	sql: "../../src/main.roc",
 }
 
