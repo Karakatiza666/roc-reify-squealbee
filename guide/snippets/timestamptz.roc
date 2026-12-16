@@ -1,7 +1,7 @@
 # `Postgres.Timestamptz`: equal and ordered by the instant.
 # Run: roc test guide/snippets/timestamptz.roc
 app [] {
-	roc: "nightly-reify-2026-12-08-2ceefc5",
+	roc: "nightly-reify-2026-12-16-874f20a",
 	sql: "../../src/main.roc",
 }
 

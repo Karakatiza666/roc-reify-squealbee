@@ -176,10 +176,10 @@ Translate :: {}.{
 	## explicitly. A key that is never absent has nothing to place, so it gets
 	## no `NULLS` clause, whatever was asked.
 	nulls_of : Bool, [Asc, Desc], [ByDirection, NullsFirst, NullsLast] -> [Default, First, Last]
-	nulls_of = |nullable, direction, placement| if !nullable {
+	nulls_of = |nullable, direction, nulls_at| if !nullable {
 		Default
 	} else {
-		match (placement, direction) {
+		match (nulls_at, direction) {
 			(NullsFirst, _) => First
 			(NullsLast, _) => Last
 			(ByDirection, Asc) => First
@@ -189,7 +189,7 @@ Translate :: {}.{
 
 	## The orderings of one key: its expressions, with their placement.
 	orderings : Translate.Ev, [Asc, Desc], [ByDirection, NullsFirst, NullsLast] -> Try(List(Ast.Ordering), Str)
-	orderings = |ev, direction, placement| Translate.order_keys(ev).map_ok(|ks| ks.map(|k| { key: k.key, direction, nulls: Translate.nulls_of(k.nullable, direction, placement) }))
+	orderings = |ev, direction, nulls_at| Translate.order_keys(ev).map_ok(|ks| ks.map(|k| { key: k.key, direction, nulls: Translate.nulls_of(k.nullable, direction, nulls_at) }))
 
 	## Whether a value of type `ty` holds a `Dec` anywhere: in a record, a tuple
 	## or a nullable value. A result with one has no form where `Dec` has none.

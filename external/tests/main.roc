@@ -358,9 +358,9 @@ VecLite : Sql.Db(VecLiteT, Sqlite.Caps({ pgvector : {} }))
 vec_items : Sql.Table(Vec, Item)
 vec_items = items({})
 
-q_knn = |probe, k| Sql.from(vec_items).select_with(|s, i| { id: i.id, dist: Pgvector.cosine_distance(s, i.embedding, probe) }).order_by(|r| r.dist, Asc).limit(k).ready()
+q_knn = |target, k| Sql.from(vec_items).select_with(|s, i| { id: i.id, dist: Pgvector.cosine_distance(s, i.embedding, target) }).order_by(|r| r.dist, Asc).limit(k).ready()
 
-q_near = |probe| Sql.from(vec_items).filter_with(|s, i| Pgvector.l2_distance(s, i.embedding, probe) < 0.5 and Pgvector.negative_inner_product(s, i.embedding, probe) < 0).select(|i| { id: i.id }).ready()
+q_near = |target| Sql.from(vec_items).filter_with(|s, i| Pgvector.l2_distance(s, i.embedding, target) < 0.5 and Pgvector.negative_inner_product(s, i.embedding, target) < 0).select(|i| { id: i.id }).ready()
 
 q_add_item = |v| Sql.insert(vec_items, { id: 1, embedding: v }).ready()
 

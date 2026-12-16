@@ -16,9 +16,9 @@ CamelCase :: {}.{
 	snake = |name| Str.from_utf8_lossy(name.to_utf8().fold([], |acc, b| if (b >= 'A' and b <= 'Z') acc.append('_').append(b + 32) else acc.append(b)))
 
 	rewrite : Ast.Stmt -> Ast.Stmt
-	rewrite = |stmt| match stmt {
+	rewrite = |node| match node {
 		Ddl(d) => Ddl(ddl(d))
-		_ => Ast.map_stmts(stmt, renamed)
+		_ => Ast.map_stmts(node, renamed)
 	}
 }
 

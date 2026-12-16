@@ -1,7 +1,7 @@
 # Native enum and domain columns on PostgreSQL.
 # Run: roc test guide/snippets/native.roc
 app [] {
-	roc: "nightly-reify-2026-12-08-2ceefc5",
+	roc: "nightly-reify-2026-12-16-874f20a",
 	sql: "../../src/main.roc",
 }
 

@@ -1,7 +1,7 @@
 # Tables of PostgreSQL schemas: `Sql.table_in`.
 # Run: roc test guide/snippets/schemas.roc
 app [] {
-	roc: "nightly-reify-2026-12-08-2ceefc5",
+	roc: "nightly-reify-2026-12-16-874f20a",
 	sql: "../../src/main.roc",
 }
 

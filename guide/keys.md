@@ -392,14 +392,14 @@ tag_schema = [
 ]
 
 tag_post : Sql.Key(Post), Sql.Key(Tag) -> Sql.Prepared(Pg, Sql.Written)
-tag_post = |post_key, tag_key| Sql.insert(post_tags, { post: post_key, tag: tag_key }).ready()
+tag_post = |pkey, tag_key| Sql.insert(post_tags, { post: pkey, tag: tag_key }).ready()
 
 ## The tags of one post, and the titles of the posts with one tag.
 tags_of : Sql.Key(Post) -> Sql.Prepared(Pg, List(Str))
-tags_of = |post_key|
+tags_of = |pkey|
 	Sql.from(post_tags)
 		.join(tags, |pt, t| pt.tag == t.id)
-		.filter(|(pt, _)| pt.post == post_key)
+		.filter(|(pt, _)| pt.post == pkey)
 		.select(|(_, t)| t.label)
 		.ready()
 

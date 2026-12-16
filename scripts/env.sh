@@ -10,6 +10,13 @@ mkdir -p "$TMPDIR" "$ROC_CACHE_DIR" "$XDG_CACHE_HOME"
 ROC="${ROC:-roc}"
 # A relative path to roc is from the folder the script was started in.
 case "$ROC" in */*) ROC="$(realpath "$ROC")" ;; esac
+# The compiler runs through scripts/roc_warn_ok.sh, which turns the exit code 2
+# of a run with warnings only in downloaded packages into 0 (see that script).
+if [ -z "${ROC_COMPILER:-}" ]; then
+	ROC_COMPILER="$ROC"
+	export ROC_COMPILER
+	ROC="$REPO/scripts/roc_warn_ok.sh"
+fi
 CAPPED="$REPO/scripts/capped.sh"
 # One capped run of the compiler: 16 GB, 10 minutes.
 roc_capped() {

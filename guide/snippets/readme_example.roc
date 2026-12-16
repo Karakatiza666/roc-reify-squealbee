@@ -1,6 +1,6 @@
 # The README example (the cut `example`), with a use site. Run: roc guide/snippets/readme_example.roc
 app [] {
-	roc: "nightly-reify-2026-12-08-2ceefc5",
+	roc: "nightly-reify-2026-12-16-874f20a",
 	sql: "../../src/main.roc",
 }
 

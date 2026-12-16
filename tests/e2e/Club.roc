@@ -104,7 +104,7 @@ Club :: [].{
 		_ = conn.run!(fixtures)?
 		var $failed = 0
 		outcomes = [
-			same("version", conn.run!(version), |v| v.len() == 1),
+			same("version", conn.run!(version), |rows| rows.len() == 1),
 			equal("everyone, every column type", conn.run!(everyone({})), Ok(people_rows)),
 			equal("filter, order, limit, captured value", conn.run!(paid(3500)), Ok(paid_rows(3500))),
 			equal("left join, the absent side as Err(Null)", conn.run!(with_team({})), Ok(with_team_rows)),
@@ -166,7 +166,7 @@ same : Str, Try(a, [Db(Sql.Error)]), (a -> Bool) -> Club.Outcome
 same = |name, got, test| {
 	name,
 	problem: match got {
-		Ok(v) if test(v) => Ok({})
+		Ok(val) if test(val) => Ok({})
 		_ => Err("got ${Str.inspect(got)}")
 	},
 }

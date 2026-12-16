@@ -2,7 +2,7 @@
 # field's name only) as a block that returns `name`, not as a record.
 # Write the field and its value: `{ name: name }` (Karakatiza666/roc#14).
 app [] {
-	roc: "nightly-reify-2026-12-08-2ceefc5",
+	roc: "nightly-reify-2026-12-16-874f20a",
 	sql: "../../src/main.roc",
 }
 

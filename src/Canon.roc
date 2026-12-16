@@ -340,7 +340,7 @@ part_checks = |bytes, toks, from, to| {
 }
 
 word_is : Canon.Tok, Str -> Bool
-word_is = |tok, word| tok.kind == Word and tok.text.with_ascii_lowercased() == word
+word_is = |tok, w| tok.kind == Word and tok.text.with_ascii_lowercased() == w
 
 # ---------------------------------------------------------------- parser
 
@@ -350,7 +350,7 @@ none : Canon.Tok
 none = { kind: Comma, text: "", start: 0, end: 0 }
 
 at_kw : List(Canon.Tok), U64, Str -> Bool
-at_kw = |toks, at, word| word_is(toks.get(at) ?? none, word)
+at_kw = |toks, at, w| word_is(toks.get(at) ?? none, w)
 
 at_sym : List(Canon.Tok), U64, Str -> Bool
 at_sym = |toks, at, s| match toks.get(at) {

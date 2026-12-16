@@ -358,7 +358,7 @@ expect native_name_ok("mood") and native_name_ok("app.task_state") and native_na
 expect !native_name_ok("") and !native_name_ok("1x") and !native_name_ok("a.b.c") and !native_name_ok("mood; DROP") and !native_name_ok("a.")
 
 rows_request : Str, List(Str) -> Dialect.Request
-rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
+rows_request = |text, columns| { sql: text, params: [], columns, returns_rows: Bool.True }
 
 catalog_requests : List(Dialect.Request)
 catalog_requests = [

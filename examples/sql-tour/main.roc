@@ -14,7 +14,7 @@
 # A statement that needs a capability that a dialect lacks is a type error
 # there, so the capability sections show only the dialects that have it.
 app [] {
-	roc: "nightly-reify-2026-12-08-2ceefc5",
+	roc: "nightly-reify-2026-12-16-874f20a",
 	sql: "../../src/main.roc",
 }
 
