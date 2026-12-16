@@ -12,6 +12,8 @@ posts : Sql.Table(My, Post)
 posts = Sql.table("posts")
 
 add : Sql.Prepared(My, Sql.Written)
-add = Sql.insert_new(posts, { author: 1, title: "a", score: 0 }).ready()
+add = posts_new.insert({ author: 1, title: "a", score: 0 }).ready()
 
 main! = |_args| Ok({})
+
+posts_new = posts.without(|{ id: _, ..r }| r)

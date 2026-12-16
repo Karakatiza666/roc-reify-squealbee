@@ -13,6 +13,8 @@ people : Sql.Table(My, Person)
 people = Sql.table("people")
 
 q : {} -> Sql.Prepared(My, List({ id : I64 }))
-q = |{}| Sql.insert_new(people, { name: "ann", team: Err(Null) }).returning(|p| { id: p.id }).ready()
+q = |{}| people_new.insert({ name: "ann", team: Err(Null) }).returning(|p| { id: p.id }).ready()
 
 main! = |_args| Ok({})
+
+people_new = people.without(|{ id: _, ..r }| r)

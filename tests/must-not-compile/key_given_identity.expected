@@ -1,0 +1,3 @@
+key_given_identity.roc:18:1
+compile time crash
+schema refused: the table `posts`: the identity column `id` is a Sql.KeyOf(Post, I64), a key the app gives; an identity is generated: make the key `Sql.Key(Post)`

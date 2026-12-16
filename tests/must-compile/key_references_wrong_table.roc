@@ -28,6 +28,6 @@ posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
 posts_def : Sql.Defined(Pg)
-posts_def = posts.define().primary_key(|p| p.id).references(|p| p.author, authors, |a| a.id, Cascade).done()
+posts_def = posts.define().identity(|p| p.id).references(|p| p.author, authors, |a| a.id, Cascade).done()
 
 main! = |_args| Ok({})

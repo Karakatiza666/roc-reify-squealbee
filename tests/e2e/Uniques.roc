@@ -90,7 +90,9 @@ uq_person_def = |{}| uq_people({}).define().identity(|p| p.id).unique(|p| p.emai
 uq_pair_def = |{}| uq_pairs({}).define().primary_key(|p| (p.a, p.b)).unique(|p| (p.y, p.x)).done()
 
 uq_add_person : Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-uq_add_person = |email, badge| Sql.insert_new(uq_people({}), { email, badge }).ready()
+uq_add_person = |email, badge| uq_people_new({}).insert({ email, badge }).ready()
 
 uq_add_pair : I64, I64, Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
 uq_add_pair = |a, b, x, y| Sql.insert(uq_pairs({}), { a, b, x, y }).ready()
+
+uq_people_new = |{}| uq_people({}).without(|{ id: _, ..r }| r)

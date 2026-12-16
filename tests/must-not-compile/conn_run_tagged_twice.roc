@@ -18,7 +18,7 @@ notes : Sql.Table(Lite, Note)
 notes = Sql.table("notes")
 
 add : Str -> Sql.Prepared(Lite, Sql.Written)
-add = |text| Sql.insert_new(notes, { body: text }).ready()
+add = |text| notes_new.insert({ body: text }).ready()
 
 added! : Sql.Conn(Lite), Str => Str
 added! = |conn, text| match conn.run!(add(text)).map_err(|e| Db(e)) {
@@ -28,3 +28,5 @@ added! = |conn, text| match conn.run!(add(text)).map_err(|e| Db(e)) {
 }
 
 main! = |_args| Ok({})
+
+notes_new = notes.without(|{ id: _, ..r }| r)

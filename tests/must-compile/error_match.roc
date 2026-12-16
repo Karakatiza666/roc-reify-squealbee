@@ -16,7 +16,7 @@ notes : Sql.Table(Lite, Note)
 notes = Sql.table("notes")
 
 add : Str -> Sql.Prepared(Lite, Sql.Written)
-add = |text| Sql.insert_new(notes, { body: text }).ready()
+add = |text| notes_new.insert({ body: text }).ready()
 
 ## A match on the result of `conn.run!`: these two arms are all it needs.
 added! : Sql.Conn(Lite), Str => Str
@@ -68,3 +68,5 @@ expect code_of(Server(Other({ code: "XX000", message: "m", detail: "", hint: "",
 expect code_of(Timeout("slow")) == "-"
 
 main! = |_args| Ok({})
+
+notes_new = notes.without(|{ id: _, ..r }| r)

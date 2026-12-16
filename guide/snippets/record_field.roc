@@ -11,7 +11,9 @@ import sql.Postgres
 
 Pg : Postgres.Db({})
 
-Visit : { id : I64, owner : Str }
+Visit := { id : Sql.Key(Visit), owner : Str }.{
+	parser_for : _
+}
 
 visits : Sql.Table(Pg, Visit)
 visits = Sql.table("visits")

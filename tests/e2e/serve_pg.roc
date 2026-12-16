@@ -50,7 +50,7 @@ schema : List(Sql.Defined(Pg))
 schema = [visits.define().identity(|v| v.id).unique(|v| v.owner).done()]
 
 add : Str -> Sql.Prepared(Pg, Sql.Written)
-add = |owner| Sql.insert_new(visits, { owner: owner }).ready()
+add = |owner| visits_new.insert({ owner: owner }).ready()
 
 owners : {} -> Sql.Prepared(Pg, List(Str))
 owners = |{}| Sql.from(visits).order_by(|v| v.owner, Asc).select(|v| v.owner).ready()
@@ -208,3 +208,5 @@ say! = |line, code| {
 }
 
 shutdown! = |_reason, _context| Ok({})
+
+visits_new = visits.without(|{ id: _, ..r }| r)

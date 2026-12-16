@@ -50,7 +50,9 @@ import cli_sql.SqliteCli
 
 Db : Lite.Db({})
 
-Note : { id : I64, body : Str }
+Note := { id : Sql.Key(Note), body : Str }.{
+	parser_for : _
+}
 
 notes : Sql.Table(Db, Note)
 notes = Sql.table("notes")
@@ -82,7 +84,9 @@ Pg : Postgres.Db({})
 
 Db : Lite.Db({})
 
-Note : { id : I64, body : Str }
+Note := { id : Sql.Key(Note), body : Str }.{
+	parser_for : _
+}
 
 pg_notes : Sql.Table(Pg, Note)
 pg_notes = Sql.table("notes")

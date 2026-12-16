@@ -6,20 +6,22 @@ A key column can carry the table it belongs to. Then a foreign key of one table 
 
 A key is a column of the row type. Plain, it is an `I64` or a `Str`. Typed, it is `Sql.Key(Author)`: the key of an author, never of a post. A foreign key has the type of the key it points to. So `p.author == a.id` compiles, `p.id == a.id` is a type error at the line, and a `references` to the wrong table stops the build at `done()` with both key types named.
 
-Three types make a key:
+A key type also says who makes the key's value: the database (`identity`) or the app (`primary_key`). These types make a key:
 
 | Type | What it is |
 | --- | --- |
-| `Sql.KeyOf(Row, k)` | A key of the table whose row type is `Row`, stored as a `k`: an `I64`, an `I32`, a `Str`, a `Sql.Uuid`, or a type of your own ([The type of the key column](#the-type-of-the-key-column)) |
-| `Sql.Key(Row)` | The common form. It is `Sql.KeyOf(Row, I64)` |
+| `Sql.Key(Row)` | The common form: a key of the table whose row type is `Row`, which the database makes (`identity`), stored as an `I64` |
+| `Sql.KeyOf(Row, k)` | A key that the app gives (`primary_key`), stored as a `k`: an `I64`, an `I32`, a `Str`, a `Sql.Uuid`, or a type of your own ([The type of the key column](#the-type-of-the-key-column)) |
+| `Sql.GeneratedOf(Row, k)` | A key that the database makes, stored as a `k`. `Sql.Key(Row)` is `Sql.GeneratedOf(Row, I64)`, and `identity` takes only that one so far |
 | The row | A nominal row (`Author := { .. }`), so that it can name itself in its key. `.{ parser_for : _ }` lets a read return it. Add `encoder_for : _` to insert a whole row of it, and `is_eq : _` to compare rows in tests |
 
-A key is a wrapper that costs nothing: its SQL is the storage type's. The same column type, the same placeholder (`$1::BIGINT`), the same text in a lambda.
+A key is a wrapper that costs nothing: its SQL is the storage type's. The same column type, the same placeholder (`$1::BIGINT`), the same text in a lambda. The three are names of one type, `Sql.Keyed(Row, k, origin)`, whose `origin` is `Sql.Generated` or `Sql.Given`, so the compiler's messages show that name. A generated and a given key of one row do not compare.
 
 <!-- snippet: guide/snippets/keys.roc#rows -->
 ```roc
-## A nominal row (`:=`) names itself in its key. `Sql.Key(Author)` is
-## stored as an `I64`; `Sql.KeyOf(Country, Str)` is a key stored as text.
+## A nominal row (`:=`) names itself in its key. `Sql.Key(Author)` is a key
+## that the database makes, stored as an `I64`. `Sql.KeyOf(Country, Str)` is a
+## key that the app gives, stored as text.
 ## A foreign key has the type of the key it references, also to the row's
 ## own table (`mentor`, which is nullable).
 Country := { code : Sql.KeyOf(Country, Str), name : Str }.{
@@ -87,7 +89,7 @@ A primary key is made in one of two ways, by who makes its value.
 
 ### A generated key: `identity`
 
-`identity(|a| a.id)` marks the key that the database makes. It is the primary key. Its type is `Sql.Key(Row)` or a plain `I64`, nothing else: `done()` stops the build for a key stored as text, a UUID or an `I32`, and for a nullable key. Each dialect makes the value in its own way:
+`identity(|a| a.id)` marks the key that the database makes. It is the primary key. Its type is `Sql.Key(Row)` or a plain `I64`, nothing else: `done()` stops the build for a key stored as text, a UUID or an `I32`, for a key that the app gives (`Sql.KeyOf(Row, I64)`), and for a nullable key. Each dialect makes the value in its own way:
 
 | Dialect | The generated key |
 | --- | --- |
@@ -97,7 +99,7 @@ A primary key is made in one of two ways, by who makes its value.
 | MySQL | `BIGINT AUTO_INCREMENT` |
 | SQL Server | A sequence, `children_id_seq`, made before the table, and `DEFAULT (NEXT VALUE FOR ..)` |
 
-`Sql.insert_new` takes a row less its `id`, and `returning_one(|p| p.id)` gives the new key back, typed. MySQL has no `RETURNING`: read the row after the write, in the same transaction ([MySQL](mysql.md)).
+`Sql.insert_new` takes a row less its `id`, and `returning_one(|p| p.id)` gives the new key back, typed. It takes only a table whose `id` the database makes, a `Sql.Key(Row)`: a key that the app gives, or a plain `I64`, is a type error there. MySQL has no `RETURNING`: read the row after the write, in the same transaction ([MySQL](mysql.md)).
 
 <!-- snippet: guide/snippets/keys.roc#generated -->
 ```roc
@@ -110,7 +112,7 @@ add = |who, title| Sql.insert_new(posts, { author: who, title, score: 0 }).retur
 
 ### A given key: `primary_key`
 
-A key that the app gives is a plain column of the table: a text code, a UUID, a number from another system. `primary_key(|c| c.code)` makes it the primary key, and the app inserts the whole row, key included, with `Sql.insert`.
+A key that the app gives is a `Sql.KeyOf(Row, k)`: a text code, a UUID, a number from another system. `primary_key(|c| c.code)` makes it the primary key, and the app inserts the whole row, key included, with `Sql.insert`. `done()` stops the build for `primary_key` on the row's own `Sql.Key(Row)`, a key that the database makes: mark it `identity`, or make it a `Sql.KeyOf(Row, I64)`.
 
 The package makes no values for such a key. It does not generate a UUID, and the column has no default: a `default` is a constant (a literal or a tag), never a function of the database such as `gen_random_uuid()`. The app makes the value, as a `Sql.Uuid` from `Sql.Uuid.from_str` or from a library, and inserts it. A given key is any storage type, also an `I64`.
 
@@ -140,7 +142,9 @@ device = |raw| Sql.from(devices).filter(|d| d.id == Sql.KeyOf.of(raw)).ready_one
 
 ```
 
-`insert_new` is not for a given key. Its type only asks the row to have a field `id`, so `Sql.insert_new(devices, { label })` compiles on a table whose `id` is given, and the database refuses it when it runs, since the key is missing. Use `Sql.insert` for such a table.
+`insert_new` is not for a given key: `Sql.insert_new(devices, { label })` is a type error, because the type of `id` says that the app gives it. Use `Sql.insert` for such a table.
+
+A key of another row may be a primary key: a table with one row for each user has the key `id : Sql.Key(User)`, with `primary_key` and a `references` to `users`. The app gives that key here, so `insert_new` on that table stops the build at the definition: use `Sql.insert`.
 
 ## The type of the key column
 
@@ -439,7 +443,6 @@ expect Json.to_str({ id: post_key(5) }) == "{\"id\":5}"
 
 - Two foreign keys of one row to one table, swapped (`p.author` for `p.editor`): they have the same type.
 - A key of the right table with the wrong value.
-- `insert_new` on a table whose key is given (above): a failure when it runs.
 - A plain column against a key: `l.owner == a.id` with `owner : I64` is a type error, which is the point, but it also means that a table that is not yet moved to keys breaks a join with a table that is ([Moving an existing schema](#moving-an-existing-schema)).
 
 Two limits of the compiler, both worked around:
@@ -449,7 +452,7 @@ Two limits of the compiler, both worked around:
 
 ## When an alias row is fine
 
-A nominal row costs a few lines (`:=`, `parser_for : _`) and gives its key a name. A plain row (`User : { id : I64, .. }`) needs none, and its key is a plain `I64`. An alias row is fine for a table that no key points to and whose own key nothing compares: a log, a join table. Its foreign keys can still be typed. A marker type (`Badges := []`) names a table whose rows stay aliases but whose key is a `Sql.Key(Badges)`.
+A nominal row costs a few lines (`:=`, `parser_for : _`) and gives its key a name. A plain row (`User : { id : I64, .. }`) needs none, and its key is a plain `I64`. A plain key does not say who makes it, so a plain row has no `insert_new`: insert through a target of `without` ([writes](writes.md#keys-and-columns-that-the-database-makes)), or use a marker type. An alias row is fine for a table that no key points to and whose own key nothing compares: a log, a join table. Its foreign keys can still be typed. A marker type (`Badges := []`) names a table whose rows stay aliases but whose key is a `Sql.Key(Badges)`.
 
 <!-- snippet: guide/snippets/keys.roc#alias -->
 ```roc
@@ -476,4 +479,16 @@ A function written for an open record (`{ score : I32, ..r } -> Bool`) takes a n
 
 Typed keys change no DDL. The columns, the constraints and the migration plans stay as they were; only the Roc types change. Move one table and the foreign keys to it at a time, starting with the tables that nothing references. A typed key against a plain column is a type error (`tests/must-not-compile/key_against_plain.roc`), and each error shows the next place to change.
 
-The tool that reads a database (`import`, [Start from an existing database](migrations.md#start-from-an-existing-database)) writes typed keys: a table whose primary key is one column of an `I64`, `I32`, `I16`, `Str` or `Sql.Uuid` gets a nominal row whose key names it, and each foreign key column has the type of the column it references. A table with a composite key, or with no primary key, keeps an alias row, with its foreign key columns typed. `--plain-keys` writes alias rows and plain key columns, as 0.0.4 did.
+The tool that reads a database (`import`, [Start from an existing database](migrations.md#start-from-an-existing-database)) writes typed keys: a table whose primary key is one column of an `I64`, `I32`, `I16`, `Str` or `Sql.Uuid` gets a nominal row whose key names it (`Sql.Key(Row)` for a `BIGINT` identity, `Sql.KeyOf(Row, k)` for a key that the app gives), and each foreign key column has the type of the column it references. A table with a composite key, or with no primary key, keeps an alias row, with its foreign key columns typed. `--plain-keys` writes alias rows and plain key columns, as 0.0.4 did.
+
+### Moving from 0.0.5
+
+A key type of 0.0.6 says who makes the key, and three programs of 0.0.5 stop compiling:
+
+| 0.0.5 | 0.0.6 |
+| --- | --- |
+| A plain row (`id : I64`) with `Sql.insert_new` | A type error. Make the key `Sql.Key(Row)`, or insert through a target: `users_new = users.without(\|{ id: _, ..r }\| r)`, then `users_new.insert(..)` |
+| `Sql.Key(Row)` with `primary_key` on its own row | `done()` stops the build. Mark it `identity`, or make it `Sql.KeyOf(Row, I64)` if the app gives it |
+| `Sql.KeyOf(Row, I64)` with `identity` | `done()` stops the build. Make it `Sql.Key(Row)` |
+
+`insert_new` on a table whose key the app gives (`Sql.KeyOf`) compiled in 0.0.5 and failed when it ran. It is a type error now. The DDL, the snapshots and the migration plans do not change.

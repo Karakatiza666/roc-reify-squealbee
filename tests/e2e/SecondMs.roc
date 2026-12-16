@@ -165,9 +165,9 @@ schemas! = |conn| {
 	written = [
 		conn.run!(Sql.insert(app_items, { id: 1, name: "pen" }).ready()),
 		conn.run!(Sql.insert(app_items, { id: 2, name: "ink" }).ready()),
-		conn.run!(Sql.insert_new(items, { name: "pen" }).ready()),
-		conn.run!(Sql.insert_new(orders, { item: 2, count: 5 }).ready()),
-		conn.run!(Sql.insert_new(orders, { item: 1, count: 3 }).ready()),
+		conn.run!(items_new.insert({ name: "pen" }).ready()),
+		conn.run!(orders_new.insert({ item: 2, count: 5 }).ready()),
+		conn.run!(orders_new.insert({ item: 1, count: 3 }).ready()),
 		conn.run!(Sql.update(app_items, |i| i.id == 2, |i| { ..i, name: "ink2" }).ready()),
 		conn.run!(Sql.insert(app_items, { id: 3, name: "cap" }).ready()),
 		conn.run!(Sql.delete(app_items, |i| i.id == 3).ready()),
@@ -182,7 +182,7 @@ schemas! = |conn| {
 		Ok(_) => Err(NotUnique)
 	}
 	in_app = keyed(conn.run!(Sql.insert(app_items, { id: 9, name: "pen" }).ready()))
-	in_dbo = keyed(conn.run!(Sql.insert_new(items, { name: "pen" }).ready()))
+	in_dbo = keyed(conn.run!(items_new.insert({ name: "pen" }).ready()))
 	# A table of an unrelated schema is not reported; a drift in `ms_app` is.
 	other = [
 		exec!(conn, "IF SCHEMA_ID(N'ms_other') IS NULL EXEC(N'CREATE SCHEMA [ms_other]')"),
@@ -250,7 +250,7 @@ negated = Sql.from(entries).order_by(|e| e.id, Asc).select(|e| { id: e.id, v: -e
 decimals! : Sql.Conn(Ms) => List(Str)
 decimals! = |conn| {
 	made = conn.run!(Sql.create([entries_def])).map_err(Str.inspect)
-	written = each!(["12.34", "-0.50", "1", "99999999999999999999.99"], |x| conn.run!(Sql.insert_new(entries, { amount: num(x) }).ready()).map_ok(|_| {}).map_err(Str.inspect))
+	written = each!(["12.34", "-0.50", "1", "99999999999999999999.99"], |x| conn.run!(entries_new.insert({ amount: num(x) }).ready()).map_ok(|_| {}).map_err(Str.inspect))
 	read = conn.run!(Sql.from(entries).order_by(|e| e.id, Asc).ready()).map_ok(|es| es.map(|e| e.amount.to_str())).map_err(Str.inspect)
 	minus = conn.run!(negated).map_ok(|es| es.map(|e| e.v.to_str())).map_err(Str.inspect)
 	in_roc = read.map_ok(|xs| xs.map(|x| num(x).negate().to_str()))
@@ -324,3 +324,9 @@ reply_check! = |conn| {
 	}
 	equal("reply check: an empty reply whose integer field is a text column", got, "b: a column of type nvarchar(20)")
 }
+
+items_new = items.without(|{ id: _, ..r }| r)
+
+orders_new = orders.without(|{ id: _, ..r }| r)
+
+entries_new = entries.without(|{ id: _, ..r }| r)

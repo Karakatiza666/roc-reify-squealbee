@@ -23,6 +23,8 @@ prices : Sql.Table(_, Priced)
 prices = Sql.table("prices")
 
 q : NewPriced -> Sql.Prepared(Lite, Sql.Written)
-q = |n| Sql.insert_new(prices, n).ready()
+q = |n| prices_new.insert(n).ready()
 
 main! = |_args| Ok({})
+
+prices_new = prices.without(|{ id: _, ..r }| r)

@@ -19,7 +19,11 @@ import cli_sql.SqliteCli
 
 Db : Lite.Db({})
 
-Post : { id : I64, author : I64, title : Str, score : I32 }
+# The key `id` is a `Sql.Key(Post)`: a key of this table that the database
+# makes. `author` stays a plain number until step 6.
+Post := { id : Sql.Key(Post), author : I64, title : Str, score : I32 }.{
+	parser_for : _
+}
 
 posts : Sql.Table(Db, Post)
 posts = Sql.table("posts")

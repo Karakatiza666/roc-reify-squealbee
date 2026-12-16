@@ -1,4 +1,4 @@
 insert_new_no_id.roc:21:25
 type mismatch
-{ id: _k, .._new }
+{ id: Sql.Keyed(_t, _k, Sql.Generated), .._new }
 This record is missing the field: id

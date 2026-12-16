@@ -1,0 +1,3 @@
+key_generated_primary_key.roc:18:1
+compile time crash
+schema refused: the table `badges`: the key `id` of `badges` is a Sql.Key(Badge), a key the database generates; mark it `identity`, or make it `Sql.KeyOf(Badge, I64)`, a key the app gives

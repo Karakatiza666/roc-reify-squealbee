@@ -168,17 +168,17 @@ PgBouncer in transaction pooling mode (`pool_mode = transaction`) gives each tra
 
 ## Named statements
 
-`conn.prepare!(p)` prepares the statements of `p` on the session under a name, and gives a `Conn` that knows the names. From then on, `run!` of a statement with the same text sends only its values (Bind and Execute): the server does not parse or plan the text again. Use it in a worker that runs one statement many times. `p`'s values only fill the text, so any value does (`note_by_id(0)`).
+`conn.prepare!(p)` prepares the statements of `p` on the session under a name, and gives a `Conn` that knows the names. From then on, `run!` of a statement with the same text sends only its values (Bind and Execute): the server does not parse or plan the text again. Use it in a worker that runs one statement many times. `p`'s values only fill the text, so any value does (`note_by_id(Sql.Key.of(0))`).
 
 <!-- snippet: guide/snippets/connect_cli.roc#postgres_prepare -->
 ```roc
-note_by_id : I64 -> Sql.Prepared(Pg, Try(Note, [NotFound]))
+note_by_id : Sql.Key(Note) -> Sql.Prepared(Pg, Try(Note, [NotFound]))
 note_by_id = |id| Sql.from(pg_notes).filter(|n| n.id == id).ready_one()
 
 ## A worker that reads many notes by id: the server parses the text once.
-bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), [Db(Sql.Error)])
+bodies_of! : Sql.Conn(Pg), List(Sql.Key(Note)) => Try(List(Str), [Db(Sql.Error)])
 bodies_of! = |conn, ids| {
-	named = conn.prepare!(note_by_id(0))?
+	named = conn.prepare!(note_by_id(Sql.Key.of(0)))?
 	var $out = []
 	for id in ids {
 		match named.run!(note_by_id(id))? {

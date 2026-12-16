@@ -1,0 +1,3 @@
+insert_new_given_key.roc:18:24
+type mismatch
+Sql.Keyed(Country, Str, Sql.Generated)

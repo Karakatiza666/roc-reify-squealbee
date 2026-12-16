@@ -11,7 +11,9 @@ import sql.Dialect
 ## table with a column that the database fills other than an identity `id`
 ## an insert type and its target. With typed keys (the default), a table whose primary key is one column of an
 ## integer, text or UUID type has a nominal row whose key names it
-## (`Sql.Key(Schema.People)`), and each foreign key column has the type of
+## (`Sql.Key(Schema.People)` for a `BIGINT` identity, which the database
+## generates, `Sql.KeyOf(Schema.People, Str)` for a key the app gives), and
+## each foreign key column has the type of
 ## the column it references; per enum a tag union (labels that are tag names) or an opaque
 ## `Str`; per domain over a type of the package a wrapper type; and the
 ## `Postgres.native_types` plugin with the types. What it cannot write is
@@ -315,7 +317,8 @@ Import :: [].{
 										also_foreign = t.keys.any(|f| f.kind == "f" and f.columns == [one])
 										if c.kind == "b" and key_storage.contains(base) and !also_foreign {
 											row_ref = "${module_name}.${w.row}"
-											roc = if (base == "I64") "Sql.Key(${row_ref})" else "Sql.KeyOf(${row_ref}, ${base})"
+											# An identity is a key that the database generates. The app gives any other key (27 R535).
+											roc = if (base == "I64" and c.identity) "Sql.Key(${row_ref})" else "Sql.KeyOf(${row_ref}, ${base})"
 											$keyed = $keyed.append({ schema: t.schema, table: t.name, column: one, roc, base, own: Bool.True })
 										}
 									}

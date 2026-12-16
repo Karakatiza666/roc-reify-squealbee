@@ -23,7 +23,7 @@ bodies : Sql.Prepared(Lite, List(Str))
 bodies = Sql.from(notes).select(|n| n.body).ready()
 
 add : Str -> Sql.Prepared(Lite, Sql.Written)
-add = |text| Sql.insert_new(notes, { body: text }).ready()
+add = |text| notes_new.insert({ body: text }).ready()
 
 ## An effect with the shape of a platform's error (basic-cli's `Stdout.line!`).
 say! : Str => Try({}, [Interrupted, StdoutErr(Str)])
@@ -59,3 +59,5 @@ merged! = |driver| {
 }
 
 main! = |_args| Ok({})
+
+notes_new = notes.without(|{ id: _, ..r }| r)

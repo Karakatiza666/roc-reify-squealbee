@@ -10,8 +10,11 @@ import sql.Postgres
 Pg : Postgres.Db({})
 
 # snippet: table
-## One row type per table: the columns, the key `id` too.
-User : { id : I64, email : Str, name : Str, bio ?: Str }
+## One row type per table: the columns, the key `id` too. `Sql.Key(User)` is a
+## key that the database makes ([keys](keys.md)).
+User := { id : Sql.Key(User), email : Str, name : Str, bio ?: Str }.{
+	parser_for : _
+}
 
 users : Sql.Table(Pg, User)
 users = Sql.table("users")
@@ -40,18 +43,19 @@ upsert : NewUser -> Sql.Prepared(Pg, Sql.Written)
 upsert = |u| Sql.insert_new(users, u).on_conflict(|r| r.email, |old, new| { ..old, name: new.name }).ready()
 
 ## Only the changed fields are written.
-rename : I64, Str -> Sql.Prepared(Pg, Sql.Written)
+rename : Sql.Key(User), Str -> Sql.Prepared(Pg, Sql.Written)
 rename = |id, name| Sql.update(users, |u| u.id == id, |u| { ..u, name: name }).ready()
 
 ## `returning` needs the capability `returning` (PostgreSQL has it).
-remove : Str -> Sql.Prepared(Pg, List(I64))
+remove : Str -> Sql.Prepared(Pg, List(Sql.Key(User)))
 remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).ready()
 
 # snippet end: writes
 
 # snippet: returning_one
-## One row in, its generated id out: `Sql.Prepared(Pg, I64)`, with no list.
-create : NewUser -> Sql.Prepared(Pg, I64)
+## One row in, its generated key out: `Sql.Prepared(Pg, Sql.Key(User))`, with
+## no list.
+create : NewUser -> Sql.Prepared(Pg, Sql.Key(User))
 create = |u| Sql.insert_new(users, u).returning_one(|r| r.id).ready()
 
 # snippet end: returning_one
@@ -93,7 +97,7 @@ main! = |_args| {
 	echo!(Str.inspect(add({ email: "a@example.com", name: "ann" }).to_sql()))
 	echo!(Str.inspect(add_all([]).to_sql()))
 	echo!(Str.inspect(upsert({ email: "a@example.com", name: "ann" }).to_sql()))
-	echo!(Str.inspect(rename(1, "bob").to_sql()))
+	echo!(Str.inspect(rename(Sql.Key.of(1), "bob").to_sql()))
 	echo!(Str.inspect(remove("a@example.com").to_sql()))
 	echo!(Str.inspect(create({ email: "a@example.com", name: "ann" }).to_sql()))
 	echo!(Str.inspect(ship(1).to_sql()))

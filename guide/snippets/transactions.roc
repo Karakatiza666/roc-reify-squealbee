@@ -9,7 +9,9 @@ import sql.Postgres
 
 Pg : Postgres.Db({})
 
-Account : { id : I64, owner : Str, balance : I64 }
+Account := { id : Sql.Key(Account), owner : Str, balance : I64 }.{
+	parser_for : _
+}
 
 accounts : Sql.Table(Pg, Account)
 accounts = Sql.table("accounts")

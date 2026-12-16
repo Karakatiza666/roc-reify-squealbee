@@ -21,7 +21,11 @@ import cli_sql.SqliteCli
 
 Db : Lite.Db({})
 
-Post : { id : I64, author : I64, title : Str, score : I32 }
+# The key `id` is a `Sql.Key(Post)`: a key of this table that the database
+# makes. `author` stays a plain number until step 6.
+Post := { id : Sql.Key(Post), author : I64, title : Str, score : I32 }.{
+	parser_for : _
+}
 
 posts : Sql.Table(Db, Post)
 posts = Sql.table("posts")
@@ -41,17 +45,17 @@ picks = Sql.from(posts)
 # Refused when you build: integer division has no SQL form that every database
 # agrees on (the case is tests/must-not-compile/refuse_unmapped_builtin.roc).
 #
-#   |p| p.id // 2 > 1
+#   |p| p.score // 2 > 1
 #
 # The compiler says:
 #
 #   translation refused
-#   `Num.I64.div_trunc_by` has no SQL form
+#   `Num.I32.div_trunc_by` has no SQL form
 #
 # The fix: do that part in Roc, outside the function that builds the statement,
 # and pass the result in. It is captured, so it becomes a bound parameter, as
 # in step 3.
-after : I64 -> Sql.Prepared(Db, List(Str))
+after : Sql.Key(Post) -> Sql.Prepared(Db, List(Str))
 after = |id| Sql.from(posts).filter(|p| p.id > id).select(|p| p.title).ready()
 
 main! : List(OsStr) => Try({}, _)
@@ -68,7 +72,7 @@ main! = |_args| {
 	count = 5
 	# Roc does this division, not the database.
 	half = count // 2
-	Stdout.line!(Str.join_with(conn.run!(after(half))?, ", "))?
+	Stdout.line!(Str.join_with(conn.run!(after(Sql.Key.of(half)))?, ", "))?
 	conn.close!()
 	Ok({})
 }

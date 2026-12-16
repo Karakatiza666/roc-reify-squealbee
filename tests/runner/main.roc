@@ -83,7 +83,7 @@ add_notes : List(NewNote) -> Sql.Prepared(Lite, List({ id : I64 }))
 add_notes = |ns| note_new.insert_many(ns).returning(|n| { id: n.id }).ready()
 
 add_note : NewNote -> Sql.Prepared(Lite, Sql.Written)
-add_note = |n| Sql.insert_new(notes, n).ready()
+add_note = |n| notes_new.insert(n).ready()
 
 ## One row and one value (03 R230 to R232): each is its own decoder given to
 ## the read, so a chain whose lambda captures a value is bound as `ready()`'s.
@@ -121,7 +121,7 @@ with_nul : Sql.Prepared(Lite, Sql.Written)
 with_nul = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text("DELETE FROM people WHERE name = 'a\u(0)b'")]))
 
 note_id : NewNote -> Sql.Prepared(Lite, { id : I64 })
-note_id = |n| Sql.insert_new(notes, n).returning_one(|x| { id: x.id }).ready()
+note_id = |n| notes_new.insert(n).returning_one(|x| { id: x.id }).ready()
 
 # ---------------------------------------------------------------------------
 # The scripted driver.
@@ -861,3 +861,5 @@ main! = |_args| {
 		Err(Exit(1))
 	}
 }
+
+notes_new = notes.without(|{ id: _, ..r }| r)

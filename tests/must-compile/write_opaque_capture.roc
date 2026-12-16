@@ -26,7 +26,7 @@ lite_dated = Sql.table("dated")
 lite_dated_new = lite_dated.without(|{ id: _, ..r }| r)
 
 insert_pg : NewDated -> Sql.Prepared(Pg, Sql.Written)
-insert_pg = |n| Sql.insert_new(dated, n).ready()
+insert_pg = |n| dated_new.insert(n).ready()
 
 insert_lite : List(NewDated) -> Sql.Prepared(Lite, Sql.Written)
 insert_lite = |ns| lite_dated_new.insert_many(ns).ready()
@@ -48,3 +48,5 @@ expect since_lite(day).params() == Ok([[Text("2024-02-29")]])
 expect rekey(3, Sql.Uuid.from_str("0e1a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8") ?? crash "a UUID").params() == Ok([[Text("0e1a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8"), Int(3)]])
 
 main! = |_args| Ok({})
+
+dated_new = dated.without(|{ id: _, ..r }| r)

@@ -13,6 +13,8 @@ people : Sql.Table(Upsert, Person)
 people = Sql.table("people")
 
 q : {} -> Sql.Prepared(Upsert, Sql.Written)
-q = |{}| Sql.insert_new(people, { name: "ann" }).on_conflict_ignore(|p| p.name).ready()
+q = |{}| people_new.insert({ name: "ann" }).on_conflict_ignore(|p| p.name).ready()
 
 main! = |_args| Ok({})
+
+people_new = people.without(|{ id: _, ..r }| r)

@@ -55,7 +55,7 @@ num : Str -> Sql.Numeric
 num = |text| Sql.Numeric.from_str(text) ?? crash "a numeric: ${text}"
 
 add : Sql.Numeric, Sql.Numeric, Try(Sql.Numeric, [Null]) -> Sql.Prepared(Pg, Sql.Written)
-add = |amount, fee, note| Sql.insert_new(ledger, { amount, fee, note }).ready()
+add = |amount, fee, note| ledger_new.insert({ amount, fee, note }).ready()
 
 all_rows : Sql.Prepared(Pg, List(Ledger))
 all_rows = Sql.from(ledger).order_by(|l| l.id, Asc).ready()
@@ -167,3 +167,5 @@ fail! = |why| {
 	_ = Stderr.line!(why)
 	1
 }
+
+ledger_new = ledger.without(|{ id: _, ..r }| r)

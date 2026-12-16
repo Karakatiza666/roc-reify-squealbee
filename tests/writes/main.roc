@@ -697,7 +697,7 @@ stamp_table = |rows| rows.map(|t| json(view_stamp(t, probe_day, probe_clock, pro
 stamp_case : Str, Str, { pg : List(R), lite : List(R), duck : List(R) }, List(Stamp) -> C
 stamp_case = |name, shape, writes, rows| { name, shape, tables: "stamps", on: ["postgres", "sqlite", "duckdb"], writes, returning: Err(None), ordered: Bool.False, check: check_stamps, want: stamp_table(rows) }
 
-q_stamp = |n| Sql.insert_new(stamps({}), n).returning(|t| { id: t.id }).ready()
+q_stamp = |n| stamps_new({}).insert(n).returning(|t| { id: t.id }).ready()
 
 q_stamps = |ns| stamp_new({}).insert_many(ns).ready()
 
@@ -837,7 +837,7 @@ NanDoc : { id : I64, doc : Sql.JsonOf({ f : F64 }) }
 nan_docs : {} -> Sql.Table(db, NanDoc)
 nan_docs = |{}| Sql.table("docs")
 
-q_nan = |x| Sql.insert_new(nan_docs({}), { doc: Sql.JsonOf.of({ f: x }) }).ready()
+q_nan = |x| nan_docs_new({}).insert({ doc: Sql.JsonOf.of({ f: x }) }).ready()
 
 expect
 	match pg(q_nan(F64.nan)).params {
@@ -1495,3 +1495,7 @@ main! = |_args| {
 	}
 	Ok({})
 }
+
+stamps_new = |{}| stamps({}).without(|{ id: _, ..r }| r)
+
+nan_docs_new = |{}| nan_docs({}).without(|{ id: _, ..r }| r)

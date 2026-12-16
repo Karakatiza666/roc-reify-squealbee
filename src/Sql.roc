@@ -936,9 +936,14 @@ Sql :: {}.{
 		}
 	}
 
-	## A typed key: a key column of the table whose row is `t`,
-	## stored as a `k`. `Sql.Key(t)` is the common form, stored as an `I64`;
-	## `Sql.KeyOf(t, Str)` or `Sql.KeyOf(t, Sql.Uuid)` for other keys.
+	## A typed key: a key column of the table whose row is `t`, stored as a
+	## `k`, made by `origin`: `Sql.Generated` (the database makes it, an
+	## `identity`) or `Sql.Given` (the app gives it). Programs name it by its
+	## aliases: `Sql.Key(t)`, the common form, a generated `I64`;
+	## `Sql.GeneratedOf(t, k)`, a generated key of another storage type;
+	## `Sql.KeyOf(t, k)`, a given key (`Sql.KeyOf(t, Str)`,
+	## `Sql.KeyOf(t, Sql.Uuid)`, `Sql.KeyOf(t, I64)`). `Sql.insert_new` takes
+	## only a row whose `id` is generated.
 	##
 	## `t` is the row's nominal type (`Author := { id : Sql.Key(Author), .. }`),
 	## or any type that names the table (a marker, `Authors := []`). A key of
@@ -950,46 +955,46 @@ Sql :: {}.{
 	## placeholder, the same text in a lambda. A key is not a
 	## number: `Sql.Key.of(1)` makes one from a literal, and `k.value()`
 	## gives the stored value back (for an HTTP path, a log, a test).
-	KeyOf(t, k) := k.{
+	Keyed(t, k, origin) := k.{
 
 		## The key of a stored value: `Sql.Key.of(7)`, also in a lambda.
-		of : k -> Sql.KeyOf(t, k)
-		of = |v| KeyOf.(v)
+		of : k -> Sql.Keyed(t, k, origin)
+		of = |v| Keyed.(v)
 
 		## The stored value.
-		value : Sql.KeyOf(t, k) -> k
-		value = |KeyOf.(v)| v
+		value : Sql.Keyed(t, k, origin) -> k
+		value = |Keyed.(v)| v
 
 		## `==`, also in a lambda: the stored values compared.
-		is_eq : Sql.KeyOf(t, k), Sql.KeyOf(t, k) -> Bool where [k.is_eq : k, k -> Bool]
-		is_eq = |KeyOf.(a), KeyOf.(b)| a == b
+		is_eq : Sql.Keyed(t, k, origin), Sql.Keyed(t, k, origin) -> Bool where [k.is_eq : k, k -> Bool]
+		is_eq = |Keyed.(a), Keyed.(b)| a == b
 
 		## The order of the stored values, also in a lambda (keyset pages:
 		## `p.id > after`).
-		is_lt : Sql.KeyOf(t, k), Sql.KeyOf(t, k) -> Bool where [k.is_lt : k, k -> Bool]
-		is_lt = |KeyOf.(a), KeyOf.(b)| a < b
+		is_lt : Sql.Keyed(t, k, origin), Sql.Keyed(t, k, origin) -> Bool where [k.is_lt : k, k -> Bool]
+		is_lt = |Keyed.(a), Keyed.(b)| a < b
 
-		is_lte : Sql.KeyOf(t, k), Sql.KeyOf(t, k) -> Bool where [k.is_lte : k, k -> Bool]
-		is_lte = |KeyOf.(a), KeyOf.(b)| a <= b
+		is_lte : Sql.Keyed(t, k, origin), Sql.Keyed(t, k, origin) -> Bool where [k.is_lte : k, k -> Bool]
+		is_lte = |Keyed.(a), Keyed.(b)| a <= b
 
-		is_gt : Sql.KeyOf(t, k), Sql.KeyOf(t, k) -> Bool where [k.is_gt : k, k -> Bool]
-		is_gt = |KeyOf.(a), KeyOf.(b)| a > b
+		is_gt : Sql.Keyed(t, k, origin), Sql.Keyed(t, k, origin) -> Bool where [k.is_gt : k, k -> Bool]
+		is_gt = |Keyed.(a), Keyed.(b)| a > b
 
-		is_gte : Sql.KeyOf(t, k), Sql.KeyOf(t, k) -> Bool where [k.is_gte : k, k -> Bool]
-		is_gte = |KeyOf.(a), KeyOf.(b)| a >= b
+		is_gte : Sql.Keyed(t, k, origin), Sql.Keyed(t, k, origin) -> Bool where [k.is_gte : k, k -> Bool]
+		is_gte = |Keyed.(a), Keyed.(b)| a >= b
 
 		## The order of the stored values, for `List.sort_by` in Roc and the
 		## `sort_by` of a nested list.
-		order_relative_to : Sql.KeyOf(t, k), Sql.KeyOf(t, k) -> [Before, Same, After] where [k.order_relative_to : k, k -> [Before, Same, After]]
-		order_relative_to = |KeyOf.(a), KeyOf.(b)| a.order_relative_to(b)
+		order_relative_to : Sql.Keyed(t, k, origin), Sql.Keyed(t, k, origin) -> [Before, Same, After] where [k.order_relative_to : k, k -> [Before, Same, After]]
+		order_relative_to = |Keyed.(a), Keyed.(b)| a.order_relative_to(b)
 
 		## For `Dict` and `Set` keys, and `Sql.group_children`.
-		to_hash : Sql.KeyOf(t, k), Hasher -> Hasher where [k.to_hash : k, Hasher -> Hasher]
-		to_hash = |KeyOf.(a), h| a.to_hash(h)
+		to_hash : Sql.Keyed(t, k, origin), Hasher -> Hasher where [k.to_hash : k, Hasher -> Hasher]
+		to_hash = |Keyed.(a), h| a.to_hash(h)
 
 		## The stored value's text.
-		to_inspect : Sql.KeyOf(t, k) -> Str
-		to_inspect = |KeyOf.(v)| Str.inspect(v)
+		to_inspect : Sql.Keyed(t, k, origin) -> Str
+		to_inspect = |Keyed.(v)| Str.inspect(v)
 
 		## A captured key binds as its stored value; a result column decodes
 		## as one.
@@ -998,20 +1003,33 @@ Sql :: {}.{
 		## Written by hand, not derived: with the derived parser, a build of
 		## an app that reads a row whose own key names it and that has another
 		## key crashes the compiler.
-		parser_for : encoding -> (state -> Try({ value : Sql.KeyOf(t, k), rest : state }, err))
+		parser_for : encoding -> (state -> Try({ value : Sql.Keyed(t, k, origin), rest : state }, err))
 			where [k.parser_for : encoding -> (state -> Try({ value : k, rest : state }, err))]
 		parser_for = |encoding| {
 			K : k
 			inner = K.parser_for(encoding)
 			|state| {
 				r = inner(state)?
-				Ok({ value: KeyOf.(r.value), rest: r.rest })
+				Ok({ value: Keyed.(r.value), rest: r.rest })
 			}
 		}
 	}
 
-	## A key stored as an `I64`, the common form.
-	Key(t) : Sql.KeyOf(t, I64)
+	## The origin of a key that the database makes (`identity`).
+	Generated := []
+
+	## The origin of a key that the app gives (`primary_key`).
+	Given := []
+
+	## A key that the database makes, stored as an `I64`: the common form.
+	Key(t) : Sql.Keyed(t, I64, Sql.Generated)
+
+	## A key that the database makes, stored as a `k`. `identity` takes only
+	## the `I64` one, `Sql.Key(t)`, so far.
+	GeneratedOf(t, k) : Sql.Keyed(t, k, Sql.Generated)
+
+	## A key that the app gives, stored as a `k`.
+	KeyOf(t, k) : Sql.Keyed(t, k, Sql.Given)
 
 	## An exact decimal number of any size, with its scale (`1.50` keeps two
 	## places), as PostgreSQL's `NUMERIC`. Stored as `NUMERIC` (any precision),
@@ -2342,17 +2360,24 @@ Sql :: {}.{
 
 	## A row whose key `id` the database makes: the table's row less `id`.
 	## `Sql.insert_new(orders, { customer: c, qty: 2 })`;
-	## `.returning_one(|o| o.id)` gives the new key. A table with no field
-	## `id` is a type error here: use `insert`, or a target of `without`.
-	insert_new : Sql.Table(Sql.Db(d, c), { id : k, ..new }), Code.Binds(Code(new), Bind.Format) -> Sql.Insert(Sql.Db(d, c), { id : k, ..new }) where [d.Sql.Dialect]
+	## `.returning_one(|o| o.id)` gives the new key. The key is a generated
+	## one (`Sql.Key(t)`, `Sql.GeneratedOf(t, k)`). A key that the app gives
+	## (`Sql.KeyOf(t, k)`), a plain `id : I64` and a table with no field `id`
+	## are type errors here: use `insert`, or a target of `without`.
+	insert_new : Sql.Table(Sql.Db(d, c), { id : Sql.Keyed(t, k, Sql.Generated), ..new }), Code.Binds(Code(new), Bind.Format) -> Sql.Insert(Sql.Db(d, c), { id : Sql.Keyed(t, k, Sql.Generated), ..new }) where [d.Sql.Dialect]
 	insert_new = |tbl, code| {
 		D : d
 		# The columns are the reflected row less `id`, not a proxy of `new`:
 		# that one reflects the whole row in this function form (25 F-25.3,
 		# 03 R503).
-		proxy : Code.Proxy({ id : k, ..new })
+		proxy : Code.Proxy({ id : Sql.Keyed(t, k, Sql.Generated), ..new })
 		proxy = Code.proxy()
-		Insert.(inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, without_field(Code.ty_of(proxy), "id"), Bool.False))
+		w = inserted(D.sql_config({}), tbl.schema(), tbl.name(), code, without_field(Code.ty_of(proxy), "id"), Bool.False)
+		# The proxy reflects a record. The table's own reflection keeps the
+		# nominal row, so it can tell the row's own key from a key of
+		# another row (27 F-27.7).
+		Table.(t) = tbl
+		Insert.(given_key_refused(w, tbl.name(), Box.unbox(t.ty)))
 	}
 
 	## Rows into the table, in one statement where they fit:
@@ -3180,12 +3205,15 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## The table's generated key: `GENERATED BY DEFAULT AS IDENTITY` on
 	## PostgreSQL, `INTEGER PRIMARY KEY` on SQLite. It is the
 	## primary key; `Sql.insert_new` leaves it out. Its column is an `I64`
-	## or a `Sql.Key(t)`; `done()` refuses another type.
+	## or a `Sql.Key(t)`; `done()` refuses another type, and a key that the
+	## app gives (`Sql.KeyOf(t, I64)`).
 	identity : Sql.Def(db, row), Code(row -> k) -> Sql.Def(db, row)
 	identity = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `identity`", |dr, cols| { ..dr, identity: dr.identity.concat(cols) }))
 
 	## The primary key of a table with no identity column: a field, or a
-	## record or tuple of fields (`|m| (m.team, m.person)`).
+	## record or tuple of fields (`|m| (m.team, m.person)`). `done()` refuses
+	## the row's own generated key (`Sql.Key(Badge)` in `Badge`): that key
+	## is an `identity`, or a `Sql.KeyOf(Badge, I64)` that the app gives.
 	primary_key : Sql.Def(db, row), Code(row -> k) -> Sql.Def(db, row)
 	primary_key = |SqlDef.(d), code| SqlDef.(with_columns(d, code, "the key of `primary_key`", |dr, cols| { ..dr, primary: dr.primary.append(cols) }))
 
@@ -4268,6 +4296,33 @@ into_target : Str, Str, Code.Ty, Code.Ty -> Sql.Into(db, row, new)
 into_target = |schema, name, row_ty, new_ty| match Schema.insert_fields(row_ty, new_ty) {
 	Ok(_) => SqlInto.({ schema, name })
 	Err(why) => crash "Sql.Table.into: the table `${name}`: ${why}"
+}
+
+## The insert of `insert_new`, refused when the row's key `id` is a key of
+## another row (27 R535): the database generates that key in the other
+## table, and an insert into this table must give it.
+given_key_refused : Sql.Write, Str, Code.Ty -> Sql.Write
+given_key_refused = |w, table_name, row_ty| match key_of_another_row(row_ty) {
+	Ok(other) => { ..w, err: w.err.append("insert_new: the key `id` of `${table_name}` is a key of `${other}`, which the app gives here: use `Sql.insert`") }
+	Err(_) => w
+}
+
+## The row that the key `id` of a nominal row names, when it is another
+## nominal row (`Profile := { id : Sql.Key(User), .. }` gives `User`). The
+## row's own key names it through the cut cycle (`Recursive`). An alias row
+## (`Record`), or a key that names a marker (`Users := []`), gives `Err`.
+key_of_another_row : Code.Ty -> Try(Str, [None])
+key_of_another_row = |row_ty| match row_ty {
+	Named(row_name, _, Record(fields)) =>
+		match fields.find_first(|f| f.name == "id") {
+			Ok(f) =>
+				match f.ty {
+					Named(_, [Named(t, _, Record(_)), _, _], _) if t != row_name => Ok(t)
+					_ => Err(None)
+				}
+			Err(_) => Err(None)
+		}
+	_ => Err(None)
 }
 
 ## A record type less one field (`insert_new`: the row less `id`).

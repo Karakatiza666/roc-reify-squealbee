@@ -39,7 +39,7 @@ bags_def : Sql.Defined(Pg)
 bags_def = bags.define().identity(|b| b.id).done()
 
 add : NewBag -> Sql.Prepared(Pg, Sql.Written)
-add = |b| Sql.insert_new(bags, b).ready()
+add = |b| bags_new.insert(b).ready()
 
 all_bags : Sql.Prepared(Pg, List(Bag))
 all_bags = Sql.from(bags).order_by(|b| b.id, Asc).ready()
@@ -166,3 +166,5 @@ fail! = |why| {
 	_ = Stderr.line!(why)
 	1
 }
+
+bags_new = bags.without(|{ id: _, ..r }| r)

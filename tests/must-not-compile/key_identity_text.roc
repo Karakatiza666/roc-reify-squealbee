@@ -1,4 +1,4 @@
-# Must not compile: `identity` on a key stored as text: an identity is an `I64` or a `Sql.Key(t)` (26 R515).
+# Must not compile: `identity` on a generated key stored as text: an identity is an `I64` or a `Sql.Key(t)` (26 R515, 27 R535).
 # Control: tests/must-compile/key_identity_text.roc (a key stored as an `I64`).
 app [] { sql: "../../src/main.roc" }
 
@@ -28,7 +28,7 @@ topics = Sql.table("topics")
 posts : Sql.Table(Pg, Post)
 posts = Sql.table("posts")
 
-Country := { code : Sql.KeyOf(Country, Str), name : Str }.{
+Country := { code : Sql.GeneratedOf(Country, Str), name : Str }.{
 	parser_for : _
 }
 

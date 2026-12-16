@@ -1160,7 +1160,7 @@ element_ok = |ty| match ty {
 	Dec => Err("a `Dec` in a nested list has no form: the engines write it into JSON as a number, which does not keep its digits; read it with a second query, or store an `I64` in fixed units")
 	Opaque(name, _, _) => Err("the column type ${name} in a nested list has no form yet: the engines write it into JSON in different forms; read it with a second query")
 	# A typed key is its stored value (26 R514).
-	Named(n, _, backing) if n == "Sql.KeyOf" => element_ok(backing)
+	Named(n, _, backing) if n == "Sql.Keyed" => element_ok(backing)
 	Named(n, _, backing) =>
 		match backing {
 			Record(_) | Tuple(_) | TagUnion(_) => element_ok(backing)

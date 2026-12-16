@@ -17,6 +17,8 @@ people : Sql.Table(_, Person)
 people = Sql.table("people")
 
 q : NewPerson -> Sql.Prepared(Pg, Sql.Written)
-q = |n| Sql.insert_new(people, n).on_conflict_ignore(|p| p.name).ready()
+q = |n| people_new.insert(n).on_conflict_ignore(|p| p.name).ready()
 
 main! = |_args| Ok({})
+
+people_new = people.without(|{ id: _, ..r }| r)

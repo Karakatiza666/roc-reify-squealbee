@@ -24,7 +24,9 @@ Pg : Postgres.Db({})
 
 Db : Lite.Db({})
 
-Note : { id : I64, body : Str }
+Note := { id : Sql.Key(Note), body : Str }.{
+	parser_for : _
+}
 
 pg_notes : Sql.Table(Pg, Note)
 pg_notes = Sql.table("notes")
@@ -35,13 +37,13 @@ lite_notes = Sql.table("notes")
 # snippet end: types
 
 # snippet: postgres_prepare
-note_by_id : I64 -> Sql.Prepared(Pg, Try(Note, [NotFound]))
+note_by_id : Sql.Key(Note) -> Sql.Prepared(Pg, Try(Note, [NotFound]))
 note_by_id = |id| Sql.from(pg_notes).filter(|n| n.id == id).ready_one()
 
 ## A worker that reads many notes by id: the server parses the text once.
-bodies_of! : Sql.Conn(Pg), List(I64) => Try(List(Str), [Db(Sql.Error)])
+bodies_of! : Sql.Conn(Pg), List(Sql.Key(Note)) => Try(List(Str), [Db(Sql.Error)])
 bodies_of! = |conn, ids| {
-	named = conn.prepare!(note_by_id(0))?
+	named = conn.prepare!(note_by_id(Sql.Key.of(0)))?
 	var $out = []
 	for id in ids {
 		match named.run!(note_by_id(id))? {

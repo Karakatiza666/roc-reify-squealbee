@@ -1,11 +1,14 @@
 # Writes
 
-A table has one row type: its columns, the key too. `Sql.insert` takes that whole row; `Sql.insert_new` takes it less its key `id`, which the database makes. The examples use an `I64` key; a key can name its row instead ([typed keys](keys.md)), and `insert_new` and `returning_one` work the same way.
+A table has one row type: its columns, the key too. `Sql.insert` takes that whole row; `Sql.insert_new` takes it less its key `id`, which the database makes. The key's type says so: `Sql.Key(User)` ([typed keys](keys.md)). A row with a plain `id : I64` inserts through a target of `without` ([below](#keys-and-columns-that-the-database-makes)).
 
 <!-- snippet: guide/snippets/writes.roc#table -->
 ```roc
-## One row type per table: the columns, the key `id` too.
-User : { id : I64, email : Str, name : Str, bio ?: Str }
+## One row type per table: the columns, the key `id` too. `Sql.Key(User)` is a
+## key that the database makes ([keys](keys.md)).
+User := { id : Sql.Key(User), email : Str, name : Str, bio ?: Str }.{
+	parser_for : _
+}
 
 users : Sql.Table(Pg, User)
 users = Sql.table("users")
@@ -35,11 +38,11 @@ upsert : NewUser -> Sql.Prepared(Pg, Sql.Written)
 upsert = |u| Sql.insert_new(users, u).on_conflict(|r| r.email, |old, new| { ..old, name: new.name }).ready()
 
 ## Only the changed fields are written.
-rename : I64, Str -> Sql.Prepared(Pg, Sql.Written)
+rename : Sql.Key(User), Str -> Sql.Prepared(Pg, Sql.Written)
 rename = |id, name| Sql.update(users, |u| u.id == id, |u| { ..u, name: name }).ready()
 
 ## `returning` needs the capability `returning` (PostgreSQL has it).
-remove : Str -> Sql.Prepared(Pg, List(I64))
+remove : Str -> Sql.Prepared(Pg, List(Sql.Key(User)))
 remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).ready()
 
 ```
@@ -47,7 +50,7 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 | Call | SQL |
 | --- | --- |
 | `Sql.insert(table, row)`, `Sql.insert_many(table, rows)` | `INSERT` of whole rows, the key too: for a table with no generated key and for a composite key. An absent `?:` field is left to the database |
-| `Sql.insert_new(table, row)` | `INSERT` of the row less its key `id`, which the database makes. A table with no field `id` is a type error here |
+| `Sql.insert_new(table, row)` | `INSERT` of the row less its key `id`, which the database makes. A table whose `id` is not a `Sql.Key(Row)` (a key that the app gives, a plain `I64`), or with no field `id`, is a type error here |
 | `Sql.insert_from(table, query)` | `INSERT .. SELECT`; the query's result is the row type |
 | `target.insert(row)`, `target.insert_many(rows)`, `target.insert_from(query)` | The same, with the insert type of a target (`Sql.Into`, below): many rows with no key, a key with another name, columns that the database fills |
 | `.on_conflict(\|r\| key, \|old, new\| patch)`, `.on_conflict_ignore(\|r\| key)` | `ON CONFLICT .. DO UPDATE`, `DO NOTHING`, on a database type with the capability `on_conflict` (PostgreSQL, SQLite, DuckDB and SQL Server have it; MySQL has `on_duplicate_key`, [MySQL](mysql.md)). `new` is the row that the insert wanted to write (`excluded`). Two rows with one key fail, as on PostgreSQL: one statement fails on the engine (on SQLite with `integer overflow`); captured rows on SQLite and DuckDB, and captured rows sent as more than one statement, get `Err(Db(Unsupported(..)))` before anything is sent ([Errors](errors.md)) |
@@ -64,8 +67,9 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 
 <!-- snippet: guide/snippets/writes.roc#returning_one -->
 ```roc
-## One row in, its generated id out: `Sql.Prepared(Pg, I64)`, with no list.
-create : NewUser -> Sql.Prepared(Pg, I64)
+## One row in, its generated key out: `Sql.Prepared(Pg, Sql.Key(User))`, with
+## no list.
+create : NewUser -> Sql.Prepared(Pg, Sql.Key(User))
 create = |u| Sql.insert_new(users, u).returning_one(|r| r.id).ready()
 
 ```
@@ -74,7 +78,7 @@ It needs the capability `returning`, as `returning` does. The build stops at the
 
 ## Keys and columns that the database makes
 
-`Sql.insert_new` is for the common case, a generated key named `id`. For other cases an insert target, `Sql.Into(db, row, new)`, gives the inserts another record type, `new`; its methods `insert`, `insert_many` and `insert_from` are those of `Sql.insert`, `insert_many` and `insert_from`.
+`Sql.insert_new` is for the common case, a generated key `id : Sql.Key(Row)`. For other cases an insert target, `Sql.Into(db, row, new)`, gives the inserts another record type, `new`; its methods `insert`, `insert_many` and `insert_from` are those of `Sql.insert`, `insert_many` and `insert_from`.
 
 <!-- snippet: guide/snippets/writes.roc#targets -->
 ```roc
@@ -112,7 +116,7 @@ members_def = members.define().identity(|m| m.id).default(|m| m.active, Bool.Tru
 
 | Target | Insert type | Use |
 | --- | --- | --- |
-| `table.without(\|{ id: _, ..r }\| r)` | The row less the fields that the remover lambda takes out | Many rows with no key, a key with another name (`order_id`), a column that the database always fills (`created_at` with `default_now`) |
+| `table.without(\|{ id: _, ..r }\| r)` | The row less the fields that the remover lambda takes out | Many rows with no key, a plain key `id : I64`, a key with another name (`order_id`), a column that the database always fills (`created_at` with `default_now`) |
 | `table.into()`, annotated `Sql.Into(Pg, Row, { .. })` | The record of the annotation; `?:` on a column means an insert may leave it to its default | A NOT NULL column with a default that inserts leave out only sometimes |
 
 Put a target in a top-level constant. A remover lambda written at the call fixes the insert type from the record literal first, so a literal that leaves out a `?:` field is a type error there. Each field of an `into()` insert type must be a column of the row with the same type, or the build stops at the target. `.insert_type(target)` in the table's definition checks the rest when `done()` runs: a required field is not the identity, and each column that the insert type leaves out, or makes `?:`, is nullable, the identity or has a default ([errors](errors.md)). A NOT NULL column with a default that inserts give most of the time needs no target: give the value with `insert_new`.

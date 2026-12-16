@@ -1,0 +1,4 @@
+insert_new_plain_row.roc:16:24
+type mismatch
+Sql.Table(Pg, User)
+Sql.Keyed(_t, _k, Sql.Generated)

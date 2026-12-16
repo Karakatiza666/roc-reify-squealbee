@@ -1,5 +1,5 @@
-# Must not compile: a 0.0.3 insert of a row with no key, `Sql.insert(orders, { customer: 1, qty: 2 })` (25 §7.2): `Sql.insert` takes the whole row; a row with no `id` is `Sql.insert_new`.
-# Control: tests/must-compile/old_insert_without_key.roc (`Sql.insert_new`).
+# Must not compile: a 0.0.3 insert of a row with no key, `Sql.insert(orders, { customer: 1, qty: 2 })` (25 §7.2): `Sql.insert` takes the whole row; a row with no `id` goes through a target of `without`, or `Sql.insert_new` for a generated key.
+# Control: tests/must-compile/old_insert_without_key.roc (a target of `without`).
 app [] { sql: "../../src/main.roc" }
 
 import sql.Sql

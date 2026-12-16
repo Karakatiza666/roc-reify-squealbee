@@ -44,7 +44,7 @@ by_mood : Mood -> Sql.Prepared(MyMoods, List(I64))
 by_mood = |m| Sql.from(feelings).filter(|f| f.mood == m).select(|f| f.id).ready()
 
 add_feeling : Mood -> Sql.Prepared(MyMoods, Sql.Written)
-add_feeling = |m| Sql.insert_new(feelings, { mood: m, plain: Happy }).ready()
+add_feeling = |m| feelings_new.insert({ mood: m, plain: Happy }).ready()
 
 sqls : Sql.Prepared(MyMoods, out) -> List(Str)
 sqls = |p| match p.to_sql() {
@@ -58,3 +58,5 @@ expect sqls(add_feeling(Mood.from_tag(Calm))) == ["INSERT INTO `feelings` (`mood
 expect Sql.schema_text([feelings_def]).contains("\"mood\" ENUM('Calm','Happy') NOT NULL")
 
 main! = |_args| Ok({})
+
+feelings_new = feelings.without(|{ id: _, ..r }| r)

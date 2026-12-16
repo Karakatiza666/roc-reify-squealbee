@@ -13,8 +13,9 @@ import sql.Postgres
 Pg : Postgres.Db({})
 
 # snippet: rows
-## A nominal row (`:=`) names itself in its key. `Sql.Key(Author)` is
-## stored as an `I64`; `Sql.KeyOf(Country, Str)` is a key stored as text.
+## A nominal row (`:=`) names itself in its key. `Sql.Key(Author)` is a key
+## that the database makes, stored as an `I64`. `Sql.KeyOf(Country, Str)` is a
+## key that the app gives, stored as text.
 ## A foreign key has the type of the key it references, also to the row's
 ## own table (`mentor`, which is nullable).
 Country := { code : Sql.KeyOf(Country, Str), name : Str }.{

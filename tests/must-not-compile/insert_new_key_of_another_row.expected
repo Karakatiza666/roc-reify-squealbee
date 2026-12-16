@@ -1,0 +1,3 @@
+insert_new_key_of_another_row.roc:22:1
+compile time crash
+translation refused: insert_new: the key `id` of `profiles` is a key of `User`, which the app gives here: use `Sql.insert`

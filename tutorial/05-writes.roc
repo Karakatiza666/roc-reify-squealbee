@@ -20,19 +20,23 @@ import cli_sql.SqliteCli
 
 Db : Lite.Db({})
 
-Post : { id : I64, author : I64, title : Str, score : I32 }
+# The key `id` is a `Sql.Key(Post)`: a key of this table that the database
+# makes. `author` stays a plain number until step 6.
+Post := { id : Sql.Key(Post), author : I64, title : Str, score : I32 }.{
+	parser_for : _
+}
 
 posts : Sql.Table(Db, Post)
 posts = Sql.table("posts")
 
 # One post in, its new id out. With no `returning_one`, you would run the
 # insert and then read the table to find out what id the database chose.
-add : Str, I32 -> Sql.Prepared(Db, I64)
+add : Str, I32 -> Sql.Prepared(Db, Sql.Key(Post))
 add = |title, score| Sql.insert_new(posts, { author: 1, title, score }).returning_one(|p| p.id).ready()
 
 # The update lambda gets the old row and gives the new one. `..p` keeps every
 # field that you do not name.
-bump : I64 -> Sql.Prepared(Db, Sql.Written)
+bump : Sql.Key(Post) -> Sql.Prepared(Db, Sql.Written)
 bump = |id| Sql.update(posts, |p| p.id == id, |p| { ..p, score: p.score + 10 }).ready()
 
 # Delete every post below a score. The lambda can capture a value, as before.
@@ -52,7 +56,7 @@ main! = |_args| {
 	hello = conn.run!(add("Hello", 3))?
 	lambdas = conn.run!(add("Lambdas", 9))?
 	_ = conn.run!(add("Draft", 0))?
-	Stdout.line!("new ids: ${hello.to_str()}, ${lambdas.to_str()}")?
+	Stdout.line!("new ids: ${hello.value().to_str()}, ${lambdas.value().to_str()}")?
 
 	changed = conn.run!(bump(hello))?
 	Stdout.line!("bumped ${changed.affected.to_str()} row")?

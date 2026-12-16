@@ -135,9 +135,9 @@ schemas! : Sql.Conn(Duck) => List(Str)
 schemas! = |conn| {
 	made = conn.run!(Sql.create(accts_schema))
 	add_app : Sql.Prepared(Duck, Sql.Written)
-	add_app = Sql.insert_new(app_accts, { email: "ann@x" }).ready()
+	add_app = app_accts_new.insert({ email: "ann@x" }).ready()
 	add_audit : Sql.Prepared(Duck, Sql.Written)
-	add_audit = Sql.insert_new(audit_accts, { code: "c1", acct: 1 }).ready()
+	add_audit = audit_accts_new.insert({ code: "c1", acct: 1 }).ready()
 	wrote = [conn.run!(add_app), conn.run!(add_audit)].map_try(|r| r.map_ok(|w| w.affected))
 	joined : Sql.Prepared(Duck, List({ email : Str, code : Str }))
 	joined = Sql.from(app_accts).join(audit_accts, |a, e| a.id == e.acct).select(|(a, e)| { email: a.email, code: e.code }).ready()
@@ -150,7 +150,7 @@ schemas! = |conn| {
 		Err(Db(e)) => Sql.unique_columns(accts_schema, e)
 	}
 	repeat_code : Sql.Prepared(Duck, Sql.Written)
-	repeat_code = Sql.insert_new(audit_accts, { code: "c1", acct: 1 }).ready()
+	repeat_code = audit_accts_new.insert({ code: "c1", acct: 1 }).ready()
 	by_code = again!(repeat_code)
 	by_email = again!(add_app)
 	# Drift: a column added by hand to `audit.accts` is reported; a table of a
@@ -512,3 +512,7 @@ driver_error = |Db(e)| match e {
 	}
 	_ => Protocol(Str.inspect(e))
 }
+
+app_accts_new = app_accts.without(|{ id: _, ..r }| r)
+
+audit_accts_new = audit_accts.without(|{ id: _, ..r }| r)

@@ -752,10 +752,10 @@ duck_weights : Sql.Prepared(Migrations.Duck, List((Str, I64)))
 duck_weights = Sql.from(dtags6({})).select(|t| { label: t.label, weight: t.weight }).order_by(|r| r.label, Asc).ready().map(|rows| rows.map(|r| (r.label, r.weight)))
 
 duck_add_post : Sql.Prepared(Migrations.Duck, Sql.Written)
-duck_add_post = Sql.insert_new(dposts5({}), { author: 1, headline: "again", score: 3, rank: 1 }).ready()
+duck_add_post = dposts5_new({}).insert({ author: 1, headline: "again", score: 3, rank: 1 }).ready()
 
 duck_add_big : Sql.Prepared(Migrations.Duck, Sql.Written)
-duck_add_big = Sql.insert_new(dposts5({}), { author: 1, headline: "big", score: 2000000, rank: 1 }).ready()
+duck_add_big = dposts5_new({}).insert({ author: 1, headline: "big", score: 2000000, rank: 1 }).ready()
 
 duck_posts : Sql.Prepared(Migrations.Duck, List((I64, Str)))
 duck_posts = Sql.from(dposts5({})).select(|p| { id: p.id, headline: p.headline }).order_by(|r| r.id, Asc).ready().map(|rows| rows.map(|r| (r.id, r.headline)))
@@ -999,13 +999,13 @@ tag_def = |{}| tags({}).define().primary_key(|t| (t.post, t.label)).references(|
 # The statements, generic over the database.
 
 add_user : Str, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-add_user = |name, email| Sql.insert_new(users1({}), { name, email }).ready()
+add_user = |name, email| users1_new({}).insert({ name, email }).ready()
 
 add_post : I64, Str, I32 -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-add_post = |author, title, score| Sql.insert_new(posts1({}), { author, title, score }).ready()
+add_post = |author, title, score| posts1_new({}).insert({ author, title, score }).ready()
 
 add_headline : I64, Str, I64 -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
-add_headline = |author, headline, score| Sql.insert_new(posts4({}), { author, headline, score }).ready()
+add_headline = |author, headline, score| posts4_new({}).insert({ author, headline, score }).ready()
 
 add_tag : I64, Str -> Sql.Prepared(Sql.Db(d, c), Sql.Written) where [d.Sql.Dialect]
 add_tag = |post, label| Sql.insert(tags({}), { post, label }).ready()
@@ -1197,3 +1197,11 @@ brief = |e| match e {
 	Server(Other(i)) => "Server(Other({ code: ${Str.inspect(i.code)}, message: ${Str.inspect(i.message)} }))"
 	_ => Str.inspect(e)
 }
+
+dposts5_new = |{}| dposts5({}).without(|{ id: _, ..r }| r)
+
+users1_new = |{}| users1({}).without(|{ id: _, ..r }| r)
+
+posts1_new = |{}| posts1({}).without(|{ id: _, ..r }| r)
+
+posts4_new = |{}| posts4({}).without(|{ id: _, ..r }| r)

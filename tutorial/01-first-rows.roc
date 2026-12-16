@@ -19,8 +19,13 @@ import cli_sql.SqliteCli
 # The database type. It is part of every table and statement type.
 Db : Lite.Db({})
 
-# One row of the blog's `authors` table: a plain record, one field for each column.
-Author : { id : I64, name : Str }
+# One row of the blog's `authors` table: a record, one field for each column.
+# `Sql.Key(Author)` is the type of a key of this table that the database makes.
+# A row whose key names it is a nominal type (`:=`), and `parser_for : _` lets
+# a read give back a row of this type.
+Author := { id : Sql.Key(Author), name : Str }.{
+	parser_for : _
+}
 
 # A table is a typed value. The text is the table's name in the database.
 authors : Sql.Table(Db, Author)
@@ -36,15 +41,16 @@ main! = |_args| {
 	# `identity` says that `id` is a key that the database makes.
 	_ = conn.run!(Sql.create([authors.define().identity(|a| a.id).done()]))?
 
-	# `insert_new` takes the row without its `id`. Building the statement sends
-	# nothing: `run!` does.
+	# `insert_new` takes the row without its `id`, the key that the database
+	# makes. Building the statement sends nothing: `run!` does.
 	_ = conn.run!(Sql.insert_new(authors, { name: "Ann" }).ready())?
 	_ = conn.run!(Sql.insert_new(authors, { name: "Bo" }).ready())?
 
-	# Read every row back, as a list of `Author`.
+	# Read every row back, as a list of `Author`. `value` gives the number
+	# inside a key.
 	everyone = conn.run!(Sql.from(authors).ready())?
 	for a in everyone {
-		Stdout.line!("${a.id.to_str()}: ${a.name}")?
+		Stdout.line!("${a.id.value().to_str()}: ${a.name}")?
 	}
 
 	conn.close!()

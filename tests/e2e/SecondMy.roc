@@ -221,15 +221,15 @@ schemas! = |conn| {
 	}
 	created = conn.run!(Sql.create(defs))
 	written = [
-		conn.run!(Sql.insert_new(other_accts, { email: "o@x" }).ready()).map_ok(|_| {}),
-		conn.run!(Sql.insert_new(accts, { email: "s@x" }).ready()).map_ok(|_| {}),
-		conn.run!(Sql.insert_new(other_notes, { acct: 1, text: "n" }).ready()).map_ok(|_| {}),
-		conn.run!(Sql.insert_new(items, { acct: 1 }).ready()).map_ok(|_| {}),
+		conn.run!(other_accts_new.insert({ email: "o@x" }).ready()).map_ok(|_| {}),
+		conn.run!(accts_new.insert({ email: "s@x" }).ready()).map_ok(|_| {}),
+		conn.run!(other_notes_new.insert({ acct: 1, text: "n" }).ready()).map_ok(|_| {}),
+		conn.run!(items_new.insert({ acct: 1 }).ready()).map_ok(|_| {}),
 	]
 	joined = conn.run!(notes_of)
 	clean = drift!(conn, defs)
-	ours = conn.run!(Sql.insert_new(accts, { email: "s@x" }).ready())
-	theirs = conn.run!(Sql.insert_new(other_accts, { email: "o@x" }).ready())
+	ours = conn.run!(accts_new.insert({ email: "s@x" }).ready())
+	theirs = conn.run!(other_accts_new.insert({ email: "o@x" }).ready())
 	key_of = |r| match r {
 		Err(Db(e)) => Sql.unique_columns(defs, e).map_err(Str.inspect)
 		Ok(_) => Err("no error")
@@ -241,7 +241,7 @@ schemas! = |conn| {
 	drifted = drift!(conn, defs)
 	# A move to the second database keeps the rows.
 	_ = conn.run!(Sql.create([acct_def(moved_here)]))
-	_ = conn.run!(Sql.insert_new(moved_here, { email: "m@x" }).ready())
+	_ = conn.run!(moved_here_new.insert({ email: "m@x" }).ready())
 	moved = match move_statements({}) {
 		Ok(statements) => {
 			var $failed = []
@@ -296,8 +296,8 @@ decimals! = |conn| {
 	_ = exec!(conn, "DROP TABLE IF EXISTS my_prices")
 	created = conn.run!(Sql.create([prices_def]))
 	written = [
-		conn.run!(Sql.insert_new(prices, { v: num(wide), w: num("1.50") }).ready()).map_ok(|_| {}),
-		conn.run!(Sql.insert_new(prices, { v: num("-0.000000000000000000000000000001"), w: num("-2.25") }).ready()).map_ok(|_| {}),
+		conn.run!(prices_new.insert({ v: num(wide), w: num("1.50") }).ready()).map_ok(|_| {}),
+		conn.run!(prices_new.insert({ v: num("-0.000000000000000000000000000001"), w: num("-2.25") }).ready()).map_ok(|_| {}),
 	]
 	read = conn.run!(Sql.from(prices).order_by(|p| p.id, Asc).ready()).map_ok(|ps| ps.map(|p| (p.v.to_str(), p.w.to_str())))
 	k = num("0.000000000000000000000000000001")
@@ -336,7 +336,7 @@ enums! = |conn| {
 	created = conn.run!(Sql.create([feelings_def]))
 	var $written = []
 	for t in [Calm, Happy, Calm] {
-		$written = $written.append(conn.run!(Sql.insert_new(feelings, { mood: SecondMy.Mood.from_tag(t) }).ready()).map_ok(|_| {}))
+		$written = $written.append(conn.run!(feelings_new.insert({ mood: SecondMy.Mood.from_tag(t) }).ready()).map_ok(|_| {}))
 	}
 	written = $written
 	calm = conn.run!(by_mood(SecondMy.Mood.from_tag(Calm)))
@@ -394,3 +394,17 @@ reply_check! = |conn| {
 	empty = Sql.Unchecked.query("SELECT b FROM my_s WHERE a < 0")
 	check("reply check: an empty reply whose text column is read as an integer", conn.run!(empty), Err(Db(Decode({ column: "b", expected: "an integer", found: "a column of type STRING" }))))
 }
+
+other_accts_new = other_accts.without(|{ id: _, ..r }| r)
+
+accts_new = accts.without(|{ id: _, ..r }| r)
+
+other_notes_new = other_notes.without(|{ id: _, ..r }| r)
+
+items_new = items.without(|{ id: _, ..r }| r)
+
+moved_here_new = moved_here.without(|{ id: _, ..r }| r)
+
+prices_new = prices.without(|{ id: _, ..r }| r)
+
+feelings_new = feelings.without(|{ id: _, ..r }| r)

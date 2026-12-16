@@ -16,9 +16,11 @@ posts = Sql.table("posts")
 post_new = posts.without(|{ id: _, ..r }| r)
 
 add : NewPost -> Sql.Prepared(Pg, I64)
-add = |p| Sql.insert_new(posts, p).returning_one(|r| r.id).ready()
+add = |p| posts_new.insert(p).returning_one(|r| r.id).ready()
 
 add_all : List(NewPost) -> Sql.Prepared(Pg, List(I64))
 add_all = |ps| post_new.insert_many(ps).returning(|r| r.id).ready()
 
 main! = |_args| Ok({})
+
+posts_new = posts.without(|{ id: _, ..r }| r)

@@ -872,10 +872,10 @@ acct_schema = [
 ]
 
 add_app : Str -> Sql.Prepared(Pg, Sql.Written)
-add_app = |email| Sql.insert_new(app_accts, { email: email }).ready()
+add_app = |email| app_accts_new.insert({ email: email }).ready()
 
 add_audit : Str -> Sql.Prepared(Pg, Sql.Written)
-add_audit = |email| Sql.insert_new(audit_accts, { email: email }).ready()
+add_audit = |email| audit_accts_new.insert({ email: email }).ready()
 
 app_emails : Sql.Prepared(Pg, List(Str))
 app_emails = Sql.from(app_accts).order_by(|a| a.email, Asc).select(|a| a.email).ready()
@@ -924,3 +924,7 @@ schemas! = |base| {
 		equal("schemas: unique_columns tells apart two tables of one name (audit)", audit_dup.map_err(|Db(e)| Sql.unique_columns(acct_schema, e)), Err(Ok({ table: "r304_audit.accts", columns: ["email"] }))),
 	]
 }
+
+app_accts_new = app_accts.without(|{ id: _, ..r }| r)
+
+audit_accts_new = audit_accts.without(|{ id: _, ..r }| r)

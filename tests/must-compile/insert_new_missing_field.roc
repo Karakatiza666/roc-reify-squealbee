@@ -6,7 +6,9 @@ import sql.Postgres
 
 Pg : Postgres.Db({})
 
-Order : { id : I64, customer : I64, qty : I64, note ?: Str }
+Order := { id : Sql.Key(Order), customer : I64, qty : I64, note ?: Str }.{
+	parser_for : _
+}
 
 orders : Sql.Table(Pg, Order)
 orders = Sql.table("orders")

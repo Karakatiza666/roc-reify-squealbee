@@ -269,12 +269,17 @@ Schema :: {}.{
 			[one] => Ok(one)
 			_ => return Err("a table has one identity column; `identity` is given ${d.identity.len().to_str()} times")
 		}
-		# The identity is an `I64` or a key stored as one (26 R515).
+		# The identity is an `I64` or a generated key stored as one (26 R515,
+		# 27 R535).
 		match identity {
 			Ok(id) =>
 				match row_fields.find_first(|f| f.name == id) {
 					Ok(f) => {
 						col = column_type(f).map_err(|why| "the field `${f.name}`: ${why}")?
+						match key_parts(col.ty) {
+							Ok(key) if !key.generated => return Err("the identity column `${id}` is a ${shown_type(col.ty)}, a key the app gives; an identity is generated: make the key `Sql.Key(${key.row})`")
+							_ => {}
+						}
 						if col.nullable or !identity_type(col.ty) {
 							shown_ty = if (col.nullable) "a nullable ${shown_type(col.ty)}" else shown_type(col.ty)
 							return Err("the identity column `${id}` has the type ${shown_ty}; an identity is an `I64`, or a `Sql.Key(t)` (a key stored as an `I64`)")
@@ -295,6 +300,22 @@ Schema :: {}.{
 			match columns.find_first(|c| c.name == name) {
 				Ok(c) if c.nullable => return Err("the primary key column `${name}` is nullable; a primary key is never absent")
 				_ => {}
+			}
+		}
+		# A generated key of the row itself is its identity (27 R535). A
+		# generated key of another row, or of a marker, may be a primary key
+		# (a key that `references` that row).
+		if identity == Err(None) {
+			for name in primary {
+				match row_fields.find_first(|f| f.name == name) {
+					Ok(f) =>
+						match key_parts(strip(f.ty)) {
+							Ok(key) if key.generated and key.of_own_row =>
+								return Err("the key `${name}` of `${d.table}` is a ${shown_type(strip(f.ty))}, a key the database generates; mark it `identity`, or make it `Sql.KeyOf(${key.row}, ${key.storage})`, a key the app gives")
+							_ => {}
+						}
+					Err(_) => {}
+				}
 			}
 		}
 		defaults = d.defaults
@@ -702,24 +723,45 @@ is_null_tag = |ty| match ty {
 	_ => Bool.False
 }
 
-## A column type as messages write it: a key stored as an `I64` is
-## `Sql.Key(Row)`, as the type checker writes it.
+## A column type as messages write it: a typed key by the alias that the
+## type checker writes, `Sql.Key(Row)`, `Sql.GeneratedOf(Row, I32)` or
+## `Sql.KeyOf(Row, Str)`.
 shown_type : Code.Ty -> Str
-shown_type = |ty| match ty {
-	Named(n, [t, I64], _) if n == "Sql.KeyOf" =>
-		match t {
-			Named(m, _, _) | Recursive(m) => "Sql.Key(${m})"
-			_ => "Sql.Key(${t.name()})"
-		}
-	_ => ty.name()
+shown_type = |ty| match key_parts(ty) {
+	Ok(key) if key.generated and key.storage == "I64" => "Sql.Key(${key.row})"
+	Ok(key) if key.generated => "Sql.GeneratedOf(${key.row}, ${key.storage})"
+	Ok(key) => "Sql.KeyOf(${key.row}, ${key.storage})"
+	Err(_) => ty.name()
 }
 
-## The column types an identity may have: `I64`, or a key stored as an `I64`.
+## The parts of a typed key (`Sql.Keyed(t, k, origin)`): the name of the
+## row type `t`, the storage type `k`, whether its origin is
+## `Sql.Generated`, and whether `t` is the row that holds the key. The
+## compiler cuts the cycle of a nominal row where it meets it, so the row's
+## own key has the argument `Recursive(row)`.
+key_parts : Code.Ty -> Try({ row : Str, storage : Str, generated : Bool, of_own_row : Bool }, [NotAKey])
+key_parts = |ty| match ty {
+	Named(n, [t, storage, Named(origin, _, _)], _) if n == "Sql.Keyed" => {
+		(row, of_own_row) = match t {
+			Recursive(m) => (m, Bool.True)
+			Named(m, _, _) => (m, Bool.False)
+			_ => (t.name(), Bool.False)
+		}
+		Ok({ row, storage: storage.name(), generated: origin == "Sql.Generated", of_own_row })
+	}
+	_ => Err(NotAKey)
+}
+
+## The column types an identity may have: `I64`, or a generated key stored
+## as an `I64`.
 identity_type : Code.Ty -> Bool
 identity_type = |ty| match ty {
 	I64 => Bool.True
-	Named(n, _, I64) => n == "Sql.KeyOf"
-	_ => Bool.False
+	_ =>
+		match key_parts(ty) {
+			Ok(key) => key.generated and key.storage == "I64"
+			Err(_) => Bool.False
+		}
 }
 
 ## Whether the two sides of a foreign key have one type: equal

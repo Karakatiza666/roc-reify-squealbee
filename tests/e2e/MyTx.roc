@@ -135,7 +135,7 @@ schema = [
 ]
 
 open : Str, I64 -> Sql.Prepared(MyTx.My, Sql.Written)
-open = |owner, balance| Sql.insert_new(accounts, { owner, balance }).ready()
+open = |owner, balance| accounts_new.insert({ owner, balance }).ready()
 
 owners : {} -> Sql.Prepared(MyTx.My, List(Str))
 owners = |{}| Sql.from(accounts).select(|a| { owner: a.owner }).order_by(|r| r.owner, Asc).ready().map(|rows| rows.map(|r| r.owner))
@@ -175,3 +175,5 @@ tx_brief = |e| match e {
 	TooManyRetries(d) => "TooManyRetries(${brief(d)})"
 	_ => Str.inspect(e)
 }
+
+accounts_new = accounts.without(|{ id: _, ..r }| r)

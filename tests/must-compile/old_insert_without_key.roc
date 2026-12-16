@@ -1,4 +1,4 @@
-# Control of tests/must-not-compile/old_insert_without_key.roc: `Sql.insert_new`.
+# Control of tests/must-not-compile/old_insert_without_key.roc: the insert target of `without`, which leaves out the key.
 app [] { sql: "../../src/main.roc" }
 
 import sql.Sql
@@ -12,6 +12,8 @@ orders : Sql.Table(Pg, Order)
 orders = Sql.table("orders")
 
 q : {} -> Sql.Prepared(Pg, Sql.Written)
-q = |{}| Sql.insert_new(orders, { customer: 1, qty: 2 }).ready()
+q = |{}| orders_new.insert({ customer: 1, qty: 2 }).ready()
 
 main! = |_args| Ok({})
+
+orders_new = orders.without(|{ id: _, ..r }| r)
