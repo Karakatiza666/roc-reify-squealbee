@@ -44,6 +44,10 @@
 #   budget   scripts/build_budget.sh, with --budget only
 #
 # Usage: ROC=/path/to/roc scripts/ci_local.sh [--budget]
+#   ONLY: prefixes of step names, separated by `;`; only the steps whose name starts
+#   with one of them run (ONLY="engines: postgres-15" runs both PostgreSQL steps), so that
+#   one engine runs in one capped job of at most 600 s. PostgreSQL has two steps,
+#   each with its own server start and stop, so that each fits in such a job.
 #   CC: the C compiler for SQLite 3.37.2 (default cc; else `zig cc` when zig is on
 #   the PATH or in ~/.local/zig)
 #
@@ -62,6 +66,13 @@ failed=0
 step() {
 	local name="$1"
 	shift
+	if [ -n "${ONLY:-}" ]; then
+		local want=0 o
+		while IFS= read -r o; do
+			[ -n "$o" ] && [[ "$name" == "$o"* ]] && want=1
+		done <<<"${ONLY//;/$'\n'}"
+		[ "$want" = 1 ] || return 0
+	fi
 	echo "=== $name"
 	if "$@"; then
 		results+=("ok    $name")
@@ -75,15 +86,22 @@ step() {
 step "test: scripts/all_tests.sh" env ROC="$ROC" BUILD_BUDGET=0 scripts/all_tests.sh
 
 # engines: postgres-15
-pg_smoke() {
+# The server is started and stopped inside each of the two steps.
+pg_data() {
 	scripts/pg15_local.sh start || return 1
 	PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/smoke.py postgres 15 &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/differential.py tests/expected/differential.jsonl postgres &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=tests/snapshot/db/postgres/schema.sql --snapshot=examples/shop/db/schema.sql &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/writes.py tests/expected/writes.jsonl postgres &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" external/scripts/engines.sh postgres &&
-		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/e2e.sh postgres &&
-		PSQL="$REPO/scripts/pg15_local.sh psql" PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/examples.sh postgres &&
+		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/e2e.sh postgres
+	local status=$?
+	scripts/pg15_local.sh stop
+	return $status
+}
+pg_apps() {
+	scripts/pg15_local.sh start || return 1
+	PSQL="$REPO/scripts/pg15_local.sh psql" PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/examples.sh postgres &&
 		scripts/pg15_local.sh auth &&
 		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" postgres-wire/scripts/engines.sh &&
 		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/pg_driver.sh &&
@@ -93,7 +111,8 @@ pg_smoke() {
 	return $status
 }
 trap 'scripts/pg15_local.sh stop' EXIT
-step "engines: postgres-15" pg_smoke
+step "engines: postgres-15 (data, e2e)" pg_data
+step "engines: postgres-15 (examples, driver, bundle)" pg_apps
 
 # engines: pgvector (03 R69), when docker and the image pgvector/pgvector:pg15 are here
 if command -v docker >/dev/null 2>&1 && docker image inspect pgvector/pgvector:pg15 >/dev/null 2>&1; then
@@ -113,10 +132,16 @@ lite_smoke() {
 		python3 -I tests/differential.py tests/expected/differential.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
 		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" --snapshot=tests/snapshot/db/sqlite/schema.sql --snapshot=examples/tasks/db/schema.sql &&
 		python3 -I tests/writes.py tests/expected/writes.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
-		external/scripts/engines.sh sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
-		scripts/e2e.sh "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0"
+		external/scripts/engines.sh sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0"
 }
-step "engines: sqlite-3.37.2" lite_smoke
+# lite_e2e PARTS: scripts/e2e.sh on this SQLite with the parts E2E_PARTS (cli, dialects).
+lite_e2e() {
+	scripts/sqlite_3372.sh "$REPO/.tmp/sqlite-3.37.2" >/dev/null || return 1
+	E2E_PARTS="$1" scripts/e2e.sh "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0"
+}
+step "engines: sqlite-3.37.2 (data)" lite_smoke
+step "engines: sqlite-3.37.2 (e2e cli)" lite_e2e cli
+step "engines: sqlite-3.37.2 (e2e dialects)" lite_e2e dialects
 
 # engines: sqlite-system
 system_smoke() {
@@ -124,11 +149,15 @@ system_smoke() {
 		python3 -I tests/differential.py tests/expected/differential.jsonl sqlite system &&
 		python3 -I tests/schema.py tests/expected/schema.jsonl sqlite system --snapshot=tests/snapshot/db/sqlite/schema.sql --snapshot=examples/tasks/db/schema.sql &&
 		python3 -I tests/writes.py tests/expected/writes.jsonl sqlite system &&
-		external/scripts/engines.sh sqlite system &&
-		scripts/e2e.sh system &&
-		scripts/examples.sh sqlite
+		external/scripts/engines.sh sqlite system
 }
-step "engines: sqlite-system" system_smoke
+system_e2e() {
+	E2E_PARTS="$1" scripts/e2e.sh system
+}
+step "engines: sqlite-system (data)" system_smoke
+step "engines: sqlite-system (e2e cli)" system_e2e cli
+step "engines: sqlite-system (e2e dialects)" system_e2e dialects
+step "engines: sqlite-system (examples)" scripts/examples.sh sqlite
 
 # engines: duckdb-2.0.1 (each run capped; libduckdb has memory_limit 1GB, 03 R138)
 duck_smoke() {
@@ -137,12 +166,22 @@ duck_smoke() {
 		"$CAPPED" 4G 300 python3 -I tests/relay_smoke.py duckdb-lib &&
 		"$CAPPED" 4G 900 python3 -I tests/differential.py tests/expected/differential.jsonl duckdb &&
 		"$CAPPED" 4G 600 python3 -I tests/schema.py tests/expected/schema.jsonl duckdb &&
-		"$CAPPED" 4G 600 python3 -I tests/writes.py tests/expected/writes.jsonl duckdb &&
-		scripts/e2e.sh duckdb
+		"$CAPPED" 4G 600 python3 -I tests/writes.py tests/expected/writes.jsonl duckdb
 }
-step "engines: duckdb-2.0.1" duck_smoke
+# duck_e2e PARTS: scripts/e2e.sh with the relay parts E2E_RELAY_PARTS.
+duck_e2e() {
+	scripts/duckdb_201.sh || return 1
+	E2E_RELAY_PARTS="$1" scripts/e2e.sh duckdb
+}
+step "engines: duckdb-2.0.1 (data)" duck_smoke
+step "engines: duckdb-2.0.1 (e2e cli, uniques)" duck_e2e "cli uniques"
+step "engines: duckdb-2.0.1 (e2e import, nested, race)" duck_e2e "import nested race"
+step "engines: duckdb-2.0.1 (e2e dialects)" duck_e2e dialects
+step "engines: duckdb-2.0.1 (e2e rows)" duck_e2e rows
 
 # engines: mysql-8.4 (the relay runs capped; the container has a 1 GB limit)
+# my_smoke and ms_smoke start the container when it is not running and stop it at the
+# end; their e2e steps do the same, so each step is a job of its own.
 my_smoke() {
 	local started=0 status=0
 	if ! docker ps --format '{{.Names}}' | grep -qx "${MYSQL_CONTAINER:-reify-mysql-local}"; then
@@ -152,12 +191,26 @@ my_smoke() {
 	"$CAPPED" 2G 300 python3 -I tests/relay_smoke.py mysql &&
 		"$CAPPED" 2G 900 python3 -I tests/differential.py tests/expected/differential.jsonl mysql &&
 		"$CAPPED" 2G 600 python3 -I tests/schema.py tests/expected/schema.jsonl mysql &&
-		"$CAPPED" 2G 600 python3 -I tests/writes.py tests/expected/writes.jsonl mysql &&
-		scripts/e2e.sh mysql || status=1
+		"$CAPPED" 2G 600 python3 -I tests/writes.py tests/expected/writes.jsonl mysql || status=1
 	[ "$started" = 1 ] && scripts/mysql_local.sh stop
 	return $status
 }
-step "engines: mysql-8.4" my_smoke
+# my_e2e PARTS: scripts/e2e.sh with the relay parts E2E_RELAY_PARTS.
+my_e2e() {
+	local started=0 status=0
+	if ! docker ps --format '{{.Names}}' | grep -qx "${MYSQL_CONTAINER:-reify-mysql-local}"; then
+		scripts/mysql_local.sh start || return 1
+		started=1
+	fi
+	E2E_RELAY_PARTS="$1" scripts/e2e.sh mysql || status=1
+	[ "$started" = 1 ] && scripts/mysql_local.sh stop
+	return $status
+}
+step "engines: mysql-8.4 (data)" my_smoke
+step "engines: mysql-8.4 (e2e cli, uniques)" my_e2e "cli uniques"
+step "engines: mysql-8.4 (e2e import, nested, race)" my_e2e "import nested race"
+step "engines: mysql-8.4 (e2e dialects)" my_e2e dialects
+step "engines: mysql-8.4 (e2e rows)" my_e2e rows
 
 # engines: mssql-2022 (the relay runs capped; the container has its own memory limit)
 ms_smoke() {
@@ -169,12 +222,26 @@ ms_smoke() {
 	"$CAPPED" 2G 300 python3 -I tests/relay_smoke.py mssql &&
 		"$CAPPED" 2G 1200 python3 -I tests/differential.py tests/expected/differential.jsonl mssql &&
 		"$CAPPED" 2G 900 python3 -I tests/schema.py tests/expected/schema.jsonl mssql &&
-		"$CAPPED" 2G 900 python3 -I tests/writes.py tests/expected/writes.jsonl mssql &&
-		scripts/e2e.sh mssql || status=1
+		"$CAPPED" 2G 900 python3 -I tests/writes.py tests/expected/writes.jsonl mssql || status=1
 	[ "$started" = 1 ] && scripts/mssql_local.sh stop
 	return $status
 }
-step "engines: mssql-2022" ms_smoke
+# ms_e2e PARTS: scripts/e2e.sh with the relay parts E2E_RELAY_PARTS.
+ms_e2e() {
+	local started=0 status=0
+	if ! docker ps --format '{{.Names}}' | grep -qx "${MSSQL_CONTAINER:-reify-mssql-local}"; then
+		scripts/mssql_local.sh start || return 1
+		started=1
+	fi
+	E2E_RELAY_PARTS="$1" scripts/e2e.sh mssql || status=1
+	[ "$started" = 1 ] && scripts/mssql_local.sh stop
+	return $status
+}
+step "engines: mssql-2022 (data)" ms_smoke
+step "engines: mssql-2022 (e2e cli, uniques)" ms_e2e "cli uniques"
+step "engines: mssql-2022 (e2e import, nested, race)" ms_e2e "import nested race"
+step "engines: mssql-2022 (e2e dialects)" ms_e2e dialects
+step "engines: mssql-2022 (e2e rows)" ms_e2e rows
 
 # budget
 if [ "$budget" = 1 ]; then
