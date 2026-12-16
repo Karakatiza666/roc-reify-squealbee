@@ -179,13 +179,13 @@ Mysql :: {}.{
 				Check({ constraint: name, info: filled(info, { schema: "", table: "", column: "", constraint: name, detail: "" }) })
 			}
 			"1048" | "1364" => {
-				column = if (f.code == "1048") between(m, "Column '", "' cannot be null") else between(m, "Field '", "' doesn't have a default value")
-				NotNull({ column, info: filled(info, { schema: "", table: "", column, constraint: "", detail: "" }) })
+				cname = if (f.code == "1048") between(m, "Column '", "' cannot be null") else between(m, "Field '", "' doesn't have a default value")
+				NotNull({ column: cname, info: filled(info, { schema: "", table: "", column: cname, constraint: "", detail: "" }) })
 			}
 			"1213" => Deadlock({ info: info })
 			"1205" | "3572" => LockNotAvailable({ info: info })
 			"1265" | "1406" | "1264" | "1366" => {
-				column = match m.split_last("' at row ") {
+				cname = match m.split_last("' at row ") {
 					Ok(x) =>
 						match x.before.split_last("for column '") {
 							Ok(y) => y.after
@@ -193,7 +193,7 @@ Mysql :: {}.{
 						}
 					Err(_) => ""
 				}
-				Other(filled(info, { schema: "", table: "", column, constraint: "", detail: "" }))
+				Other(filled(info, { schema: "", table: "", column: cname, constraint: "", detail: "" }))
 			}
 			_ => Other(info)
 		}
@@ -1120,12 +1120,12 @@ ddl = |r, d| match d {
 # ------------------------------------------------------------------ catalog
 
 rows_request : Str, List(Str) -> Dialect.Request
-rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
+rows_request = |text, columns| { sql: text, params: [], columns, returns_rows: Bool.True }
 
 ## The databases `verify!` reads: every one but MySQL's own. A
 ## table of `DATABASE()` is the session's (`current`).
 user_databases : Str -> Str
-user_databases = |column| "${column} NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')"
+user_databases = |cname| "${cname} NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')"
 
 catalog_requests : List(Dialect.Request)
 catalog_requests = [

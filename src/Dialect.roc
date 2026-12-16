@@ -359,7 +359,7 @@ Dialect :: {}.{
 		source = |r, s| (r.spec.compiler.source)(r, s)
 
 		sql_type : Dialect.Renderer, Ast.SqlType -> Try(Dialect.Pieces, Dialect.RenderError)
-		sql_type = |r, t| (r.spec.compiler.sql_type)(r, t)
+		sql_type = |r, typ| (r.spec.compiler.sql_type)(r, typ)
 
 		ddl : Dialect.Renderer, Ast.Ddl -> Try(Dialect.Pieces, Dialect.RenderError)
 		ddl = |r, d| (r.spec.compiler.ddl)(r, d)
@@ -460,7 +460,7 @@ Dialect :: {}.{
 		## Numbers the placeholders densely by first use and builds the slot plan:
 		## one input read twice is one placeholder, and an unused input is not sent.
 		finish : Dialect.Pieces, (U64 -> Str) -> { sql : Str, plan : List({ from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }) }
-		finish = |Pieces.(xs), placeholder| {
+		finish = |Pieces.(xs), slot| {
 			var $sql = ""
 			var $plan = []
 			for x in xs {
@@ -475,10 +475,10 @@ Dialect :: {}.{
 						}
 						match $plan.find_first_index(|q| q.from == from) {
 							Ok(k) => {
-								$sql = Str.concat($sql, placeholder(k))
+								$sql = Str.concat($sql, slot(k))
 							}
 							Err(_) => {
-								$sql = Str.concat($sql, placeholder($plan.len()))
+								$sql = Str.concat($sql, slot($plan.len()))
 								$plan = $plan.append({ from, ty: p.ty })
 							}
 						}
@@ -492,7 +492,7 @@ Dialect :: {}.{
 		## each placeholder use is its own entry of the slot plan, in text
 		## order, so an input read twice is bound twice.
 		finish_positional : Dialect.Pieces, (U64 -> Str) -> { sql : Str, plan : List({ from : [Input(U64), Pre(U64), Extra(Str)], ty : Ast.SqlType }) }
-		finish_positional = |Pieces.(xs), placeholder| {
+		finish_positional = |Pieces.(xs), slot| {
 			var $sql = ""
 			var $plan = []
 			for x in xs {
@@ -505,7 +505,7 @@ Dialect :: {}.{
 							Input(k) => Input(k)
 							Extra(n) => Extra(n)
 						}
-						$sql = Str.concat($sql, placeholder($plan.len()))
+						$sql = Str.concat($sql, slot($plan.len()))
 						$plan = $plan.append({ from, ty: p.ty })
 					}
 				}
@@ -598,7 +598,7 @@ Dialect :: {}.{
 		from = |f| RowTransform.({ apply: f })
 
 		apply : Dialect.RowTransform, Dialect.Row -> Dialect.Row
-		apply = |RowTransform.(t), row| (t.apply)(row)
+		apply = |RowTransform.(tr), row| (tr.apply)(row)
 	}
 
 	## What a dialect without a `NUMERIC` of any precision refuses: a
@@ -1013,11 +1013,11 @@ after_dot = |text| text.split_on(".").last() ?? text
 ## `info` with its empty `table`, `column` and `constraint` taken from what
 ## SQLite's message named: a field the driver gave stays.
 lite_filled : Dialect.ServerInfo, { table : Str, column : Str }, Str -> Dialect.ServerInfo
-lite_filled = |info, place, constraint| {
+lite_filled = |info, place, con| {
 	..info,
 	table: if (info.table.is_empty()) place.table else info.table,
 	column: if (info.column.is_empty()) place.column else info.column,
-	constraint: if (info.constraint.is_empty()) constraint else info.constraint,
+	constraint: if (info.constraint.is_empty()) con else info.constraint,
 }
 
 ## SQLite's `T.C, T.C2` (a unique key's or a NOT NULL column's place): the

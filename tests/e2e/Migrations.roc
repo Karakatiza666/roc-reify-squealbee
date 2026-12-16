@@ -323,9 +323,9 @@ Migrations :: [].{
 		}
 		# v9: MySQL cannot rename a constraint; the file asks for it by hand.
 		planned9 = Sql.plan($state.snapshot, v(8)).map_err(Str.inspect)?
-		members9 = planned9.renaming_table("users", "members").map_err(Str.inspect)?
-		articles9 = members9.renaming_table("posts", "articles").map_err(Str.inspect)?
-		text9 = articles9.to_file("0009_rename_tables", KeepData)
+		tbl_members = planned9.renaming_table("users", "members").map_err(Str.inspect)?
+		tbl_articles = tbl_members.renaming_table("posts", "articles").map_err(Str.inspect)?
+		text9 = tbl_articles.to_file("0009_rename_tables", KeepData)
 		renames = (text9.contains("a rename of a constraint (drop it and add it with its new name) has no form on mysql"), Sql.migration("0009_rename_tables", text9).is_err())
 		again = conn.migrate!($state.files)
 		history = conn.run!(q.history)

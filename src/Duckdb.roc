@@ -121,7 +121,7 @@ Duckdb :: {}.{
 				Check({ constraint: "", info: fill(info, { table, column: "", constraint: "", detail }) })
 			} else if text.contains("not null") {
 				# `NOT NULL constraint failed: a.n`
-				(table, column) = match f.message.split_last(": ") {
+				(table, cname) = match f.message.split_last(": ") {
 					Ok(x) =>
 						match x.after.split_last(".") {
 							Ok(y) => (y.before, y.after)
@@ -129,7 +129,7 @@ Duckdb :: {}.{
 						}
 					Err(_) => ("", "")
 				}
-				filled = fill(info, { table, column, constraint: "", detail: "" })
+				filled = fill(info, { table, column: cname, constraint: "", detail: "" })
 				NotNull({ column: filled.column, info: filled })
 			} else {
 				Other(info)
@@ -434,7 +434,7 @@ unqualified = |e, names| match e {
 }
 
 rows_request : Str, List(Str) -> Dialect.Request
-rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
+rows_request = |text, columns| { sql: text, params: [], columns, returns_rows: Bool.True }
 
 ## The tables of the current database, of every schema but DuckDB's own;
 ## DuckDB lists its own views in `duckdb_columns()` too.

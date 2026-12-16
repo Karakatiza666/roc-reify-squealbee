@@ -1314,14 +1314,14 @@ Sql :: {}.{
 	all = |items| {
 		empty : Try(Sql.Payload(List(a)), Sql.Error)
 		empty = Ok({ steps: [], pre: [], read: read_empty, nullable: [], atomic: Bool.False, batches: [] })
-		joined = items.fold(
+		chain = items.fold(
 			empty,
 			|acc, Prepared.(x)| match (acc, Box.unbox(x.value())) {
 				(Ok(p), Ok(q)) => Ok(sequenced(p, [], q, x.inputs(), |xs, v| xs.append(v)))
 				(Err(e), _) | (_, Err(e)) => Err(e)
 			},
 		)
-		Prepared.(Code.Bound.of(Box.box(joined)))
+		Prepared.(Code.Bound.of(Box.box(chain)))
 	}
 
 	## A page of rows and the number of rows of the whole query: the result of

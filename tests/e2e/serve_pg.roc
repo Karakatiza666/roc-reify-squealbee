@@ -66,8 +66,8 @@ init! = || {
 		password: env!("PGPASSWORD", ""),
 	}
 	admin = (PgServer.driver(base).acquire!)({}) ? |e| Exit(say!("cannot connect: ${Str.inspect(e)}", 2))
-	for text in ["DROP DATABASE IF EXISTS sqlb_ws_http", "CREATE DATABASE sqlb_ws_http"] {
-		_ = (admin.execute!)({ sql: text, params: [], columns: [], returns_rows: Bool.False }) ? |e| Exit(say!("${text}: ${Str.inspect(e)}", 2))
+	for stmt in ["DROP DATABASE IF EXISTS sqlb_ws_http", "CREATE DATABASE sqlb_ws_http"] {
+		_ = (admin.execute!)({ sql: stmt, params: [], columns: [], returns_rows: Bool.False }) ? |e| Exit(say!("${stmt}: ${Str.inspect(e)}", 2))
 	}
 	(admin.release!)({})
 	pg = { ..base, database: "sqlb_ws_http" }

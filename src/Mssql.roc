@@ -163,24 +163,24 @@ Mssql :: {}.{
 	## message in another language leaves the names "".
 	classify : Dialect.ServerFailure -> Dialect.ServerError
 	classify = |f| {
-		info = Dialect.info_of(f)
+		base = Dialect.info_of(f)
 		m = f.message
 		match f.code {
 			"2627" => {
 				k = quoted_after(m, "constraint '")
-				Unique({ constraint: k, info: filled(info, object_name(between(m, "object '", "'")), "", k, duplicate_value(m)) })
+				Unique({ constraint: k, info: filled(base, object_name(between(m, "object '", "'")), "", k, duplicate_value(m)) })
 			}
 			"2601" => {
 				k = quoted_after(m, "unique index '")
-				Unique({ constraint: k, info: filled(info, object_name(between(m, "object '", "'")), "", k, duplicate_value(m)) })
+				Unique({ constraint: k, info: filled(base, object_name(between(m, "object '", "'")), "", k, duplicate_value(m)) })
 			}
 			"547" if m.contains("FOREIGN KEY") or m.contains("REFERENCE") => {
 				k = between(m, "constraint \"", "\"")
-				ForeignKey({ constraint: k, info: filled(info, object_name(between(m, "table \"", "\"")), between(m, "column '", "'"), k, "") })
+				ForeignKey({ constraint: k, info: filled(base, object_name(between(m, "table \"", "\"")), between(m, "column '", "'"), k, "") })
 			}
 			"547" if m.contains("CHECK") => {
 				k = between(m, "constraint \"", "\"")
-				Check({ constraint: k, info: filled(info, object_name(between(m, "table \"", "\"")), between(m, "column '", "'"), k, "") })
+				Check({ constraint: k, info: filled(base, object_name(between(m, "table \"", "\"")), between(m, "column '", "'"), k, "") })
 			}
 			"515" => {
 				c = between(m, "column '", "'")
@@ -190,12 +190,12 @@ Mssql :: {}.{
 					Ok(x) => x.after
 					Err(_) => whole
 				}
-				NotNull({ column: c, info: filled(info, object_name(in_db), c, "", "") })
+				NotNull({ column: c, info: filled(base, object_name(in_db), c, "", "") })
 			}
-			"1205" => Deadlock({ info: info })
-			"3960" => Serialization({ info: info })
-			"1222" => LockNotAvailable({ info: info })
-			_ => Other(info)
+			"1205" => Deadlock({ info: base })
+			"3960" => Serialization({ info: base })
+			"1222" => LockNotAvailable({ info: base })
+			_ => Other(base)
 		}
 	}
 
@@ -391,13 +391,13 @@ duplicate_value = |message| match message.split_first("The duplicate key value i
 
 ## The info with the names a message gave, where the driver left "".
 filled : Dialect.ServerInfo, { schema : Str, table : Str }, Str, Str, Str -> Dialect.ServerInfo
-filled = |i, object, column, constraint, detail| {
+filled = |i, object, cname, constraint, detail| {
 	keep = |given, found| if (given == "") found else given
 	{
 		..i,
 		schema: keep(i.schema, object.schema),
 		table: keep(i.table, object.table),
-		column: keep(i.column, column),
+		column: keep(i.column, cname),
 		constraint: keep(i.constraint, constraint),
 		detail: keep(i.detail, detail),
 	}
@@ -1119,20 +1119,20 @@ nstring = |s| "N'${s.replace_each("'", "''")}'"
 ## (`D` default, `C` check), found by the catalog, so that a renamed table or
 ## column keeps working (a constraint keeps its first name).
 drop_column_constraints : Dialect.Renderer, Str, Str, Str, List(Str) -> Try(Str, Dialect.RenderError)
-drop_column_constraints = |r, schema, table, column, kinds| {
+drop_column_constraints = |r, schema, table, cname, kinds| {
 	obj = object_text(r, schema, table)?
 	target = table_text(r, schema, table)?
 	types = Str.join_with(kinds.map(|k| "'${k}'"), ", ")
-	Ok("DECLARE @reify_sql NVARCHAR(MAX) = N''; SELECT @reify_sql = @reify_sql + N'ALTER TABLE ${target.replace_each("'", "''")} DROP CONSTRAINT ' + QUOTENAME(o.name) + N'; ' FROM sys.objects AS o JOIN sys.columns AS c ON c.object_id = o.parent_object_id WHERE o.parent_object_id = OBJECT_ID(${obj}) AND o.type IN (${types}) AND c.name = ${nstring(column)} AND c.column_id = COALESCE((SELECT d.parent_column_id FROM sys.default_constraints AS d WHERE d.object_id = o.object_id), (SELECT k.parent_column_id FROM sys.check_constraints AS k WHERE k.object_id = o.object_id)); EXEC (@reify_sql)")
+	Ok("DECLARE @reify_sql NVARCHAR(MAX) = N''; SELECT @reify_sql = @reify_sql + N'ALTER TABLE ${target.replace_each("'", "''")} DROP CONSTRAINT ' + QUOTENAME(o.name) + N'; ' FROM sys.objects AS o JOIN sys.columns AS c ON c.object_id = o.parent_object_id WHERE o.parent_object_id = OBJECT_ID(${obj}) AND o.type IN (${types}) AND c.name = ${nstring(cname)} AND c.column_id = COALESCE((SELECT d.parent_column_id FROM sys.default_constraints AS d WHERE d.object_id = o.object_id), (SELECT k.parent_column_id FROM sys.check_constraints AS k WHERE k.object_id = o.object_id)); EXEC (@reify_sql)")
 }
 
 ## The CHECK constraints of a table that read a column, kept in `@reify_add`
 ## and dropped: a type change refuses a column that a CHECK reads (5074). `EXEC (@reify_add)` makes them again after the change.
 kept_checks : Dialect.Renderer, Str, Str, Str -> Try(Str, Dialect.RenderError)
-kept_checks = |r, schema, table, column| {
+kept_checks = |r, schema, table, cname| {
 	target = table_text(r, schema, table)?.replace_each("'", "''")
 	# `[column]` as the catalog writes it in a definition, as a LIKE pattern.
-	like = "%\\[${column.replace_each("]", "]]").replace_each("\\", "\\\\").replace_each("%", "\\%").replace_each("_", "\\_").replace_each("[", "\\[")}]%"
+	like = "%\\[${cname.replace_each("]", "]]").replace_each("\\", "\\\\").replace_each("%", "\\%").replace_each("_", "\\_").replace_each("[", "\\[")}]%"
 	Ok("DECLARE @reify_drop NVARCHAR(MAX) = N'', @reify_add NVARCHAR(MAX) = N''; SELECT @reify_drop = @reify_drop + N'ALTER TABLE ${target} DROP CONSTRAINT ' + QUOTENAME(k.name) + N'; ', @reify_add = @reify_add + N'ALTER TABLE ${target} ADD CONSTRAINT ' + QUOTENAME(k.name) + N' CHECK ' + k.definition + N'; ' FROM sys.check_constraints AS k WHERE k.parent_object_id = OBJECT_ID(${object_text(r, schema, table)?}) AND k.definition LIKE ${nstring(like)} ESCAPE N'\\'; EXEC (@reify_drop)")
 }
 
@@ -1202,8 +1202,8 @@ ddl = |r, d| match d {
 	# type change (5074): it is dropped first and made again after.
 	AlterColumn(x) => {
 		table = table_text(r, x.schema, x.table)?
-		column = (r.spec.quote_ident)(x.to.name)?
-		alter = |ty, not_null| "ALTER TABLE ${table} ALTER COLUMN ${column} ${bare_type(ty)}${if (not_null) " NOT NULL" else " NULL"}"
+		cname = (r.spec.quote_ident)(x.to.name)?
+		alter = |ty, not_null| "ALTER TABLE ${table} ALTER COLUMN ${cname} ${bare_type(ty)}${if (not_null) " NOT NULL" else " NULL"}"
 		match x.change {
 			Type(_) => {
 				drop = drop_column_constraints(r, x.schema, x.table, x.to.name, ["D"])?
@@ -1245,7 +1245,7 @@ ddl = |r, d| match d {
 # ------------------------------------------------------------------ catalog
 
 rows_request : Str, List(Str) -> Dialect.Request
-rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
+rows_request = |text, columns| { sql: text, params: [], columns, returns_rows: Bool.True }
 
 ## The type of a column as `catalog_type` writes a snapshot type: lower case, no spaces after commas.
 type_text : Str

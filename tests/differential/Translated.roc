@@ -643,7 +643,7 @@ no_form = { prefix: Err(None), min: Err(None), teams: [], sort: ByTeam, desc: Bo
 
 ## Every combination of the three optional clauses, ordered by team.
 combinations : List(Form)
-combinations = [Err(None), Ok("a")].join_map(|prefix| [Err(None), Ok(3)].join_map(|min| [[], [1, 3]].map(|teams| { ..no_form, prefix, min, teams })))
+combinations = [Err(None), Ok("a")].join_map(|prefix| [Err(None), Ok(3)].join_map(|min| [[], [1, 3]].map(|tms| { ..no_form, prefix, min, teams: tms })))
 
 form_name : Form -> Str
 form_name = |f| {
@@ -1666,8 +1666,8 @@ q_renumbered = |min| Sql.from(people({})).where_in(team0, Sql.from(teams({})).fi
 
 renumbered_rows : I64 -> List({ id : I64, name : Str })
 renumbered_rows = |min| {
-	ids = team_rows.keep_if(|t| people_rows.any(|q| q.?team == Ok(t.id) and q.score > min)).map(|t| t.id)
-	people_rows.keep_if(|p| ids.contains(team0(p))).map(id_name)
+	keep = team_rows.keep_if(|t| people_rows.any(|q| q.?team == Ok(t.id) and q.score > min)).map(|t| t.id)
+	people_rows.keep_if(|p| keep.contains(team0(p))).map(id_name)
 }
 
 q_derived = |m| Sql.from_query(Sql.from(people({})).select(|p| { name: p.name, score: p.score })).filter(|r| r.score > m).select(|r| { name: r.name }).ready()

@@ -280,7 +280,7 @@ strict_column = |c| {
 }
 
 rows_request : Str, List(Str) -> Dialect.Request
-rows_request = |sql, columns| { sql, params: [], columns, returns_rows: Bool.True }
+rows_request = |text, columns| { sql: text, params: [], columns, returns_rows: Bool.True }
 
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
@@ -341,9 +341,9 @@ live_tables = |replies| {
 ## text the reader cannot split is one check of the whole text, which
 ## `verify!` reports as not compared.
 table_checks : Str, Str -> List(Dialect.LiveCheck)
-table_checks = |table, sql| match Canon.table_checks(sql) {
+table_checks = |table, ddl| match Canon.table_checks(ddl) {
 	Ok(found) => found.map(|c| { name: if (c.name == "" and c.column != "") "${table}_${c.column}_check" else c.name, text: c.text })
-	Err(_) => [{ name: "", text: sql }]
+	Err(_) => [{ name: "", text: ddl }]
 }
 
 is_json : Ast.SqlType -> Bool
