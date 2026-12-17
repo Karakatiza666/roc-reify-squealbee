@@ -933,7 +933,7 @@ column_of = |text| {
 ## A table constraint, read.
 constraint_of : Str -> Try(Migrate.Constraint, Str)
 constraint_of = |text| {
-	plain_key = { key: "", kind: Check, text, columns: [], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" }
+	plain_key = { key: "", kind: Check, text, columns: [], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "", on_update: "", deferrable: "" }
 	if text.starts_with("PRIMARY KEY (") {
 		cols = ident_list(text.drop_prefix("PRIMARY KEY ")) ? |_| "a PRIMARY KEY with no column list"
 		return Ok({ ..plain_key, key: "PRIMARY KEY", kind: PrimaryKey, columns: cols })
@@ -960,14 +960,31 @@ constraint_of = |text| {
 		target = qualified_at(a, " REFERENCES ".count_utf8_bytes()) ? |_| "the foreign key `${head.name}` references no quoted table"
 		ref_close = close_of(a, target.end + 1) ? |_| "the foreign key `${head.name}` has no referenced columns"
 		ref_cols = ident_list(sub(a, target.end + 1, ref_close + 1)) ? |_| "the foreign key `${head.name}` has no referenced columns"
-		actions = sub(a, ref_close + 1, a.len())
-		on_delete = match actions.drop_prefix(" ON DELETE ").split_first(" ON UPDATE ") {
-			Ok(parts) => parts.before
-			Err(_) => actions
-		}
-		Ok({ ..named, kind: ForeignKey, columns: cols, ref_schema: target.schema, ref_table: target.name, ref_columns: ref_cols, refs: sub(a, 1, ref_close + 1), on_delete })
+		fk = fk_options(sub(a, ref_close + 1, a.len()))
+		Ok({ ..named, kind: ForeignKey, columns: cols, ref_schema: target.schema, ref_table: target.name, ref_columns: ref_cols, refs: sub(a, 1, ref_close + 1), on_delete: fk.on_delete, on_update: fk.on_update, deferrable: fk.deferrable })
 	} else {
 		Err("`${text}` is not a column or a constraint")
+	}
+}
+
+## The text of a foreign key after its referenced columns, read:
+## ` ON DELETE <action> ON UPDATE <action>`, then ` DEFERRABLE` or
+## ` DEFERRABLE INITIALLY DEFERRED` when the key is deferrable. A text
+## without `ON UPDATE` updates with `NO ACTION`.
+fk_options : Str -> { on_delete : Str, on_update : Str, deferrable : Str }
+fk_options = |text| {
+	deferrable =
+		if text.ends_with(" DEFERRABLE INITIALLY DEFERRED") {
+			"DEFERRABLE INITIALLY DEFERRED"
+		} else if text.ends_with(" DEFERRABLE") {
+			"DEFERRABLE"
+		} else {
+			""
+		}
+	actions = if (deferrable.is_empty()) text else text.drop_suffix(" ${deferrable}")
+	match actions.drop_prefix(" ON DELETE ").split_first(" ON UPDATE ") {
+		Ok(parts) => { on_delete: parts.before, on_update: parts.after, deferrable }
+		Err(_) => { on_delete: actions.drop_prefix(" ON DELETE "), on_update: "NO ACTION", deferrable }
 	}
 }
 
@@ -1349,14 +1366,20 @@ in_place = |r, per, o, n, drop| {
 				if checks_changed and c.checks != "" {
 					name = check_name(n.name, c.name)
 					$warnings = $warnings.append(ConstraintAdded({ table: tn, name }))
-					$columns = $columns.append(stmt(r, AddConstraint({ schema: sc, table: t, constraint: { key: name, kind: Check, text: "CONSTRAINT ${quote(name)} ${c.checks}", columns: [c.name], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" } })))
+					$columns = $columns.append(stmt(r, AddConstraint({ schema: sc, table: t, constraint: { key: name, kind: Check, text: "CONSTRAINT ${quote(name)} ${c.checks}", columns: [c.name], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "", on_update: "", deferrable: "" } })))
 				}
 			}
 		}
 	}
-	# Table constraints, by name; the primary key is `<table>_pkey`.
-	gone = o.constraints.keep_if(|k| !n.constraints.any(|x| x.key == k.key and x.text == k.text))
-	added = n.constraints.keep_if(|k| !o.constraints.any(|x| x.key == k.key and x.text == k.text))
+	# Table constraints, by name. The primary key is `<table>_pkey`. A
+	# foreign key that only changed its name is renamed where the dialect
+	# renames a constraint, and dropped and added elsewhere.
+	changed_keys = o.constraints.keep_if(|k| !n.constraints.any(|x| x.key == k.key and x.text == k.text))
+	new_keys = n.constraints.keep_if(|k| !o.constraints.any(|x| x.key == k.key and x.text == k.text))
+	renames = fk_renames(r, sc, t, o, changed_keys, new_keys)
+	gone = changed_keys.drop_if(|k| renames.any(|(from, _)| from.key == k.key))
+	added = new_keys.drop_if(|k| renames.any(|(_, to)| to.key == k.key))
+	fk_rename_items = renames.map(|(from, to)| stmt(r, RenameConstraint({ schema: sc, table: t, from: from.key, to: to.key })))
 	drop_of = |k| match k.kind {
 		PrimaryKey => stmt(r, DropConstraint({ schema: sc, table: t, name: "${n.name}_pkey", kind: PrimaryKey }))
 		_ => stmt(r, DropConstraint({ schema: sc, table: t, name: k.key, kind: k.kind }))
@@ -1368,13 +1391,32 @@ in_place = |r, per, o, n, drop| {
 	added_warnings = added.map(|k| ConstraintAdded({ table: tn, name: if (k.key == "PRIMARY KEY") "${n.name}_pkey" else k.key }))
 	{
 		warnings: $warnings.concat(added_warnings),
-		drop_fks: gone.keep_if(is_fk).map(drop_of),
+		drop_fks: fk_rename_items.concat(gone.keep_if(is_fk).map(drop_of)),
 		drop_others: gone.drop_if(is_fk).map(drop_of),
 		columns: $columns,
 		add_keys: added.drop_if(is_fk).map(|k| stmt(r, AddConstraint({ schema: sc, table: t, constraint: k }))),
 		add_fks: added.keep_if(is_fk).map(|k| stmt(r, AddConstraint({ schema: sc, table: t, constraint: k }))),
 		rebuild: [],
 	}
+}
+
+## The foreign keys of a table that only changed their names, as pairs of
+## the old key (of `changed`) and the new one (of `added`), when the
+## dialect renames a constraint (`RenameConstraint` has a form) and the
+## old table has no constraint with the new name.
+fk_renames : Dialect.Renderer, Str, Str, Migrate.Table, List(Migrate.Constraint), List(Migrate.Constraint) -> List((Migrate.Constraint, Migrate.Constraint))
+fk_renames = |r, schema, table, o, changed, added| {
+	renamed_text = |k, name| "CONSTRAINT ${quote(name)}${k.text.drop_prefix("CONSTRAINT ${quote(k.key)}")}"
+	changed.keep_if(|k| k.kind == ForeignKey).keep_oks(
+		|k| match added.find_first(|x| x.kind == ForeignKey and x.key != k.key and x.text == renamed_text(k, x.key) and !o.constraints.any(|c| c.key == x.key)) {
+			Ok(x) =>
+				match r.ddl(RenameConstraint({ schema, table, from: k.key, to: x.key })) {
+					Ok(_) => Ok((k, x))
+					Err(_) => Err(NoRename)
+				}
+			Err(_) => Err(NoRename)
+		},
+	)
 }
 
 ## A change of one column as a `ColumnChange`.
@@ -1675,11 +1717,16 @@ bool_cell = |row, name| match cell_of(row, name) {
 # The live catalog against the schema. The dialect's `Catalog` reads it.
 
 ## A key as text, the same for both sides of the comparison.
-key_text : Str, List(Str), Str, List(Str), Str -> Str
-key_text = |kind, cols, ref_table, ref_cols, on_delete| match kind {
-	"PRIMARY KEY" => "PRIMARY KEY (${Str.join_with(cols, ", ")})"
-	"UNIQUE" => "UNIQUE (${Str.join_with(cols, ", ")})"
-	_ => "FOREIGN KEY (${Str.join_with(cols, ", ")}) REFERENCES ${ref_table} (${Str.join_with(ref_cols, ", ")}) ON DELETE ${on_delete}"
+key_text : Str, List(Str) -> Str
+key_text = |kind, cols| "${kind} (${Str.join_with(cols, ", ")})"
+
+## A foreign key as text, the same for both sides of the comparison: its
+## name and its deferral only where the catalog reports them.
+fk_text : Dialect.Reports, Str, { name : Str, columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), on_delete : Str, on_update : Str, deferrable : Str } -> Str
+fk_text = |reports, home, k| {
+	named = if (reports.?fk_names ?? Bool.False) "CONSTRAINT ${k.name} " else ""
+	deferral = if ((reports.?fk_deferral ?? Bool.False) and !k.deferrable.is_empty()) " ${k.deferrable}" else ""
+	"${named}FOREIGN KEY (${Str.join_with(k.columns, ", ")}) REFERENCES ${ref_shown(home, k.ref_schema, k.ref_table)} (${Str.join_with(k.ref_columns, ", ")}) ON DELETE ${k.on_delete} ON UPDATE ${k.on_update}${deferral}"
 }
 
 ## A referenced table as both sides write it: its schema left out when it is
@@ -1687,14 +1734,11 @@ key_text = |kind, cols, ref_table, ref_cols, on_delete| match kind {
 ref_shown : Str, Str, Str -> Str
 ref_shown = |home, schema, name| Migrate.shown_name(if (schema == home) "" else schema, name)
 
-live_key_text : Str, Dialect.LiveKey -> Str
-live_key_text = |home, k| {
-	kind = match k.kind {
-		PrimaryKey => "PRIMARY KEY"
-		Unique => "UNIQUE"
-		ForeignKey => "FOREIGN KEY"
-	}
-	key_text(kind, k.columns, ref_shown(home, k.ref_schema, k.ref_table), k.ref_columns, k.on_delete)
+live_key_text : Dialect.Reports, Str, Dialect.LiveKey -> Str
+live_key_text = |reports, home, k| match k.kind {
+	PrimaryKey => key_text("PRIMARY KEY", k.columns)
+	Unique => key_text("UNIQUE", k.columns)
+	ForeignKey => fk_text(reports, home, { name: k.name, columns: k.columns, ref_schema: k.ref_schema, ref_table: k.ref_table, ref_columns: k.ref_columns, on_delete: k.on_delete, on_update: k.on_update, deferrable: k.deferrable })
 }
 
 table_drift : Dialect.Catalog, Str, Migrate.Table, Dialect.LiveTable, List(Str) -> List(Migrate.Drift)
@@ -1720,18 +1764,18 @@ table_drift = |catalog, home, t0, live, index_names| {
 			Err(_) => Err(Same)
 		},
 	)
-	pk_identity = t.columns.keep_if(|c| c.identity and c.ty == "INTEGER PRIMARY KEY").map(|c| key_text("PRIMARY KEY", [c.name], "", [], ""))
+	pk_identity = t.columns.keep_if(|c| c.identity and c.ty == "INTEGER PRIMARY KEY").map(|c| key_text("PRIMARY KEY", [c.name]))
 	expected_keys = pk_identity.concat(
 		t.constraints.keep_oks(
 			|k| match k.kind {
-				PrimaryKey => Ok(key_text("PRIMARY KEY", k.columns, "", [], ""))
-				Unique => Ok(key_text("UNIQUE", k.columns, "", [], ""))
-				ForeignKey => Ok(key_text("FOREIGN KEY", k.columns, ref_shown(home, k.ref_schema, k.ref_table), k.ref_columns, k.on_delete))
+				PrimaryKey => Ok(key_text("PRIMARY KEY", k.columns))
+				Unique => Ok(key_text("UNIQUE", k.columns))
+				ForeignKey => Ok(fk_text(reports, home, { name: k.key, columns: k.columns, ref_schema: k.ref_schema, ref_table: k.ref_table, ref_columns: k.ref_columns, on_delete: k.on_delete, on_update: k.on_update, deferrable: k.deferrable }))
 				Check => Err(NotAKey)
 			},
 		),
 	)
-	live_keys = live.keys.map(|k| live_key_text(home, k))
+	live_keys = live.keys.map(|k| live_key_text(reports, home, k))
 	keys_missing = expected_keys.keep_if(|k| !live_keys.contains(k))
 	keys_extra = live_keys.keep_if(|k| !expected_keys.contains(k))
 	keys = if (keys_missing.is_empty() and keys_extra.is_empty()) [] else [Keys({ table: t.name, missing: keys_missing, extra: keys_extra })]
@@ -1977,3 +2021,48 @@ expect is_clock("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')") and is_clock("timezone
 expect is_clock("strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')") and is_clock("utc_timestamp(6)") and is_clock("UTC_TIMESTAMP(6)") and is_clock("(sysutcdatetime())") and is_clock("SYSUTCDATETIME()")
 expect is_clock("CAST(now() AT TIME ZONE 'UTC' AS TIMESTAMP)") and !is_clock("0") and !is_clock("'now'") and !is_clock("(1) + (2)")
 expect canonical("(sysutcdatetime())") == canonical("SYSUTCDATETIME()") and canonical("timezone('UTC'::text, CURRENT_TIMESTAMP)") == canonical("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')")
+
+# A foreign key's options in a snapshot (27 K6): the actions, then the deferral.
+expect fk_options(" ON DELETE CASCADE ON UPDATE SET NULL DEFERRABLE INITIALLY DEFERRED") == { on_delete: "CASCADE", on_update: "SET NULL", deferrable: "DEFERRABLE INITIALLY DEFERRED" }
+expect fk_options(" ON DELETE NO ACTION ON UPDATE RESTRICT DEFERRABLE") == { on_delete: "NO ACTION", on_update: "RESTRICT", deferrable: "DEFERRABLE" }
+expect fk_options(" ON DELETE SET DEFAULT ON UPDATE CASCADE") == { on_delete: "SET DEFAULT", on_update: "CASCADE", deferrable: "" }
+expect fk_options(" ON DELETE RESTRICT") == { on_delete: "RESTRICT", on_update: "NO ACTION", deferrable: "" }
+
+fk_snapshot : Str
+fk_snapshot = "CREATE TABLE \"p\" (\"id\" BIGINT NOT NULL, PRIMARY KEY (\"id\"));\nCREATE TABLE \"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_link\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE CASCADE ON UPDATE SET NULL DEFERRABLE INITIALLY DEFERRED);\n"
+
+## `verify!`'s keys drift of a snapshot (`fk_snapshot`) against a live `c`
+## whose foreign key is `live`, on a catalog that reports `reports`.
+fk_drift_of : Str, Dialect.Reports, Dialect.LiveKey -> List(Migrate.Drift)
+fk_drift_of = |snapshot, reports, live| {
+	table = |name, keys| { schema: "", current: Bool.True, name, strict: Bool.False, columns: [{ name: if (name == "p") "id" else "p", ty: "BIGINT", not_null: Bool.True, identity: Bool.False, default: "" }], keys, indexes: [], checks: [] }
+	tables = [table("p", [Dialect.plain_key(PrimaryKey, ["id"])]), table("c", [live])]
+	catalog = Dialect.Catalog.from({ requests: [], read: |_| Ok(tables), column_type: |ty| ty, reports })
+	match Migrate.read(snapshot) {
+		Ok(model) =>
+			(Migrate.drift(model, catalog, []) ?? []).keep_if(
+				|d| match d {
+					Keys(_) => Bool.True
+					_ => Bool.False
+				},
+			)
+		Err(_) => [MissingTable("the snapshot does not read")]
+	}
+}
+
+fk_live : Dialect.LiveKey
+fk_live = { ..Dialect.plain_key(ForeignKey, ["p"]), ref_table: "p", ref_columns: ["id"], on_delete: "CASCADE", on_update: "SET NULL", deferrable: "DEFERRABLE INITIALLY DEFERRED", name: "c_link" }
+
+# The same key: no drift, whatever the catalog reports.
+expect fk_drift_of(fk_snapshot, { identity: Bool.False, strict: Bool.False, fk_names: Bool.True, fk_deferral: Bool.True }, fk_live) == []
+expect fk_drift_of(fk_snapshot, { identity: Bool.False, strict: Bool.False }, { ..fk_live, deferrable: "", name: "" }) == []
+
+# A changed update action is drift on every catalog; a changed name and
+# deferral only on a catalog that reports them.
+expect
+	fk_drift_of(fk_snapshot, { identity: Bool.False, strict: Bool.False }, { ..fk_live, on_update: "NO ACTION" })
+		== [Keys({ table: "c", missing: ["FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE ON UPDATE SET NULL"], extra: ["FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE ON UPDATE NO ACTION"] })]
+expect
+	fk_drift_of(fk_snapshot, { identity: Bool.False, strict: Bool.False, fk_names: Bool.True, fk_deferral: Bool.True }, { ..fk_live, deferrable: "DEFERRABLE", name: "c_p_fkey" })
+		== [Keys({ table: "c", missing: ["CONSTRAINT c_link FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE ON UPDATE SET NULL DEFERRABLE INITIALLY DEFERRED"], extra: ["CONSTRAINT c_p_fkey FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE ON UPDATE SET NULL DEFERRABLE"] })]
+expect fk_drift_of(fk_snapshot, { identity: Bool.False, strict: Bool.False }, { ..fk_live, deferrable: "DEFERRABLE", name: "c_p_fkey" }) == []

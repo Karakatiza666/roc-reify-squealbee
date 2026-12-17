@@ -22,7 +22,7 @@ import sql.Mssql
 ## | v3 | a dropped column (`DropData`); a renamed column (`renaming`) | `DROP COLUMN`, `RENAME COLUMN` |
 ## | v4 | `I32` to `I64` | rebuild of a parent table: its children stay |
 ## | v5 | an index added, one dropped | |
-## | v6 | a foreign key changed, one added with a new column | rebuild |
+## | v6 | a foreign key changed, one added with a new column (`references_with`: `on_update`, a name of its own) | rebuild |
 ## | v7 | a NOT NULL column with no default: the file needs an edit | rebuild of the root table |
 ## | v8 | a dropped table (`DropData`) | |
 ## | v9 | two tables renamed, a parent and its child (`renaming_table`, 03 R46) | `RENAME TO`; the index dropped and made again |
@@ -969,9 +969,9 @@ post4_def = |{}| posts4({}).define().identity(|p| p.id).references(|p| p.author,
 
 post5_def = |{}| posts4({}).define().identity(|p| p.id).references(|p| p.author, users2({}), |u| u.id, Cascade).check("posts_score_positive", |p| p.score >= 0).done()
 
-post6_def = |{}| posts6({}).define().identity(|p| p.id).references(|p| p.author, users2({}), |u| u.id, Restrict).references(|p| p.?reviewer, users2({}), |u| u.id, SetNull).check("posts_score_positive", |p| p.score >= 0).done()
+post6_def = |{}| posts6({}).define().identity(|p| p.id).references(|p| p.author, users2({}), |u| u.id, Restrict).references_with(|p| p.?reviewer, users2({}), |u| u.id, { on_delete: SetNull, on_update: Cascade, name: "posts_reviewer_link" }).check("posts_score_positive", |p| p.score >= 0).done()
 
-post7_def = |{}| posts6({}).define().identity(|p| p.id).references(|p| p.author, users7({}), |u| u.id, Restrict).references(|p| p.?reviewer, users7({}), |u| u.id, SetNull).check("posts_score_positive", |p| p.score >= 0).done()
+post7_def = |{}| posts6({}).define().identity(|p| p.id).references(|p| p.author, users7({}), |u| u.id, Restrict).references_with(|p| p.?reviewer, users7({}), |u| u.id, { on_delete: SetNull, on_update: Cascade, name: "posts_reviewer_link" }).check("posts_score_positive", |p| p.score >= 0).done()
 
 ## MySQL v8: the foreign key of `reviewer` is dropped, with its index (03 R156).
 my_post8_def = |{}| posts6({}).define().identity(|p| p.id).references(|p| p.author, users7({}), |u| u.id, Restrict).check("posts_score_positive", |p| p.score >= 0).done()
@@ -980,9 +980,9 @@ member9_def = |{}| members9({}).define().identity(|u| u.id).unique(|u| u.email).
 
 member10_def = |{}| members10({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).insert_type(members10_new({})).done()
 
-article9_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members9({}), |u| u.id, Restrict).references(|p| p.?reviewer, members9({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
+article9_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members9({}), |u| u.id, Restrict).references_with(|p| p.?reviewer, members9({}), |u| u.id, { on_delete: SetNull, on_update: Cascade, name: "posts_reviewer_link" }).check("articles_score_positive", |p| p.score >= 0).done()
 
-article10_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members10({}), |u| u.id, Restrict).references(|p| p.?reviewer, members10({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
+article10_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members10({}), |u| u.id, Restrict).references_with(|p| p.?reviewer, members10({}), |u| u.id, { on_delete: SetNull, on_update: Cascade, name: "posts_reviewer_link" }).check("articles_score_positive", |p| p.score >= 0).done()
 
 ## v11 (SQL Server): a nullable column with a `unique_index` (03 R192).
 member11_def = |{}| members11({}).define().identity(|u| u.id).unique(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).unique_index(|u| u.?phone).insert_type(members11_new({})).done()
@@ -991,7 +991,7 @@ member11_def = |{}| members11({}).define().identity(|u| u.id).unique(|u| u.email
 ## and `phone` a plain index.
 member12_def = |{}| members11({}).define().identity(|u| u.id).unique_index(|u| u.email).default(|u| u.active, Bool.True).index(|u| u.name).index(|u| u.?phone).insert_type(members11_new({})).done()
 
-article11_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members11({}), |u| u.id, Restrict).references(|p| p.?reviewer, members11({}), |u| u.id, SetNull).check("articles_score_positive", |p| p.score >= 0).done()
+article11_def = |{}| articles9({}).define().identity(|p| p.id).references(|p| p.author, members11({}), |u| u.id, Restrict).references_with(|p| p.?reviewer, members11({}), |u| u.id, { on_delete: SetNull, on_update: Cascade, name: "posts_reviewer_link" }).check("articles_score_positive", |p| p.score >= 0).done()
 
 tag_def = |{}| tags({}).define().primary_key(|t| (t.post, t.label)).references(|t| t.post, posts2({}), |p| p.id, Cascade).done()
 

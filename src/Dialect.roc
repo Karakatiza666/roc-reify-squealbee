@@ -241,15 +241,17 @@ Dialect :: {}.{
 	## of their replies into the live tables. `column_type` gives a snapshot's
 	## column type as the catalog writes it (PostgreSQL's `format_type`), and
 	## `reports` says what the catalog shows: identity columns, SQLite's
-	## `STRICT`. Nominal, as `LockPoll`. `Postgres.catalog` and
+	## `STRICT`, and optionally (default `Bool.False`) the names of foreign
+	## keys (`fk_names`) and whether they are deferrable (`fk_deferral`).
+	## Nominal, as `LockPoll`. `Postgres.catalog` and
 	## `Sqlite.catalog` are the two the package has; a near relative reuses one.
 	Catalog :: {
 		requests : List(Dialect.Request),
 		read : List(Dialect.Reply) -> Try(List(Dialect.LiveTable), Str),
 		column_type : Str -> Str,
-		reports : { identity : Bool, strict : Bool },
+		reports : Dialect.Reports,
 	}.{
-		from : { requests : List(Dialect.Request), read : List(Dialect.Reply) -> Try(List(Dialect.LiveTable), Str), column_type : Str -> Str, reports : { identity : Bool, strict : Bool } } -> Dialect.Catalog
+		from : { requests : List(Dialect.Request), read : List(Dialect.Reply) -> Try(List(Dialect.LiveTable), Str), column_type : Str -> Str, reports : Dialect.Reports } -> Dialect.Catalog
 		from = |x| Catalog.(x)
 
 		requests : Dialect.Catalog -> List(Dialect.Request)
@@ -261,9 +263,12 @@ Dialect :: {}.{
 		column_type : Dialect.Catalog, Str -> Str
 		column_type = |Catalog.(x), ty| (x.column_type)(ty)
 
-		reports : Dialect.Catalog -> { identity : Bool, strict : Bool }
+		reports : Dialect.Catalog -> Dialect.Reports
 		reports = |Catalog.(x)| x.reports
 	}
+
+	## What a catalog shows (`Catalog.reports`).
+	Reports : { identity : Bool, strict : Bool, fk_names ?: Bool, fk_deferral ?: Bool }
 
 	## A table as the live catalog shows it. `ty` is the catalog's
 	## type text; `identity` and `strict` count only where `Catalog.reports`
@@ -289,10 +294,17 @@ Dialect :: {}.{
 	## `CHECK`.
 	LiveCheck : { name : Str, text : Str }
 
-	## A primary, unique or foreign key of a live table. `on_delete` is the
-	## action's SQL words (`NO ACTION`, `CASCADE`, ..); "" for the others.
-	## `ref_schema` is the referenced table's schema ("" without schemas).
-	LiveKey : { kind : [PrimaryKey, Unique, ForeignKey], columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), on_delete : Str }
+	## A primary, unique or foreign key of a live table. A foreign key's
+	## `on_delete` and `on_update` are the actions' SQL words (`NO ACTION`,
+	## `CASCADE`, ..), and "" for the other keys. `ref_schema` is the
+	## referenced table's schema ("" without schemas). A foreign key's `deferrable` (`DEFERRABLE`,
+	## `DEFERRABLE INITIALLY DEFERRED` or "") and `name` count only where
+	## `Catalog.reports` says the catalog shows them.
+	LiveKey : { kind : [PrimaryKey, Unique, ForeignKey], columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), on_delete : Str, on_update : Str, deferrable : Str, name : Str }
+
+	## A live key of a kind and columns, with nothing else (a primary or unique key).
+	plain_key : [PrimaryKey, Unique, ForeignKey], List(Str) -> Dialect.LiveKey
+	plain_key = |kind, columns| { kind, columns, ref_schema: "", ref_table: "", ref_columns: [], on_delete: "", on_update: "", deferrable: "", name: "" }
 
 	## The text of a cell of a catalog row, or "" (for a catalog reader).
 	cell_text : Dialect.Row, Str -> Str
@@ -1781,7 +1793,16 @@ constraint = |r, c| match c {
 	PrimaryKey(cols) => Ok(cat([t("PRIMARY KEY ("), idents(r, cols)?, t(")")]))
 	Unique(u) => Ok(cat([t("CONSTRAINT "), r.ident(u.name)?, t(" UNIQUE ("), idents(r, u.columns)?, t(")")]))
 	Check(k) => Ok(cat([t("CONSTRAINT "), r.ident(k.name)?, t(" CHECK ("), r.expr(k.test)?, t(")")]))
-	ForeignKey(f) => Ok(cat([t("CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(f.on_delete)} ON UPDATE ${action_text(f.on_update)}")]))
+	ForeignKey(f) => Ok(cat([t("CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(f.on_delete)} ON UPDATE ${action_text(f.on_update)}${deferral_text(f.deferrable)}")]))
+}
+
+## The end of a foreign key's text: "", ` DEFERRABLE` or
+## ` DEFERRABLE INITIALLY DEFERRED`.
+deferral_text : Ast.Deferral -> Str
+deferral_text = |x| match x {
+	NotDeferrable => ""
+	Deferrable => " DEFERRABLE"
+	InitiallyDeferred => " DEFERRABLE INITIALLY DEFERRED"
 }
 
 std_ddl : Dialect.Renderer, Ast.Ddl -> Out

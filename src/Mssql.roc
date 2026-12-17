@@ -218,7 +218,7 @@ Mssql :: {}.{
 	## of `SCHEMA_NAME()` is the session's. Identity is a sequence
 	## default, which the catalog does not show as identity.
 	catalog : Dialect.Catalog
-	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.False, strict: Bool.False } })
+	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.False, strict: Bool.False, fk_names: Bool.True } })
 
 	## The standard renderer with SQL Server's differences.
 	compiler : Dialect.Compiler
@@ -1078,7 +1078,11 @@ table_constraint = |r, table, k| match k {
 	PrimaryKey(cols) => Ok(cat([t("CONSTRAINT "), r.ident("${table}_pkey")?, t(" PRIMARY KEY ("), idents(r, cols)?, t(")")]))
 	Unique(u) => Ok(cat([t("CONSTRAINT "), r.ident(u.name)?, t(" UNIQUE ("), idents(r, u.columns)?, t(")")]))
 	Check(c) => Ok(cat([t("CONSTRAINT "), r.ident(c.name)?, t(" CHECK ("), r.expr(c.test)?, t(")")]))
-	ForeignKey(f) => Ok(cat([t("CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(f.on_delete)} ON UPDATE ${action_text(f.on_update)}")]))
+	ForeignKey(f) =>
+		match f.deferrable {
+			NotDeferrable => Ok(cat([t("CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(f.on_delete)} ON UPDATE ${action_text(f.on_update)}")]))
+			Deferrable | InitiallyDeferred => Err(NoForm({ what: "a deferrable foreign key (SQL Server checks a foreign key at each statement)", dialect: r.dialect() }))
+		}
 }
 
 ## An index key: a column. T-SQL indexes no expression.
@@ -1267,7 +1271,7 @@ catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT ${schema_cols}, t.name AS [table], CAST(CASE WHEN t.schema_id = SCHEMA_ID() THEN 1 ELSE 0 END AS BIT) AS [current] FROM sys.tables AS t WHERE ${user_schemas} ORDER BY 1, 2", ["schema", "table", "current"]),
 	rows_request("SELECT ${schema_cols}, t.name AS [table], c.name AS [column], ${type_text} AS [type], CAST(1 - c.is_nullable AS BIT) AS [not_null], CAST(0 AS BIT) AS [identity], COALESCE(d.definition, N'') AS [default] FROM sys.columns AS c JOIN sys.tables AS t ON t.object_id = c.object_id JOIN sys.types AS y ON y.user_type_id = c.user_type_id LEFT JOIN sys.default_constraints AS d ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id WHERE ${user_schemas} ORDER BY 1, 2, c.column_id", ["schema", "table", "column", "type", "not_null", "identity", "default"]),
-	rows_request("SELECT ${schema_cols}, t.name AS [table], CASE WHEN k.type = 'PK' THEN N'PRIMARY KEY' ELSE N'UNIQUE' END AS [kind], k.name AS [name], STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY ic.key_ordinal) AS [columns], N'' AS [ref_schema], N'' AS [ref_table], N'' AS [ref_columns], N'' AS [on_delete] FROM sys.key_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id JOIN sys.index_columns AS ic ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE ${user_schemas} GROUP BY t.schema_id, t.name, k.type, k.name UNION ALL SELECT ${schema_cols}, t.name, N'FOREIGN KEY', f.name, STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(SCHEMA_NAME(rt.schema_id)), MAX(rt.name), STRING_AGG(rc.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(REPLACE(f.delete_referential_action_desc, N'_', N' ')) FROM sys.foreign_keys AS f JOIN sys.tables AS t ON t.object_id = f.parent_object_id JOIN sys.tables AS rt ON rt.object_id = f.referenced_object_id JOIN sys.foreign_key_columns AS fc ON fc.constraint_object_id = f.object_id JOIN sys.columns AS c ON c.object_id = fc.parent_object_id AND c.column_id = fc.parent_column_id JOIN sys.columns AS rc ON rc.object_id = fc.referenced_object_id AND rc.column_id = fc.referenced_column_id WHERE ${user_schemas} GROUP BY t.schema_id, t.name, f.name ORDER BY 1, 2, 4", ["schema", "table", "kind", "name", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete"]),
+	rows_request("SELECT ${schema_cols}, t.name AS [table], CASE WHEN k.type = 'PK' THEN N'PRIMARY KEY' ELSE N'UNIQUE' END AS [kind], k.name AS [name], STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY ic.key_ordinal) AS [columns], N'' AS [ref_schema], N'' AS [ref_table], N'' AS [ref_columns], N'' AS [on_delete], N'' AS [on_update] FROM sys.key_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id JOIN sys.index_columns AS ic ON ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id WHERE ${user_schemas} GROUP BY t.schema_id, t.name, k.type, k.name UNION ALL SELECT ${schema_cols}, t.name, N'FOREIGN KEY', f.name, STRING_AGG(c.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(SCHEMA_NAME(rt.schema_id)), MAX(rt.name), STRING_AGG(rc.name, N',') WITHIN GROUP (ORDER BY fc.constraint_column_id), MAX(REPLACE(f.delete_referential_action_desc, N'_', N' ')), MAX(REPLACE(f.update_referential_action_desc, N'_', N' ')) FROM sys.foreign_keys AS f JOIN sys.tables AS t ON t.object_id = f.parent_object_id JOIN sys.tables AS rt ON rt.object_id = f.referenced_object_id JOIN sys.foreign_key_columns AS fc ON fc.constraint_object_id = f.object_id JOIN sys.columns AS c ON c.object_id = fc.parent_object_id AND c.column_id = fc.parent_column_id JOIN sys.columns AS rc ON rc.object_id = fc.referenced_object_id AND rc.column_id = fc.referenced_column_id WHERE ${user_schemas} GROUP BY t.schema_id, t.name, f.name ORDER BY 1, 2, 4", ["schema", "table", "kind", "name", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete", "on_update"]),
 	rows_request("SELECT ${schema_cols}, t.name AS [table], i.name AS [name] FROM sys.indexes AS i JOIN sys.tables AS t ON t.object_id = i.object_id WHERE i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.type > 0 AND ${user_schemas} ORDER BY 1, 2, 3", ["schema", "table", "name"]),
 	rows_request("SELECT ${schema_cols}, t.name AS [table], k.name AS [name], k.definition AS [check] FROM sys.check_constraints AS k JOIN sys.tables AS t ON t.object_id = k.parent_object_id WHERE ${user_schemas} ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
@@ -1299,7 +1303,11 @@ live_tables = |replies| {
 							"UNIQUE" => Unique
 							_ => ForeignKey
 						}
-						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: Dialect.cell_text(x, "ref_schema"), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
+						key = Dialect.plain_key(kind, split(Dialect.cell_text(x, "columns")))
+						match kind {
+							ForeignKey => { ..key, ref_schema: Dialect.cell_text(x, "ref_schema"), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete"), on_update: Dialect.cell_text(x, "on_update"), name: Dialect.cell_text(x, "name") }
+							_ => key
+						}
 					},
 				),
 				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
@@ -1474,8 +1482,16 @@ expect {
 		== "CREATE TABLE [k] ([e] NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL, [s] NVARCHAR(MAX) COLLATE Latin1_General_100_BIN2 CONSTRAINT [k_s_default] DEFAULT (N'd' COLLATE Latin1_General_100_BIN2), [b] BIT NOT NULL, [u] SMALLINT NOT NULL CONSTRAINT [k_u_check] CHECK ([u] BETWEEN 0 AND 255), [k] NVARCHAR(5) COLLATE Latin1_General_100_BIN2 NOT NULL CONSTRAINT [k_k_check] CHECK ([k] IN (N'red' COLLATE Latin1_General_100_BIN2, N'green' COLLATE Latin1_General_100_BIN2)), [x] VARBINARY(MAX) NOT NULL, [d] DECIMAL(38, 18) NOT NULL, [at] DATETIME2(6) NOT NULL, [j] NVARCHAR(MAX) NOT NULL CONSTRAINT [k_j_check] CHECK (ISJSON([j]) = 1), [q] CHAR(36) COLLATE Latin1_General_100_BIN2 NOT NULL, CONSTRAINT [k_pkey] PRIMARY KEY ([e]))"
 }
 expect {
-	fk = |action| Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.True, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
+	fk = |action| Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.True, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction, deferrable: NotDeferrable })] }))
 	sql(fk(Restrict)) == "IF OBJECT_ID(N'[c]', N'U') IS NULL CREATE TABLE [c] ([p] BIGINT NOT NULL, CONSTRAINT [c_p_fkey] FOREIGN KEY ([p]) REFERENCES [p] ([id]) ON DELETE NO ACTION ON UPDATE NO ACTION)"
+}
+# A foreign key's options (27 K6): RESTRICT is NO ACTION on update too, and no deferral.
+expect {
+	fk = |on_update, deferrable| sql(Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_link", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update, deferrable })] })))
+	fk(Restrict, NotDeferrable) == "CREATE TABLE [c] ([p] BIGINT NOT NULL, CONSTRAINT [c_link] FOREIGN KEY ([p]) REFERENCES [p] ([id]) ON DELETE CASCADE ON UPDATE NO ACTION)"
+		and fk(SetDefault, NotDeferrable).ends_with(" ON DELETE CASCADE ON UPDATE SET DEFAULT)")
+		and fk(Cascade, InitiallyDeferred) == "ERROR: a deferrable foreign key (SQL Server checks a foreign key at each statement) has no form on mssql"
+		and planned(RenameConstraint({ schema: "", table: "c", from: "c_p_fkey", to: "c_link" })) == "EXEC sp_rename N'[c_p_fkey]', N'c_link', N'OBJECT'"
 }
 expect sql(Ddl(CreateTable({ schema: "", name: "z", if_absent: Bool.False, columns: [column("z", TimestampTz)], constraints: [] }))) == "ERROR: TIMESTAMPTZ (DATETIMEOFFSET keeps the offset) has no form on mssql"
 expect sql(Ddl(CreateIndex({ schema: "", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Ok(IsNull(Column({ source: "", name: "a" }))) }))) == "CREATE INDEX [i] ON [t] ([a]) WHERE ([a] IS NULL)"
@@ -1494,7 +1510,7 @@ expect {
 }
 expect {
 	id = { name: "id", text: "\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.True }
-	planned(CreateSnapTable({ schema: "", name: "items", columns: [id], constraints: [{ key: "PRIMARY KEY", kind: PrimaryKey, text: "PRIMARY KEY (\"id\")", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" }], strict: Bool.False }))
+	planned(CreateSnapTable({ schema: "", name: "items", columns: [id], constraints: [{ key: "PRIMARY KEY", kind: PrimaryKey, text: "PRIMARY KEY (\"id\")", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "", on_update: "", deferrable: "" }], strict: Bool.False }))
 		== "CREATE TABLE [items] (\"id\" BIGINT NOT NULL CONSTRAINT \"items_id_default\" DEFAULT (NEXT VALUE FOR \"items_id_seq\"), CONSTRAINT \"items_pkey\" PRIMARY KEY (\"id\"))"
 }
 
@@ -1592,7 +1608,7 @@ expect {
 		and planned(RenameColumn({ schema: "", table: "t", from: "c", to: "d" })) == "EXEC sp_rename N'[t].[c]', N'd', N'COLUMN'"
 }
 expect {
-	fk = Ddl(CreateTable({ schema: "app", name: "c", if_absent: Bool.True, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "audit", table: "p", ref_columns: ["id"], on_delete: NoAction, on_update: NoAction })] }))
+	fk = Ddl(CreateTable({ schema: "app", name: "c", if_absent: Bool.True, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "audit", table: "p", ref_columns: ["id"], on_delete: NoAction, on_update: NoAction, deferrable: NotDeferrable })] }))
 	sql(fk) == "IF OBJECT_ID(N'[app].[c]', N'U') IS NULL CREATE TABLE [app].[c] ([p] BIGINT NOT NULL, CONSTRAINT [c_p_fkey] FOREIGN KEY ([p]) REFERENCES [audit].[p] ([id]) ON DELETE NO ACTION ON UPDATE NO ACTION)"
 }
 expect planned(DropColumn({ schema: "app", table: "t", column: "c" })).ends_with("; ALTER TABLE [app].[t] DROP COLUMN [c]") and planned(DropColumn({ schema: "app", table: "t", column: "c" })).contains("OBJECT_ID(N'[app].[t]')")

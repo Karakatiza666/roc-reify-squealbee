@@ -26,11 +26,12 @@ Import :: [].{
 	## name as an `Enum`'s or a `Domain`'s `shown` writes it.
 	Column : { name : Str, ty : Str, kind : Str, base : Str, not_null : Bool, identity : Bool, default : Str }
 
-	## A constraint: `kind` is `p`, `u`, `f` or `c`; `name` is "" when the
-	## catalog has no name; `on_delete` and `on_update` are PostgreSQL's
-	## action codes (`a` no action, `r`, `c`, `n`, `d`); `text` is the
-	## constraint's text (`CHECK (..)` for a check).
-	Key : { name : Str, kind : Str, columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), on_delete : Str, on_update : Str, text : Str }
+	## A constraint: `kind` is `p`, `u`, `f` or `c`, and `name` is "" when the
+	## catalog has no name. `on_delete` and `on_update` are PostgreSQL's
+	## action codes (`a` no action, `r`, `c`, `n`, `d`). `deferrable` is a
+	## foreign key's `DEFERRABLE`, `DEFERRABLE INITIALLY DEFERRED` or "".
+	## `text` is the constraint's text (`CHECK (..)` for a check).
+	Key : { name : Str, kind : Str, columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), on_delete : Str, on_update : Str, deferrable : Str, text : Str }
 
 	## An index that no key makes: `plain` when its keys are columns in
 	## the default order, with no `WHERE` and nothing else.
@@ -80,7 +81,8 @@ Import :: [].{
 	}
 
 	## The keys and checks of a table of `verify!`'s catalog as the writer's
-	## keys, each key's name from `name_of` ("" when the catalog has none).
+	## keys, each key's name the catalog's (a foreign key's), else from
+	## `name_of` ("" when the catalog has none).
 	live_keys : Dialect.LiveTable, (Dialect.LiveKey -> Str) -> List(Import.Key)
 	live_keys = |t, name_of| {
 		keys = t.keys.map(
@@ -90,10 +92,11 @@ Import :: [].{
 					Unique => "u"
 					ForeignKey => "f"
 				}
-				{ name: name_of(k), kind, columns: k.columns, ref_schema: k.ref_schema, ref_table: k.ref_table, ref_columns: k.ref_columns, on_delete: Import.action_code(k.on_delete), on_update: "a", text: "" }
+				name = if (k.name.is_empty()) name_of(k) else k.name
+				{ name, kind, columns: k.columns, ref_schema: k.ref_schema, ref_table: k.ref_table, ref_columns: k.ref_columns, on_delete: Import.action_code(k.on_delete), on_update: Import.action_code(k.on_update), deferrable: k.deferrable, text: "" }
 			},
 		)
-		checks = t.checks.map(|c| { name: c.name, kind: "c", columns: [], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", text: if (c.text.starts_with("(") and enclosed(c.text)) "CHECK ${c.text}" else "CHECK (${c.text})" })
+		checks = t.checks.map(|c| { name: c.name, kind: "c", columns: [], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", deferrable: "", text: if (c.text.starts_with("(") and enclosed(c.text)) "CHECK ${c.text}" else "CHECK (${c.text})" })
 		keys.concat(checks)
 	}
 
@@ -472,13 +475,15 @@ Import :: [].{
 								if types_of(roc_of, k.columns) != types_of(theirs, k.ref_columns) {
 									$notes = $notes.append("${name}: ${fk}: its columns and the referenced columns have different Roc types; not written")
 								} else {
-									$chain = $chain.append(".references(${keys(k.columns)}, ${x.value}, ${keys(k.ref_columns)}, ${action})")
 									package_name = "${t.name}_${Str.join_with(k.columns, "_")}_fkey"
-									if k.name != package_name and k.name != "" {
-										$notes = $notes.append("${name}: ${fk} is written `references`, which the package names ${package_name}; rename it before a plan changes it")
+									options = fk_options(k, package_name)
+									if options.is_empty() {
+										$chain = $chain.append(".references(${keys(k.columns)}, ${x.value}, ${keys(k.ref_columns)}, ${action})")
+									} else {
+										$chain = $chain.append(".references_with(${keys(k.columns)}, ${x.value}, ${keys(k.ref_columns)}, { on_delete: ${action}${options} })")
 									}
-									if k.on_update != "a" {
-										$notes = $notes.append("${name}: ${fk} has ON UPDATE ${action_sql(k.on_update)}; the package writes ON UPDATE NO ACTION")
+									if k.name != package_name and k.name != "" and !portable_name(k.name) {
+										$notes = $notes.append("${name}: ${fk} has a name that is not 1 to 63 letters, digits and `_`, which the package names ${package_name}; rename it before a plan changes it")
 									}
 								}
 							}
@@ -962,13 +967,28 @@ action_of = |code| match code {
 	_ => "NoAction"
 }
 
-action_sql : Str -> Str
-action_sql = |code| match code {
-	"r" => "RESTRICT"
-	"c" => "CASCADE"
-	"n" => "SET NULL"
-	"d" => "SET DEFAULT"
-	_ => "NO ACTION"
+## The fields after `on_delete` of a foreign key's `references_with`
+## record, each one that is not the default ("" when none is): `on_update`,
+## `deferrable`, and `name` when the catalog has a name other than the
+## package's `package_name`.
+fk_options : Import.Key, Str -> Str
+fk_options = |k, package_name| {
+	on_update = if (k.on_update == "a") "" else ", on_update: ${action_of(k.on_update)}"
+	deferrable = match k.deferrable {
+		"DEFERRABLE" => ", deferrable: Deferrable"
+		"DEFERRABLE INITIALLY DEFERRED" => ", deferrable: InitiallyDeferred"
+		_ => ""
+	}
+	named = if (k.name == package_name or !portable_name(k.name)) "" else ", name: \"${k.name}\""
+	"${on_update}${deferrable}${named}"
+}
+
+## Whether a foreign key's name is one that `references_with` takes: 1 to
+## 63 ASCII letters, digits and `_`.
+portable_name : Str -> Bool
+portable_name = |name| {
+	bytes = name.to_utf8()
+	!bytes.is_empty() and bytes.len() <= 63 and bytes.all(|b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_')
 }
 
 shown_table : Import.Table -> Str
@@ -1068,7 +1088,18 @@ expect Import.labels_of("'Calm','it''s','a, b'") == ["Calm", "it's", "a, b"]
 expect Import.action_code("SET_NULL") == "n" and Import.action_code("NO ACTION") == "a"
 expect Import.schemas_ok(["app"]) == Ok({}) and Import.schemas_ok(["App"]).is_err()
 expect default_code("1", "Bool", []) == Ok("Bool.True")
-expect key_shown("the check", { name: "", kind: "c", columns: ["a", "b"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", text: "" }) == "the check (a, b)"
+expect key_shown("the check", { name: "", kind: "c", columns: ["a", "b"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", deferrable: "", text: "" }) == "the check (a, b)"
+
+# A foreign key with the defaults is written `references`; each option that
+# is not the default is a field of `references_with`'s record.
+expect {
+	k = { name: "t_a_fkey", kind: "f", columns: ["a"], ref_schema: "", ref_table: "p", ref_columns: ["id"], on_delete: "c", on_update: "a", deferrable: "", text: "" }
+	fk_options(k, "t_a_fkey") == "" and fk_options({ ..k, name: "" }, "t_a_fkey") == ""
+}
+expect {
+	k = { name: "t_link", kind: "f", columns: ["a"], ref_schema: "", ref_table: "p", ref_columns: ["id"], on_delete: "c", on_update: "n", deferrable: "DEFERRABLE INITIALLY DEFERRED", text: "" }
+	fk_options(k, "t_a_fkey") == ", on_update: SetNull, deferrable: InitiallyDeferred, name: \"t_link\"" and fk_options({ ..k, on_update: "a", deferrable: "DEFERRABLE", name: "t_a_fkey" }, "t_a_fkey") == ", deferrable: Deferrable"
+}
 expect squeezed("CHECK ([u8]>=(0) AND [u8]<=(255))") == "u8>=0andu8<=255"
 expect squeezed("CHECK (\"b\" IN (0, 1))") == "bin0,1"
 expect Import.literal("((N'Silver') collate Latin1_General_100_BIN2)") == "'Silver'"

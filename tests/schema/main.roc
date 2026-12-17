@@ -19,6 +19,7 @@ import sql.Mysql
 import sql.Mssql
 import sql.Migrate
 import SecondCases
+import FkCases
 
 Pg : Postgres.Db({})
 
@@ -688,6 +689,9 @@ main! = |_args| {
 		}
 	}
 	for c in SecondCases.cases {
+		echo!(case_line(c))
+	}
+	for c in FkCases.cases {
 		echo!(case_line(c))
 	}
 	Ok({})

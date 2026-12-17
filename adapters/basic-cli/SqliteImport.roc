@@ -96,7 +96,7 @@ expect SqliteImport.requests(["app"]).is_err()
 # A table that is not STRICT is listed; an INTEGER primary key alone is the identity.
 expect {
 	live : Dialect.LiveTable
-	live = { schema: "", current: Bool.True, name: "t", strict: Bool.False, columns: [{ name: "id", ty: "INTEGER", not_null: Bool.False, identity: Bool.False, default: "" }, { name: "v", ty: "varchar(9)", not_null: Bool.True, identity: Bool.False, default: "'x'" }], keys: [{ kind: PrimaryKey, columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" }], indexes: [], checks: [] }
+	live = { schema: "", current: Bool.True, name: "t", strict: Bool.False, columns: [{ name: "id", ty: "INTEGER", not_null: Bool.False, identity: Bool.False, default: "" }, { name: "v", ty: "varchar(9)", not_null: Bool.True, identity: Bool.False, default: "'x'" }], keys: [Dialect.plain_key(PrimaryKey, ["id"])], indexes: [], checks: [] }
 	t = table_of(live, [])
 	t.notes.len() == 1 and t.columns.map(|c| (c.identity, c.not_null, c.default)) == [(Bool.True, Bool.True, ""), (Bool.False, Bool.True, "'x'")]
 }

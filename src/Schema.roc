@@ -44,8 +44,14 @@ Schema :: {}.{
 	}
 
 	## A foreign key: these columns (of these Roc types) reference those of `table`
-	## in `schema` ("" for none).
-	Ref : { columns : List(Str), types : List(Code.Ty), schema : Str, table : Str, ref_columns : List(Str), ref_types : List(Code.Ty), on_delete : Ast.RefAction }
+	## in `schema` ("" for none). `name` is the constraint's name, or "" for
+	## the package's name `<table>_<columns>_fkey` (`Schema.fk_name`).
+	Ref : { columns : List(Str), types : List(Code.Ty), schema : Str, table : Str, ref_columns : List(Str), ref_types : List(Code.Ty), on_delete : Ast.RefAction, on_update : Ast.RefAction, deferrable : Ast.Deferral, name : Str }
+
+	## The name of a foreign key of the table `table_name`: its own, or
+	## `<table>_<columns>_fkey`.
+	fk_name : Str, Schema.Ref -> Str
+	fk_name = |table_name, r| if (r.name.is_empty()) "${table_name}_${Str.join_with(r.columns, "_")}_fkey" else r.name
 
 	## A checked definition: its statements as AST and as finished text for the
 	## dialect, and what the checks of a schema list read.
@@ -437,6 +443,13 @@ Schema :: {}.{
 					SetNull if !nullable => return Err("the foreign key on `${name}` sets it to NULL on delete, but the column is NOT NULL")
 					_ => {}
 				}
+				match r.on_update {
+					SetNull if !nullable => return Err("the foreign key on `${name}` sets it to NULL on update, but the column is NOT NULL")
+					_ => {}
+				}
+			}
+			if !r.name.is_empty() {
+				portable_name(r.name)?
 			}
 		}
 
@@ -458,6 +471,15 @@ Schema :: {}.{
 		for n in all_index_names {
 			if all_index_names.keep_if(|m| m == n).len() > 1 {
 				return Err("two indexes or unique keys of the table have the name `${n}`: they cover the same columns")
+			}
+		}
+		# A foreign key's name is unique among the table's constraint and
+		# index names (`Schema.text` checks the other tables of its schema).
+		fk_names = d.refs.map(|r| Schema.fk_name(d.table, r))
+		other_names = all_index_names.concat(check_names).append("${d.table}_pkey")
+		for n in fk_names {
+			if fk_names.keep_if(|m| m == n).len() > 1 or other_names.contains(n) {
+				return Err("two constraints or indexes of the table have the name `${n}`; give the foreign key another `name` (`Def.references_with`)")
 			}
 		}
 
@@ -510,7 +532,7 @@ Schema :: {}.{
 		pk = if (primary.is_empty()) [] else [PrimaryKey(primary)]
 		constraints = pk
 			.concat(d.uniques.map_with_index(|cols, i| Unique({ name: unique_names.get(i) ?? "", columns: cols })))
-			.concat(d.refs.map(|r| ForeignKey({ name: "${d.table}_${joined(r.columns)}_fkey", columns: r.columns, schema: r.schema, table: r.table, ref_columns: r.ref_columns, on_delete: r.on_delete, on_update: NoAction })))
+			.concat(d.refs.map(|r| ForeignKey({ name: Schema.fk_name(d.table, r), columns: r.columns, schema: r.schema, table: r.table, ref_columns: r.ref_columns, on_delete: r.on_delete, on_update: r.on_update, deferrable: r.deferrable })))
 			.concat(d.checks.map(|c| Check({ name: c.name, test: c.test })))
 		create = CreateTable({ schema: d.schema, name: d.table, if_absent: Bool.False, columns: columns_done, constraints })
 		# A `unique_index`: a unique index over its columns. Where a
@@ -604,6 +626,13 @@ Schema :: {}.{
 			for n in t.index_names {
 				if $seen.any(|s| s.schema == t.schema and s.index_names.contains(n)) {
 					return Err("two tables have an index or unique key named `${n}`")
+				}
+			}
+			# So are the names of foreign keys (MySQL, SQL Server).
+			for s in $seen.keep_if(|x| x.schema == t.schema) {
+				match shared_name(s, t) {
+					Ok(n) => return Err("the tables `${shown(s)}` and `${shown(t)}` both have a constraint or index named `${n}`; a foreign key's name is unique in its schema (MySQL, SQL Server): give it another `name` (`Def.references_with`)")
+					Err(_) => {}
 				}
 			}
 			$seen = $seen.append(t)
@@ -733,6 +762,50 @@ expect sqlite_columns("pairs.a, other.b").is_err()
 expect sqlite_columns("users_email_unique").is_err()
 expect cut_name("${Str.repeat("a", 70)}_unique", Str.repeat("a", 63))
 expect !cut_name("t_a_unique", "t_a")
+
+## A foreign key's own name, checked by the rule of every dialect: 1 to 63
+## bytes (PostgreSQL's limit) of ASCII letters, digits and `_`.
+portable_name : Str -> Try({}, Str)
+portable_name = |name| {
+	bytes = name.to_utf8()
+	is_name_byte = |b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_'
+	if bytes.is_empty() or bytes.len() > 63 or !bytes.all(is_name_byte) {
+		Err("the foreign key name `${name}` is not 1 to 63 letters, digits and `_`, a name that every dialect takes as it is")
+	} else {
+		Ok({})
+	}
+}
+
+## A foreign key name of one of two tables of a schema that the other table
+## has too, as a constraint's or an index's name.
+shared_name : Schema.Table, Schema.Table -> Try(Str, [NotFound])
+shared_name = |a, b| match fk_names_of(a).find_first(|n| names_of(b).contains(n)) {
+	Ok(n) => Ok(n)
+	Err(_) => fk_names_of(b).find_first(|n| names_of(a).contains(n))
+}
+
+## The names of a table's foreign keys.
+fk_names_of : Schema.Table -> List(Str)
+fk_names_of = |t| t.refs.map(|r| Schema.fk_name(t.name, r))
+
+## The names a table adds to its schema: its constraints' (the primary key
+## is `<table>_pkey`) and its indexes'.
+names_of : Schema.Table -> List(Str)
+names_of = |t| {
+	constraints = match t.create {
+		CreateTable(x) =>
+			x.constraints.map(
+				|k| match k {
+					PrimaryKey(_) => "${t.name}_pkey"
+					Unique(u) => u.name
+					Check(c) => c.name
+					ForeignKey(f) => f.name
+				},
+			)
+		_ => []
+	}
+	constraints.concat(t.index_names)
+}
 
 ## The tables in an order where each comes after the tables it references:
 ## at each step the first table of the list, among those not yet

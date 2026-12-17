@@ -1,0 +1,3 @@
+sqlite_deferrable_immediate.roc:23:1
+compile time crash
+schema refused: the table `lines`: a foreign key deferrable later (`Deferrable`: SQLite has no SET CONSTRAINTS; use `InitiallyDeferred`, checked at COMMIT) has no form on sqlite
