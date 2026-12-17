@@ -129,6 +129,7 @@ Sqlite :: {}.{
 			# The package's fixed-width text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`):
 			# `%f` has milliseconds, so the microseconds are `000`.
 			Keyword(CurrentTimestamp) => Ok(Dialect.Pieces.text("strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')"))
+			Keyword(NewUuid) => Ok(Dialect.Pieces.text(uuid_v4))
 			_ => (Dialect.standard.expr)(r, e)
 		},
 		sql_type: |r, ty| match ty {
@@ -152,17 +153,19 @@ Sqlite :: {}.{
 				}
 				x = { ..table, columns: table.columns.map(strict_column), constraints: table.constraints.concat(json_checks) }
 				# An identity column is exactly `INTEGER PRIMARY KEY`, the rowid
-				# alias; `BIGINT PRIMARY KEY` is not one (05 §5.5).
-				identity = x.columns.keep_if(
+				# alias; `BIGINT PRIMARY KEY` is not one (05 §5.5). An `I32` or
+				# `I16` identity keeps the range `CHECK` of its type.
+				identity = x.columns.keep_oks(
 					|c| match c.generated {
-						Identity => Bool.True
-						_ => Bool.False
+						Identity => Ok((c.name, "INTEGER PRIMARY KEY"))
+						IdentityNeverReused => Ok((c.name, "INTEGER PRIMARY KEY AUTOINCREMENT"))
+						_ => Err(NotIdentity)
 					},
-				).map(|c| c.name)
+				)
 				match identity {
 					[] => Ok(Dialect.Pieces.concat([(Dialect.standard.ddl)(r, CreateTable(x))?, Dialect.Pieces.text(" STRICT")]))
-					[key] => {
-						columns = x.columns.map(|c| if (c.name == key) { ..c, ty: Named("INTEGER PRIMARY KEY"), nullable: Bool.True, default: Err(None), generated: No, checks: [] } else c)
+					[(key, key_type)] => {
+						columns = x.columns.map(|c| if (c.name == key) { ..c, ty: Named(key_type), nullable: Bool.True, default: Err(None), generated: No } else c)
 						constraints = x.constraints.drop_if(
 							|k| match k {
 								PrimaryKey(cols) => cols == [key]
@@ -256,6 +259,12 @@ Sqlite :: {}.{
 	json1_config = Sqlite.config([Sqlite.json1])
 }
 
+## A new random UUID, version 4, as lowercase text: SQLite has no UUID
+## function. `random() & 3` picks the variant digit (`8`, `9`, `a` or `b`)
+## without `abs`, which fails on the lowest `random()` value.
+uuid_v4 : Str
+uuid_v4 = "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (random() & 3), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))))"
+
 ## A column of a `STRICT` table: `BOOLEAN`, `SMALLINT` and `INTEGER` are all
 ## stored as a 64-bit `INTEGER`, so the column keeps the range its Roc type
 ## allows as a `CHECK`: the type's own range when the Roc type gave
@@ -340,12 +349,19 @@ live_tables = |replies| {
 					{ ..Dialect.plain_key(ForeignKey, parts.map(|r| Dialect.cell_text(r, "from"))), ref_table: Dialect.cell_text(first, "ref_table"), ref_columns: parts.map(|r| Dialect.cell_text(r, "to")), on_delete: Dialect.cell_text(first, "on_delete"), on_update: Dialect.cell_text(first, "on_update") }
 				},
 			)
+			# Only the rowid alias (`INTEGER PRIMARY KEY`) may be `AUTOINCREMENT`,
+			# so the word in the table's text marks its one-column primary key.
+			autoincrement = mine(texts).any(|r| Canon.has_word(Dialect.cell_text(r, "sql"), "autoincrement"))
+			column_type = |r| {
+				ty = Dialect.cell_text(r, "type")
+				if (autoincrement and pk_cols == [Dialect.cell_text(r, "column")]) "${ty} AUTOINCREMENT" else ty
+			}
 			{
 				schema: "",
 				current: Bool.True,
 				name,
 				strict: Dialect.cell_bool(tr, "strict"),
-				columns: cols.map(|r| { name: Dialect.cell_text(r, "column"), ty: Dialect.cell_text(r, "type"), not_null: Dialect.cell_bool(r, "not_null"), identity: Bool.False, default: Dialect.cell_text(r, "default") }),
+				columns: cols.map(|r| { name: Dialect.cell_text(r, "column"), ty: column_type(r), not_null: Dialect.cell_bool(r, "not_null"), identity: Bool.False, default: Dialect.cell_text(r, "default") }),
 				checks: mine(texts).join_map(|r| table_checks(name, Dialect.cell_text(r, "sql"))),
 				keys: pk.concat(uniques).concat(fks),
 				indexes: index_names.keep_if(|i| made_by(i, "c")),

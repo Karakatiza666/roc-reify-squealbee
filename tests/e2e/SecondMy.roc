@@ -74,7 +74,7 @@ SecondMy :: [].{
 
 	## The failures of the engine's own checks.
 	checks! : Sql.Conn(SecondMy.Db) => List(Str)
-	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(enums!(conn)).concat(scripts!(conn)).concat(reply_check!(conn))
+	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(enums!(conn)).concat(scripts!(conn)).concat(reply_check!(conn)).concat(generated!(conn))
 }
 
 My : SecondMy.Db
@@ -434,4 +434,61 @@ varchars! = |conn| {
 		.concat(check("varchar: a code one character too long is refused", too_long.is_err(), Bool.True))
 		.concat(check("varchar: a note one character too long is refused", too_long_note.is_err(), Bool.True))
 		.concat(check("varchar: verify! is clean", drift, Ok([])))
+}
+
+# ------------------------------------------------ generated keys and values
+
+GenBadge := { id : Sql.GeneratedOf(GenBadge, I32), name : Str }.{
+	parser_for : _
+}
+
+GenToken := { id : Sql.Key(GenToken), n : I64, secret : Sql.Uuid }.{
+	parser_for : _
+}
+
+gen_badges : Sql.Table(My, GenBadge)
+gen_badges = Sql.table("gen_badges")
+
+gen_tokens : Sql.Table(My, GenToken)
+gen_tokens = Sql.table("gen_tokens")
+
+gen_schema : List(Sql.Defined(My))
+gen_schema = [
+	gen_badges.define().identity(|b| b.id).done(),
+	gen_tokens.define().identity_never_reused(|t| t.id).default_uuid(|t| t.secret).done(),
+]
+
+add_gen_badge : Str -> Sql.Prepared(My, Sql.GeneratedOf(GenBadge, I32))
+add_gen_badge = |name| Sql.insert_new(gen_badges, { name: name }).returning_key().ready()
+
+## An insert that leaves out the key and the secret: the database makes both.
+gen_tokens_new = gen_tokens.without(|{ id: _, secret: _, ..r }| r)
+
+add_gen_token : I64 -> Sql.Prepared(My, Sql.Written)
+add_gen_token = |n| gen_tokens_new.insert({ n: n }).ready()
+
+gen_token_rows : Sql.Prepared(My, List((I64, Sql.Uuid)))
+gen_token_rows = Sql.from(gen_tokens).select(|t| { id: t.id, secret: t.secret }).order_by(|r| r.id, Asc).ready().map(|rows| rows.map(|r| (r.id.value(), r.secret)))
+
+## The keys and values that MySQL makes (27 R538, R539): an `I32` key (MySQL refuses a UUID key) read
+## back with `returning_key`, a new UUID in a column, the key of a deleted last
+## row not given again (`identity_never_reused`), and `verify!` clean on the
+## tables that `Sql.create` made.
+generated! : Sql.Conn(My) => List(Str)
+generated! = |conn| {
+	made = conn.run!(Sql.create(gen_schema)).map_ok(|_| {}).map_err(Str.inspect)
+	badge_keys = (conn.run!(add_gen_badge("x")).map_ok(|k| k.value()), conn.run!(add_gen_badge("y")).map_ok(|k| k.value()))
+	_ = conn.run!(add_gen_token(1))
+	_ = conn.run!(add_gen_token(2))
+	_ = conn.run!(Sql.delete(gen_tokens, |t| t.n == 2).ready())
+	_ = conn.run!(add_gen_token(3))
+	tokens = conn.run!(gen_token_rows).map_err(Str.inspect)
+	token_ids = tokens.map_ok(|rows| rows.map(|(id, _)| id))
+	secrets_differ = tokens.map_ok(|rows| rows.len() == 2 and rows.first().map_ok(|(_, s)| s) != rows.last().map_ok(|(_, s)| s))
+	drift = conn.verify!(gen_schema).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+	check("generated: Sql.create", made, Ok({}))
+		.concat(check("generated: the I32 keys of two inserts", badge_keys, (Ok(1), Ok(2))))
+		.concat(check("generated: the key of a deleted last row is not given again", token_ids, Ok([1, 3])))
+		.concat(check("generated: two new UUIDs in a column", secrets_differ, Ok(Bool.True)))
+		.concat(check("generated: verify! is clean", drift, Ok([])))
 }

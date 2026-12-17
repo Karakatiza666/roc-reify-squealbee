@@ -129,7 +129,7 @@ table_of = |t, key_rows, index_rows, column_rows| {
 			$notes = $notes.append("${c.name}: an IDENTITY column is written `identity`, which the package writes as a default NEXT VALUE FOR a sequence; `verify!` reports its default")
 		}
 		identity = next_value or is_identity
-		$columns = $columns.append({ name: c.name, ty, kind: "b", base: "", not_null: c.not_null, identity, default: if (identity) "" else default })
+		$columns = $columns.append({ name: c.name, ty, kind: "b", base: "", not_null: c.not_null, identity, never_reused: Bool.False, default: if (identity) "" else default })
 	}
 	kind_word = |k| match k {
 		PrimaryKey => "PRIMARY KEY"

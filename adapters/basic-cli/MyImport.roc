@@ -95,7 +95,7 @@ table_of = |t, key_rows, index_rows| {
 			$notes = $notes.append("${c.name}: a TINYINT without the package's check IN (0, 1); written `Bool`, whose column has that check")
 		}
 		(kind, base) = if (ty.starts_with("enum(")) ("e", ty) else ("b", "")
-		$columns = $columns.append({ name: c.name, ty, kind, base, not_null: c.not_null, identity: c.identity, default: if (c.identity) "" else Import.literal(unintroduced(c.default)) })
+		$columns = $columns.append({ name: c.name, ty, kind, base, not_null: c.not_null, identity: c.identity, never_reused: Bool.False, default: if (c.identity) "" else Import.literal(unintroduced(c.default)) })
 	}
 	kind_word = |k| match k {
 		PrimaryKey => "PRIMARY KEY"
@@ -160,3 +160,27 @@ unintroduced = |text| match text.split_first("'") {
 }
 
 expect unintroduced("_utf8mb4'untitled'") == "'untitled'" and unintroduced("'a'") == "'a'" and unintroduced("1") == "1"
+
+# MySQL cannot give a generated UUID back (27 R539): a UUID key whose default
+# is `uuid()` is a key the app gives, with `default_uuid`; an `int` identity
+# is a `Sql.GeneratedOf(Row, I32)`.
+expect {
+	column = |name, ty, identity, default| { name, ty, kind: "b", base: "", not_null: Bool.True, identity, never_reused: Bool.False, default }
+	table = |name, columns| { schema: "app", name, current: Bool.True, columns, keys: [{ name: "", kind: "p", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", deferrable: "", text: "" }], indexes: [], notes: [] }
+	cat = {
+		tables: [
+			table("devices", [column("id", "char(36)", Bool.False, "uuid()"), column("label", "longtext", Bool.False, "")]),
+			table("badges", [column("id", "int", Bool.True, "")]),
+		],
+		enums: [],
+		domains: [],
+	}
+	out = Import.module_text(MyImport.profile, "Schema", [], cat)
+	wanted = [
+		"devices.define().primary_key(|r| r.id).default_uuid(|r| r.id).insert_type(devices_new).done(),",
+		"Devices := { id : Sql.KeyOf(Schema.Devices, Sql.Uuid), label : Str }",
+		"badges.define().identity(|r| r.id).done(),",
+		"Badges := { id : Sql.GeneratedOf(Schema.Badges, I32) }",
+	]
+	wanted.all(|line| out.text.contains(line))
+}

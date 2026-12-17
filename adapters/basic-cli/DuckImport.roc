@@ -93,7 +93,7 @@ table_of = |t, index_rows, enums| {
 			Ok(e) => ("e", e.shown)
 			Err(_) => ("b", "")
 		}
-		$columns = $columns.append({ name: c.name, ty: c.ty, kind, base, not_null: c.not_null, identity, default: if (identity) "" else Import.literal(c.default) })
+		$columns = $columns.append({ name: c.name, ty: c.ty, kind, base, not_null: c.not_null, identity, never_reused: Bool.False, default: if (identity) "" else Import.literal(c.default) })
 	}
 	columns = $columns
 	names = columns.map(|c| c.name)

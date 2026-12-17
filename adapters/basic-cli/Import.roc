@@ -23,8 +23,9 @@ Import :: [].{
 	## A column: `ty` is the catalog's type text; `kind` is `b` for a type of
 	## the engine, `e` for an enum and `d` for a domain (PostgreSQL's
 	## `typtype`, of the element type for an array), and `base` the type's
-	## name as an `Enum`'s or a `Domain`'s `shown` writes it.
-	Column : { name : Str, ty : Str, kind : Str, base : Str, not_null : Bool, identity : Bool, default : Str }
+	## name as an `Enum`'s or a `Domain`'s `shown` writes it. `never_reused`:
+	## the identity never gives a value twice (SQLite's `AUTOINCREMENT`).
+	Column : { name : Str, ty : Str, kind : Str, base : Str, not_null : Bool, identity : Bool, never_reused : Bool, default : Str }
 
 	## A constraint: `kind` is `p`, `u`, `f` or `c`, and `name` is "" when the
 	## catalog has no name. `on_delete` and `on_update` are PostgreSQL's
@@ -320,8 +321,13 @@ Import :: [].{
 										also_foreign = t.keys.any(|f| f.kind == "f" and f.columns == [one])
 										if c.kind == "b" and key_storage.contains(base) and !also_foreign {
 											row_ref = "${module_name}.${w.row}"
-											# An identity is a key that the database generates. The app gives any other key (27 R535).
-											roc = if (base == "I64" and c.identity) "Sql.Key(${row_ref})" else "Sql.KeyOf(${row_ref}, ${base})"
+											# An identity, and a UUID key whose default is a new UUID, are keys
+											# that the database generates. The app gives any other key (27 R535, R539).
+											roc = match generated_by(profile, c, base) {
+												Engine if base == "I64" => "Sql.Key(${row_ref})"
+												Engine | Default => "Sql.GeneratedOf(${row_ref}, ${base})"
+												NotGenerated => "Sql.KeyOf(${row_ref}, ${base})"
+											}
 											$keyed = $keyed.append({ schema: t.schema, table: t.name, column: one, roc, base, own: Bool.True })
 										}
 									}
@@ -378,18 +384,33 @@ Import :: [].{
 				$notes = $notes.append("${name}: ${n}")
 			}
 			pk = t.keys.find_first(|k| k.kind == "p")
-			identity_pk = match pk {
-				Ok(k) =>
-					match k.columns {
-						[one] => t.columns.any(|c| c.name == one and c.identity and c.kind == "b" and !c.ty.ends_with("[]") and scalar(c.ty).roc == "I64")
-						_ => Bool.False
+			# A one-column primary key that the database makes is written
+			# `identity`. A UUID key is one only as a `Sql.GeneratedOf` (typed keys).
+			pk_columns = pk.map_ok(|k| k.columns) ?? []
+			identity_pk = match pk_columns {
+				[one] =>
+					match t.columns.find_first(|c| c.name == one and c.kind == "b" and !c.ty.ends_with("[]")) {
+						Ok(c) => {
+							base = column_of(profile, $types, t, c).0
+							typed = typed_column(keyed, t, c, base)
+							match generated_by(profile, c, base.roc) {
+								Engine => Bool.True
+								Default => typed.roc.starts_with("Sql.GeneratedOf(")
+								NotGenerated => Bool.False
+							}
+						}
+						Err(_) => Bool.False
 					}
-				Err(_) => Bool.False
+				_ => Bool.False
 			}
+			never_reused = identity_pk and t.columns.any(|c| pk_columns == [c.name] and c.never_reused)
 			for c in t.columns {
 				(m0, consumed) = column_of(profile, $types, t, c)
 				m = typed_column(keyed, t, c, m0)
 				is_key = m.roc != m0.roc
+				generated_key = identity_pk and pk_columns == [c.name]
+				# A new UUID as the default of a column other than the generated key.
+				new_uuid = !generated_key and m0.roc == "Sql.Uuid" and Dialect.is_new_uuid(c.default)
 				if consumed != "" {
 					$used_checks = $used_checks.append(consumed)
 				}
@@ -403,7 +424,7 @@ Import :: [].{
 					$chain = $chain.append(".numeric(|r| r.${c.name}, ${m.numeric})")
 				}
 				default =
-					if c.default == "" {
+					if c.default == "" or generated_key or new_uuid {
 						Err(None)
 					} else {
 						match default_code(c.default, m0.roc, $types) {
@@ -424,14 +445,18 @@ Import :: [].{
 					}
 					Err(_) => {}
 				}
-				if c.identity and !(identity_pk) {
-					$notes = $notes.append("${name}.${c.name}: an identity column that is not a BIGINT primary key alone; written as a column the insert gives")
+				if new_uuid {
+					$chain = $chain.append(".default_uuid(|r| r.${c.name})")
+					$made = Bool.True
 				}
-				if c.identity and identity_pk {
+				if c.identity and !generated_key {
+					$notes = $notes.append("${name}.${c.name}: an identity column that is not an integer primary key alone (`I64`, `I32`, `I16`); written as a column the insert gives")
+				}
+				if generated_key {
 					if c.name != "id" {
 						$made = Bool.True
 					}
-				} else if !c.not_null or default != Err(None) {
+				} else if !c.not_null or default != Err(None) or new_uuid {
 					$new_fields = $new_fields.append("${c.name} ?: ${m.roc}")
 				} else {
 					$new_fields = $new_fields.append("${c.name} : ${m.roc}")
@@ -444,7 +469,9 @@ Import :: [].{
 			}
 			match pk {
 				Ok(k) =>
-					if identity_pk {
+					if never_reused {
+						$chain = [".identity_never_reused(${keys(k.columns)})"].concat($chain)
+					} else if identity_pk {
 						$chain = [".identity(${keys(k.columns)})"].concat($chain)
 					} else {
 						$chain = [".primary_key(${keys(k.columns)})"].concat($chain)
@@ -648,7 +675,30 @@ column_type = |c, types, scalar| {
 ## The Roc type of a column of the table `t` (`column_type`, then
 ## `package_type`), and the name of the package's check it stands for ("").
 column_of : Import.Profile, List({ sql : Str, roc : Str, tags : Bool }), Import.Table, Import.Column -> (Import.Mapped, Str)
-column_of = |profile, types, t, c| package_type(profile, t, c, column_type(c, types, profile.scalar))
+column_of = |profile, types, t, c| {
+	(m, check) = package_type(profile, t, c, column_type(c, types, profile.scalar))
+	# A text column whose default is a new UUID holds UUIDs: SQLite has no
+	# UUID type, and the package writes a `Sql.Uuid` there as `TEXT`.
+	if m.roc == "Str" and m.note == "" and Dialect.is_new_uuid(c.default) {
+		({ ..m, roc: "Sql.Uuid" }, check)
+	} else {
+		(m, check)
+	}
+}
+
+## How the database makes the values of a column whose Roc type is `base`:
+## `Engine` for an identity of an `I64`, `I32` or `I16`; `Default` for a
+## `Sql.Uuid` whose default is a new UUID, except on MySQL, which cannot give
+## such a key back (27 R539).
+generated_by : Import.Profile, Import.Column, Str -> [Engine, Default, NotGenerated]
+generated_by = |profile, c, base|
+	if c.identity and ["I64", "I32", "I16"].contains(base) {
+		Engine
+	} else if base == "Sql.Uuid" and Dialect.is_new_uuid(c.default) and profile.dialect_module != "Mysql" {
+		Default
+	} else {
+		NotGenerated
+	}
 
 ## An integer column with the check that the package writes for a narrower
 ## Roc type: the check `<t>_<c>_check` is `c IN (0, 1)` (a `Bool`)

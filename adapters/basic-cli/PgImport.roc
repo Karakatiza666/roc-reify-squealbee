@@ -54,7 +54,7 @@ PgImport :: [].{
 				schema: text(tr, "schema"),
 				name: text(tr, "table"),
 				current: flag(tr, "current"),
-				columns: mine(rows(1), tr).map(|r| { name: text(r, "column"), ty: text(r, "type"), kind: text(r, "kind"), base: text(r, "base"), not_null: flag(r, "not_null"), identity: flag(r, "identity"), default: text(r, "default") }),
+				columns: mine(rows(1), tr).map(|r| { name: text(r, "column"), ty: text(r, "type"), kind: text(r, "kind"), base: text(r, "base"), not_null: flag(r, "not_null"), identity: flag(r, "identity"), never_reused: Bool.False, default: text(r, "default") }),
 				keys: mine(rows(2), tr).map(|r| { name: text(r, "name"), kind: text(r, "kind"), columns: split(text(r, "columns")), ref_schema: text(r, "ref_schema"), ref_table: text(r, "ref_table"), ref_columns: split(text(r, "ref_columns")), on_delete: text(r, "on_delete"), on_update: text(r, "on_update"), deferrable: text(r, "deferrable"), text: text(r, "text") }),
 				indexes: mine(rows(3), tr).map(|r| { name: text(r, "name"), unique: flag(r, "unique"), plain: flag(r, "plain") and !plain_words(text(r, "text")), columns: split(text(r, "columns")), text: text(r, "text") }),
 				notes: [],
@@ -131,3 +131,42 @@ expect scalar("numeric(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", note: 
 expect scalar("character varying(40)").note == "character varying(40) is written `Str`, whose column is TEXT"
 expect PgImport.requests(["app"]).map_ok(|r| r.len()) == Ok(6)
 expect PgImport.requests(["App"]).is_err()
+
+## A column and a table of the catalog for the expects below.
+test_column : Str, Str, Bool, Str -> Import.Column
+test_column = |name, ty, identity, default| { name, ty, kind: "b", base: "", not_null: Bool.True, identity, never_reused: Bool.False, default }
+
+test_table : Str, List(Import.Column) -> Import.Table
+test_table = |name, columns| { schema: "public", name, current: Bool.True, columns, keys: [{ name: "", kind: "p", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", deferrable: "", text: "" }], indexes: [], notes: [] }
+
+# Keys and values that the database makes (27 R539): an `integer` identity is
+# a `Sql.GeneratedOf(Row, I32)`; a UUID key whose default is a new UUID is a
+# `Sql.GeneratedOf(Row, Sql.Uuid)` with `identity`; another column with that
+# default is `default_uuid`, and the insert type leaves it out.
+expect {
+	cat = {
+		tables: [
+			test_table("badges", [test_column("id", "integer", Bool.True, ""), test_column("name", "text", Bool.False, "")]),
+			test_table("devices", [test_column("id", "uuid", Bool.False, "gen_random_uuid()"), test_column("secret", "uuid", Bool.False, "gen_random_uuid()")]),
+		],
+		enums: [],
+		domains: [],
+	}
+	out = Import.module_text(PgImport.profile, "Schema", [], cat)
+	wanted = [
+		"badges.define().identity(|r| r.id).done(),",
+		"devices.define().identity(|r| r.id).default_uuid(|r| r.secret).insert_type(devices_new).done(),",
+		"Badges := { id : Sql.GeneratedOf(Schema.Badges, I32), name : Str }",
+		"Devices := { id : Sql.GeneratedOf(Schema.Devices, Sql.Uuid), secret : Sql.Uuid }",
+		"NewDevices : { secret ?: Sql.Uuid }",
+	]
+	wanted.all(|line| out.text.contains(line)) and out.unwritten.is_empty()
+}
+
+# With plain keys, a UUID key cannot be `identity`: it is the primary key
+# with `default_uuid`, and the insert type may leave it out.
+expect {
+	cat = { tables: [test_table("devices", [test_column("id", "uuid", Bool.False, "gen_random_uuid()"), test_column("label", "text", Bool.False, "")])], enums: [], domains: [] }
+	out = Import.module_text_with(PgImport.profile, "Schema", [], cat, { typed_keys: Bool.False })
+	out.text.contains("devices.define().primary_key(|r| r.id).default_uuid(|r| r.id).insert_type(devices_new).done(),") and out.text.contains("NewDevices : { id ?: Sql.Uuid, label : Str }")
+}
