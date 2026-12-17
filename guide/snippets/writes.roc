@@ -6,8 +6,11 @@ app [] {
 
 import sql.Sql
 import sql.Postgres
+import sql.Mysql
 
 Pg : Postgres.Db({})
+
+My : Mysql.Db({})
 
 # snippet: table
 ## One row type per table: the columns, the key `id` too. `Sql.Key(User)` is a
@@ -59,6 +62,22 @@ create : NewUser -> Sql.Prepared(Pg, Sql.Key(User))
 create = |u| Sql.insert_new(users, u).returning_one(|r| r.id).ready()
 
 # snippet end: returning_one
+
+# snippet: returning_key
+## The key of a new row, on any dialect. On PostgreSQL the statement is
+## `INSERT .. RETURNING "id"`, on SQL Server `OUTPUT INSERTED."id"`.
+add_key : NewUser -> Sql.Prepared(Pg, Sql.Key(User))
+add_key = |u| Sql.insert_new(users, u).returning_key().ready()
+
+## On MySQL the same call is two steps of one statement: the `INSERT`, then
+## `SELECT LAST_INSERT_ID()` on the same session.
+my_users : Sql.Table(My, User)
+my_users = Sql.table("users")
+
+add_key_my : NewUser -> Sql.Prepared(My, Sql.Key(User))
+add_key_my = |u| Sql.insert_new(my_users, u).returning_key().ready()
+
+# snippet end: returning_key
 
 # snippet: targets
 ## A key with another name, and a column the database always fills: a target

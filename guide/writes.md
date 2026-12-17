@@ -63,7 +63,7 @@ remove = |email| Sql.delete(users, |u| u.email == email).returning(|u| u.id).rea
 
 ## One row in, one value out: `returning_one`
 
-`Sql.insert_new(table, row).returning_one(|r| ..)` is `RETURNING` for an insert of one row: `ready()` gives the value itself, not a list of one.
+`Sql.insert_new(table, row).returning_one(|r| ..)` is `RETURNING` for an insert of one row: `ready()` gives the value itself, not a list of one. For the new key alone, `returning_key()` does the same on every dialect ([below](#the-new-key-on-every-dialect-returning_key)).
 
 <!-- snippet: guide/snippets/writes.roc#returning_one -->
 ```roc
@@ -75,6 +75,29 @@ create = |u| Sql.insert_new(users, u).returning_one(|r| r.id).ready()
 ```
 
 It needs the capability `returning`, as `returning` does. The build stops at the lambda when the insert can write another number of rows than one: `insert_many` of a list the program has when it runs, `insert_from`, and `on_conflict_ignore`, which writes no row on a conflict ([errors](errors.md)). An upsert with `on_conflict` writes one row either way, so `returning_one` is allowed there. For an `update` or a `delete`, which can change any number of rows, use `returning(..).ready()`.
+
+## The new key on every dialect: `returning_key`
+
+`Sql.insert_new(table, row).returning_key()` gives the key that the database made for the row, typed (a `Sql.Key(User)`), on every dialect and with no capability. `returning_one(|r| r.id)` needs the capability `returning`, which MySQL does not have.
+
+<!-- snippet: guide/snippets/writes.roc#returning_key -->
+```roc
+## The key of a new row, on any dialect. On PostgreSQL the statement is
+## `INSERT .. RETURNING "id"`, on SQL Server `OUTPUT INSERTED."id"`.
+add_key : NewUser -> Sql.Prepared(Pg, Sql.Key(User))
+add_key = |u| Sql.insert_new(users, u).returning_key().ready()
+
+## On MySQL the same call is two steps of one statement: the `INSERT`, then
+## `SELECT LAST_INSERT_ID()` on the same session.
+my_users : Sql.Table(My, User)
+my_users = Sql.table("users")
+
+add_key_my : NewUser -> Sql.Prepared(My, Sql.Key(User))
+add_key_my = |u| Sql.insert_new(my_users, u).returning_key().ready()
+
+```
+
+On MySQL the build stops, at the definition, for an insert that `LAST_INSERT_ID()` cannot answer for: an insert that gives its own `id` (a given key does not set it; use `insert_new`), an upsert with `on_duplicate_key` (the key of a row that it updates is not the session's), and a key that is not stored as an integer. On every dialect it stops for an insert of other than one row (`insert_many` of a list, `insert_from`, `on_conflict_ignore`), as `returning_one` does ([errors](errors.md)). The two MySQL steps are not one transaction: run the statement inside `conn.transaction!` or `.atomic()` when the insert and the read must stand or fall together.
 
 ## Keys and columns that the database makes
 

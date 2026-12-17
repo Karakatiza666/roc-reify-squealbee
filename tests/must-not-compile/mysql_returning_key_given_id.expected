@@ -1,0 +1,3 @@
+mysql_returning_key_given_id.roc:21:1
+compile time crash
+translation refused: `returning_key` on mysql reads `LAST_INSERT_ID()`, which a given `id` does not set: use `Sql.insert_new`, which leaves `id` to the database
