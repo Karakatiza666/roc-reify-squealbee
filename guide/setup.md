@@ -14,21 +14,21 @@ The release has five bundles. Each is a `.tar.zst` file on a GitHub release. The
 
 | Bundle | Release | What it has | Import it when |
 | --- | --- | --- | --- |
-| `squealbee-<hash>.tar.zst` | roc-reify-squealbee 0.0.5 | `Sql`, `Dialect`, `Ast`, and the dialects `Postgres`, `Sqlite`, `Duckdb`, `Mysql`, `Mssql` | Always |
-| `basic-cli-<hash>.tar.zst` | roc-reify-squealbee 0.0.5 | `SqliteCli`, `PgCli` | Your app is on basic-cli |
-| `basic-webserver-<hash>.tar.zst` | roc-reify-squealbee 0.0.5 | `SqliteServer`, `PgServer` | Your app is on basic-webserver |
-| `pg-session-<hash>.tar.zst` | roc-reify-squealbee 0.0.5 | `PgSession`, the part of the PostgreSQL drivers that both platforms share | Never directly: the adapters import it |
-| `<hash>.tar.zst` | [roc-postgres-wire](https://github.com/Karakatiza666/roc-postgres-wire) 0.0.5 | `PgWire`, `Scram`, `Md5`: the PostgreSQL protocol with no platform | Only when your code calls `PgWire` itself. The adapters import it |
+| `squealbee-<hash>.tar.zst` | roc-reify-squealbee 0.0.6 | `Sql`, `Dialect`, `Ast`, and the dialects `Postgres`, `Sqlite`, `Duckdb`, `Mysql`, `Mssql` | Always |
+| `basic-cli-<hash>.tar.zst` | roc-reify-squealbee 0.0.6 | `SqliteCli`, `PgCli` | Your app is on basic-cli |
+| `basic-webserver-<hash>.tar.zst` | roc-reify-squealbee 0.0.6 | `SqliteServer`, `PgServer` | Your app is on basic-webserver |
+| `pg-session-<hash>.tar.zst` | roc-reify-squealbee 0.0.6 | `PgSession`, the part of the PostgreSQL drivers that both platforms share | Never directly: the adapters import it |
+| `<hash>.tar.zst` | [roc-postgres-wire](https://github.com/Karakatiza666/roc-postgres-wire) 0.0.6 | `PgWire`, `Scram`, `Md5`: the PostgreSQL protocol with no platform | Only when your code calls `PgWire` itself. The adapters import it |
 
 The bundles name each other by URL, so your header names only the bundles that your code imports. The compiler gets the others. Copy the URLs from the release page. This is the header of an app on basic-cli:
 
 <!-- snippet: guide/snippets/bundle_header.txt -->
 ```roc
 app [main!] {
-	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.5/basic-cli-Eyjwa6B6d3FKoDNQkKW57Gxsd65XB5DjJtWJikNh8buL.tar.zst",
+	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.6/basic-cli-HUFHPDKQ5avTvS9quysDViMcLwUF1gU6Tk3aMLhL4pPn.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
 	roc: "nightly-reify-2026-12-16-874f20a",
-	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.5/squealbee-CLJbXoKNJM9FfvFUipWJp3mu1rANutGzL8BcKV463HvN.tar.zst",
+	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.6/squealbee-AhbBbsQnDjukzZWRxM3xKjE4S2Vb91oPmrtuF6MfwR6B.tar.zst",
 }
 ```
 

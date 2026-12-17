@@ -9,3 +9,4 @@ __pycache__/
 # The database of examples/tasks/cli.roc, run from the repository root.
 /tasks.sqlite
 .claude/worktrees/
+.claude/skills/
