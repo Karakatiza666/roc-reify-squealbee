@@ -44,6 +44,17 @@ main! = |args| {
 lite_people : Sql.Prepared(LiteSchema.Db, List(LiteSchema.People))
 lite_people = Sql.from(LiteSchema.people).order_by(|p| p.id, Asc).ready()
 
+## The values of 0.0.6 through the module: a `U128` column (`Sqlite.u128`),
+## a `varchar(12)`, a key with `AUTOINCREMENT` and a UUID key.
+lite_wallet : U128 -> Sql.Prepared(LiteSchema.Db, List(Str))
+lite_wallet = |v| Sql.from(LiteSchema.people).filter(|p| p.wallet == Ok(v)).select(|p| p.email).ready()
+
+add_ticket : Str -> Sql.Prepared(LiteSchema.Db, Sql.GeneratedOf(LiteSchema.Tickets, I32))
+add_ticket = |note| Sql.insert_new(LiteSchema.tickets, { note: Ok(note) }).returning_key().ready()
+
+add_device : Str -> Sql.Prepared(LiteSchema.Db, Sql.GeneratedOf(LiteSchema.Devices, Sql.Uuid))
+add_device = |label| LiteSchema.devices_new.insert({ label: label }).returning_key().ready()
+
 ## SQLite through the tool's commands, as tests/import/main.roc on PostgreSQL.
 lite! : Str => List((Str, Try({}, Str)))
 lite! = |dir| {
@@ -75,9 +86,16 @@ lite! = |dir| {
 	plain_cmd = cmd!(["import", "${dir}/PlainSchema.roc", "--plain-keys"])
 	plain_text = Path.unix("${dir}/PlainSchema.roc").read_utf8!() ?? ""
 	# `--plain-keys` (26 R526): the golden module with alias rows and plain key columns.
+	# A key that the database makes through a default (the UUID) is `primary_key` with `default_uuid` then.
 	plain_want = golden
 		.replace_each("People := {", "People : {")
+		.replace_each("Devices := {", "Devices : {")
+		.replace_each("Tickets := {", "Tickets : {")
 		.replace_each("Sql.Key(LiteSchema.People)", "I64")
+		.replace_each("Sql.GeneratedOf(LiteSchema.Tickets, I32)", "I32")
+		.replace_each("Sql.GeneratedOf(LiteSchema.Devices, Sql.Uuid)", "Sql.Uuid")
+		.replace_each(".identity(|r| r.id).default_uuid(|r| r.secret)", ".primary_key(|r| r.id).default_uuid(|r| r.id).default_uuid(|r| r.secret)")
+		.replace_each("NewDevices : { secret ?:", "NewDevices : { id ?: Sql.Uuid, secret ?:")
 		.replace_each(" }.{\n\t\tparser_for : _\n\t}\n", " }\n")
 	plain = (plain_cmd, plain_text.replace_each("PlainSchema", "LiteSchema") == plain_want)
 	planned = cmd!(["plan", "init"])
@@ -94,6 +112,16 @@ lite! = |dir| {
 	wrote = conn.run!(LiteSchema.people_new.insert({ email: "a@x", name: "a", score: -5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
 	too_big = conn.run!(Sql.Unchecked.execute("INSERT INTO people (email, name, score, level) VALUES ('b@x', 'b', 1, 256)")).map_ok(|_| {}).map_err(|_| Refused)
 	read = conn.run!(lite_people).map_ok(|ps| ps.map(|p| (p.email, p.active, p.score, p.level, p.title, p.n))).map_err(Str.inspect)
+	wallet_max = 340282366920938463463374607431768211455
+	wallet_written = conn.run!(LiteSchema.people_new.insert({ email: "c@x", name: "c", score: 1, wallet: wallet_max, nick: "twelve chars" }).ready()).map_ok(|_| {}).map_err(Str.inspect)
+	wallet_read = conn.run!(lite_wallet(wallet_max)).map_err(Str.inspect)
+	nick_too_long = conn.run!(LiteSchema.people_new.insert({ email: "d@x", name: "d", score: 1, nick: "thirteen char" }).ready()).map_ok(|_| {}).map_err(|_| Refused)
+	short_blob = conn.run!(Sql.Unchecked.execute("INSERT INTO people (email, name, score, wallet) VALUES ('e@x', 'e', 1, x'00')")).map_ok(|_| {}).map_err(|_| Refused)
+	ticket_keys = (conn.run!(add_ticket("a")).map_ok(|k| k.value()), conn.run!(add_ticket("b")).map_ok(|k| k.value()))
+	device_keys = match (conn.run!(add_device("a")), conn.run!(add_device("b"))) {
+		(Ok(a), Ok(b)) => Ok(a != b)
+		(Err(e), _) | (_, Err(e)) => Err(Str.inspect(e))
+	}
 	conn.close!()
 	[
 		ImportCommon.check("sqlite: the fixture is made", made, Ok({})),
@@ -110,6 +138,11 @@ lite! = |dir| {
 		ImportCommon.check("sqlite: migrate! runs nothing of the adopted file", migrated, Ok(([], []))),
 		ImportCommon.check("sqlite: a row is written through the module", wrote, Ok({})),
 		ImportCommon.check("sqlite: the U8 column keeps its check (256 is refused)", too_big, Err(Refused)),
+		ImportCommon.check("sqlite: a 16-byte BLOB is a U128 (Sqlite.u128): 2^128 - 1 is written and found", (wallet_written, wallet_read), (Ok({}), Ok(["c@x"]))),
+		ImportCommon.check("sqlite: and a BLOB of one byte is refused by its check", short_blob, Err(Refused)),
+		ImportCommon.check("sqlite: a TEXT with the check length(c) <= 12 is varchar(12): 13 characters are refused", nick_too_long, Err(Refused)),
+		ImportCommon.check("sqlite: AUTOINCREMENT over an I32 range is identity_never_reused: keys 1, 2", ticket_keys, (Ok(1), Ok(2))),
+		ImportCommon.check("sqlite: a UUID key with the new-UUID default is made by the database", device_keys, Ok(Bool.True)),
 		ImportCommon.check("sqlite: and read back (Bool, I32, U8, defaults)", read, Ok([("a@x", Bool.True, -5, Ok(200), "untitled", -1)])),
 	]
 }

@@ -47,12 +47,33 @@ main! = |args| {
 	common = ImportCommon.after_fixup!(conn, MsSchema.schema, made, found, fixed)
 	wrote = conn.run!(MsSchema.people_new.insert({ email: "a@x", name: "a", balance: Sql.Numeric.from_i64(3), f32: 1.5, level: 200 }).ready()).map_ok(|_| {}).map_err(Str.inspect)
 	read = conn.run!(ms_people).map_ok(|ps| ps.map(|p| (p.email, p.active, p.level, p.n))).map_err(Str.inspect)
+	nick_written = conn.run!(MsSchema.people_new.insert({ email: "c@x", name: "c", balance: Sql.Numeric.from_i64(1), f32: 0.5, nick: "twelve chars" }).ready()).map_ok(|_| {}).map_err(Str.inspect)
+	nick_too_long = conn.run!(MsSchema.people_new.insert({ email: "d@x", name: "d", balance: Sql.Numeric.from_i64(1), f32: 0.5, nick: "thirteen char" }).ready()).map_ok(|_| {}).map_err(|_| Refused)
+	badge_keys = (conn.run!(add_badge("a")).map_ok(|k| k.value()), conn.run!(add_badge("b")).map_ok(|k| k.value()))
+	device_keys = match (conn.run!(add_device("a")), conn.run!(add_device("b"))) {
+		(Ok(a), Ok(b)) => Ok(a != b)
+		(Err(e), _) | (_, Err(e)) => Err(Str.inspect(e))
+	}
 	finish!(
 		common
 			.append(ImportCommon.check("mssql: a row is written through the module", wrote, Ok({})))
-			.append(ImportCommon.check("mssql: and read back (Bool, U8, defaults)", read, Ok([("a@x", Bool.True, Ok(200), -1)]))),
+			.append(ImportCommon.check("mssql: and read back (Bool, U8, defaults)", read, Ok([("a@x", Bool.True, Ok(200), -1)])))
+			.append(ImportCommon.check("mssql: an NVARCHAR(12) is varchar(12): 12 characters are written", nick_written, Ok({})))
+			.append(ImportCommon.check("mssql: and 13 characters are refused", nick_too_long, Err(Refused)))
+			.append(ImportCommon.check("mssql: an INT identity is a Sql.GeneratedOf(Row, I32): keys 1, 2", badge_keys, (Ok(1), Ok(2))))
+			.append(ImportCommon.check("mssql: a UUID key whose default is a new UUID is made by the database", device_keys, Ok(Bool.True))),
 	)
 }
+
+## The values of 0.0.6 through the module: a `varchar(12)` (an NVARCHAR(12)), an
+## `INT` identity (a sequence), a UUID key whose default is a new UUID, and
+## the column `wallet`, a BINARY(16), which is a `Str` here (it is not told
+## from any other BINARY(16)).
+add_badge : Str -> Sql.Prepared(MsSchema.Db, Sql.GeneratedOf(MsSchema.Badges, I32))
+add_badge = |label| Sql.insert_new(MsSchema.badges, { label: label }).returning_key().ready()
+
+add_device : Str -> Sql.Prepared(MsSchema.Db, Sql.GeneratedOf(MsSchema.Devices, Sql.Uuid))
+add_device = |label| MsSchema.devices_new.insert({ label: label }).returning_key().ready()
 
 ms_people : Sql.Prepared(MsSchema.Db, List(MsSchema.People))
 ms_people = Sql.from(MsSchema.people).order_by(|p| p.id, Asc).ready()

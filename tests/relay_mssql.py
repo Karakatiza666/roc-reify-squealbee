@@ -76,6 +76,17 @@ INTS = {'bigint', 'int', 'smallint', 'tinyint'}
 REALS = {'float', 'real'}
 BYTES = {'varbinary', 'binary', 'image', 'timestamp', 'rowversion'}
 DECLARE = {'Int': 'BIGINT', 'Real': 'FLOAT', 'Text': 'NVARCHAR(MAX)', 'Bool': 'BIT', 'Bytes': 'VARBINARY(MAX)', 'Null': 'NVARCHAR(1)', 'Typed': 'NVARCHAR(MAX)'}
+# The columns of sp_describe_undeclared_parameters, for INSERT .. EXEC.
+UNDECLARED_COLUMNS = [
+    'parameter_ordinal INT', 'name NVARCHAR(128)', 'suggested_system_type_id INT', 'suggested_system_type_name NVARCHAR(256)',
+    'suggested_max_length SMALLINT', 'suggested_precision TINYINT', 'suggested_scale TINYINT', 'suggested_user_type_id INT',
+    'suggested_user_type_database NVARCHAR(128)', 'suggested_user_type_schema NVARCHAR(128)', 'suggested_user_type_name NVARCHAR(128)',
+    'suggested_assembly_qualified_type_name NVARCHAR(4000)', 'suggested_xml_collection_id INT',
+    'suggested_xml_collection_database NVARCHAR(128)', 'suggested_xml_collection_schema NVARCHAR(128)',
+    'suggested_xml_collection_name NVARCHAR(128)', 'suggested_is_xml_document BIT', 'suggested_is_case_sensitive BIT',
+    'suggested_is_fixed_length_clr_type BIT', 'suggested_is_input BIT', 'suggested_is_output BIT',
+    'formal_parameter_name NVARCHAR(128)', 'suggested_tds_type_id INT', 'suggested_tds_length INT',
+]
 OPTION_TAIL = re.compile(r'\s+(OPTION\s*\([^()]*\))\s*;?\s*$', re.I | re.S)
 
 
@@ -245,6 +256,25 @@ class Conn:
             return None
         return described
 
+    def describe_params(self, sql):
+        """The types that SQL Server suggests for the placeholders `@p1`, `@p2`, ..
+        of `sql` from where they are used (sp_describe_undeclared_parameters):
+        `{'@p1': 'binary(16)', ..}`, empty when the engine cannot tell (a
+        placeholder in an expression, or an error, which the run then reports).
+        A NULL has no type of its own on the wire, and a NVARCHAR(1) NULL is
+        refused by a BINARY column (error 257, F-27.WP8.7)."""
+        lines = []
+        state = {'b': False}
+        ntext_var('@reify_t', sql.rstrip().rstrip(';'), lines, state)
+        lines.append('DECLARE @reify_p TABLE (%s);' % ', '.join(UNDECLARED_COLUMNS))
+        lines.append('INSERT INTO @reify_p EXEC sp_describe_undeclared_parameters @tsql = @reify_t;')
+        lines.append('SELECT name, suggested_system_type_name FROM @reify_p FOR JSON PATH, INCLUDE_NULL_VALUES;')
+        out, err = self.batch('\n'.join(lines))
+        if parse_errors(err):
+            return {}
+        described = json.loads(''.join(out) or '[]')
+        return {c['name']: c['suggested_system_type_name'] for c in described if c.get('name') and c.get('suggested_system_type_name')}
+
     def run(self, request):
         sql, params, returns_rows = request['sql'], request['params'], request['returns_rows']
         used = placeholders(sql)
@@ -253,7 +283,10 @@ class Conn:
         lines = []
         state = {'b': False}
         is_select = rc.first_word(sql) in ('SELECT', 'WITH')
-        decl = ', '.join('@p%d %s' % (i, DECLARE[kind_of(p)]) for i, p in enumerate(params, 1))
+        # A NULL is declared with the type of the place it is used in, when the engine says.
+        suggested = self.describe_params(sql) if 'Null' in params else {}
+        null_type = lambda i: suggested.get('@p%d' % i, DECLARE['Null'])
+        decl = ', '.join('@p%d %s' % (i, null_type(i) if p == 'Null' else DECLARE[kind_of(p)]) for i, p in enumerate(params, 1))
         # A read is described first, in a batch of its own: FOR JSON PATH
         # refuses a column with no name (13605) or two of one name (13601),
         # and such an error also ends a transaction (F-15l2.1 to F-15l2.3).
@@ -292,7 +325,7 @@ class Conn:
                 elif k == 'Bool':
                     lines.append('DECLARE %s BIT = %d;' % (name, 1 if v else 0))
                 elif k == 'Null':
-                    lines.append('DECLARE %s NVARCHAR(1) = NULL;' % name)
+                    lines.append('DECLARE %s %s = NULL;' % (name, null_type(i)))
                 elif k == 'Bytes':
                     hex_var('@reify_b', bytes(v), lines, state['b'])
                     state['b'] = True

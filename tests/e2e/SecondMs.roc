@@ -28,7 +28,7 @@ SecondMs :: [].{
 
 	## The failures of the engine's own checks.
 	checks! : Sql.Conn(Mssql.Db({})) => List(Str)
-	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(scripts!(conn)).concat(reply_check!(conn)).concat(generated!(conn))
+	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(scripts!(conn)).concat(reply_check!(conn)).concat(generated!(conn)).concat(retyped_keys!(conn))
 
 	## The database type of the `U128` checks (`SecondMs.u128!`): the same engine
 	## with the plugin `Mssql.u128`.
@@ -451,6 +451,79 @@ generated! = |conn| {
 		.concat(equal("generated: verify! is clean", drift, Ok([])))
 }
 
+# ------------------------------------------------------------ keys that change type (27 F-27.W6.8)
+
+# A primary key, a unique key and a foreign key column go from `I64` to `I32`.
+# SQL Server refuses to alter a column that a key reads (error 5074): the plan drops
+# the keys first and makes them again after.
+KeyOwner0 : { id : I64, code : I64 }
+
+KeyOwner1 : { id : I32, code : I32 }
+
+KeyItem0 : { id : I64, owner : I64 }
+
+KeyItem1 : { id : I64, owner : I32 }
+
+key_owners0 : Sql.Table(Ms, KeyOwner0)
+key_owners0 = Sql.table("ms_key_owners")
+
+key_owners1 : Sql.Table(Ms, KeyOwner1)
+key_owners1 = Sql.table("ms_key_owners")
+
+key_items0 : Sql.Table(Ms, KeyItem0)
+key_items0 = Sql.table("ms_key_items")
+
+key_items1 : Sql.Table(Ms, KeyItem1)
+key_items1 = Sql.table("ms_key_items")
+
+key_types0 : List(Sql.Defined(Ms))
+key_types0 = [
+	key_owners0.define().primary_key(|o| o.id).unique(|o| o.code).done(),
+	key_items0.define().identity(|i| i.id).references(|i| i.owner, key_owners0, |o| o.id, Cascade).done(),
+]
+
+key_types1 : List(Sql.Defined(Ms))
+key_types1 = [
+	key_owners1.define().primary_key(|o| o.id).unique(|o| o.code).done(),
+	key_items1.define().identity(|i| i.id).references(|i| i.owner, key_owners1, |o| o.id, Cascade).done(),
+]
+
+key_item_rows : Sql.Prepared(Ms, List((I64, I32)))
+key_item_rows = Sql.from(key_items1).join(key_owners1, |i, o| i.owner == o.id).order_by(|(i, _)| i.id, Asc).select(|(i, o)| (i.id, o.code)).ready()
+
+## The plan from `I64` keys to `I32` keys runs on rows, then `verify!` finds the
+## `I32` schema, and the foreign key still holds.
+retyped_keys! : Sql.Conn(Ms) => List(Str)
+retyped_keys! = |conn| {
+	for text in ["DROP TABLE IF EXISTS ms_key_items", "DROP TABLE IF EXISTS ms_key_owners"] {
+		_ = exec!(conn, text)
+	}
+	made = conn.run!(Sql.create(key_types0)).map_ok(|_| {}).map_err(Str.inspect)
+	rows = [
+		exec!(conn, "INSERT INTO ms_key_owners (id, code) VALUES (1, 11), (2, 22)"),
+		exec!(conn, "INSERT INTO ms_key_items (owner) VALUES (1), (2), (2)"),
+	]
+	statements : Try(List(Str), Str)
+	statements = match Sql.plan(Sql.schema_text(key_types0), key_types1) {
+		Ok(p) => Ok(p.statements(KeepData).join())
+		Err(e) => Err(Str.inspect(e))
+	}
+	ran = match statements {
+		Ok(list) => each!(list, |x| exec!(conn, x)).keep_if(|r| r.is_err())
+		Err(e) => [Err(e)]
+	}
+	drift = drifts!(conn, key_types1)
+	read_back = conn.run!(key_item_rows).map_err(Str.inspect)
+	refused = conn.run!(Sql.Unchecked.execute(Sql.Unchecked.pieces([Text("INSERT INTO ms_key_items (owner) VALUES (3)")]))).map_ok(|_| {}).map_err(|_| Refused)
+	equal("retyped keys: Sql.create of the I64 keys", made, Ok({}))
+		.concat(equal("retyped keys: rows", rows, [Ok({}), Ok({})]))
+		.concat(equal("retyped keys: the plan has statements that drop and make the keys", statements.map_ok(|l| l.any(|x| x.contains("DROP CONSTRAINT") or x.contains("DROP FOREIGN KEY"))), Ok(Bool.True)))
+		.concat(equal("retyped keys: the plan runs on the engine", ran, []))
+		.concat(equal("retyped keys: verify! finds the I32 keys", drift, Ok([])))
+		.concat(equal("retyped keys: the rows and the foreign key are kept", read_back, Ok([(1, 11), (2, 22), (3, 22)])))
+		.concat(equal("retyped keys: the foreign key still refuses an owner that is not there", refused, Err(Refused)))
+}
+
 # ------------------------------------------------------------ U128 (27 R544)
 
 Wide : SecondMs.U128Db
@@ -491,6 +564,9 @@ u128_over_one = Sql.from(u128_coins).filter(|c| c.amount > 1).order_by(|c| c.amo
 u128_with_spare : U128 -> Sql.Prepared(Wide, List(I64))
 u128_with_spare = |v| Sql.from(u128_coins).filter(|c| c.spare == Ok(v)).select(|c| c.id).ready()
 
+u128_spares : Sql.Prepared(Wide, List(Try(U128, [Null])))
+u128_spares = Sql.from(u128_coins).order_by(|c| c.id, Asc).select(|c| c.spare).ready()
+
 ## A statement of text.
 raw! : Sql.Conn(Wide), Str => Try({}, [Db(Sql.Error)])
 raw! = |conn, text| {
@@ -505,14 +581,14 @@ raw! = |conn, text| {
 ## `verify!` reads the column back equal to the definition.
 u128_cases! : Sql.Conn(Wide) => List(Str)
 u128_cases! = |conn| {
-	# The relay declares a NULL parameter as NVARCHAR(1), which SQL Server does not convert
-	# to a BINARY column (error 257): each row has a `spare`.
+	# A NULL in the nullable `spare`: the relay types the NULL parameter from the column
+	# (`sp_describe_undeclared_parameters`), as an NVARCHAR(1) is refused by a BINARY column (257).
 	made = conn.run!(Sql.create([u128_coins_def])).map_ok(|_| {}).map_err(Str.inspect)
 	wrote = [
 		conn.run!(u128_add(340282366920938463463374607431768211455, Ok(9))),
 		conn.run!(u128_add(0, Ok(9))),
 		conn.run!(u128_add(18446744073709551616, Ok(5))),
-		conn.run!(u128_add(1, Ok(9))),
+		conn.run!(u128_add(1, Err(Null))),
 	]
 		.map(|w| w.map_ok(|_| {}).map_err(Str.inspect))
 	drift = conn.verify!([u128_coins_def]).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
@@ -525,5 +601,6 @@ u128_cases! = |conn| {
 		.concat(equal("u128: == a captured 2^128 - 1", conn.run!(u128_exactly(340282366920938463463374607431768211455)).map_err(Str.inspect), Ok([1])))
 		.concat(equal("u128: > a number in the lambda", conn.run!(u128_over_one).map_err(Str.inspect), Ok([3, 1])))
 		.concat(equal("u128: a nullable column compared with a captured value", conn.run!(u128_with_spare(5)).map_err(Str.inspect), Ok([3])))
+		.concat(equal("u128: a NULL in the nullable column is written and read back", conn.run!(u128_spares).map_err(Str.inspect), Ok([Ok(9), Ok(9), Ok(5), Err(Null)])))
 		.concat(equal("u128: verify! is clean", drift, Ok([])))
 }

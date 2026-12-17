@@ -59,6 +59,7 @@ Mysql :: {}.{
 			lock: Mysql.migration_lock,
 			catalog: Mysql.catalog,
 			alter_column: WholeColumn,
+			drop_linked_foreign_keys: Bool.True,
 			history_table: "CREATE TABLE IF NOT EXISTS `_reify_sql_migration` (`name` VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL, `checksum` VARCHAR(64) COLLATE utf8mb4_0900_bin NOT NULL, `sections` INT NOT NULL, `done` INT NOT NULL, `kind` VARCHAR(16) COLLATE utf8mb4_0900_bin NOT NULL, `applied_at` DATETIME(6), PRIMARY KEY (`name`)) ${Mysql.table_options}",
 		},
 		capabilities: ["mysql", "row_locks", "on_duplicate_key", "savepoints", "schemas"],

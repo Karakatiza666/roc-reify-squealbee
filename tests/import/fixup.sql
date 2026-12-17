@@ -1,7 +1,6 @@
 -- What a person does after `import` (tests/import/main.roc): make the
 -- database agree with the items that the module lists as not written, so
 -- that `verify!` finds no drift and `adopt` records the first file.
-ALTER TABLE people ALTER COLUMN name TYPE text;
 ALTER TABLE people DROP CONSTRAINT people_name_check;
 ALTER TABLE people ALTER COLUMN joined DROP DEFAULT;
 ALTER TABLE people ALTER COLUMN mood DROP DEFAULT;

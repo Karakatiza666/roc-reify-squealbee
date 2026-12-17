@@ -139,7 +139,7 @@ MySQL DDL is not transactional: each DDL statement commits. So each statement of
 
 | Change | Plan on MySQL |
 | --- | --- |
-| A column's type, `NOT NULL` or identity | One `ALTER TABLE .. MODIFY COLUMN` with the whole column |
+| A column's type, `NOT NULL` or identity | One `ALTER TABLE .. MODIFY COLUMN` with the whole column. MySQL refuses a type change of a column that a foreign key reads, or that another table's foreign key references (error 3780), so the plan drops those foreign keys (with their indexes) first and makes them again after |
 | A changed type that may not convert every value (such as `LONGTEXT` to `VARCHAR(255)` for an index) | A `-- reify: edit` line asks you to check the values; `Sql.migration` refuses the file until you remove it |
 | A renamed table | `RENAME TABLE`. A renamed index: `ALTER TABLE .. RENAME INDEX` |
 | A renamed constraint | No form: a `-- reify: edit` line asks you to drop the constraint and add it with its new name. For a foreign key, drop and add its index too: `ALTER TABLE t DROP FOREIGN KEY old, DROP INDEX old`, then `ALTER TABLE t ADD INDEX new (..), ADD CONSTRAINT new FOREIGN KEY ..` |

@@ -82,6 +82,8 @@ What a query may do with a `U128`:
 
 A value outside the range cannot be written from Roc, since the type has none. A value written by hand is refused by the database where the column has a check or a range of its own (PostgreSQL, MySQL, DuckDB, SQLite for a length other than 16); SQL Server's `BINARY(16)` pads a shorter value with zeros and has no check. `Postgres.uint128` needs the extension on the server (the `CREATE EXTENSION` of the setup statement needs a role that may create it), and it is a different type from `Postgres.u128`: use one of the two in a config, not both.
 
+`MigrateCli import` ([Migrations](migrations.md#start-from-an-existing-database)) writes a column of these types as `U128` and puts the plugin in the module's config: the domain `u128` (`Postgres.u128`), `uint16` (`Postgres.uint128`), `UHUGEINT` (`Duckdb.u128`), a `DECIMAL(39, 0)` with the check of `Mysql.u128` and a 16-byte `BLOB` with the check of `Sqlite.u128`. A column of SQL Server's `BINARY(16)` is not told from other bytes (the plugin writes no check), so it is written `Str` and listed: change its type to `U128` by hand.
+
 ## Keys
 
 A key column can carry its table: `Sql.Key(Author)` is the key of an author, never of a post. The column type of a key is its storage type's, and the page [Keys and foreign keys](keys.md) has the rest: generated and given keys, foreign keys, composite keys, and how to give a key column another SQL type.

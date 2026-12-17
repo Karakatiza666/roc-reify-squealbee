@@ -74,7 +74,7 @@ SecondMy :: [].{
 
 	## The failures of the engine's own checks.
 	checks! : Sql.Conn(SecondMy.Db) => List(Str)
-	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(enums!(conn)).concat(scripts!(conn)).concat(reply_check!(conn)).concat(generated!(conn))
+	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(enums!(conn)).concat(scripts!(conn)).concat(reply_check!(conn)).concat(generated!(conn)).concat(retyped_keys!(conn))
 
 	## The database type of the `U128` checks (`SecondMy.u128!`): the same engine
 	## with the plugin `Mysql.u128`.
@@ -119,7 +119,7 @@ texts! = |conn, text| {
 ## database that the other checks made (`dl`, `my_p`, ..).
 drift! : Sql.Conn(My), List(Sql.Defined(My)) => Try(List(Str), [Db(Sql.Error)])
 drift! = |conn, ds| {
-	others = ["dl", "my_c", "my_p", "my_prices", "my_feelings", "my_s", "my_accts", "my_items", "my_moved", "varchar_labels"]
+	others = ["gen_badges", "gen_tokens", "dl", "my_c", "my_p", "my_prices", "my_feelings", "my_s", "my_accts", "my_items", "my_moved", "varchar_labels"]
 	conn.verify!(ds).map_ok(|found| found.map(Sql.drift_text).drop_if(|line| others.any(|t| line == "the table `${t}` is not in the schema")))
 }
 
@@ -505,6 +505,92 @@ generated! = |conn| {
 		.concat(check("generated: the key of a deleted last row is not given again", token_ids, Ok([1, 3])))
 		.concat(check("generated: two new UUIDs in a column", secrets_differ, Ok(Bool.True)))
 		.concat(check("generated: verify! is clean", drift, Ok([])))
+}
+
+# ------------------------------------------------------------ keys that change type (27 F-27.W6.8)
+
+# A primary key, a unique key and a foreign key column go from `I64` to `I32`.
+# MySQL refuses to alter a column that a key reads (error 3780, for a foreign key): the plan drops
+# the keys first and makes them again after.
+KeyOwner0 : { id : I64, code : I64 }
+
+KeyOwner1 : { id : I32, code : I32 }
+
+KeyItem0 : { id : I64, owner : I64 }
+
+KeyItem1 : { id : I64, owner : I32 }
+
+key_owners0 : Sql.Table(My, KeyOwner0)
+key_owners0 = Sql.table("my_key_owners")
+
+key_owners1 : Sql.Table(My, KeyOwner1)
+key_owners1 = Sql.table("my_key_owners")
+
+key_items0 : Sql.Table(My, KeyItem0)
+key_items0 = Sql.table("my_key_items")
+
+key_items1 : Sql.Table(My, KeyItem1)
+key_items1 = Sql.table("my_key_items")
+
+key_types0 : List(Sql.Defined(My))
+key_types0 = [
+	key_owners0.define().primary_key(|o| o.id).unique(|o| o.code).done(),
+	key_items0.define().identity(|i| i.id).references(|i| i.owner, key_owners0, |o| o.id, Cascade).done(),
+]
+
+key_types1 : List(Sql.Defined(My))
+key_types1 = [
+	key_owners1.define().primary_key(|o| o.id).unique(|o| o.code).done(),
+	key_items1.define().identity(|i| i.id).references(|i| i.owner, key_owners1, |o| o.id, Cascade).done(),
+]
+
+key_item_rows : Sql.Prepared(My, List((I64, I32)))
+key_item_rows = Sql.from(key_items1).join(key_owners1, |i, o| i.owner == o.id).order_by(|(i, _)| i.id, Asc).select(|(i, o)| (i.id, o.code)).ready()
+
+## The plan from `I64` keys to `I32` keys runs on rows, then `verify!` finds the
+## `I32` schema, and the foreign key still holds.
+retyped_keys! : Sql.Conn(My) => List(Str)
+retyped_keys! = |conn| {
+	for text in ["DROP TABLE IF EXISTS my_key_items", "DROP TABLE IF EXISTS my_key_owners"] {
+		_ = exec!(conn, text)
+	}
+	made = conn.run!(Sql.create(key_types0)).map_ok(|_| {}).map_err(Str.inspect)
+	rows = [
+		exec!(conn, "INSERT INTO my_key_owners (`id`, `code`) VALUES (1, 11), (2, 22)"),
+		exec!(conn, "INSERT INTO my_key_items (`owner`) VALUES (1), (2), (2)"),
+	]
+	statements : Try(List(Str), Str)
+	statements = match Sql.plan(Sql.schema_text(key_types0), key_types1) {
+		Ok(p) => Ok(p.statements(KeepData).join())
+		Err(e) => Err(Str.inspect(e))
+	}
+	var $failed = []
+	match statements {
+		Ok(list) => {
+			for x in list {
+				match exec!(conn, x) {
+					Err(e) => {
+						$failed = $failed.append(Str.inspect(e))
+					}
+					Ok(_) => {}
+				}
+			}
+		}
+		Err(e) => {
+			$failed = $failed.append(e)
+		}
+	}
+	ran = $failed
+	drift = drift!(conn, key_types1)
+	read_back = conn.run!(key_item_rows).map_err(Str.inspect)
+	refused = conn.run!(Sql.Unchecked.execute(Sql.Unchecked.pieces([Text("INSERT INTO my_key_items (`owner`) VALUES (3)")]))).map_ok(|_| {}).map_err(|_| Refused)
+	check("retyped keys: Sql.create of the I64 keys", made, Ok({}))
+		.concat(check("retyped keys: rows", rows, [Ok({}), Ok({})]))
+		.concat(check("retyped keys: the plan has statements that drop and make the keys", statements.map_ok(|l| l.any(|x| x.contains("DROP CONSTRAINT") or x.contains("DROP FOREIGN KEY"))), Ok(Bool.True)))
+		.concat(check("retyped keys: the plan runs on the engine", ran, []))
+		.concat(check("retyped keys: verify! finds the I32 keys", drift, Ok([])))
+		.concat(check("retyped keys: the rows and the foreign key are kept", read_back, Ok([(1, 11), (2, 22), (3, 22)])))
+		.concat(check("retyped keys: the foreign key still refuses an owner that is not there", refused, Err(Refused)))
 }
 
 # ------------------------------------------------------------ U128 (27 R544)

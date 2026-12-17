@@ -54,6 +54,33 @@ everyone = Sql.from(Schema.people).order_by(|p| p.id, Asc).ready()
 tasks_in : Schema.AppTaskState -> Sql.Prepared(Db, List(Schema.AppTasks))
 tasks_in = |s| Sql.from(Schema.app_tasks).filter(|t| t.state == s).order_by(|t| t.seq, Asc).ready()
 
+## The keys that the database makes, written by the importer (27 R538, R539):
+## an `integer` identity and a UUID key with a new UUID as default.
+add_badge : Str -> Sql.Prepared(Db, Sql.GeneratedOf(Schema.Badges, I32))
+add_badge = |label| Sql.insert_new(Schema.badges, { label: label }).returning_key().ready()
+
+add_device : Str -> Sql.Prepared(Db, Sql.GeneratedOf(Schema.Devices, Sql.Uuid))
+add_device = |label| Schema.devices_new.insert({ label: label }).returning_key().ready()
+
+## The secrets that the database made for the devices.
+device_secrets : Sql.Prepared(Db, List(Sql.Uuid))
+device_secrets = Sql.from(Schema.devices).select(|d| d.secret).ready()
+
+## A `U128` column (`Postgres.u128`) and a `varchar(12)` column, set by a captured value.
+set_wallet : Sql.Key(Schema.People), U128, Str -> Sql.Prepared(Db, Sql.Written)
+set_wallet = |who, wallet, nick| Sql.update(Schema.people, |p| p.id == who, |p| { ..p, wallet: Ok(wallet), nick: Ok(nick) }).ready()
+
+wallet_over : U128 -> Sql.Prepared(Db, List(Str))
+wallet_over = |min| Sql.from(Schema.people).filter(|p| p.wallet == Ok(min)).select(|p| p.email).ready()
+
+## The setup statements of the module's config (27 F-27.16): the types and the
+## domains of the database, each written to be safe to run twice.
+setup_all : Sql.Prepared(Db, {})
+setup_all = Sql.setup({})
+
+create_all : Sql.Prepared(Db, {})
+create_all = Sql.create(Schema.schema)
+
 Outcome : { name : Str, problem : Try({}, Str) }
 
 equal : Str, a, a -> Outcome where [a.is_eq : a, a -> Bool]
@@ -77,6 +104,8 @@ main! = |args| {
 	admin = Sql.connect!(PgCli.driver(base)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
 	_ = admin.run!(Sql.Unchecked.execute("DROP DATABASE IF EXISTS sqlb_import")) ? |e| Exit(fail!("DROP DATABASE: ${Str.inspect(e)}"))
 	_ = admin.run!(Sql.Unchecked.execute("CREATE DATABASE sqlb_import")) ? |e| Exit(fail!("CREATE DATABASE: ${Str.inspect(e)}"))
+	_ = admin.run!(Sql.Unchecked.execute("DROP DATABASE IF EXISTS sqlb_import_twice")) ? |e| Exit(fail!("DROP DATABASE: ${Str.inspect(e)}"))
+	_ = admin.run!(Sql.Unchecked.execute("CREATE DATABASE sqlb_import_twice")) ? |e| Exit(fail!("CREATE DATABASE: ${Str.inspect(e)}"))
 	admin.close!()
 	at = { ..base, database: "sqlb_import" }
 	conn : Sql.Conn(Db)
@@ -121,6 +150,27 @@ main! = |args| {
 		Ok([p, ..]) => p.id
 		_ => Sql.Key.of(0)
 	}
+	badge_keys = (conn.run!(add_badge("a")).map_ok(|k| k.value()), conn.run!(add_badge("b")).map_ok(|k| k.value()))
+	device_keys = match (conn.run!(add_device("a")), conn.run!(add_device("b"))) {
+		(Ok(a), Ok(b)) => Ok(a != b)
+		(Err(e), _) | (_, Err(e)) => Err(Str.inspect(e))
+	}
+	secrets = conn.run!(device_secrets).map_ok(|ss| (ss.len(), ss.first() != ss.last())).map_err(Str.inspect)
+	wallet_max = 340282366920938463463374607431768211455
+	wallet_set = conn.run!(set_wallet(first_id, wallet_max, "twelve chars")).map_ok(|_| {}).map_err(Str.inspect)
+	wallet_read = conn.run!(wallet_over(wallet_max)).map_err(Str.inspect)
+	wallet_other = conn.run!(wallet_over(wallet_max - 1)).map_err(Str.inspect)
+	nick_too_long = server_code(conn.run!(set_wallet(first_id, 1, "thirteen char")))
+	# The statements run on a database that has the types already (the fixture
+	# made them), and on an empty one: `setup`, then `create`, which runs them again.
+	setup_on_existing = conn.run!(setup_all).map_ok(|_| {}).map_err(Str.inspect)
+	fresh : Sql.Conn(Db)
+	fresh = Sql.connect!(PgCli.driver({ ..at, database: "sqlb_import_twice" })) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
+	setup_first = fresh.run!(setup_all).map_ok(|_| {}).map_err(Str.inspect)
+	created = fresh.run!(create_all).map_ok(|_| {}).map_err(Str.inspect)
+	setup_third = fresh.run!(setup_all).map_ok(|_| {}).map_err(Str.inspect)
+	fresh_drift = fresh.verify!(Schema.schema).map_ok(|ds| Sql.kept_drift(ds, []).other.map(Sql.drift_text)).map_err(Str.inspect)
+	fresh.close!()
 	task_written = conn.run!(add_task(first_id, 1, in_progress)).map_ok(|_| {}).map_err(Str.inspect)
 	tasks = conn.run!(tasks_in(in_progress)).map_ok(|ts| ts.map(|t| (t.seq, t.state.to_str()))).map_err(Str.inspect)
 	outcomes = [
@@ -139,6 +189,17 @@ main! = |args| {
 		equal("import: the domain's CHECK refuses 0 (23514)", zero_age, "23514"),
 		equal("import: a captured enum value filters ($1::mood)", happy, Ok(["a@x", "c@x"])),
 		equal("import: enum and domain values read back", read, Ok([("a@x", Bool.True, Ok(Bool.True)), ("b@x", Bool.False, Err(Null)), ("c@x", Bool.True, Err(Null))])),
+		equal("import: an identity of an integer key is a Sql.GeneratedOf(Row, I32): keys 1, 2", badge_keys, (Ok(1), Ok(2))),
+		equal("import: a UUID key with a new UUID default is made by the database", device_keys, Ok(Bool.True)),
+		equal("import: a UUID column with that default gets a new UUID per row", secrets, Ok((2, Bool.True))),
+		equal("import: a column of the domain u128 is a U128 (Postgres.u128), 2^128 - 1 written", wallet_set, Ok({})),
+		equal("import: and compared with a captured value", (wallet_read, wallet_other), (Ok(["a@x"]), Ok([]))),
+		equal("import: a varchar(12) column refuses a text of 13 characters (22001)", nick_too_long, "22001"),
+		equal("import: the setup statements run on a database that has the types", setup_on_existing, Ok({})),
+		equal("import: and on an empty one", setup_first, Ok({})),
+		equal("import: Sql.create runs them a second time, and makes the tables", created, Ok({})),
+		equal("import: and a third time", setup_third, Ok({})),
+		equal("import: verify! finds the tables Sql.create made equal to the schema", fresh_drift, Ok([])),
 		equal("import: an enum whose label is not a tag name is written", task_written, Ok({})),
 		equal("import: and read back by a captured value", tasks, Ok([(1, "in_progress")])),
 	]

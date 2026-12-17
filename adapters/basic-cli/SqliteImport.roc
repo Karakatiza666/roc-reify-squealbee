@@ -27,6 +27,8 @@ SqliteImport :: [].{
 		rename_index: " (drop it and create it again; SQLite has no ALTER INDEX .. RENAME)",
 		package_checks: Bool.True,
 		one_integer: Bool.True,
+		u128_plugin: |_| "Sqlite.u128",
+		rerun: DoBlock,
 	}
 
 	## The catalog requests; `--schema` is refused (SQLite has no schemas here).
@@ -78,21 +80,25 @@ table_of = |t, index_rows| {
 ## The Roc type of a declared type.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
-	ok = |r| { roc: r, numeric: "", note: "" }
-	as_str = |why| { roc: "Str", numeric: "", note: why }
+	ok = |r| { roc: r, numeric: "", varchar: "", note: "" }
+	as_str = |why| { roc: "Str", numeric: "", varchar: "", note: why }
 	match ty.with_ascii_uppercased() {
 		"INTEGER" => ok("I64")
-		"INT" => { roc: "I64", numeric: "", note: "${ty} is written `I64`, whose column is INTEGER" }
+		"INT" => { roc: "I64", numeric: "", varchar: "", note: "${ty} is written `I64`, whose column is INTEGER" }
 		"REAL" => ok("F64")
 		"TEXT" => ok("Str")
 		"BLOB" => ok("List(U8)")
 		"ANY" => as_str("ANY is written `Str`, whose column is TEXT")
+		_ if Import.length_of(ty, ["varchar", "character varying", "nvarchar"]) != "" =>
+			{ roc: "Str", numeric: "", varchar: Import.length_of(ty, ["varchar", "character varying", "nvarchar"]), note: "${ty} is not a type of a STRICT table; written `Str` with `varchar`, whose column is TEXT with a check of the length" }
 		_ => as_str("${ty} is not a type of a STRICT table; written `Str`, whose column is TEXT")
 	}
 }
 
-expect scalar("INTEGER") == { roc: "I64", numeric: "", note: "" }
-expect scalar("varchar(40)").note == "varchar(40) is not a type of a STRICT table; written `Str`, whose column is TEXT"
+expect scalar("INTEGER") == { roc: "I64", numeric: "", varchar: "", note: "" }
+expect scalar("varchar(40)").varchar == "40"
+expect scalar("VARCHAR(40)").note == "VARCHAR(40) is not a type of a STRICT table; written `Str` with `varchar`, whose column is TEXT with a check of the length"
+expect scalar("varchar").note == "varchar is not a type of a STRICT table; written `Str`, whose column is TEXT"
 expect SqliteImport.requests([]).map_ok(|r| r.len()) == Ok(6)
 expect SqliteImport.requests(["app"]).is_err()
 
@@ -128,4 +134,32 @@ expect {
 		"Tickets := { id : Sql.GeneratedOf(Schema.Tickets, I32), secret : Sql.Uuid }",
 	]
 	t.columns.map(|c| (c.ty, c.identity, c.never_reused)) == [("INTEGER", Bool.True, Bool.True), ("TEXT", Bool.False, Bool.False)] and wanted.all(|line| out.text.contains(line))
+}
+
+# A 16-byte `BLOB` with the check `length(c) = 16` is a `U128` (`Sqlite.u128`), a
+# `TEXT` with `length(c) <= n` is a `varchar`; a `BLOB` with another check is bytes.
+expect {
+	live : Dialect.LiveTable
+	live = {
+		schema: "",
+		current: Bool.True,
+		name: "wide",
+		strict: Bool.True,
+		columns: [
+			{ name: "id", ty: "INTEGER", not_null: Bool.False, identity: Bool.False, default: "" },
+			{ name: "n", ty: "BLOB", not_null: Bool.True, identity: Bool.False, default: "" },
+			{ name: "m", ty: "BLOB", not_null: Bool.True, identity: Bool.False, default: "" },
+			{ name: "tag", ty: "TEXT", not_null: Bool.True, identity: Bool.False, default: "" },
+		],
+		keys: [Dialect.plain_key(PrimaryKey, ["id"])],
+		indexes: [],
+		checks: [{ name: "wide_n_check", text: "length(\"n\") = 16" }, { name: "wide_m_check", text: "length(\"m\") = 8" }, { name: "wide_tag_check", text: "length(\"tag\") <= 12" }],
+	}
+	out = Import.module_text(SqliteImport.profile, "Schema", [], { tables: [table_of(live, [])], enums: [], domains: [] })
+	wanted = [
+		"config = Sqlite.config([Sqlite.u128])",
+		"wide.define().identity(|r| r.id).varchar(|r| r.tag, 12).done(),",
+		"Wide := { id : Sql.Key(Schema.Wide), n : U128, m : List(U8), tag : Str }",
+	]
+	wanted.all(|line| out.text.contains(line)) and out.unwritten.len() == 1
 }

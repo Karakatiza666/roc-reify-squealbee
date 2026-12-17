@@ -30,6 +30,8 @@ MsImport :: [].{
 		rename_index: " (EXEC sp_rename .., N'INDEX')",
 		package_checks: Bool.True,
 		one_integer: Bool.False,
+		u128_plugin: |_| "Mssql.u128",
+		rerun: DoBlock,
 	}
 
 	## The catalog requests; a schema name is letters, digits and `_`.
@@ -149,8 +151,8 @@ table_of = |t, key_rows, index_rows, column_rows| {
 ## The Roc type of a type as `verify!`'s catalog writes it.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
-	ok = |r| { roc: r, numeric: "", note: "" }
-	as_str = |why| { roc: "Str", numeric: "", note: why }
+	ok = |r| { roc: r, numeric: "", varchar: "", note: "" }
+	as_str = |why| { roc: "Str", numeric: "", varchar: "", note: why }
 	match ty {
 		"bigint" => ok("I64")
 		"int" => ok("I32")
@@ -165,13 +167,18 @@ scalar = |ty| {
 		"datetime2(6)" => ok("Sql.Timestamp")
 		"char(36)" => ok("Sql.Uuid")
 		"decimal(38,18)" => ok("Dec")
+		"binary(16)" => as_str("binary(16) is written `Str`, whose column is NVARCHAR(MAX); it is a `U128` when it is the column of `Mssql.u128`, which has no check to tell it by: change the type by hand then")
 		"uniqueidentifier" => as_str("uniqueidentifier is written `Str`, whose column is NVARCHAR(MAX) (the package's `Sql.Uuid` is CHAR(36))")
 		_ =>
 			if ty.starts_with("decimal(") {
 				match ty.drop_prefix("decimal(").drop_suffix(")").split_on(",") {
-					[p, s] => { roc: "Sql.Numeric", numeric: "${p}, ${s}", note: "" }
+					[p, s] => { roc: "Sql.Numeric", numeric: "${p}, ${s}", varchar: "", note: "" }
 					_ => as_str("${ty} has no Roc type in the package; written `Str`")
 				}
+			} else if Import.length_of(ty, ["nvarchar"]) != "" {
+				{ roc: "Str", numeric: "", varchar: Import.length_of(ty, ["nvarchar"]), note: "" }
+			} else if Import.length_of(ty, ["varchar"]) != "" {
+				{ roc: "Str", numeric: "", varchar: Import.length_of(ty, ["varchar"]), note: "${ty} is written `Str` with `varchar`, whose column is NVARCHAR(${Import.length_of(ty, ["varchar"])})" }
 			} else if ty.starts_with("nvarchar(") or ty.starts_with("varchar(") or ty.starts_with("nchar(") or ty.starts_with("char(") {
 				as_str("${ty} is written `Str`, whose column is NVARCHAR(MAX)")
 			} else {
@@ -180,6 +187,10 @@ scalar = |ty| {
 	}
 }
 
-expect scalar("decimal(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", note: "" }
-expect scalar("nvarchar(40)").note == "nvarchar(40) is written `Str`, whose column is NVARCHAR(MAX)"
+expect scalar("decimal(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", varchar: "", note: "" }
+expect scalar("nvarchar(40)") == { roc: "Str", numeric: "", varchar: "40", note: "" }
+expect scalar("varchar(40)").note == "varchar(40) is written `Str` with `varchar`, whose column is NVARCHAR(40)"
+expect scalar("varchar(max)").note == "varchar(max) is written `Str`, whose column is NVARCHAR(MAX)"
+expect scalar("binary(16)").note == "binary(16) is written `Str`, whose column is NVARCHAR(MAX); it is a `U128` when it is the column of `Mssql.u128`, which has no check to tell it by: change the type by hand then"
+expect scalar("binary(8)").note == "binary(8) has no Roc type in the package; written `Str`"
 expect MsImport.requests(["app"]).map_ok(|r| r.len()) == Ok(7)

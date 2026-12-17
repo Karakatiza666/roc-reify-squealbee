@@ -174,8 +174,9 @@ Dialect :: {}.{
 	##   ordinary section (DuckDB).
 	## - `rebuild_outside`: statements before and after a rebuild section,
 	##   outside its transaction (SQLite's pragmas).
-	## - `drop_dependents`: the plan drops the indexes and keys on a changed
-	##   column first and makes them again after (SQL Server).
+	## - `drop_dependents`: the plan drops the indexes, the primary key and the
+	##   unique keys of a column whose type changes, and the foreign keys that
+	##   read it, first, and makes them again after (SQL Server: error 5074);
 	## - `identity`: an identity column written in the column (`Inline`), or as
 	##   a sequence with a default (`Sequence`).
 	## - `lock`: how two runners are kept apart.
@@ -193,6 +194,12 @@ Dialect :: {}.{
 		## column. `WholeColumn` (MySQL): one `AlterColumn` per
 		## changed column, with `change: Whole(changes)`.
 		alter_column ?: [EachChange, WholeColumn],
+
+		## Optional, default `Bool.False`: the plan drops the foreign keys
+		## that read a column whose type changes (the column's own, and those
+		## of other tables that reference it), and makes them again after
+		## (MySQL: error 3780). `drop_dependents` does so too.
+		drop_linked_foreign_keys ?: Bool,
 
 		## Optional, default `Bool.False`: with `identity: Sequence`, the
 		## sequence of a table of a schema is in that schema

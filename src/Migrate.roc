@@ -46,7 +46,7 @@ Migrate :: {}.{
 	## The diff from the snapshot `from` (read as `old`) to the schema `new`.
 	## `replaces` names the files that a squashed file takes the place of.
 	## `spell` is the dialect's renderer, which writes each statement.
-	Plan : { old : Migrate.Model, new : Migrate.Model, from : Str, replaces : List(Str), renames : List(Migrate.Rename), table_renames : List(Migrate.TableRename), dialect : Str, kind : Migrate.Kind, identity : [Inline, Sequence], drop_dependents : Bool, alter_column : [EachChange, WholeColumn], transactional_ddl : Bool, spell : Dialect.Renderer }
+	Plan : { old : Migrate.Model, new : Migrate.Model, from : Str, replaces : List(Str), renames : List(Migrate.Rename), table_renames : List(Migrate.TableRename), dialect : Str, kind : Migrate.Kind, identity : [Inline, Sequence], drop_dependents : Bool, drop_foreign_keys : Bool, alter_column : [EachChange, WholeColumn], transactional_ddl : Bool, spell : Dialect.Renderer }
 
 	## A statement of a section (no `;`), and what a person must write in it first.
 	Item : { line : Str, edit : Try(Str, [NoEdit]) }
@@ -142,7 +142,7 @@ Migrate :: {}.{
 	plan = |from, to, spec| {
 		old = Migrate.read(from)?
 		new = Migrate.read(to)?
-		Ok({ old, new, from, replaces: [], renames: [], table_renames: [], dialect: spec.name, kind: spec.migrations.alter, identity: spec.migrations.identity, drop_dependents: spec.migrations.drop_dependents, alter_column: spec.migrations.?alter_column ?? EachChange, transactional_ddl: spec.migrations.transactional_ddl, spell: Dialect.renderer(spec, []) })
+		Ok({ old, new, from, replaces: [], renames: [], table_renames: [], dialect: spec.name, kind: spec.migrations.alter, identity: spec.migrations.identity, drop_dependents: spec.migrations.drop_dependents, drop_foreign_keys: spec.migrations.drop_dependents or (spec.migrations.?drop_linked_foreign_keys ?? Bool.False), alter_column: spec.migrations.?alter_column ?? EachChange, transactional_ddl: spec.migrations.transactional_ddl, spell: Dialect.renderer(spec, []) })
 	}
 
 	## The plan with a column renamed instead of dropped and added: `from`
@@ -256,6 +256,19 @@ Migrate :: {}.{
 		staying = old.indexes.keep_if(|i| new.indexes.any(|n| same_index(n, i) and n.text == i.text))
 		dependent_drops = dependents.map(|i| stmt(w, DropIndex({ schema: i.schema, name: i.name, table: i.table })))
 		dependent_creates = dependents.map(|i| stmt(w, CreateSnapIndex(i)))
+		# The keys that read a column whose type changes: dropped first, made
+		# again after the columns (`drop_dependents`: the primary key and the
+		# unique keys too; MySQL: foreign keys).
+		linked =
+			if p.drop_foreign_keys and p.kind == InPlace {
+				linked_constraints(p.drop_dependents, old, new).drop_if(|l| is_copied(l.table.schema, l.table.name))
+			} else {
+				[]
+			}
+		linked_drop = |l| stmt(w, DropConstraint({ schema: l.table.schema, table: l.table.name, name: if (l.constraint.kind == PrimaryKey) "${l.table.name}_pkey" else l.constraint.key, kind: l.constraint.kind }))
+		linked_add = |l| stmt(w, AddConstraint({ schema: l.table.schema, table: l.table.name, constraint: l.constraint }))
+		linked_fks = linked.keep_if(|l| l.constraint.kind == ForeignKey)
+		linked_others = linked.drop_if(|l| l.constraint.kind == ForeignKey)
 		creates = new.tables.keep_if(|t| !old.tables.any(|o| same(o, t))).join_map(|t| sequences(p, t).map(|q| stmt(w, CreateSequence({ name: q }))).append(stmt(w, CreateSnapTable(t))))
 		var $drop_fks = []
 		var $drop_others = []
@@ -290,7 +303,7 @@ Migrate :: {}.{
 			},
 		)
 		table_drops = if (drop) removed_tables.rev().join_map(|t| [stmt(w, DropTable({ schema: t.schema, name: t.name, if_present: Bool.False }))].concat(sequences(p, t).map(|q| stmt(w, DropSequence({ name: q }))))) else []
-		alters = $drop_fks.concat($drop_others).concat($columns).concat($add_keys).concat($add_fks)
+		alters = linked_fks.map(linked_drop).concat($drop_fks).concat(linked_others.map(linked_drop)).concat($drop_others).concat($columns).concat(linked_others.map(linked_add)).concat($add_keys).concat(linked_fks.map(linked_add)).concat($add_fks)
 		main = schema_creates.concat(renaming_items).concat(index_drops).concat(dependent_drops).concat(creates).concat(alters).concat(if ($rebuilds.is_empty()) table_drops else [])
 		later_drops = if ($rebuilds.is_empty()) [] else table_drops
 		all_sections = [{ rebuild: "", items: setup_items(w, p.old.setups, new.setups) }, { rebuild: "", items: main }]
@@ -1398,6 +1411,39 @@ in_place = |r, per, o, n, drop| {
 		add_fks: added.keep_if(is_fk).map(|k| stmt(r, AddConstraint({ schema: sc, table: t, constraint: k }))),
 		rebuild: [],
 	}
+}
+
+## The constraints that stay as they are but read a column whose type
+## changes: a foreign key on the column or on the column it references, and
+## with `with_keys` the primary key and the unique keys on the column.
+linked_constraints : Bool, Migrate.Model, Migrate.Model -> List({ table : Migrate.Table, constraint : Migrate.Constraint })
+linked_constraints = |with_keys, old, new| {
+	retyped = new.tables.join_map(
+		|n| match old.tables.find_first(|o| same(o, n)) {
+			Ok(o) => n.columns.keep_if(|c| o.columns.any(|x| x.name == c.name and x.ty != c.ty)).map(|c| { table: n, column: c.name })
+			Err(_) => []
+		},
+	)
+	new.tables.join_map(
+		|n| match old.tables.find_first(|o| same(o, n)) {
+			Err(_) => []
+			Ok(o) =>
+				n.constraints
+					.keep_if(|k| o.constraints.any(|x| x.key == k.key and x.text == k.text))
+					.keep_if(
+						|k| {
+							own = retyped.any(|r| same(r.table, n) and k.columns.contains(r.column))
+							theirs = retyped.any(|r| r.table.schema == k.ref_schema and r.table.name == k.ref_table and k.ref_columns.contains(r.column))
+							match k.kind {
+								ForeignKey => own or theirs
+								PrimaryKey | Unique => with_keys and own
+								Check => Bool.False
+							}
+						},
+					)
+					.map(|k| { table: n, constraint: k })
+		},
+	)
 }
 
 ## The foreign keys of a table that only changed their names, as pairs of
