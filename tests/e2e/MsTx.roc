@@ -116,6 +116,32 @@ MsTx :: [].{
 		}
 		Ok($failed)
 	}
+
+	## The key of an insert (`returning_key`, 27 R540), numbered by the
+	## identity, in and out of a transaction. The result is the number of
+	## checks that failed.
+	keys! : Sql.Conn(MsTx.Ms), (MsTx.Outcome => {}) => Try(U64, [Db(Sql.Error)])
+	keys! = |conn, report!| {
+		_ = conn.run!(Sql.create(notes_schema))?
+		var $out = []
+
+		# The key of an insert (`returning_key`, 27 R540): `OUTPUT INSERTED`/`RETURNING`, numbered by the identity.
+		first_key = conn.run!(add_note("a"))
+		second_key = conn.run!(add_note("b"))
+		$out = $out.append(equal("returning_key: the keys of two inserts", (first_key.map_ok(|k| k.value()), second_key.map_ok(|k| k.value())), (Ok(1), Ok(2))))
+		$out = $out.append(equal("returning_key: the keys name the rows", conn.run!(note_rows({})), Ok([(1, "a"), (2, "b")])))
+		in_key_tx = conn.transaction!({}, |tx| tx.run!(add_note("c")).map_ok(|k| k.value()))
+		$out = $out.append(equal("returning_key in a transaction", in_key_tx.map_err(Str.inspect), Ok(3)))
+
+		var $failed = 0
+		for o in $out {
+			if o.problem.is_err() {
+				$failed = $failed + 1
+			}
+			report!(o)
+		}
+		Ok($failed)
+	}
 }
 
 equal : Str, a, a -> MsTx.Outcome where [a.is_eq : a, a -> Bool]
@@ -183,3 +209,19 @@ tx_brief = |e| match e {
 }
 
 accounts_new = accounts.without(|{ id: _, ..r }| r)
+
+Note := { id : Sql.Key(Note), text : Str }.{
+	parser_for : _
+}
+
+notes : Sql.Table(MsTx.Ms, Note)
+notes = Sql.table("notes")
+
+add_note : Str -> Sql.Prepared(MsTx.Ms, Sql.Key(Note))
+add_note = |t| Sql.insert_new(notes, { text: t }).returning_key().ready()
+
+note_rows : {} -> Sql.Prepared(MsTx.Ms, List((I64, Str)))
+note_rows = |{}| Sql.from(notes).select(|n| { id: n.id, text: n.text }).order_by(|r| r.id, Asc).ready().map(|rows| rows.map(|r| (r.id.value(), r.text)))
+
+notes_schema : List(Sql.Defined(MsTx.Ms))
+notes_schema = [notes.define().identity(|n| n.id).done()]

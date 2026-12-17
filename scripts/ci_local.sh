@@ -134,13 +134,14 @@ lite_smoke() {
 		python3 -I tests/writes.py tests/expected/writes.jsonl sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0" &&
 		external/scripts/engines.sh sqlite "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0"
 }
-# lite_e2e PARTS: scripts/e2e.sh on this SQLite with the parts E2E_PARTS (cli, dialects).
+# lite_e2e PARTS: scripts/e2e.sh on this SQLite with the parts E2E_PARTS (cli, search, dialects).
 lite_e2e() {
 	scripts/sqlite_3372.sh "$REPO/.tmp/sqlite-3.37.2" >/dev/null || return 1
 	E2E_PARTS="$1" scripts/e2e.sh "$REPO/.tmp/sqlite-3.37.2/libsqlite3.so.0"
 }
 step "engines: sqlite-3.37.2 (data)" lite_smoke
 step "engines: sqlite-3.37.2 (e2e cli)" lite_e2e cli
+step "engines: sqlite-3.37.2 (e2e search)" lite_e2e search
 step "engines: sqlite-3.37.2 (e2e dialects)" lite_e2e dialects
 
 # engines: sqlite-system
@@ -156,6 +157,7 @@ system_e2e() {
 }
 step "engines: sqlite-system (data)" system_smoke
 step "engines: sqlite-system (e2e cli)" system_e2e cli
+step "engines: sqlite-system (e2e search)" system_e2e search
 step "engines: sqlite-system (e2e dialects)" system_e2e dialects
 step "engines: sqlite-system (examples)" scripts/examples.sh sqlite
 
