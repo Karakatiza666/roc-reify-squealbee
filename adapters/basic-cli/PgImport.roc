@@ -139,10 +139,10 @@ test_column = |name, ty, identity, default| { name, ty, kind: "b", base: "", not
 test_table : Str, List(Import.Column) -> Import.Table
 test_table = |name, columns| { schema: "public", name, current: Bool.True, columns, keys: [{ name: "", kind: "p", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", deferrable: "", text: "" }], indexes: [], notes: [] }
 
-# Keys and values that the database makes (27 R539): an `integer` identity is
-# a `Sql.GeneratedOf(Row, I32)`; a UUID key whose default is a new UUID is a
-# `Sql.GeneratedOf(Row, Sql.Uuid)` with `identity`; another column with that
-# default is `default_uuid`, and the insert type leaves it out.
+# Keys and values that the database makes (27 R539):
+# - an `integer` identity is a `Sql.GeneratedOf(Row, I32)`,
+# - a UUID key whose default is a new UUID is a `Sql.GeneratedOf(Row, Sql.Uuid)` with `identity`,
+# - another column with that default is `default_uuid`, and the insert type leaves it out.
 expect {
 	cat = {
 		tables: [

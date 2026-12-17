@@ -105,8 +105,8 @@ expect {
 }
 
 # `AUTOINCREMENT` (the catalog's `INTEGER AUTOINCREMENT`) is `identity_never_reused`
-# (27 R539); the range check of an `I32` makes the key a `Sql.GeneratedOf(Row, I32)`;
-# a `TEXT` column whose default is SQLite's new UUID is a `Sql.Uuid` with
+# (27 R539). The range check of an `I32` makes the key a `Sql.GeneratedOf(Row, I32)`.
+# A `TEXT` column whose default is SQLite's new UUID is a `Sql.Uuid` with
 # `default_uuid`.
 expect {
 	uuid = "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (random() & 3), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))"

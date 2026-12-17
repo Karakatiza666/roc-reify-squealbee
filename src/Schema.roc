@@ -1064,8 +1064,8 @@ key_parts = |ty| match ty {
 }
 
 ## What makes the values of an identity column of this type: the engine's
-## identity for an `I64`, `I32` or `I16`, or a generated key stored as one;
-## the column's default (a new UUID) for a generated key stored as a
+## identity for an `I64`, `I32` or `I16`, or a generated key stored as one.
+## The column's default (a new UUID) makes the values of a generated key stored as a
 ## `Sql.Uuid` (its SQL type is `Uuid`). `Err` for a type that an identity
 ## cannot have.
 identity_kind : Code.Ty, Ast.SqlType -> Try([Engine, Default], [NotAnIdentity])

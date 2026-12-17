@@ -162,7 +162,7 @@ unintroduced = |text| match text.split_first("'") {
 expect unintroduced("_utf8mb4'untitled'") == "'untitled'" and unintroduced("'a'") == "'a'" and unintroduced("1") == "1"
 
 # MySQL cannot give a generated UUID back (27 R539): a UUID key whose default
-# is `uuid()` is a key the app gives, with `default_uuid`; an `int` identity
+# is `uuid()` is a key the app gives, with `default_uuid`. An `int` identity
 # is a `Sql.GeneratedOf(Row, I32)`.
 expect {
 	column = |name, ty, identity, default| { name, ty, kind: "b", base: "", not_null: Bool.True, identity, never_reused: Bool.False, default }

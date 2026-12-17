@@ -687,7 +687,7 @@ column_of = |profile, types, t, c| {
 }
 
 ## How the database makes the values of a column whose Roc type is `base`:
-## `Engine` for an identity of an `I64`, `I32` or `I16`; `Default` for a
+## `Engine` for an identity of an `I64`, `I32` or `I16`, and `Default` for a
 ## `Sql.Uuid` whose default is a new UUID, except on MySQL, which cannot give
 ## such a key back (27 R539).
 generated_by : Import.Profile, Import.Column, Str -> [Engine, Default, NotGenerated]
