@@ -77,7 +77,7 @@ WEB="$(url basic-webserver)"
 cache="$base/cache"
 mkdir -p "$cache/roc/packages"
 find "$cache/roc/packages" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-for h in 7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q 6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS; do
+for h in 9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q 6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS; do
 	cp -r "$XDG_CACHE_HOME/roc/packages/$h" "$XDG_CACHE_HOME/roc/packages/$h.deps" "$cache/roc/packages/"
 done
 export XDG_CACHE_HOME="$cache"

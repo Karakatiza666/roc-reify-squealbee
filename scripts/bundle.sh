@@ -50,7 +50,7 @@ mkdir -p "$stage" "$cache/roc/packages"
 # The platforms (basic-cli 0.29.0, basic-webserver 0.22.0) and the package
 # they need (roc-lang/http 1.0.0), from the
 # repository's cache (filled by the tests); nothing is downloaded.
-for h in 7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q 6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS; do
+for h in 9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q 6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS; do
 	if [ ! -d "$cache/roc/packages/$h" ]; then
 		[ -d "$XDG_CACHE_HOME/roc/packages/$h" ] || {
 			echo "bundle.sh: the platform $h is not in $XDG_CACHE_HOME (run scripts/all_tests.sh first)" >&2
