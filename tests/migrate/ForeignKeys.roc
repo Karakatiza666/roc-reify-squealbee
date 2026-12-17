@@ -8,13 +8,16 @@ import sql.Mssql
 
 ## A foreign key's options (27 K6) through four schema versions, planned on
 ## each dialect by tests/migrate/main.roc (the golden file
-## tests/expected/migrate_plans.txt): v1 the key with `references`; v2
-## `on_update`; v3 a name of its own; v4 deferred to `COMMIT`. A dialect
-## without an option keeps the default in its versions (DuckDB deletes and
-## updates with `NO ACTION`, and writes `RESTRICT` so; only PostgreSQL and
-## SQLite defer).
-## The checks of `done()` and of the schema list on the options are the
-## expects at the end.
+## tests/expected/migrate_plans.txt):
+## 1. the key with `references`
+## 2. `on_update`
+## 3. a name of its own
+## 4. deferred to `COMMIT`
+##
+## A dialect without an option keeps the default in its versions. DuckDB
+## deletes and updates with `NO ACTION`, and writes `RESTRICT` so. Only
+## PostgreSQL and SQLite defer. The checks of `done()` and of the schema
+## list on the options are the expects at the end.
 ForeignKeys :: [].{
 
 	## What the versions of a dialect give `on_delete`, `on_update` and `deferrable`.

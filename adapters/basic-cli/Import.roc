@@ -26,10 +26,10 @@ Import :: [].{
 	## name as an `Enum`'s or a `Domain`'s `shown` writes it.
 	Column : { name : Str, ty : Str, kind : Str, base : Str, not_null : Bool, identity : Bool, default : Str }
 
-	## A constraint: `kind` is `p`, `u`, `f` or `c`; `name` is "" when the
-	## catalog has no name; `on_delete` and `on_update` are PostgreSQL's
-	## action codes (`a` no action, `r`, `c`, `n`, `d`); `deferrable` is a
-	## foreign key's `DEFERRABLE`, `DEFERRABLE INITIALLY DEFERRED` or "";
+	## A constraint: `kind` is `p`, `u`, `f` or `c`, and `name` is "" when the
+	## catalog has no name. `on_delete` and `on_update` are PostgreSQL's
+	## action codes (`a` no action, `r`, `c`, `n`, `d`). `deferrable` is a
+	## foreign key's `DEFERRABLE`, `DEFERRABLE INITIALLY DEFERRED` or "".
 	## `text` is the constraint's text (`CHECK (..)` for a check).
 	Key : { name : Str, kind : Str, columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), on_delete : Str, on_update : Str, deferrable : Str, text : Str }
 

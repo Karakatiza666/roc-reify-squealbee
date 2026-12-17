@@ -3347,7 +3347,7 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	##   `Restrict` only, MySQL no `SetDefault`. `SetNull` needs nullable columns.
 	## - `deferrable` (default `NotDeferrable`): `Deferrable` is checked at each
 	##   statement until a transaction runs `SET CONSTRAINTS .. DEFERRED`
-	##   (PostgreSQL only); `InitiallyDeferred` is checked at `COMMIT`
+	##   (PostgreSQL only). `InitiallyDeferred` is checked at `COMMIT`
 	##   (PostgreSQL and SQLite). The other dialects refuse both.
 	## - `name` (default `<table>_<columns>_fkey`): 1 to 63 letters, digits
 	##   and `_`, unique among the constraint and index names of the schema.

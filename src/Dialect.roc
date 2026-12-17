@@ -289,10 +289,10 @@ Dialect :: {}.{
 	## `CHECK`.
 	LiveCheck : { name : Str, text : Str }
 
-	## A primary, unique or foreign key of a live table. `on_delete` and
-	## `on_update` are the actions' SQL words (`NO ACTION`, `CASCADE`, ..);
-	## "" for the others. `ref_schema` is the referenced table's schema (""
-	## without schemas). A foreign key's `deferrable` (`DEFERRABLE`,
+	## A primary, unique or foreign key of a live table. A foreign key's
+	## `on_delete` and `on_update` are the actions' SQL words (`NO ACTION`,
+	## `CASCADE`, ..), and "" for the other keys. `ref_schema` is the
+	## referenced table's schema ("" without schemas). A foreign key's `deferrable` (`DEFERRABLE`,
 	## `DEFERRABLE INITIALLY DEFERRED` or "") and `name` count only where
 	## `Catalog.reports` says the catalog shows them.
 	LiveKey : { kind : [PrimaryKey, Unique, ForeignKey], columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), on_delete : Str, on_update : Str, deferrable : Str, name : Str }

@@ -7,13 +7,16 @@ import sql.Mysql
 import sql.Mssql
 
 ## The cases of a foreign key's options (27 K6) for tests/schema.py, in the
-## form of tests/schema/SecondCases.roc: an update of a referenced key that
-## cascades or sets NULL; a key deferred to `COMMIT` (PostgreSQL, SQLite),
-## violated and repaired in one transaction, or left violated; a key that a
-## transaction defers (PostgreSQL); and the plans that change `on_update`
-## and the key's name, applied, then the key's behaviour or its name in the
-## engine's catalog. DuckDB has no action but `NO ACTION`: its case is a
-## named key that refuses a row.
+## form of tests/schema/SecondCases.roc:
+## - an update of a referenced key that cascades or sets NULL
+## - a key deferred to `COMMIT` (PostgreSQL, SQLite), violated and repaired
+##   in one transaction, or left violated
+## - a key that a transaction defers (PostgreSQL)
+## - the plans that change `on_update` and the key's name, applied, then the
+##   key's behaviour or its name in the engine's catalog
+##
+## DuckDB has no action but `NO ACTION`: its case is a named key that
+## refuses a row.
 FkCases :: [].{
 
 	Case : { name : Str, target : Str, setup : List(Str), steps : List(Str), refused : Str, want : List(Str) }
@@ -114,8 +117,8 @@ note_rows : List(Str)
 note_rows = ["{\"parent\":null}", "{\"parent\":2}"]
 
 ## The checks of every engine with update actions: an update of a parent's
-## key cascades to `fk_children` and sets `fk_notes` to NULL; the plan that
-## gives `on_update` (v1 to v2) makes an update cascade.
+## key cascades to `fk_children` and sets `fk_notes` to NULL, and after the
+## plan that gives `on_update` (v1 to v2) an update cascades.
 updates : Str, (Str -> Str), List(Str), List(Str), List(Str) -> List(FkCases.Case)
 updates = |target, q, setup, plain_setup, plan| {
 	s = sqls(q)
@@ -169,7 +172,7 @@ lite_v2 = [parent_def({}), child_def({})]
 lite_v3 : List(Sql.Defined(Lite))
 lite_v3 = [parent_def({}), child_named_def({})]
 
-## A plan of SQLite rebuilds `fk_children`; the runner then swaps the tables.
+## A plan of SQLite rebuilds `fk_children`, and then the runner swaps the tables.
 lite_rebuilt : List(Sql.Defined(Lite)), List(Sql.Defined(Lite)) -> List(Str)
 lite_rebuilt = |before, after| planned(before, after).concat(Migrate.swap("fk_children"))
 

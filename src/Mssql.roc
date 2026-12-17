@@ -1483,7 +1483,7 @@ expect {
 	fk = |action| Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.True, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction, deferrable: NotDeferrable })] }))
 	sql(fk(Restrict)) == "IF OBJECT_ID(N'[c]', N'U') IS NULL CREATE TABLE [c] ([p] BIGINT NOT NULL, CONSTRAINT [c_p_fkey] FOREIGN KEY ([p]) REFERENCES [p] ([id]) ON DELETE NO ACTION ON UPDATE NO ACTION)"
 }
-# A foreign key's options (27 K6): RESTRICT is NO ACTION on update too; no deferral.
+# A foreign key's options (27 K6): RESTRICT is NO ACTION on update too, and no deferral.
 expect {
 	fk = |on_update, deferrable| sql(Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_link", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update, deferrable })] })))
 	fk(Restrict, NotDeferrable) == "CREATE TABLE [c] ([p] BIGINT NOT NULL, CONSTRAINT [c_link] FOREIGN KEY ([p]) REFERENCES [p] ([id]) ON DELETE CASCADE ON UPDATE NO ACTION)"

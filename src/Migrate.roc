@@ -1329,9 +1329,9 @@ in_place = |r, per, o, n, drop| {
 			}
 		}
 	}
-	# Table constraints, by name; the primary key is `<table>_pkey`. A
+	# Table constraints, by name. The primary key is `<table>_pkey`. A
 	# foreign key that only changed its name is renamed where the dialect
-	# renames a constraint; elsewhere it is dropped and added.
+	# renames a constraint, and dropped and added elsewhere.
 	changed_keys = o.constraints.keep_if(|k| !n.constraints.any(|x| x.key == k.key and x.text == k.text))
 	new_keys = n.constraints.keep_if(|k| !o.constraints.any(|x| x.key == k.key and x.text == k.text))
 	renames = fk_renames(r, sc, t, o, changed_keys, new_keys)

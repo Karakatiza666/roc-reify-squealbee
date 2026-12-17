@@ -266,8 +266,8 @@ Ast :: {}.{
 	## text of a foreign key, `ref_schema` the referenced table's schema or "".
 	## A foreign key's `on_delete` and `on_update` are the actions' SQL words
 	## (`NO ACTION`, `CASCADE`, ..), and `deferrable` is `DEFERRABLE`,
-	## `DEFERRABLE INITIALLY DEFERRED` or "" (not deferrable); "" for the
-	## other constraints.
+	## `DEFERRABLE INITIALLY DEFERRED` or "" (not deferrable). The other
+	## constraints have "" in the three.
 	SnapConstraint : { key : Str, kind : [PrimaryKey, Unique, ForeignKey, Check], text : Str, columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), refs : Str, on_delete : Str, on_update : Str, deferrable : Str }
 
 	## An index of a snapshot: its whole `CREATE INDEX` text. `schema` is its table's.

@@ -1357,7 +1357,7 @@ expect {
 	sql(fk(Cascade)) == "CREATE TABLE `c` (`p` BIGINT NOT NULL, INDEX `c_p_fkey` (`p`), CONSTRAINT `c_p_fkey` FOREIGN KEY (`p`) REFERENCES `p` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
 		and sql(fk(SetDefault)) == "ERROR: ON DELETE SET DEFAULT has no form on mysql"
 }
-# A foreign key's options (27 K6): every action on update but SET DEFAULT; no deferral.
+# A foreign key's options (27 K6): every action on update but SET DEFAULT, and no deferral.
 expect {
 	fk = |on_update, deferrable| sql(Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_link", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: Restrict, on_update, deferrable })] })))
 	fk(Cascade, NotDeferrable) == "CREATE TABLE `c` (`p` BIGINT NOT NULL, INDEX `c_link` (`p`), CONSTRAINT `c_link` FOREIGN KEY (`p`) REFERENCES `p` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"

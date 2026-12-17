@@ -579,7 +579,7 @@ expect {
 	sql(fk(Restrict)) == "CREATE TABLE \"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION)"
 		and sql(fk(Cascade)) == "ERROR: ON DELETE CASCADE has no form on duckdb"
 }
-# On update as on delete: RESTRICT is NO ACTION, the others are refused; no deferral (27 K6).
+# On update as on delete: RESTRICT is NO ACTION, and the others are refused. No deferral (27 K6).
 expect {
 	fk = |on_update, deferrable| sql(Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_link", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: NoAction, on_update, deferrable })] })))
 	fk(Restrict, NotDeferrable) == "CREATE TABLE \"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_link\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION)"
