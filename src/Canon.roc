@@ -79,6 +79,14 @@ Canon :: [].{
 		Ok($out)
 	}
 
+	## Whether a text has this keyword (lowercase) outside its strings and
+	## quoted names: `AUTOINCREMENT` in a `CREATE TABLE` text of SQLite.
+	has_word : Str, Str -> Bool
+	has_word = |text, w| match tokens(text) {
+		Ok(toks) => toks.any(|t| word_is(t, w))
+		Err(_) => Bool.False
+	}
+
 	## A text of MySQL's `information_schema` (`COLUMN_DEFAULT` of an
 	## expression, `CHECK_CLAUSE`) as standard SQL: MySQL escapes the stored
 	## text once with `\`, and its string literals escape `'` and `\` with
@@ -218,7 +226,7 @@ tokens = |text| {
 			if ["<=", ">=", "<>", "!=", "::", "||"].contains(two) {
 				$out = $out.append({ kind: Sym, text: two, start: $i, end: $i + 2 })
 				$i = $i + 2
-			} else if ['=', '<', '>', '+', '-', '*', '/', '%'].contains(b) {
+			} else if ['=', '<', '>', '+', '-', '*', '/', '%', '&'].contains(b) {
 				$out = $out.append({ kind: Sym, text: sub(bytes, $i, $i + 1), start: $i, end: $i + 1 })
 				$i = $i + 1
 			} else {
@@ -937,3 +945,9 @@ expect
 		== Ok([{ name: "", column: "a", text: "\"a\" IN (0, 1)" }, { name: "b_ok", column: "b", text: "\"b\" <> ''" }, { name: "t_n", column: "", text: "(0 <= \"a\")" }])
 expect Canon.check_texts("CHECK (\"a\" > 0) CHECK (\"a\" < 9)") == ["\"a\" > 0", "\"a\" < 9"]
 expect Canon.columns("((0 <= \"qty\") AND (qty <= \"max\"))") == ["qty", "max"]
+
+# SQLite's text of a table with `AUTOINCREMENT` and a new UUID as a default
+# (`random() & 3`): its check is read, and the word is found outside strings.
+lite_uuid_table = "CREATE TABLE \"t\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT CHECK (\"id\" > 0), \"u\" TEXT NOT NULL DEFAULT ((lower(hex(randomblob(4))) || '-' || substr('89ab', 1 + (random() & 3), 1)))) STRICT"
+expect Canon.table_checks(lite_uuid_table) == Ok([{ name: "", column: "id", text: "\"id\" > 0" }])
+expect Canon.has_word(lite_uuid_table, "autoincrement") and !Canon.has_word("CREATE TABLE \"autoincrement\" (\"a\" TEXT DEFAULT ('autoincrement'))", "autoincrement")

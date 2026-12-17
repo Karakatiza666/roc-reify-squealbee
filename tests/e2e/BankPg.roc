@@ -231,6 +231,7 @@ BankPg :: [].{
 		$out = $out.append(equal("returning_key: the keys name the rows", conn.run!(note_rows({})), Ok([(1, "a"), (2, "b")])))
 		in_key_tx = conn.transaction!({}, |tx| tx.run!(add_note("c")).map_ok(|k| k.value()))
 		$out = $out.append(equal("returning_key in a transaction", in_key_tx.map_err(Str.inspect), Ok(3)))
+		$out = $out.concat(generated!(conn))
 
 		var $failed = 0
 		for o in $out {
@@ -379,3 +380,78 @@ note_rows = |{}| Sql.from(notes).select(|n| { id: n.id, text: n.text }).order_by
 
 notes_schema : List(Sql.Defined(BankPg.Pg))
 notes_schema = [notes.define().identity(|n| n.id).done()]
+
+# ------------------------------------------------ generated keys and values
+
+Device := { id : Sql.GeneratedOf(Device, Sql.Uuid), label : Str }.{
+	parser_for : _
+}
+
+Badge := { id : Sql.GeneratedOf(Badge, I32), name : Str }.{
+	parser_for : _
+}
+
+Token := { id : Sql.Key(Token), n : I64, secret : Sql.Uuid }.{
+	parser_for : _
+}
+
+devices : Sql.Table(BankPg.Pg, Device)
+devices = Sql.table("devices")
+
+badges : Sql.Table(BankPg.Pg, Badge)
+badges = Sql.table("badges")
+
+tokens : Sql.Table(BankPg.Pg, Token)
+tokens = Sql.table("tokens")
+
+generated_schema : List(Sql.Defined(BankPg.Pg))
+generated_schema = [
+	devices.define().identity(|d| d.id).done(),
+	badges.define().identity(|b| b.id).done(),
+	tokens.define().identity_never_reused(|t| t.id).default_uuid(|t| t.secret).done(),
+]
+
+add_device : Str -> Sql.Prepared(BankPg.Pg, Sql.GeneratedOf(Device, Sql.Uuid))
+add_device = |l| Sql.insert_new(devices, { label: l }).returning_key().ready()
+
+add_badge : Str -> Sql.Prepared(BankPg.Pg, Sql.GeneratedOf(Badge, I32))
+add_badge = |name| Sql.insert_new(badges, { name: name }).returning_key().ready()
+
+## An insert that leaves out the key and the secret: the database makes both.
+tokens_new = tokens.without(|{ id: _, secret: _, ..r }| r)
+
+add_token : I64 -> Sql.Prepared(BankPg.Pg, Sql.Written)
+add_token = |n| tokens_new.insert({ n: n }).ready()
+
+device_keys : Sql.Prepared(BankPg.Pg, List(Sql.GeneratedOf(Device, Sql.Uuid)))
+device_keys = Sql.from(devices).select(|d| { id: d.id, label: d.label }).order_by(|r| r.label, Asc).ready().map(|rows| rows.map(|r| r.id))
+
+token_secrets : Sql.Prepared(BankPg.Pg, List(Sql.Uuid))
+token_secrets = Sql.from(tokens).select(|t| { secret: t.secret }).ready().map(|rows| rows.map(|r| r.secret))
+
+## The keys and values that PostgreSQL makes (27 R538, R539): a UUID key and
+## an `I32` key read back with `returning_key`, a new UUID in a column, and
+## `verify!` clean on the tables that `Sql.create` made.
+generated! : Sql.Conn(BankPg.Pg) => List(BankPg.Outcome)
+generated! = |conn| {
+	made = conn.run!(Sql.create(generated_schema)).map_ok(|_| {}).map_err(Str.inspect)
+	first = conn.run!(add_device("a")).map_err(Str.inspect)
+	second = conn.run!(add_device("b")).map_err(Str.inspect)
+	stored = conn.run!(device_keys).map_err(Str.inspect)
+	returned = match (first, second) {
+		(Ok(a), Ok(b)) => Ok([a, b])
+		(Err(e), _) | (_, Err(e)) => Err(e)
+	}
+	badge_keys = (conn.run!(add_badge("x")).map_ok(|k| k.value()), conn.run!(add_badge("y")).map_ok(|k| k.value()))
+	_ = conn.run!(add_token(1))
+	_ = conn.run!(add_token(2))
+	secrets = conn.run!(token_secrets).map_ok(|xs| xs.len() == 2 and xs.first() != xs.last()).map_err(Str.inspect)
+	drift = conn.verify!(generated_schema).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+	[
+		equal("generated: Sql.create", made, Ok({})),
+		equal("generated: returning_key gives the UUID keys of the rows", returned, stored),
+		equal("generated: the I32 keys of two inserts", badge_keys, (Ok(1), Ok(2))),
+		equal("generated: two new UUIDs in a column", secrets, Ok(Bool.True)),
+		equal("generated: verify! is clean", drift, Ok([])),
+	]
+}

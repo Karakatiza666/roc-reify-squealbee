@@ -40,6 +40,9 @@ Schema :: {}.{
 
 		## The most characters of text columns (`Def.varchar`).
 		varchars : List({ column : Str, length : U32 }),
+
+		## The identity's values are never given twice (`Def.identity_never_reused`).
+		never_reused : Bool,
 		problems : List(Str),
 	}
 
@@ -104,7 +107,7 @@ Schema :: {}.{
 
 	## The start of a definition.
 	draft : Str, Str, Code.Ty -> Schema.Draft
-	draft = |schema, name, row| { schema, table: name, row, inserts: [], identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], varchars: [], problems: [] }
+	draft = |schema, name, row| { schema, table: name, row, inserts: [], identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], varchars: [], never_reused: Bool.False, problems: [] }
 
 	## The fields of an insert type `new` of the row type `row`, when each is
 	## a column of the row with the same type: what
@@ -336,11 +339,11 @@ Schema :: {}.{
 		identity = match d.identity {
 			[] => Err(None)
 			[one] => Ok(one)
-			_ => return Err("a table has one identity column; `identity` is given ${d.identity.len().to_str()} times")
+			_ => return Err("a table has one identity column; `identity` and `identity_never_reused` are given ${d.identity.len().to_str()} times")
 		}
-		# The identity is an `I64` or a generated key stored as one (26 R515,
-		# 27 R535).
-		match identity {
+		# The identity is an `I64`, `I32` or `I16`, or a generated key stored
+		# as one of them or as a `Sql.Uuid` (26 R515, 27 R535, R539).
+		identity_made_by = match identity {
 			Ok(id) =>
 				match row_fields.find_first(|f| f.name == id) {
 					Ok(f) => {
@@ -349,15 +352,24 @@ Schema :: {}.{
 							Ok(key) if !key.generated => return Err("the identity column `${id}` is a ${shown_type(col.ty)}, a key the app gives; an identity is generated: make the key `Sql.Key(${key.row})`")
 							_ => {}
 						}
-						if col.nullable or !identity_type(col.ty) {
-							shown_ty = if (col.nullable) "a nullable ${shown_type(col.ty)}" else shown_type(col.ty)
-							return Err("the identity column `${id}` has the type ${shown_ty}; an identity is an `I64`, or a `Sql.Key(t)` (a key stored as an `I64`)")
+						sql_type = columns.find_first(|c| c.name == id).map_ok(|c| c.ty) ?? BigInt
+						match identity_kind(col.ty, sql_type) {
+							Ok(Default) if spec.name == "mysql" =>
+								return Err("the identity column `${id}` is a ${shown_type(col.ty)}: MySQL cannot give a generated UUID back (`LAST_INSERT_ID()` is for `AUTO_INCREMENT`); make the key `Sql.KeyOf(t, Sql.Uuid)` and make it in the app, or use an integer key")
+							Ok(kind) if !col.nullable => kind
+							_ => {
+								shown_ty = if (col.nullable) "a nullable ${shown_type(col.ty)}" else shown_type(col.ty)
+								return Err("the identity column `${id}` has the type ${shown_ty}; an identity is an `I64`, `I32` or `I16`, or a `Sql.Key(t)` or `Sql.GeneratedOf(t, k)` (a key stored as one of them or as a `Sql.Uuid`)")
+							}
 						}
 					}
-					Err(_) => {}
+					Err(_) => Engine
 				}
-			Err(_) => {}
+			Err(_) => Engine
 		}
+		# A UUID identity is the primary key with a new UUID as its default:
+		# the engine's identity makes integers only.
+		engine_identity = if (identity_made_by == Default) Err(None) else identity
 		primary = match (identity, d.primary) {
 			(Ok(id), []) => [id]
 			(Err(_), []) => []
@@ -394,6 +406,13 @@ Schema :: {}.{
 			}
 			if defaults.keep_if(|y| y.column == x.column).len() > 1 {
 				return Err("the column `${x.column}` has more than one default")
+			}
+		}
+		for x in defaults {
+			match x.value {
+				Keyword(NewUuid) if !columns.any(|c| c.name == x.column and c.ty == Uuid) =>
+					return Err("`default_uuid` is for a `Sql.Uuid` column; the column `${x.column}` is not one")
+				_ => {}
 			}
 		}
 		has_default = |name| defaults.any(|x| x.column == name) or identity == Ok(name)
@@ -502,9 +521,17 @@ Schema :: {}.{
 		key_columns = primary.concat(d.uniques.join()).concat(d.unique_indexes.join()).concat(d.refs.join_map(|r| r.columns)).concat(index_columns)
 		columns_done = key_first.map(
 			|c| {
-				generated = if (identity == Ok(c.name)) Identity else No
+				generated =
+					if engine_identity != Ok(c.name) {
+						No
+					} else if d.never_reused {
+						IdentityNeverReused
+					} else {
+						Identity
+					}
 				default = match defaults.find_first(|x| x.column == c.name) {
 					Ok(x) => Ok(x.value)
+					Err(_) if identity == Ok(c.name) and identity_made_by == Default => Ok(Keyword(NewUuid))
 					Err(_) => Err(None)
 				}
 				{ ..c, generated, default, keyed: key_columns.contains(c.name) }
@@ -572,7 +599,7 @@ Schema :: {}.{
 		snap_text = rendered({ ..spec, quote_ident: Dialect.sql_ident }, plugins, create)?
 		# A sequence and its default in place of an identity column (19 G36).
 		(executed, pre) =
-			match (spec.migrations.identity, identity) {
+			match (spec.migrations.identity, engine_identity) {
 				(Sequence, Ok(id)) => {
 					seq = Dialect.sequence_of(spec, d.schema, d.table, id)
 					next = Call({ name: "nextval", args: [Literal(Text(seq))], distinct: Bool.False })
@@ -1036,15 +1063,19 @@ key_parts = |ty| match ty {
 	_ => Err(NotAKey)
 }
 
-## The column types an identity may have: `I64`, or a generated key stored
-## as an `I64`.
-identity_type : Code.Ty -> Bool
-identity_type = |ty| match ty {
-	I64 => Bool.True
+## What makes the values of an identity column of this type: the engine's
+## identity for an `I64`, `I32` or `I16`, or a generated key stored as one.
+## The column's default (a new UUID) makes the values of a generated key stored as a
+## `Sql.Uuid` (its SQL type is `Uuid`). `Err` for a type that an identity
+## cannot have.
+identity_kind : Code.Ty, Ast.SqlType -> Try([Engine, Default], [NotAnIdentity])
+identity_kind = |ty, sql_type| match ty {
+	I64 | I32 | I16 => Ok(Engine)
 	_ =>
 		match key_parts(ty) {
-			Ok(key) => key.generated and key.storage == "I64"
-			Err(_) => Bool.False
+			Ok(key) if key.generated and ["I64", "I32", "I16"].contains(key.storage) => Ok(Engine)
+			Ok(key) if key.generated and sql_type == Uuid => Ok(Default)
+			_ => Err(NotAnIdentity)
 		}
 }
 

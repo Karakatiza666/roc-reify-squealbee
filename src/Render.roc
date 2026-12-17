@@ -493,6 +493,7 @@ Render :: {}.{
 			Stored(e) => Stored(Render.exact(e))
 			No => No
 			Identity => Identity
+			IdentityNeverReused => IdentityNeverReused
 		},
 	}
 

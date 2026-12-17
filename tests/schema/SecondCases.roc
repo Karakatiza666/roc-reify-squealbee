@@ -24,7 +24,7 @@ SecondCases :: [].{
 
 	## Every case of the four lists.
 	cases : List(SecondCases.Case)
-	cases = SecondCases.sqlite.concat(SecondCases.duckdb).concat(SecondCases.mysql).concat(SecondCases.mssql).concat(varchar_cases)
+	cases = SecondCases.sqlite.concat(SecondCases.duckdb).concat(SecondCases.mysql).concat(SecondCases.mssql).concat(varchar_cases).concat(generated_cases)
 
 	sqlite : List(SecondCases.Case)
 	sqlite = []
@@ -378,4 +378,120 @@ varchar_cases = varchar_targets.join_map(
 		{ name: "varchar_code_too_long", target, setup: varchar_setup(target), steps: [label_insert(target, "abcdefghijklm", Null)], refused: "long", want: [] },
 		{ name: "varchar_note_too_long", target, setup: varchar_setup(target), steps: [label_insert(target, "a", Note("abcdef"))], refused: "long", want: [] },
 	],
+)
+
+# ------------------------------------------------ generated keys and values
+
+Device := { id : Sql.GeneratedOf(Device, Sql.Uuid), label : Str }.{
+	parser_for : _
+}
+
+Badge := { id : Sql.GeneratedOf(Badge, I32), name : Str }.{
+	parser_for : _
+}
+
+Token := { id : Sql.Key(Token), n : I64, secret : Sql.Uuid }.{
+	parser_for : _
+}
+
+devices : {} -> Sql.Table(db, Device)
+devices = |{}| Sql.table("devices")
+
+badges : {} -> Sql.Table(db, Badge)
+badges = |{}| Sql.table("badges")
+
+tokens : {} -> Sql.Table(db, Token)
+tokens = |{}| Sql.table("tokens")
+
+## An `I32` identity, and a key that SQLite never gives twice beside a
+## column whose default is a new UUID.
+generated_defs = |{}| [
+	badges({}).define().identity(|b| b.id).done(),
+	tokens({}).define().identity_never_reused(|t| t.id).default_uuid(|t| t.secret).done(),
+]
+
+## A UUID key that the database makes (MySQL refuses it).
+uuid_key_def = |{}| devices({}).define().identity(|d| d.id).done()
+
+pg_generated : List(Sql.Defined(Pg))
+pg_generated = generated_defs({}).append(uuid_key_def({}))
+
+lite_generated : List(Sql.Defined(Lite))
+lite_generated = generated_defs({}).append(uuid_key_def({}))
+
+duck_generated : List(Sql.Defined(Duck))
+duck_generated = generated_defs({}).append(uuid_key_def({}))
+
+my_generated : List(Sql.Defined(My))
+my_generated = generated_defs({})
+
+ms_generated : List(Sql.Defined(Ms))
+ms_generated = generated_defs({}).append(uuid_key_def({}))
+
+generated_setup : Str -> List(Str)
+generated_setup = |target| match target {
+	"postgres" => lines_of(Sql.schema_text(pg_generated))
+	"sqlite" => lines_of(Sql.schema_text(lite_generated))
+	"duckdb" => texts(Sql.create(duck_generated))
+	"mysql" => my_create(my_generated)
+	_ => ms_steps(Sql.create(ms_generated).to_sql())
+}
+
+## A lowercase version 4 UUID as a `GLOB` (SQLite) or `LIKE` (SQL Server)
+## pattern. On these two engines the new UUID is text that the package's
+## expression makes, not a UUID function of the engine.
+uuid_v4_pattern : Str
+uuid_v4_pattern = {
+	hex = |n| Str.join_with(List.repeat("[0-9a-f]", n), "")
+	"${hex(8)}-${hex(4)}-4${hex(3)}-[89ab]${hex(3)}-${hex(12)}"
+}
+
+## The number of keys of `devices` that have the form of a version 4 UUID.
+uuid_v4_count : Str -> Str
+uuid_v4_count = |target| {
+	matches = if (target == "sqlite") "GLOB" else "LIKE"
+	"SELECT COUNT(*) AS ${quoted(target, "n")} FROM ${quoted(target, "devices")} WHERE ${quoted(target, "id")} ${matches} '${uuid_v4_pattern}'"
+}
+
+distinct_count : Str, Str, Str -> Str
+distinct_count = |target, table, column| "SELECT COUNT(DISTINCT ${quoted(target, column)}) AS ${quoted(target, "n")} FROM ${quoted(target, table)}"
+
+generated_targets : List(Str)
+generated_targets = ["postgres", "sqlite", "duckdb", "mysql", "mssql"]
+
+## Each engine makes the keys and values (27 R538, R539): an `I32` identity
+## counts from 1; each row gets a new UUID, as a key (not on MySQL) and as a
+## column's default; the key of a deleted last row is not given again
+## (`AUTOINCREMENT` on SQLite). On SQLite and SQL Server each new UUID is a
+## lowercase version 4 UUID; on SQLite an `I32` identity stops at its range.
+generated_cases : List(SecondCases.Case)
+generated_cases = generated_targets.join_map(
+	|target| {
+		q = |name| quoted(target, name)
+		setup = generated_setup(target)
+		common = [
+			{ name: "generated_i32_identity", target, setup, steps: ["INSERT INTO ${q("badges")} (${q("name")}) VALUES ('a'), ('b')", "SELECT ${q("id")}, ${q("name")} FROM ${q("badges")} ORDER BY ${q("id")}"], refused: "", want: ["{\"id\":1,\"name\":\"a\"}", "{\"id\":2,\"name\":\"b\"}"] },
+			{ name: "generated_default_uuid", target, setup, steps: ["INSERT INTO ${q("tokens")} (${q("n")}) VALUES (1), (2), (3)", distinct_count(target, "tokens", "secret")], refused: "", want: ["{\"n\":3}"] },
+			{ name: "generated_never_reused", target, setup, steps: ["INSERT INTO ${q("tokens")} (${q("n")}) VALUES (1), (2)", "DELETE FROM ${q("tokens")} WHERE ${q("id")} = 2", "INSERT INTO ${q("tokens")} (${q("n")}) VALUES (3)", "SELECT ${q("id")}, ${q("n")} FROM ${q("tokens")} ORDER BY ${q("id")}"], refused: "", want: ["{\"id\":1,\"n\":1}", "{\"id\":3,\"n\":3}"] },
+		]
+		uuid_key =
+			if target == "mysql" {
+				[]
+			} else {
+				[{ name: "generated_uuid_key", target, setup, steps: ["INSERT INTO ${q("devices")} (${q("label")}) VALUES ('a'), ('b')", distinct_count(target, "devices", "id")], refused: "", want: ["{\"n\":2}"] }]
+			}
+		uuid_form =
+			if target == "sqlite" or target == "mssql" {
+				[{ name: "generated_uuid_key_v4", target, setup, steps: ["INSERT INTO ${q("devices")} (${q("label")}) VALUES ('a'), ('b'), ('c')", uuid_v4_count(target)], refused: "", want: ["{\"n\":3}"] }]
+			} else {
+				[]
+			}
+		range =
+			if target == "sqlite" {
+				[{ name: "generated_i32_identity_range", target, setup, steps: ["INSERT INTO \"badges\" (\"id\", \"name\") VALUES (2147483647, 'last')", "INSERT INTO \"badges\" (\"name\") VALUES ('past')"], refused: "range", want: [] }]
+			} else {
+				[]
+			}
+		common.concat(uuid_key).concat(uuid_form).concat(range)
+	},
 )

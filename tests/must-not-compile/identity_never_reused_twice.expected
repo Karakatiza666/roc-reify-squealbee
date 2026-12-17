@@ -1,0 +1,3 @@
+identity_never_reused_twice.roc:18:1
+compile time crash
+schema refused: the table `tickets`: a table has one identity column; `identity` and `identity_never_reused` are given 2 times

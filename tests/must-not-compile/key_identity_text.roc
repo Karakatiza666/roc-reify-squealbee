@@ -1,4 +1,4 @@
-# Must not compile: `identity` on a generated key stored as text: an identity is an `I64` or a `Sql.Key(t)` (26 R515, 27 R535).
+# Must not compile: `identity` on a generated key stored as text: an identity is an `I64`, `I32`, `I16`, or a key stored as one of them or as a `Sql.Uuid` (26 R515, 27 R535, R539).
 # Control: tests/must-compile/key_identity_text.roc (a key stored as an `I64`).
 app [] { sql: "../../src/main.roc" }
 

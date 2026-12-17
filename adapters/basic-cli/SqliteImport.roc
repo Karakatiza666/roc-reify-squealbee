@@ -58,14 +58,17 @@ index_request : Str
 index_request = "SELECT 'main' AS \"schema\", m.\"name\" AS \"table\", l.\"name\" AS \"name\", l.\"unique\" AS \"unique\", (NOT l.\"partial\" AND x.\"cid\" >= 0 AND NOT x.\"desc\" AND COALESCE(x.\"coll\", 'BINARY') = 'BINARY') AS \"plain\", COALESCE(x.\"name\", '') AS \"column\", '' AS \"part\", COALESCE((SELECT s.\"sql\" FROM sqlite_schema AS s WHERE s.\"type\" = 'index' AND s.\"name\" = l.\"name\"), '') AS \"text\" FROM sqlite_schema AS m, pragma_index_list(m.\"name\") AS l, pragma_index_xinfo(l.\"name\") AS x WHERE m.\"type\" = 'table' AND l.\"origin\" = 'c' AND x.\"key\" = 1 ORDER BY 2, 3, x.\"seqno\""
 
 ## A table of the catalog: its integer primary key alone is its identity
-## (the rowid, as the package writes `identity`).
+## (the rowid, as the package writes `identity`). `verify!`'s catalog gives
+## its type as `INTEGER AUTOINCREMENT` when the table says `AUTOINCREMENT`.
 table_of : Dialect.LiveTable, List(Dialect.Row) -> Import.Table
 table_of = |t, index_rows| {
 	pk = t.keys.find_first(|k| k.kind == PrimaryKey).map_ok(|k| k.columns) ?? []
 	columns = t.columns.map(
 		|c| {
-			identity = pk == [c.name] and c.ty.with_ascii_uppercased() == "INTEGER"
-			{ name: c.name, ty: c.ty, kind: "b", base: "", not_null: c.not_null or identity, identity, default: if (identity) "" else Import.literal(c.default) }
+			never_reused = c.ty.with_ascii_uppercased() == "INTEGER AUTOINCREMENT"
+			ty = if (never_reused) c.ty.drop_suffix(" AUTOINCREMENT") else c.ty
+			identity = pk == [c.name] and ty.with_ascii_uppercased() == "INTEGER"
+			{ name: c.name, ty, kind: "b", base: "", not_null: c.not_null or identity, identity, never_reused, default: if (identity) "" else Import.literal(c.default) }
 		},
 	)
 	notes = if (t.strict) [] else ["the table is not STRICT: the package writes STRICT tables, so `verify!` reports it; each column's type is read from its declared type"]
@@ -99,4 +102,30 @@ expect {
 	live = { schema: "", current: Bool.True, name: "t", strict: Bool.False, columns: [{ name: "id", ty: "INTEGER", not_null: Bool.False, identity: Bool.False, default: "" }, { name: "v", ty: "varchar(9)", not_null: Bool.True, identity: Bool.False, default: "'x'" }], keys: [Dialect.plain_key(PrimaryKey, ["id"])], indexes: [], checks: [] }
 	t = table_of(live, [])
 	t.notes.len() == 1 and t.columns.map(|c| (c.identity, c.not_null, c.default)) == [(Bool.True, Bool.True, ""), (Bool.False, Bool.True, "'x'")]
+}
+
+# `AUTOINCREMENT` (the catalog's `INTEGER AUTOINCREMENT`) is `identity_never_reused`
+# (27 R539). The range check of an `I32` makes the key a `Sql.GeneratedOf(Row, I32)`.
+# A `TEXT` column whose default is SQLite's new UUID is a `Sql.Uuid` with
+# `default_uuid`.
+expect {
+	uuid = "lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (random() & 3), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6)))"
+	live : Dialect.LiveTable
+	live = {
+		schema: "",
+		current: Bool.True,
+		name: "tickets",
+		strict: Bool.True,
+		columns: [{ name: "id", ty: "INTEGER AUTOINCREMENT", not_null: Bool.False, identity: Bool.False, default: "" }, { name: "secret", ty: "TEXT", not_null: Bool.True, identity: Bool.False, default: uuid }],
+		keys: [Dialect.plain_key(PrimaryKey, ["id"])],
+		indexes: [],
+		checks: [{ name: "tickets_id_check", text: "\"id\" BETWEEN -2147483648 AND 2147483647" }],
+	}
+	t = table_of(live, [])
+	out = Import.module_text(SqliteImport.profile, "Schema", [], { tables: [t], enums: [], domains: [] })
+	wanted = [
+		"tickets.define().identity_never_reused(|r| r.id).default_uuid(|r| r.secret).insert_type(tickets_new).done(),",
+		"Tickets := { id : Sql.GeneratedOf(Schema.Tickets, I32), secret : Sql.Uuid }",
+	]
+	t.columns.map(|c| (c.ty, c.identity, c.never_reused)) == [("INTEGER", Bool.True, Bool.True), ("TEXT", Bool.False, Bool.False)] and wanted.all(|line| out.text.contains(line))
 }

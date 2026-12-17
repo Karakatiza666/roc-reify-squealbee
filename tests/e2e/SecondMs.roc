@@ -28,7 +28,7 @@ SecondMs :: [].{
 
 	## The failures of the engine's own checks.
 	checks! : Sql.Conn(Mssql.Db({})) => List(Str)
-	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(scripts!(conn)).concat(reply_check!(conn))
+	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(scripts!(conn)).concat(reply_check!(conn)).concat(generated!(conn))
 
 	## The database type of the `U128` checks (`SecondMs.u128!`): the same engine
 	## with the plugin `Mssql.u128`.
@@ -371,6 +371,85 @@ items_new = items.without(|{ id: _, ..r }| r)
 orders_new = orders.without(|{ id: _, ..r }| r)
 
 entries_new = entries.without(|{ id: _, ..r }| r)
+
+# ------------------------------------------------ generated keys and values
+
+GenDevice := { id : Sql.GeneratedOf(GenDevice, Sql.Uuid), label : Str }.{
+	parser_for : _
+}
+
+GenBadge := { id : Sql.GeneratedOf(GenBadge, I32), name : Str }.{
+	parser_for : _
+}
+
+GenToken := { id : Sql.Key(GenToken), n : I64, secret : Sql.Uuid }.{
+	parser_for : _
+}
+
+gen_devices : Sql.Table(Ms, GenDevice)
+gen_devices = Sql.table("gen_devices")
+
+gen_badges : Sql.Table(Ms, GenBadge)
+gen_badges = Sql.table("gen_badges")
+
+gen_tokens : Sql.Table(Ms, GenToken)
+gen_tokens = Sql.table("gen_tokens")
+
+gen_schema : List(Sql.Defined(Ms))
+gen_schema = [
+	gen_devices.define().identity(|d| d.id).done(),
+	gen_badges.define().identity(|b| b.id).done(),
+	gen_tokens.define().identity_never_reused(|t| t.id).default_uuid(|t| t.secret).done(),
+]
+
+add_gen_device : Str -> Sql.Prepared(Ms, Sql.GeneratedOf(GenDevice, Sql.Uuid))
+add_gen_device = |l| Sql.insert_new(gen_devices, { label: l }).returning_key().ready()
+
+gen_device_keys : Sql.Prepared(Ms, List(Sql.GeneratedOf(GenDevice, Sql.Uuid)))
+gen_device_keys = Sql.from(gen_devices).select(|d| { id: d.id, label: d.label }).order_by(|r| r.label, Asc).ready().map(|rows| rows.map(|r| r.id))
+
+add_gen_badge : Str -> Sql.Prepared(Ms, Sql.GeneratedOf(GenBadge, I32))
+add_gen_badge = |name| Sql.insert_new(gen_badges, { name: name }).returning_key().ready()
+
+## An insert that leaves out the key and the secret: the database makes both.
+gen_tokens_new = gen_tokens.without(|{ id: _, secret: _, ..r }| r)
+
+add_gen_token : I64 -> Sql.Prepared(Ms, Sql.Written)
+add_gen_token = |n| gen_tokens_new.insert({ n: n }).ready()
+
+gen_token_rows : Sql.Prepared(Ms, List((I64, Sql.Uuid)))
+gen_token_rows = Sql.from(gen_tokens).select(|t| { id: t.id, secret: t.secret }).order_by(|r| r.id, Asc).ready().map(|rows| rows.map(|r| (r.id.value(), r.secret)))
+
+## The keys and values that SQL Server makes (27 R538, R539): a UUID key and an `I32` key read
+## back with `returning_key`, a new UUID in a column, the key of a deleted last
+## row not given again (`identity_never_reused`), and `verify!` clean on the
+## tables that `Sql.create` made.
+generated! : Sql.Conn(Ms) => List(Str)
+generated! = |conn| {
+	made = conn.run!(Sql.create(gen_schema)).map_ok(|_| {}).map_err(Str.inspect)
+	first = conn.run!(add_gen_device("a")).map_err(Str.inspect)
+	second = conn.run!(add_gen_device("b")).map_err(Str.inspect)
+	returned = match (first, second) {
+		(Ok(a), Ok(b)) => Ok([a, b])
+		(Err(x), _) | (_, Err(x)) => Err(x)
+	}
+	stored = conn.run!(gen_device_keys).map_err(Str.inspect)
+	badge_keys = (conn.run!(add_gen_badge("x")).map_ok(|k| k.value()), conn.run!(add_gen_badge("y")).map_ok(|k| k.value()))
+	_ = conn.run!(add_gen_token(1))
+	_ = conn.run!(add_gen_token(2))
+	_ = conn.run!(Sql.delete(gen_tokens, |t| t.n == 2).ready())
+	_ = conn.run!(add_gen_token(3))
+	tokens = conn.run!(gen_token_rows).map_err(Str.inspect)
+	token_ids = tokens.map_ok(|rows| rows.map(|(id, _)| id))
+	secrets_differ = tokens.map_ok(|rows| rows.len() == 2 and rows.first().map_ok(|(_, s)| s) != rows.last().map_ok(|(_, s)| s))
+	drift = conn.verify!(gen_schema).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+	equal("generated: Sql.create", made, Ok({}))
+		.concat(equal("generated: returning_key gives the UUID keys of the rows", returned, stored))
+		.concat(equal("generated: the I32 keys of two inserts", badge_keys, (Ok(1), Ok(2))))
+		.concat(equal("generated: the key of a deleted last row is not given again", token_ids, Ok([1, 3])))
+		.concat(equal("generated: two new UUIDs in a column", secrets_differ, Ok(Bool.True)))
+		.concat(equal("generated: verify! is clean", drift, Ok([])))
+}
 
 # ------------------------------------------------------------ U128 (27 R544)
 

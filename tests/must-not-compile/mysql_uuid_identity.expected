@@ -1,0 +1,3 @@
+mysql_uuid_identity.roc:18:1
+compile time crash
+schema refused: the table `devices`: the identity column `id` is a Sql.GeneratedOf(Device, Sql.Uuid): MySQL cannot give a generated UUID back (`LAST_INSERT_ID()` is for `AUTO_INCREMENT`); make the key `Sql.KeyOf(t, Sql.Uuid)` and make it in the app, or use an integer key

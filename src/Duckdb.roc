@@ -183,6 +183,7 @@ Duckdb :: {}.{
 					CurrentTimestamp => "TIMESTAMP"
 					CurrentDate => "DATE"
 					CurrentTime => "TIME"
+					NewUuid => return Ok(t("gen_random_uuid()"))
 				}
 				Ok(t("CAST(now() AT TIME ZONE 'UTC' AS ${to})"))
 			}

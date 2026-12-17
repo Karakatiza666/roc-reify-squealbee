@@ -342,7 +342,68 @@ clock_plans = |{}| {
 	h = sequence_of("duckdb varchar", varchar_steps, duck_varchar)?
 	i = sequence_of("mysql varchar", varchar_steps, my_varchar)?
 	j = sequence_of("mssql varchar", varchar_steps, ms_varchar)?
-	Ok(Str.join_with([a, b, c, d, e, f, g, h, i, j], ""))
+	Ok(Str.join_with([a, b, c, d, e, f, g, h, i, j, generated_plans({})?], ""))
+}
+
+# ------------------------------------------------------------- generated values
+
+# `Def.default_uuid` (K3), `Def.identity_never_reused` and an `I32` identity
+# (K4): a new column with a new UUID as its default, the identity made
+# `AUTOINCREMENT` (a rebuild on SQLite, nothing elsewhere), and the identity
+# narrowed from `I64` to `I32`.
+Gen0 : { id : I64, n : I32 }
+
+Gen1 : { id : I64, n : I32, secret : Sql.Uuid }
+
+Gen2 : { id : I32, n : I32, secret : Sql.Uuid }
+
+gens0 : {} -> Sql.Table(db, Gen0)
+gens0 = |{}| Sql.table("gens")
+
+gens1 : {} -> Sql.Table(db, Gen1)
+gens1 = |{}| Sql.table("gens")
+
+gens2 : {} -> Sql.Table(db, Gen2)
+gens2 = |{}| Sql.table("gens")
+
+generated_versions = |{}| [
+	[gens0({}).define().identity(|x| x.id).done()],
+	[gens1({}).define().identity(|x| x.id).default_uuid(|x| x.secret).done()],
+	[gens1({}).define().identity_never_reused(|x| x.id).default_uuid(|x| x.secret).done()],
+	[gens2({}).define().identity_never_reused(|x| x.id).default_uuid(|x| x.secret).done()],
+]
+
+generated_steps : List(Step)
+generated_steps = [
+	{ name: "0001_gens", mode: KeepData, renames: [], tables: [] },
+	{ name: "0002_secret_new_uuid", mode: KeepData, renames: [], tables: [] },
+	{ name: "0003_id_never_reused", mode: KeepData, renames: [], tables: [] },
+	{ name: "0004_id_i32", mode: KeepData, renames: [], tables: [] },
+]
+
+pg_generated : List(List(Sql.Defined(Pg)))
+pg_generated = generated_versions({})
+
+lite_generated : List(List(Sql.Defined(Lite)))
+lite_generated = generated_versions({})
+
+duck_generated : List(List(Sql.Defined(Duck)))
+duck_generated = generated_versions({})
+
+my_generated : List(List(Sql.Defined(My)))
+my_generated = generated_versions({})
+
+ms_generated : List(List(Sql.Defined(Ms)))
+ms_generated = generated_versions({})
+
+generated_plans : {} -> Try(Str, Str)
+generated_plans = |{}| {
+	a = sequence_of("postgres generated", generated_steps, pg_generated)?
+	b = sequence_of("sqlite generated", generated_steps, lite_generated)?
+	c = sequence_of("duckdb generated", generated_steps, duck_generated)?
+	d = sequence_of("mysql generated", generated_steps, my_generated)?
+	e = sequence_of("mssql generated", generated_steps, ms_generated)?
+	Ok(Str.join_with([a, b, c, d, e], ""))
 }
 
 # ------------------------------------------------------------- varchar
