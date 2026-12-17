@@ -93,8 +93,14 @@ pg_data() {
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/differential.py tests/expected/differential.jsonl postgres &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/schema.py tests/expected/schema.jsonl postgres --snapshot=tests/snapshot/db/postgres/schema.sql --snapshot=examples/shop/db/schema.sql &&
 		PSQL="$REPO/scripts/pg15_local.sh psql" python3 -I tests/writes.py tests/expected/writes.jsonl postgres &&
-		PSQL="$REPO/scripts/pg15_local.sh psql" external/scripts/engines.sh postgres &&
-		PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/e2e.sh postgres
+		PSQL="$REPO/scripts/pg15_local.sh psql" external/scripts/engines.sh postgres
+	local status=$?
+	scripts/pg15_local.sh stop
+	return $status
+}
+pg_e2e() {
+	scripts/pg15_local.sh start || return 1
+	PGHOST=127.0.0.1 PGPORT="${PG_PORT:-55441}" scripts/e2e.sh postgres
 	local status=$?
 	scripts/pg15_local.sh stop
 	return $status
@@ -111,7 +117,8 @@ pg_apps() {
 	return $status
 }
 trap 'scripts/pg15_local.sh stop' EXIT
-step "engines: postgres-15 (data, e2e)" pg_data
+step "engines: postgres-15 (data)" pg_data
+step "engines: postgres-15 (e2e)" pg_e2e
 step "engines: postgres-15 (examples, driver, bundle)" pg_apps
 
 # engines: pgvector (03 R69), when docker and the image pgvector/pgvector:pg15 are here
