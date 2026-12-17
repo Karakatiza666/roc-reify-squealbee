@@ -1,0 +1,3 @@
+returning_key_from.roc:21:1
+compile time crash
+translation refused: `returning_key` needs an insert of one row, and `insert_from` writes any number of rows

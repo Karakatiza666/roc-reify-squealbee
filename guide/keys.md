@@ -99,14 +99,14 @@ A primary key is made in one of two ways, by who makes its value.
 | MySQL | `BIGINT AUTO_INCREMENT` |
 | SQL Server | A sequence, `children_id_seq`, made before the table, and `DEFAULT (NEXT VALUE FOR ..)` |
 
-`Sql.insert_new` takes a row less its `id`, and `returning_one(|p| p.id)` gives the new key back, typed. It takes only a table whose `id` the database makes, a `Sql.Key(Row)`: a key that the app gives, or a plain `I64`, is a type error there. MySQL has no `RETURNING`: read the row after the write, in the same transaction ([MySQL](mysql.md)).
+`Sql.insert_new` takes a row less its `id`, and `returning_key()` gives the new key back, typed, on every dialect. It takes only a table whose `id` the database makes, a `Sql.Key(Row)`: a key that the app gives, or a plain `I64`, is a type error there. On MySQL, which has no `RETURNING`, `returning_key()` is the insert and then `SELECT LAST_INSERT_ID()` on the same session ([Writes](writes.md#the-new-key-on-every-dialect-returning_key), [MySQL](mysql.md)).
 
 <!-- snippet: guide/snippets/keys.roc#generated -->
 ```roc
 ## A generated key (`identity`) is left out of `insert_new`, and
-## `returning_one` gives it back, typed: a `Sql.Key(Post)`, not an `I64`.
+## `returning_key` gives it back, typed: a `Sql.Key(Post)`, not an `I64`.
 add : Sql.Key(Author), Str -> Sql.Prepared(Pg, Sql.Key(Post))
-add = |who, title| Sql.insert_new(posts, { author: who, title, score: 0 }).returning_one(|p| p.id).ready()
+add = |who, title| Sql.insert_new(posts, { author: who, title, score: 0 }).returning_key().ready()
 
 ```
 
