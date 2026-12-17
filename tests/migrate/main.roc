@@ -342,7 +342,7 @@ clock_plans = |{}| {
 	h = sequence_of("duckdb varchar", varchar_steps, duck_varchar)?
 	i = sequence_of("mysql varchar", varchar_steps, my_varchar)?
 	j = sequence_of("mssql varchar", varchar_steps, ms_varchar)?
-	Ok(Str.join_with([a, b, c, d, e, f, g, h, i, j, generated_plans({})?], ""))
+	Ok(Str.join_with([a, b, c, d, e, f, g, h, i, j, generated_plans({})?, key_type_plans({})?], ""))
 }
 
 # ------------------------------------------------------------- generated values
@@ -403,6 +403,75 @@ generated_plans = |{}| {
 	c = sequence_of("duckdb generated", generated_steps, duck_generated)?
 	d = sequence_of("mysql generated", generated_steps, my_generated)?
 	e = sequence_of("mssql generated", generated_steps, ms_generated)?
+	Ok(Str.join_with([a, b, c, d, e], ""))
+}
+
+# ------------------------------------------------------------- keys that change type
+
+# The type of a primary key, a unique key and a foreign key column changes from
+# `I64` to `I32` (27 F-27.W6.8): SQL Server refuses to alter a column that a key
+# or an index reads (error 5074), and MySQL one that a foreign key reads (3780).
+# Their plans drop the keys and the foreign keys on the columns first and make
+# them again after the columns changed.
+Owner0 : { id : I64, code : I64, note : Str }
+
+Owner1 : { id : I32, code : I32, note : Str }
+
+Item0 : { id : I64, owner : I64 }
+
+Item1 : { id : I64, owner : I32 }
+
+owners0 : {} -> Sql.Table(db, Owner0)
+owners0 = |{}| Sql.table("owners")
+
+owners1 : {} -> Sql.Table(db, Owner1)
+owners1 = |{}| Sql.table("owners")
+
+items0 : {} -> Sql.Table(db, Item0)
+items0 = |{}| Sql.table("items")
+
+items1 : {} -> Sql.Table(db, Item1)
+items1 = |{}| Sql.table("items")
+
+key_type_versions = |fk| [
+	[
+		owners0({}).define().primary_key(|x| x.id).unique(|x| x.code).done(),
+		items0({}).define().identity(|x| x.id).references(|x| x.owner, owners0({}), |o| o.id, fk.cascade).done(),
+	],
+	[
+		owners1({}).define().primary_key(|x| x.id).unique(|x| x.code).done(),
+		items1({}).define().identity(|x| x.id).references(|x| x.owner, owners1({}), |o| o.id, fk.cascade).done(),
+	],
+]
+
+key_type_steps : List(Step)
+key_type_steps = [
+	{ name: "0001_owners_items", mode: KeepData, renames: [], tables: [] },
+	{ name: "0002_keys_i32", mode: KeepData, renames: [], tables: [] },
+]
+
+pg_key_types : List(List(Sql.Defined(Pg)))
+pg_key_types = key_type_versions(full_fk)
+
+lite_key_types : List(List(Sql.Defined(Lite)))
+lite_key_types = key_type_versions(full_fk)
+
+duck_key_types : List(List(Sql.Defined(Duck)))
+duck_key_types = key_type_versions(duck_fk)
+
+my_key_types : List(List(Sql.Defined(My)))
+my_key_types = key_type_versions(full_fk)
+
+ms_key_types : List(List(Sql.Defined(Ms)))
+ms_key_types = key_type_versions(full_fk)
+
+key_type_plans : {} -> Try(Str, Str)
+key_type_plans = |{}| {
+	a = sequence_of("postgres key types", key_type_steps, pg_key_types)?
+	b = sequence_of("sqlite key types", key_type_steps, lite_key_types)?
+	c = sequence_of("duckdb key types", key_type_steps, duck_key_types)?
+	d = sequence_of("mysql key types", key_type_steps, my_key_types)?
+	e = sequence_of("mssql key types", key_type_steps, ms_key_types)?
 	Ok(Str.join_with([a, b, c, d, e], ""))
 }
 

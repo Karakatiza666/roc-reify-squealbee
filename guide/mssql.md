@@ -2,7 +2,7 @@
 
 The dialect `Mssql` writes SQL for SQL Server 2022 (T-SQL). Its database type is `Mssql.Db({})`. The package has no SQL Server driver: an app gives `Sql.connect!` its own `Dialect.Driver`. The tests run SQL Server through `tests/relay_mssql.py` and the container of `scripts/mssql_local.sh`.
 
-Placeholders are `@p1`, `@p2`, ..; one value used twice is one placeholder. The driver declares each parameter from its `Param` (`Int` is `BIGINT`, `Real` is `FLOAT`, `Text` is `NVARCHAR(MAX)`, `Bool` is `BIT`, `Bytes` is `VARBINARY(MAX)`); the SQL casts a value whose type that does not give (a date, a time, a timestamp, a decimal, bytes). A session needs `QUOTED_IDENTIFIER ON` and `ANSI_NULLS ON`, the default of every current client.
+Placeholders are `@p1`, `@p2`, ..; one value used twice is one placeholder. The driver declares each parameter from its `Param` (`Int` is `BIGINT`, `Real` is `FLOAT`, `Text` is `NVARCHAR(MAX)`, `Bool` is `BIT`, `Bytes` is `VARBINARY(MAX)`); the SQL casts a value whose type that does not give (a date, a time, a timestamp, a decimal, bytes). A `NULL` has no type of its own in a `Param`: a driver declares it with the type of the place it is used in, or SQL Server refuses it where it needs another type (an `NVARCHAR` `NULL` for a `BINARY` column of `Mssql.u128` is error 257, "Implicit conversion from data type nvarchar to binary"). The test relay asks the server (`sp_describe_undeclared_parameters`) and falls back to `NVARCHAR(1)`. A session needs `QUOTED_IDENTIFIER ON` and `ANSI_NULLS ON`, the default of every current client.
 
 What this engine does for each feature that release 0.0.2 added, next to the other engines: [The gaps on each dialect](dialects.md#the-gaps-on-each-dialect). Scripts of the five engines side by side: [Scripts](queries.md#scripts).
 
@@ -48,7 +48,7 @@ SQL Server DDL is transactional: each section runs in a transaction, and a faile
 
 | Change | Plan on SQL Server |
 | --- | --- |
-| A column's type | The column's default is dropped, `ALTER TABLE .. ALTER COLUMN` with the new type and the old nullability, then the default again. Indexes on the column are dropped first and made again after |
+| A column's type | The column's default and checks are dropped, `ALTER TABLE .. ALTER COLUMN` with the new type and the old nullability, then the default and checks again. SQL Server refuses to alter a column that a key, an index or a foreign key reads (error 5074), so the plan drops, before, each index on the column, its primary key and unique keys, and the foreign keys that read it (its own, and those of other tables that reference it), and makes them again after: the keys, then the foreign keys |
 | `NOT NULL` | `ALTER COLUMN` with the column's type |
 | A default | Each default is a named constraint `<table>_<column>_default`, found in `sys.default_constraints` when it is dropped |
 | A dropped column | Its default and checks first (found in the catalog), then `DROP COLUMN` |
