@@ -26,6 +26,8 @@ DuckImport :: [].{
 		rename_index: " (drop it and create it again)",
 		package_checks: Bool.True,
 		one_integer: Bool.False,
+		u128_plugin: |_| "Duckdb.u128",
+		rerun: IfNotExists,
 	}
 
 	## The catalog requests; a schema name is letters, digits and `_`.
@@ -123,8 +125,8 @@ expression_items = |text| {
 ## The Roc type of a type of `duckdb_columns()`.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
-	ok = |r| { roc: r, numeric: "", note: "" }
-	as_str = |why| { roc: "Str", numeric: "", note: why }
+	ok = |r| { roc: r, numeric: "", varchar: "", note: "" }
+	as_str = |why| { roc: "Str", numeric: "", varchar: "", note: why }
 	match ty {
 		"BIGINT" => ok("I64")
 		"INTEGER" => ok("I32")
@@ -139,12 +141,13 @@ scalar = |ty| {
 		"TIMESTAMP" => ok("Sql.Timestamp")
 		"TIMESTAMP WITH TIME ZONE" => ok("Postgres.Timestamptz")
 		"UUID" => ok("Sql.Uuid")
+		"UHUGEINT" => ok("U128")
 		"DECIMAL(38,18)" => ok("Dec")
 		"JSON" => as_str("JSON is written `Str`, whose column is VARCHAR; `Sql.JsonOf(a)` reads a JSON value of a Roc type")
 		_ =>
 			if ty.starts_with("DECIMAL(") {
 				match ty.drop_prefix("DECIMAL(").drop_suffix(")").split_on(",") {
-					[p, s] => { roc: "Sql.Numeric", numeric: "${p}, ${s}", note: "" }
+					[p, s] => { roc: "Sql.Numeric", numeric: "${p}, ${s}", varchar: "", note: "" }
 					_ => as_str("${ty} has no Roc type in the package; written `Str`")
 				}
 			} else {
@@ -153,9 +156,26 @@ scalar = |ty| {
 	}
 }
 
-expect scalar("DECIMAL(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", note: "" }
+expect scalar("DECIMAL(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", varchar: "", note: "" }
 expect scalar("DECIMAL(38,18)").roc == "Dec"
+expect scalar("UHUGEINT").roc == "U128"
 expect expression_items("[title, n]") == ["title", "n"]
 expect expression_items("['\"name\"']") == ["name"]
 expect expression_items("['(lower(email))']") == ["(lower(email))"]
 expect DuckImport.requests(["app"]).map_ok(|r| r.len()) == Ok(7)
+
+# `UHUGEINT` is a `U128` (`Duckdb.u128`), and the enum's `CREATE TYPE` is safe to run twice.
+expect {
+	column = |name, ty| { name, ty, kind: "b", base: "", not_null: Bool.True, identity: Bool.False, never_reused: Bool.False, default: "" }
+	key = { name: "", kind: "p", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", deferrable: "", text: "" }
+	table = { schema: "main", name: "wide", current: Bool.True, columns: [column("id", "BIGINT"), column("n", "UHUGEINT"), { ..column("mood", "mood"), kind: "e", base: "mood" }], keys: [key], indexes: [], notes: [] }
+	cat = { tables: [table], enums: [{ schema: "main", name: "mood", current: Bool.True, shown: "mood", labels: ["Calm"] }], domains: [] }
+	out = Import.module_text(DuckImport.profile, "Schema", [], cat)
+	wanted = [
+		"Db : Sql.Db(SchemaDialect, Duckdb.Caps({ native_types : {}, u128 : {} }))",
+		"\"CREATE TYPE IF NOT EXISTS mood AS ENUM ('Calm')\"",
+		"Duckdb.u128])",
+		"n : U128",
+	]
+	wanted.all(|line| out.text.contains(line)) and out.unwritten.is_empty()
+}

@@ -27,6 +27,8 @@ MyImport :: [].{
 		rename_index: " (ALTER TABLE .. RENAME INDEX)",
 		package_checks: Bool.True,
 		one_integer: Bool.False,
+		u128_plugin: |_| "Mysql.u128",
+		rerun: DoBlock,
 	}
 
 	## The catalog requests; a database name is letters, digits and `_`.
@@ -115,14 +117,14 @@ table_of = |t, key_rows, index_rows| {
 ## The Roc type of a `COLUMN_TYPE`.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
-	ok = |r| { roc: r, numeric: "", note: "" }
-	as_str = |why| { roc: "Str", numeric: "", note: why }
+	ok = |r| { roc: r, numeric: "", varchar: "", note: "" }
+	as_str = |why| { roc: "Str", numeric: "", varchar: "", note: why }
 	match ty {
 		"bigint" => ok("I64")
 		"int" => ok("I32")
 		"smallint" => ok("I16")
 		"tinyint" => ok("Bool")
-		"tinyint(1)" => { roc: "Bool", numeric: "", note: "tinyint(1) is written `Bool`, whose column is TINYINT" }
+		"tinyint(1)" => { roc: "Bool", numeric: "", varchar: "", note: "tinyint(1) is written `Bool`, whose column is TINYINT" }
 		"double" => ok("F64")
 		"float" => ok("F32")
 		"longtext" => ok("Str")
@@ -136,9 +138,11 @@ scalar = |ty| {
 		_ =>
 			if ty.starts_with("decimal(") {
 				match ty.drop_prefix("decimal(").drop_suffix(")").split_on(",") {
-					[p, s] => { roc: "Sql.Numeric", numeric: "${p}, ${s}", note: "" }
+					[p, s] => { roc: "Sql.Numeric", numeric: "${p}, ${s}", varchar: "", note: "" }
 					_ => as_str("${ty} has no Roc type in the package; written `Str`")
 				}
+			} else if Import.length_of(ty, ["varchar"]) != "" {
+				{ roc: "Str", numeric: "", varchar: Import.length_of(ty, ["varchar"]), note: "" }
 			} else if ty.starts_with("varchar(") or ty.starts_with("char(") or ty.ends_with("text") {
 				as_str("${ty} is written `Str`, whose column is LONGTEXT")
 			} else {
@@ -147,8 +151,9 @@ scalar = |ty| {
 	}
 }
 
-expect scalar("decimal(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", note: "" }
-expect scalar("varchar(40)").note == "varchar(40) is written `Str`, whose column is LONGTEXT"
+expect scalar("decimal(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", varchar: "", note: "" }
+expect scalar("varchar(40)") == { roc: "Str", numeric: "", varchar: "40", note: "" }
+expect scalar("char(8)").note == "char(8) is written `Str`, whose column is LONGTEXT"
 expect MyImport.requests(["audit"]).map_ok(|r| r.len()) == Ok(6)
 
 ## A string default without MySQL's character set introducer:
@@ -183,4 +188,31 @@ expect {
 		"Badges := { id : Sql.GeneratedOf(Schema.Badges, I32) }",
 	]
 	wanted.all(|line| out.text.contains(line))
+}
+
+# A `DECIMAL(39, 0)` with the check of `Mysql.u128` is a `U128` with the plugin
+# in the config; the same column without the check stays a `Sql.Numeric`;
+# `varchar(n)` is `varchar`.
+expect {
+	column = |name, ty| { name, ty, kind: "b", base: "", not_null: Bool.True, identity: Bool.False, never_reused: Bool.False, default: "" }
+	check = |name, text| { name, kind: "c", columns: [], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", deferrable: "", text }
+	key = { name: "", kind: "p", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "a", on_update: "a", deferrable: "", text: "" }
+	table = |name, columns, keys| { schema: "app", name, current: Bool.True, columns, keys, indexes: [], notes: [] }
+	cat = {
+		tables: [
+			table("wide", [column("id", "bigint"), column("n", "decimal(39,0)"), column("tag", "varchar(12)")], [key, check("wide_n_check", "CHECK ((`n` between 0 and 340282366920938463463374607431768211455))")]),
+			table("plain", [column("id", "bigint"), column("n", "decimal(39,0)")], [key]),
+		],
+		enums: [],
+		domains: [],
+	}
+	out = Import.module_text(MyImport.profile, "Schema", [], cat)
+	wanted = [
+		"Db : Sql.Db(SchemaDialect, Mysql.Caps({ u128 : {} }))",
+		"config = Mysql.config([Mysql.u128])",
+		"wide.define().primary_key(|r| r.id).varchar(|r| r.tag, 12).done(),",
+		"plain.define().primary_key(|r| r.id).numeric(|r| r.n, 39, 0).done(),",
+		"Wide := { id : Sql.KeyOf(Schema.Wide, I64), n : U128, tag : Str }",
+	]
+	wanted.all(|line| out.text.contains(line)) and out.unwritten.is_empty()
 }

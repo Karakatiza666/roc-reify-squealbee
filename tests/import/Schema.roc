@@ -3,7 +3,6 @@
 # file from it, record it with `adopt`, and edit the items below by hand.
 #
 # Not written as it is in the database:
-# - people.name: character varying(40) is written `Str`, whose column is TEXT
 # - people.mood: the default 'Calm'::mood is not a literal; not written
 # - people.joined: the default now() is not a literal; not written
 # - people: the unique key people_email_key is written `unique`, which the package names people_email_unique; rename it (ALTER TABLE .. RENAME CONSTRAINT) before a plan changes it
@@ -16,11 +15,21 @@ import sql.Postgres
 Schema :: [].{
 
 	## The database type: PostgreSQL with the database's own enum and domain types.
-	Db : Sql.Db(SchemaDialect, Postgres.Caps({ native_types : {} }))
+	Db : Sql.Db(SchemaDialect, Postgres.Caps({ native_types : {}, u128 : {} }))
 
 	## The config: the native types and the statements that make them (`Sql.setup`).
 	config : Sql.Config
-	config = Postgres.config([Postgres.native_types([Postgres.native_type(app_task_state_type, "app.task_state", Code.prim(Schema.AppTaskState.is_eq)), Postgres.native_type(mood_type, "mood", Code.prim(Schema.Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(Schema.PositiveInt.is_eq))], ["CREATE SCHEMA IF NOT EXISTS \"app\"", "CREATE TYPE app.task_state AS ENUM ('todo', 'in_progress', 'done')", "CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CONSTRAINT \"positive_int_check\" CHECK ((VALUE > 0))"])])
+	config = Postgres.config([Postgres.native_types([Postgres.native_type(app_task_state_type, "app.task_state", Code.prim(Schema.AppTaskState.is_eq)), Postgres.native_type(mood_type, "mood", Code.prim(Schema.Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(Schema.PositiveInt.is_eq))], ["CREATE SCHEMA IF NOT EXISTS \"app\"", "DO \$\$ BEGIN CREATE TYPE app.task_state AS ENUM ('todo', 'in_progress', 'done'); EXCEPTION WHEN duplicate_object THEN NULL; END \$\$", "DO \$\$ BEGIN CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad'); EXCEPTION WHEN duplicate_object THEN NULL; END \$\$", "DO \$\$ BEGIN CREATE DOMAIN positive_int AS integer CONSTRAINT \"positive_int_check\" CHECK ((VALUE > 0)); EXCEPTION WHEN duplicate_object THEN NULL; END \$\$"]), Postgres.u128])
+
+	badges : Sql.Table(Schema.Db, Schema.Badges)
+	badges = Sql.table("badges")
+
+	devices : Sql.Table(Schema.Db, Schema.Devices)
+	devices = Sql.table("devices")
+
+	## Inserts into devices that leave out the columns the database fills.
+	devices_new : Sql.Into(Schema.Db, Schema.Devices, Schema.NewDevices)
+	devices_new = devices.into()
 
 	people : Sql.Table(Schema.Db, Schema.People)
 	people = Sql.table("people")
@@ -39,17 +48,32 @@ Schema :: [].{
 	## Every table, for `plan`, `verify!` and `adopt`.
 	schema : List(Sql.Defined(Schema.Db))
 	schema = [
-		people.define().identity(|r| r.id).numeric(|r| r.balance, 30, 2).default(|r| r.active, Bool.True).unique(|r| r.email).index(|r| r.name).insert_type(people_new).done(),
+		badges.define().identity(|r| r.id).done(),
+		devices.define().identity(|r| r.id).default_uuid(|r| r.secret).insert_type(devices_new).done(),
+		people.define().identity(|r| r.id).varchar(|r| r.name, 40).varchar(|r| r.nick, 12).numeric(|r| r.balance, 30, 2).default(|r| r.active, Bool.True).unique(|r| r.email).index(|r| r.name).insert_type(people_new).done(),
 		app_tasks.define().primary_key(|r| (r.owner, r.seq)).default(|r| r.title, "untitled").references(|r| r.owner, people, |r| r.id, Cascade).insert_type(app_tasks_new).done(),
 	]
 
+	## A row of badges.
+	Badges := { id : Sql.GeneratedOf(Schema.Badges, I32), label : Str }.{
+		parser_for : _
+	}
+
+	## A row of devices.
+	Devices := { id : Sql.GeneratedOf(Schema.Devices, Sql.Uuid), secret : Sql.Uuid, label : Try(Str, [Null]) }.{
+		parser_for : _
+	}
+
+	## An insert into devices.
+	NewDevices : { secret ?: Sql.Uuid, label ?: Str }
+
 	## A row of people.
-	People := { id : Sql.Key(Schema.People), email : Str, name : Str, mood : Schema.Mood, age : Try(Schema.PositiveInt, [Null]), balance : Sql.Numeric, tags : List(Str), active : Bool, joined : Postgres.Timestamptz }.{
+	People := { id : Sql.Key(Schema.People), email : Str, name : Str, nick : Try(Str, [Null]), wallet : Try(U128, [Null]), mood : Schema.Mood, age : Try(Schema.PositiveInt, [Null]), balance : Sql.Numeric, tags : List(Str), active : Bool, joined : Postgres.Timestamptz }.{
 		parser_for : _
 	}
 
 	## An insert into people.
-	NewPeople : { email : Str, name : Str, mood : Schema.Mood, age ?: Schema.PositiveInt, balance : Sql.Numeric, tags : List(Str), active ?: Bool, joined : Postgres.Timestamptz }
+	NewPeople : { email : Str, name : Str, nick ?: Str, wallet ?: U128, mood : Schema.Mood, age ?: Schema.PositiveInt, balance : Sql.Numeric, tags : List(Str), active ?: Bool, joined : Postgres.Timestamptz }
 
 	## A row of app.tasks.
 	AppTasks : { owner : Sql.Key(Schema.People), seq : I32, state : Schema.AppTaskState, title : Str, due : Try(Sql.Date, [Null]) }

@@ -49,8 +49,9 @@ Import :: [].{
 	Catalog : { tables : List(Import.Table), enums : List(Import.Enum), domains : List(Import.Domain) }
 
 	## A mapped column type: the Roc type, the `numeric` arguments ("" for
-	## none), and why it differs from the database's column ("" when it does not).
-	Mapped : { roc : Str, numeric : Str, note : Str }
+	## none), the length of a `varchar` ("" for none), and why it differs from
+	## the database's column ("" when it does not).
+	Mapped : { roc : Str, numeric : Str, varchar : Str, note : Str }
 
 	## What the writer needs of a dialect:
 	## - `title`: the engine's name in the module's header;
@@ -67,7 +68,12 @@ Import :: [].{
 	##   `Bool`, the range of an `I8`, `U8`, `U16`, `U32`) is written with that
 	##   type, and the check is not listed;
 	## - `one_integer`: every integer column has one type (SQLite's
-	##   `INTEGER`), so the check alone says the Roc type (`I16`, `I32` too).
+	##   `INTEGER`), so the check alone says the Roc type (`I16`, `I32` too);
+	## - `u128_plugin`: the plugin that a `U128` column needs, from the
+	##   column's type text (`Postgres.u128`, `Postgres.uint128`, `Mysql.u128`, ..);
+	## - `rerun`: how a statement that makes a type is safe to run twice:
+	##   `DoBlock` (a `DO` block that ignores `duplicate_object`) or
+	##   `IfNotExists` (`CREATE TYPE IF NOT EXISTS`).
 	Profile : {
 		title : Str,
 		dialect_module : Str,
@@ -79,6 +85,8 @@ Import :: [].{
 		rename_index : Str,
 		package_checks : Bool,
 		one_integer : Bool,
+		u128_plugin : Str -> Str,
+		rerun : [DoBlock, IfNotExists],
 	}
 
 	## The keys and checks of a table of `verify!`'s catalog as the writer's
@@ -120,6 +128,16 @@ Import :: [].{
 				{ name: n, unique, plain: parts.all(|r| Dialect.cell_bool(r, "plain") and text(r, "column") != ""), columns: parts.map(|r| text(r, "column")), text: shown }
 			},
 		)
+	}
+
+	## The length `n` of a type written `<word>(n)` for one of `words` (case
+	## ignored), or "" when `ty` is another type (`varchar(max)` too).
+	length_of : Str, List(Str) -> Str
+	length_of = |ty, words| {
+		lower = ty.with_ascii_lowercased()
+		inner = lower.drop_prefix(words.find_first(|w| lower.starts_with("${w}(")) ?? "?").drop_prefix("(").drop_suffix(")")
+		is_length = words.any(|w| lower.starts_with("${w}(")) and lower.ends_with(")") and inner != "" and inner.to_utf8().all(|b| b >= '0' and b <= '9')
+		if (is_length) inner else ""
 	}
 
 	## Each `--schema` name: lowercase letters, digits and `_`, starting with
@@ -233,11 +251,13 @@ Import :: [].{
 	module_text_with : Import.Profile, Str, List(Str), Import.Catalog, { typed_keys : Bool } -> { text : Str, unwritten : List(Str) }
 	module_text_with = |profile, module_name, schemas, cat, opts| {
 		scalar = profile.scalar
+		u128_plugin = profile.u128_plugin
 		var $notes = []
 		var $types = []
 		var $codecs = []
 		var $natives = []
 		var $setup = []
+		var $plugins = []
 		var $made_schemas = []
 
 		# Enums and domains: their Roc types first, so columns can name them.
@@ -252,7 +272,7 @@ Import :: [].{
 				}
 				match profile.natives {
 					Created => {
-						$setup = $setup.append("CREATE TYPE ${e.shown} AS ENUM (${Str.join_with(e.labels.map(|l| "'${l.replace_each("'", "''")}'"), ", ")})")
+						$setup = $setup.append(rerunnable(profile.rerun, "CREATE TYPE ${e.shown} AS ENUM (${Str.join_with(e.labels.map(|l| "'${l.replace_each("'", "''")}'"), ", ")})"))
 					}
 					Inline => {}
 				}
@@ -265,7 +285,10 @@ Import :: [].{
 		for d in cat.domains {
 			tname = type_name(d.schema, d.name, d.current)
 			base = scalar(d.base)
-			if !name_ok(d.name) or !name_ok(d.schema) {
+			if is_u128_domain(d) {
+				# The domain of `Postgres.u128`: the type is `U128`, and the config has the plugin.
+				$types = $types.append({ sql: d.shown, roc: "U128", tags: Bool.False })
+			} else if !name_ok(d.name) or !name_ok(d.schema) {
 				$notes = $notes.append("the domain ${d.shown}: its name is not lowercase letters, digits and `_`; its columns are written `Str`")
 			} else if d.base_kind != "b" or base.note != "" or d.base.ends_with("[]") or !domain_base_ok(base.roc) {
 				$notes = $notes.append("the domain ${d.shown} over ${d.base}: no Roc type of the package holds it; its columns are written `Str`")
@@ -277,7 +300,7 @@ Import :: [].{
 				default = if (d.default == "") "" else " DEFAULT ${d.default}"
 				not_null = if (d.not_null) " NOT NULL" else ""
 				checks = d.checks.map(|c| " CONSTRAINT \"${c.name.replace_each("\"", "\"\"")}\" ${c.text}")
-				$setup = $setup.append("CREATE DOMAIN ${d.shown} AS ${d.base}${default}${not_null}${Str.join_with(checks, "")}")
+				$setup = $setup.append(rerunnable(DoBlock, "CREATE DOMAIN ${d.shown} AS ${d.base}${default}${not_null}${Str.join_with(checks, "")}"))
 				$natives = $natives.append({ roc: tname, sql: d.shown, labels: [] })
 				$types = $types.append({ sql: d.shown, roc: "${module_name}.${tname}", tags: Bool.False })
 				$codecs = $codecs.append(domain_text(d, tname, "${module_name}.${tname}", base.roc))
@@ -414,6 +437,9 @@ Import :: [].{
 				if consumed != "" {
 					$used_checks = $used_checks.append(consumed)
 				}
+				if m0.roc == "U128" and !$plugins.contains(u128_plugin(c.ty)) {
+					$plugins = $plugins.append(u128_plugin(c.ty))
+				}
 				if m.note != "" {
 					$notes = $notes.append("${name}.${c.name}: ${m.note}")
 				}
@@ -422,6 +448,9 @@ Import :: [].{
 				$row_fields = $row_fields.append("${c.name} : ${row_ty}")
 				if m.numeric != "" {
 					$chain = $chain.append(".numeric(|r| r.${c.name}, ${m.numeric})")
+				}
+				if m.varchar != "" {
+					$chain = $chain.append(".varchar(|r| r.${c.name}, ${m.varchar})")
 				}
 				default =
 					if c.default == "" or generated_key or new_uuid {
@@ -586,8 +615,10 @@ Import :: [].{
 				["#\n", "# Not written as it is in the database:\n"].concat(notes.map(|n| "# - ${n.replace_each("\n", " ")}\n"))
 			}
 		import_lines = ["import sql.Sql\n"].concat(modules.map(|x| "import sql.${x}\n")).append("\n")
+		plugins = $plugins
+		has_config = !natives.is_empty() or !plugins.is_empty()
 		db =
-			if natives.is_empty() {
+			if !has_config {
 				["\t## The database type.\n", "\tDb : ${m}.Db({})\n"]
 			} else {
 				items = natives.map(
@@ -596,17 +627,30 @@ Import :: [].{
 						Inline => "Mysql.enum_type(${snake(n.roc)}_type, [${Str.join_with(n.labels.map(roc_string), ", ")}], Code.prim(${module_name}.${n.roc}.is_eq))"
 					},
 				)
+				config_items = (if (natives.is_empty()) [] else ["Postgres.native_types([${Str.join_with(items, ", ")}], [${Str.join_with($setup.map(roc_string), ", ")}])"]).concat(plugins)
+				capabilities = (if (natives.is_empty()) [] else ["native_types : {}"]).concat(plugins.map(|p| "${p.split_on(".").last() ?? p} : {}"))
+				db_doc =
+					if natives.is_empty() {
+						"\t## The database type: ${profile.title} with the plugins of the config.\n"
+					} else {
+						"\t## The database type: ${profile.title} with the database's own ${profile.native_kinds}.\n"
+					}
 				config_doc = match profile.natives {
-					Created => "\t## The config: the native types and the statements that make them (`Sql.setup`).\n"
+					Created =>
+						if natives.is_empty() {
+							"\t## The config: the plugins of the types that the tables use (`Sql.setup` runs their statements).\n"
+						} else {
+							"\t## The config: the native types and the statements that make them (`Sql.setup`).\n"
+						}
 					Inline => "\t## The config: the native types (each an inline type of its columns).\n"
 				}
 				[
-					"\t## The database type: ${profile.title} with the database's own ${profile.native_kinds}.\n",
-					"\tDb : Sql.Db(${module_name}Dialect, ${m}.Caps({ native_types : {} }))\n",
+					db_doc,
+					"\tDb : Sql.Db(${module_name}Dialect, ${m}.Caps({ ${Str.join_with(capabilities, ", ")} }))\n",
 					"\n",
 					config_doc,
 					"\tconfig : Sql.Config\n",
-					"\tconfig = ${m}.config([Postgres.native_types([${Str.join_with(items, ", ")}], [${Str.join_with($setup.map(roc_string), ", ")}])])\n",
+					"\tconfig = ${m}.config([${Str.join_with(config_items, ", ")}])\n",
 				]
 			}
 		schema_list = if ($defs.is_empty()) ["\tschema = []\n"] else ["\tschema = [\n"].concat($defs).append("\t]\n")
@@ -619,7 +663,7 @@ Import :: [].{
 			.concat($codecs.map(|c| "\n${indented(c)}"))
 			.append("}\n")
 		dialect =
-			if natives.is_empty() {
+			if !has_config {
 				[]
 			} else {
 				["\n", "${module_name}Dialect :: {}.{\n", "\tsql_config : {} -> Sql.Config\n", "\tsql_config = |{}| ${module_name}.config\n", "}\n"]
@@ -638,6 +682,26 @@ Import :: [].{
 	}
 }
 
+## A `CREATE TYPE` or `CREATE DOMAIN` statement that is safe to run twice
+## (`Sql.create` runs the setup statements of a database that has them).
+rerunnable : [DoBlock, IfNotExists], Str -> Str
+rerunnable = |how, statement| match how {
+	DoBlock => "DO $$ BEGIN ${statement}; EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+	IfNotExists => "CREATE TYPE IF NOT EXISTS ${statement.drop_prefix("CREATE TYPE ")}"
+}
+
+## The upper bound of a `U128`, which `Postgres.u128` and `Mysql.u128` check.
+u128_max : Str
+u128_max = "340282366920938463463374607431768211455"
+
+## The domain that `Postgres.u128` makes: `u128` over `numeric(39,0)` with
+## the one check `VALUE >= 0 AND VALUE <= 2^128 - 1`, no default.
+is_u128_domain : Import.Domain -> Bool
+is_u128_domain = |d| {
+	checked = |c| squeezed(c.text).replace_each("::numeric", "").replace_each("'", "") == "value>=0andvalue<=${u128_max}"
+	d.name == "u128" and d.current and d.base == "numeric(39,0)" and !d.not_null and d.default == "" and d.checks.len() == 1 and d.checks.all(checked)
+}
+
 ## The Roc type of a column: a native type of `types`, a built-in type, or a
 ## list of one of them.
 column_type : Import.Column, List({ sql : Str, roc : Str, tags : Bool }), (Str -> Import.Mapped) -> Import.Mapped
@@ -646,13 +710,13 @@ column_type = |c, types, scalar| {
 	one =
 		if c.kind == "e" or c.kind == "d" {
 			match types.find_first(|t| t.sql == c.base) {
-				Ok(t) => { roc: t.roc, numeric: "", note: "" }
-				Err(_) => { roc: "Str", numeric: "", note: "the type ${c.base} is not written (see above, or its schema was not read: `--schema`); written `Str`" }
+				Ok(t) => { roc: t.roc, numeric: "", varchar: "", note: "" }
+				Err(_) => { roc: "Str", numeric: "", varchar: "", note: "the type ${c.base} is not written (see above, or its schema was not read: `--schema`); written `Str`" }
 			}
 		} else if c.kind == "b" {
 			scalar(c.ty.drop_suffix("[]"))
 		} else {
-			{ roc: "Str", numeric: "", note: "${c.ty} has no Roc type in the package; written `Str`" }
+			{ roc: "Str", numeric: "", varchar: "", note: "${c.ty} has no Roc type in the package; written `Str`" }
 		}
 	if array {
 		note =
@@ -662,11 +726,13 @@ column_type = |c, types, scalar| {
 				"${c.ty} is written `List(I64)`, whose column is BIGINT[]: a list of a narrower integer has no column type"
 			} else if one.numeric != "" {
 				"${c.ty} is written `List(Sql.Numeric)`, whose column is NUMERIC[]"
+			} else if one.varchar != "" {
+				"${c.ty} is written `List(Str)`, whose column is TEXT[]"
 			} else {
 				""
 			}
 		item = if (one.roc == "I32" or one.roc == "I16") "I64" else one.roc
-		{ roc: "List(${item})", numeric: "", note }
+		{ roc: "List(${item})", numeric: "", varchar: "", note }
 	} else {
 		one
 	}
@@ -735,10 +801,27 @@ package_type = |profile, t, c, m| {
 					"I16"
 				} else if range("-2147483648", "2147483647") and wide {
 					"I32"
+				} else if m.roc == "Sql.Numeric" and m.numeric == "39, 0" and profile.dialect_module == "Mysql" and range("0", u128_max) {
+					# `Mysql.u128`: a `DECIMAL(39, 0)` with its check (27 R544).
+					"U128"
+				} else if m.roc == "List(U8)" and profile.dialect_module == "Sqlite" and text == "length${col}=16" {
+					# `Sqlite.u128`: a `BLOB` of 16 bytes.
+					"U128"
 				} else {
 					""
 				}
-			if (roc == "") (m, "") else ({ ..m, roc }, k.name)
+			# A text column with the check `length(c) <= n` (`varchar`, SQLite and DuckDB).
+			limit = text.drop_prefix("length${col}<=")
+			is_varchar = m.roc == "Str" and text.starts_with("length${col}<=") and limit != "" and limit.to_utf8().all(|b| b >= '0' and b <= '9')
+			if roc == "U128" {
+				({ ..m, roc, numeric: "" }, k.name)
+			} else if roc != "" {
+				({ ..m, roc }, k.name)
+			} else if is_varchar {
+				({ ..m, varchar: limit }, k.name)
+			} else {
+				(m, "")
+			}
 		}
 	}
 }
@@ -1154,3 +1237,22 @@ expect squeezed("CHECK ([u8]>=(0) AND [u8]<=(255))") == "u8>=0andu8<=255"
 expect squeezed("CHECK (\"b\" IN (0, 1))") == "bin0,1"
 expect Import.literal("((N'Silver') collate Latin1_General_100_BIN2)") == "'Silver'"
 expect Import.literal("((-1))") == "-1" and Import.literal("-(1)") == "-1"
+
+# A type's statement is safe to run twice (27 F-27.16).
+expect rerunnable(DoBlock, "CREATE TYPE mood AS ENUM ('a')") == "DO $$ BEGIN CREATE TYPE mood AS ENUM ('a'); EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+expect rerunnable(IfNotExists, "CREATE TYPE mood AS ENUM ('a')") == "CREATE TYPE IF NOT EXISTS mood AS ENUM ('a')"
+
+# The length of `varchar(n)` and the like: digits only.
+expect Import.length_of("varchar(40)", ["varchar"]) == "40"
+expect Import.length_of("VARCHAR(40)", ["varchar"]) == "40"
+expect Import.length_of("character varying(8)", ["varchar", "character varying"]) == "8"
+expect Import.length_of("varchar(max)", ["varchar"]) == ""
+expect Import.length_of("varchar", ["varchar"]) == ""
+expect Import.length_of("nvarchar(4)", ["varchar"]) == ""
+
+# The domain that `Postgres.u128` makes, as `pg_get_constraintdef` writes it.
+expect {
+	d = { schema: "public", name: "u128", current: Bool.True, shown: "u128", base: "numeric(39,0)", base_kind: "b", not_null: Bool.False, default: "", checks: [{ name: "u128_check", text: "CHECK (((VALUE >= (0)::numeric) AND (VALUE <= '340282366920938463463374607431768211455'::numeric)))" }] }
+	other = { ..d, checks: [{ name: "u128_check", text: "CHECK (((VALUE >= (0)::numeric) AND (VALUE <= '999'::numeric)))" }] }
+	is_u128_domain(d) and !is_u128_domain(other) and !is_u128_domain({ ..d, name: "wide" }) and !is_u128_domain({ ..d, base: "numeric(38,0)" })
+}

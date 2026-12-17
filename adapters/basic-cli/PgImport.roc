@@ -21,6 +21,8 @@ PgImport :: [].{
 		rename_index: " (ALTER INDEX .. RENAME TO)",
 		package_checks: Bool.False,
 		one_integer: Bool.False,
+		u128_plugin: |ty| if (ty == "uint16") "Postgres.uint128" else "Postgres.u128",
+		rerun: DoBlock,
 	}
 
 	## The catalog requests for the session's schema (`current_schema()`)
@@ -88,8 +90,8 @@ PgImport :: [].{
 ## The Roc type of a built-in type, as `format_type` writes it.
 scalar : Str -> Import.Mapped
 scalar = |ty| {
-	ok = |r| { roc: r, numeric: "", note: "" }
-	as_str = |why| { roc: "Str", numeric: "", note: why }
+	ok = |r| { roc: r, numeric: "", varchar: "", note: "" }
+	as_str = |why| { roc: "Str", numeric: "", varchar: "", note: why }
 	match ty {
 		"bigint" => ok("I64")
 		"integer" => ok("I32")
@@ -106,12 +108,15 @@ scalar = |ty| {
 		"uuid" => ok("Sql.Uuid")
 		"numeric" => ok("Sql.Numeric")
 		"numeric(39,18)" => ok("Dec")
+		"uint16" => ok("U128")
 		_ =>
 			if ty.starts_with("numeric(") {
 				match ty.drop_prefix("numeric(").drop_suffix(")").split_on(",") {
-					[p, s] => { roc: "Sql.Numeric", numeric: "${p}, ${s}", note: "" }
+					[p, s] => { roc: "Sql.Numeric", numeric: "${p}, ${s}", varchar: "", note: "" }
 					_ => as_str("${ty} has no Roc type in the package; written `Str`")
 				}
+			} else if Import.length_of(ty, ["character varying"]) != "" {
+				{ roc: "Str", numeric: "", varchar: Import.length_of(ty, ["character varying"]), note: "" }
 			} else if ty.starts_with("character varying") or ty.starts_with("character") {
 				as_str("${ty} is written `Str`, whose column is TEXT")
 			} else if ty == "jsonb" or ty == "json" {
@@ -127,8 +132,11 @@ scalar = |ty| {
 plain_words : Str -> Bool
 plain_words = |text| [" DESC", " NULLS ", " COLLATE ", "_ops", " INCLUDE "].any(|w| text.contains(w))
 
-expect scalar("numeric(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", note: "" }
-expect scalar("character varying(40)").note == "character varying(40) is written `Str`, whose column is TEXT"
+expect scalar("numeric(30,2)") == { roc: "Sql.Numeric", numeric: "30, 2", varchar: "", note: "" }
+expect scalar("character varying(40)") == { roc: "Str", numeric: "", varchar: "40", note: "" }
+expect scalar("character varying").note == "character varying is written `Str`, whose column is TEXT"
+expect scalar("character(8)").note == "character(8) is written `Str`, whose column is TEXT"
+expect scalar("uint16").roc == "U128"
 expect PgImport.requests(["app"]).map_ok(|r| r.len()) == Ok(6)
 expect PgImport.requests(["App"]).is_err()
 
@@ -169,4 +177,29 @@ expect {
 	cat = { tables: [test_table("devices", [test_column("id", "uuid", Bool.False, "gen_random_uuid()"), test_column("label", "text", Bool.False, "")])], enums: [], domains: [] }
 	out = Import.module_text_with(PgImport.profile, "Schema", [], cat, { typed_keys: Bool.False })
 	out.text.contains("devices.define().primary_key(|r| r.id).default_uuid(|r| r.id).insert_type(devices_new).done(),") and out.text.contains("NewDevices : { id ?: Sql.Uuid, label : Str }")
+}
+
+# The domain of `Postgres.u128` is a `U128` with the plugin in the config and no
+# domain of its own; `uint16` is `Postgres.uint128`; `varchar(n)` is `varchar`;
+# the statements of an enum and a domain are safe to run twice.
+expect {
+	check = "CHECK (((VALUE >= (0)::numeric) AND (VALUE <= '340282366920938463463374607431768211455'::numeric)))"
+	cat = {
+		tables: [
+			test_table("wallets", [test_column("id", "bigint", Bool.True, ""), { ..test_column("balance", "u128", Bool.False, ""), kind: "d", base: "u128" }, test_column("tag", "character varying(12)", Bool.False, "")]),
+			test_table("big", [test_column("id", "bigint", Bool.True, ""), test_column("n", "uint16", Bool.False, "")]),
+		],
+		enums: [{ schema: "public", name: "mood", current: Bool.True, shown: "mood", labels: ["Calm"] }],
+		domains: [{ schema: "public", name: "u128", current: Bool.True, shown: "u128", base: "numeric(39,0)", base_kind: "b", not_null: Bool.False, default: "", checks: [{ name: "u128_check", text: check }] }],
+	}
+	out = Import.module_text(PgImport.profile, "Schema", [], cat)
+	wanted = [
+		"Db : Sql.Db(SchemaDialect, Postgres.Caps({ native_types : {}, u128 : {}, uint128 : {} }))",
+		"Postgres.u128, Postgres.uint128])",
+		"wallets.define().identity(|r| r.id).varchar(|r| r.tag, 12).done(),",
+		"balance : U128",
+		"n : U128",
+		"\"DO \\$\\$ BEGIN CREATE TYPE mood AS ENUM ('Calm'); EXCEPTION WHEN duplicate_object THEN NULL; END \\$\\$\"",
+	]
+	wanted.all(|line| out.text.contains(line)) and !out.text.contains("CREATE DOMAIN") and out.unwritten.is_empty()
 }
