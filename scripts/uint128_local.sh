@@ -2,7 +2,7 @@
 # The engine case of `Postgres.uint128` (27 R544, tests/e2e/uint128.roc) on a
 # local container of the image that UINT128_IMAGE names: a PostgreSQL 15 image
 # with the extension pg-uint128 installed (`CREATE EXTENSION uint128` must
-# work in it). The image must already be on this machine (this script pulls
+# work in it), such as the one scripts/uint128.Dockerfile builds. The image must already be on this machine (this script pulls
 # nothing). Without UINT128_IMAGE the case is skipped, exit 0. The
 # container publishes one port on 127.0.0.1, has 1 GB of memory and a time
 # limit, and is stopped at the end.
