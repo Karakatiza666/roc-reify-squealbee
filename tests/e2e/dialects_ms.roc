@@ -30,7 +30,10 @@ main! = |args| {
 	conn : Sql.Conn(Mssql.Db({}))
 	conn = Sql.connect!(DialectsCommon.pipe_driver(0, line!)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
 	common = DialectsCommon.common!(conn, "CREATE TABLE dl (a BIGINT PRIMARY KEY, b NVARCHAR(20) NOT NULL)", Refused, SecondMs.scripts, SecondMs.select_one)
-	finish!(common.concat(DialectsCommon.own("mssql", SecondMs.checks!(conn))))
+	# The `U128` checks: a second connection of the same engine, with the plugin `u128`.
+	wide : Sql.Conn(SecondMs.U128Db)
+	wide = Sql.connect!(DialectsCommon.pipe_driver(0, line!)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
+	finish!(common.concat(DialectsCommon.own("mssql", SecondMs.checks!(conn))).concat(DialectsCommon.own("mssql u128", SecondMs.u128!(wide))))
 }
 
 ## Prints the report on stderr; an error when a check failed.

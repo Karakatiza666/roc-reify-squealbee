@@ -28,7 +28,59 @@ The column type of each Roc type, for each dialect. Where a SQL type holds more 
 
 On MySQL and SQL Server a text column has a binary collation (`utf8mb4_0900_bin`, `Latin1_General_100_BIN2`), so `'a' = 'A'` is false there, as in Roc. On SQLite and DuckDB text compares by its bytes. On PostgreSQL a text column takes the database's collation: `=` is exact, but `<` and `ORDER BY` follow the collation's locale, so text sorts as in Roc only in a database made with the `C` locale (`initdb --locale=C`, or `CREATE DATABASE .. LOCALE 'C' TEMPLATE template0`). See [PostgreSQL](postgres.md#text-order-follows-the-databases-collation).
 
-Refused on every dialect: `U64`, `I128`, `U128`, records, tuples, unions with payloads, nested nullables, and lists of the other types (a list of `I8` to `U32` or of a tag union: its items' range or names would not be checked). The message names the type to use.
+Refused on every dialect: `U64`, `I128`, records, tuples, unions with payloads, nested nullables, and lists of the other types (a list of `I8` to `U32` or of a tag union: its items' range or names would not be checked). The message names the type to use. `U128` is refused too, unless the config has a plugin for it ([128-bit unsigned integers](#128-bit-unsigned-integers)).
+
+## 128-bit unsigned integers
+
+No dialect has a 128-bit unsigned column that works the same everywhere, so `U128` needs a plugin in the config, one constant for each dialect. Each stores the exact value (never a rounded one), and compares in the number's order, so `<`, `ORDER BY`, `MIN`, `MAX` and a key are right.
+
+| Plugin | Column | What keeps it to 0 up to 2^128 - 1 | Setup statement |
+| --- | --- | --- | --- |
+| `Postgres.u128` | `u128`, a domain over `NUMERIC(39)` | The domain's `CHECK (VALUE >= 0 AND VALUE <= 340282366920938463463374607431768211455)` | A `DO` block that makes the domain and ignores `duplicate_object`: safe to run twice |
+| `Postgres.uint128` | `uint16`, the type of the extension [pg-uint128](https://github.com/pg-uint/pg-uint128) (its number is the width in bytes) | The type | `CREATE EXTENSION IF NOT EXISTS uint128` |
+| `Mysql.u128` | `DECIMAL(39, 0)` | A `CHECK` of the exact range | None |
+| `Duckdb.u128` | `UHUGEINT` | The type | None |
+| `Sqlite.u128` | `BLOB`, 16 bytes with the most significant first | A `CHECK (length(..) = 16)` | None |
+| `Mssql.u128` | `BINARY(16)`, 16 bytes with the most significant first | The type | None |
+
+The plugin's capability is `u128` (`uint128` for the extension): `Postgres.Caps({ u128 : {} })`. The setup statement is in the snapshot as a `-- setup:` line, in the first migration that has the plugin, and in `Sql.create` ([Plugins](plugins.md#setup-statements)).
+
+<!-- snippet: guide/snippets/u128.roc#config -->
+```roc
+App :: {}.{
+	sql_config : {} -> Sql.Config
+	sql_config = |{}| Postgres.config([Postgres.u128])
+}
+
+Pg : Sql.Db(App, Postgres.Caps({ u128 : {} }))
+
+```
+
+<!-- snippet: guide/snippets/u128.roc#table -->
+```roc
+Wallet : { id : I64, balance : U128 }
+
+wallets : Sql.Table(Pg, Wallet)
+wallets = Sql.table("wallets")
+
+wallets_def : Sql.Defined(Pg)
+wallets_def = wallets.define().identity(|w| w.id).done()
+
+# A captured value binds as its decimal text, `$1::u128`.
+rich : U128 -> Sql.Prepared(Pg, List(I64))
+rich = |min| Sql.from(wallets).filter(|w| w.balance >= min).select(|w| w.id).ready()
+
+```
+
+What a query may do with a `U128`:
+
+| Use | Result |
+| --- | --- |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` against a column, a captured value or a number in the lambda | Yes. A number is written as the column holds it (on SQLite and SQL Server as its 16 bytes). The number must be at most 2^127 - 1: for a larger one, capture the value. An operand that may be absent is refused for `<`, as for any type |
+| `ORDER BY`, `GROUP BY`, `MIN`, `MAX`, a key | Yes |
+| `+`, `-`, `*`, `/`, `//`, `%` | Refused, naming the operator: a result can pass 2^128 - 1, which SQL accepts or refuses only when it is written. Compare in the query, calculate in Roc after the read |
+
+A value outside the range cannot be written from Roc, since the type has none. A value written by hand is refused by the database where the column has a check or a range of its own (PostgreSQL, MySQL, DuckDB, SQLite for a length other than 16); SQL Server's `BINARY(16)` pads a shorter value with zeros and has no check. `Postgres.uint128` needs the extension on the server (the `CREATE EXTENSION` of the setup statement needs a role that may create it), and it is a different type from `Postgres.u128`: use one of the two in a config, not both.
 
 ## Keys
 

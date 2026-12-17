@@ -154,6 +154,8 @@ roc_capped check tests/e2e/serve_pg.roc
 roc_capped check tests/e2e/race.roc
 roc_capped check tests/e2e/uniques.roc
 roc_capped check tests/e2e/numeric.roc
+roc_capped check tests/e2e/u128.roc
+roc_capped check tests/e2e/uint128.roc
 roc_capped check tests/e2e/arrays.roc
 roc_capped check tests/e2e/rows.roc
 roc_capped check tests/e2e/nested.roc

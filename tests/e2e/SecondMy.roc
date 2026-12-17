@@ -75,6 +75,20 @@ SecondMy :: [].{
 	## The failures of the engine's own checks.
 	checks! : Sql.Conn(SecondMy.Db) => List(Str)
 	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(enums!(conn)).concat(scripts!(conn)).concat(reply_check!(conn))
+
+	## The database type of the `U128` checks (`SecondMy.u128!`): the same engine
+	## with the plugin `Mysql.u128`.
+	U128App :: {}.{
+		sql_config : {} -> Sql.Config
+		sql_config = |{}| Mysql.config([Mysql.u128])
+	}
+
+	U128Db : Sql.Db(SecondMy.U128App, Mysql.Caps({ u128 : {} }))
+
+	## The failures of the `U128` checks, on a connection of the same engine
+	## with the plugin (tests/e2e/dialects_*.roc connect with it).
+	u128! : Sql.Conn(SecondMy.U128Db) => List(Str)
+	u128! = |conn| u128_cases!(conn)
 }
 
 My : SecondMy.Db
@@ -434,4 +448,83 @@ varchars! = |conn| {
 		.concat(check("varchar: a code one character too long is refused", too_long.is_err(), Bool.True))
 		.concat(check("varchar: a note one character too long is refused", too_long_note.is_err(), Bool.True))
 		.concat(check("varchar: verify! is clean", drift, Ok([])))
+}
+
+# ------------------------------------------------------------ U128 (27 R544)
+
+Wide : SecondMy.U128Db
+
+U128Coin : { id : I64, amount : U128, spare : Try(U128, [Null]) }
+
+u128_coins : Sql.Table(Wide, U128Coin)
+u128_coins = Sql.table("u128_coins")
+
+u128_coins_def : Sql.Defined(Wide)
+u128_coins_def = u128_coins.define().identity(|c| c.id).done()
+
+u128_coins_new = u128_coins.without(|{ id: _, ..r }| r)
+
+u128_add : U128, Try(U128, [Null]) -> Sql.Prepared(Wide, Sql.Written)
+u128_add = |amount, spare| u128_coins_new.insert({ amount, spare }).ready()
+
+u128_amounts : Sql.Prepared(Wide, List(U128))
+u128_amounts = Sql.from(u128_coins).order_by(|c| c.amount, Asc).select(|c| c.amount).ready()
+
+## The ids with `amount >= min`, the smallest amount first.
+u128_at_least : U128 -> Sql.Prepared(Wide, List(I64))
+u128_at_least = |min| Sql.from(u128_coins).filter(|c| c.amount >= min).order_by(|c| c.amount, Asc).select(|c| c.id).ready()
+
+u128_at_most : U128 -> Sql.Prepared(Wide, List(I64))
+u128_at_most = |max| Sql.from(u128_coins).filter(|c| c.amount <= max).order_by(|c| c.amount, Asc).select(|c| c.id).ready()
+
+u128_below : U128 -> Sql.Prepared(Wide, List(I64))
+u128_below = |max| Sql.from(u128_coins).filter(|c| c.amount < max).order_by(|c| c.amount, Asc).select(|c| c.id).ready()
+
+u128_exactly : U128 -> Sql.Prepared(Wide, List(I64))
+u128_exactly = |v| Sql.from(u128_coins).filter(|c| c.amount == v).select(|c| c.id).ready()
+
+## A number in the lambda: `1` is written as the column's type holds it.
+u128_over_one : Sql.Prepared(Wide, List(I64))
+u128_over_one = Sql.from(u128_coins).filter(|c| c.amount > 1).order_by(|c| c.amount, Asc).select(|c| c.id).ready()
+
+u128_with_spare : U128 -> Sql.Prepared(Wide, List(I64))
+u128_with_spare = |v| Sql.from(u128_coins).filter(|c| c.spare == Ok(v)).select(|c| c.id).ready()
+
+## A statement of text.
+raw! : Sql.Conn(Wide), Str => Try({}, [Db(Sql.Error)])
+raw! = |conn, text| {
+	p : Sql.Prepared(Wide, Sql.Written)
+	p = Sql.Unchecked.execute(Sql.Unchecked.pieces([Text(text)]))
+	conn.run!(p).map_ok(|_| {})
+}
+
+## `U128` on the live engine: 0, 1, 2^64 and 2^128 - 1 round trip and sort as
+## numbers; `==`, `<`, `<=` and `>=` (a captured value, and a number in the
+## lambda) pick the rows; the column refuses what it holds no `U128` of;
+## `verify!` reads the column back equal to the definition.
+u128_cases! : Sql.Conn(Wide) => List(Str)
+u128_cases! = |conn| {
+	made = conn.run!(Sql.create([u128_coins_def])).map_ok(|_| {}).map_err(Str.inspect)
+	wrote = [
+		conn.run!(u128_add(340282366920938463463374607431768211455, Err(Null))),
+		conn.run!(u128_add(0, Err(Null))),
+		conn.run!(u128_add(18446744073709551616, Ok(5))),
+		conn.run!(u128_add(1, Err(Null))),
+	]
+		.map(|w| w.map_ok(|_| {}).map_err(Str.inspect))
+	refused0 = raw!(conn, "INSERT INTO u128_coins (amount) VALUES (-1)")
+	refused1 = raw!(conn, "INSERT INTO u128_coins (amount) VALUES (340282366920938463463374607431768211456)")
+	drift = conn.verify!([u128_coins_def]).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+	check("u128: Sql.create", made, Ok({}))
+		.concat(check("u128: four rows written", wrote, List.repeat(Ok({}), 4)))
+		.concat(check("u128: 0, 1, 2^64 and 2^128 - 1 read back in numeric order", conn.run!(u128_amounts).map_err(Str.inspect), Ok([0, 1, 18446744073709551616, 340282366920938463463374607431768211455])))
+		.concat(check("u128: >= a captured 2^64", conn.run!(u128_at_least(18446744073709551616)).map_err(Str.inspect), Ok([3, 1])))
+		.concat(check("u128: <= a captured 1", conn.run!(u128_at_most(1)).map_err(Str.inspect), Ok([2, 4])))
+		.concat(check("u128: < a captured 2^128 - 1", conn.run!(u128_below(340282366920938463463374607431768211455)).map_err(Str.inspect), Ok([2, 4, 3])))
+		.concat(check("u128: == a captured 2^128 - 1", conn.run!(u128_exactly(340282366920938463463374607431768211455)).map_err(Str.inspect), Ok([1])))
+		.concat(check("u128: > a number in the lambda", conn.run!(u128_over_one).map_err(Str.inspect), Ok([3, 1])))
+		.concat(check("u128: a nullable column compared with a captured value", conn.run!(u128_with_spare(5)).map_err(Str.inspect), Ok([3])))
+		.concat(check("u128: the column refuses a negative value", refused0.is_err(), Bool.True))
+		.concat(check("u128: the column refuses 2^128", refused1.is_err(), Bool.True))
+		.concat(check("u128: verify! is clean", drift, Ok([])))
 }

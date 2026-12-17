@@ -175,7 +175,7 @@ Schema :: {}.{
 			U32 => ranged(BigInt, 0, 4294967295)
 			I64 => plain(BigInt)
 			U64 => by_name("a U64 has no column type: it does not fit a signed 64-bit integer; use I64")
-			I128 | U128 => by_name("a ${ty.name()} has no column type: it does not fit 64 bits; use I64")
+			I128 | U128 => by_name("a ${ty.name()} has no column type: it does not fit 64 bits; use I64, or for a U128 add the plugin `u128` of your dialect (`Postgres.u128`, `Mysql.u128`, `Duckdb.u128`, `Sqlite.u128`, `Mssql.u128`)")
 			F32 => plain(Real)
 			F64 => plain(Double)
 			Dec => plain(Numeric({ precision: 39, scale: 18 }))
