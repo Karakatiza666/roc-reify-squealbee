@@ -60,13 +60,23 @@ Bind :: {}.{
 		Tag("Ok", [inner]) => Bind.param(inner, ty, lists)
 		Tag("Err", _) => Ok(Null)
 		Wrap(inner) => Bind.param(inner, ty, lists)
+		# An integer in a slot of a plugin's 128-bit type (27 R543): 16 bytes,
+		# big-endian, in a binary slot (they sort as the numbers do), else its
+		# digits, which the placeholder's cast reads (`$1::u128`).
 		Int(n) =>
-			if n < -9223372036854775808 or n > 9223372036854775807 {
-				Err("the value ${n.to_str()} does not fit a signed 64-bit integer, the largest the engines store")
-			} else {
-				Ok(Int(n.to_i64_wrap()))
+			match ty {
+				_ if takes_bytes(ty) and n >= 0 => Ok(Bytes(put_bits([], n.to_u128_wrap(), 16)))
+				_ if takes_bytes(ty) => Err("the value ${n.to_str()} is negative, and a 128-bit unsigned column holds only 0 or more")
+				_ if n >= -9223372036854775808 and n <= 9223372036854775807 => Ok(Int(n.to_i64_wrap()))
+				Named(_) | Numeric(_) => Ok(Text(n.to_str()))
+				_ => Err("the value ${n.to_str()} does not fit a signed 64-bit integer, the largest the engines store")
 			}
-		U128(n) => Err("the value ${n.to_str()} does not fit a signed 64-bit integer, the largest the engines store")
+		U128(n) =>
+			match ty {
+				_ if takes_bytes(ty) => Ok(Bytes(put_bits([], n, 16)))
+				SmallInt | Integer | BigInt => Err("the value ${n.to_str()} does not fit a signed 64-bit integer, the largest the engines store")
+				_ => Ok(Text(n.to_str()))
+			}
 		Frac(f) =>
 			if f.is_nan() or f.is_infinite() {
 				Err("the float ${f.to_str()} has no SQL value (SQLite stores NaN as NULL)")
@@ -227,6 +237,18 @@ Bind :: {}.{
 		Ok(i) => Ok(Int(i))
 		Err(_) => Err("the limit ${n.to_str()} is above the largest the engines accept, ${I64.highest.to_str()}")
 	}
+}
+
+## Whether a slot of the SQL type `ty` takes bytes: `Bytes`, or a plugin's
+## binary type by its name (`BINARY(16)`, `VARBINARY(16)`, `BLOB`, `BYTEA`).
+takes_bytes : Ast.SqlType -> Bool
+takes_bytes = |ty| match ty {
+	Bytes => Bool.True
+	Named(name) => {
+		lower = name.with_ascii_lowercased()
+		lower.starts_with("binary") or lower.starts_with("varbinary") or lower == "blob" or lower == "bytea"
+	}
+	_ => Bool.False
 }
 
 bad_bytes : Str
@@ -483,6 +505,24 @@ expect Bind.param(Wrap(Int(3)), BigInt, JsonArray) == Ok(Int(3))
 expect Bind.param(List([Int(1), Int(255)]), Bytes, JsonArray) == Ok(Bytes([1, 255]))
 expect Bind.param(Frac(1.5), Double, JsonArray) == Ok(Real(1.5))
 expect Bind.param(Tag("Admin", []), Text, JsonArray) == Ok(Text("Admin"))
+
+# A 128-bit value in a slot of a plugin's type (27 R543): 16 bytes big-endian
+# in a bytes slot, its digits in a typed or exact slot, refused in an integer slot.
+u128_max : U128
+u128_max = 340282366920938463463374607431768211455
+
+expect Bind.param(U128(u128_max), Named("u128"), JsonArray) == Ok(Text("340282366920938463463374607431768211455"))
+expect Bind.param(U128(0), Numeric({ precision: 39, scale: 0 }), JsonArray) == Ok(Text("0"))
+expect Bind.param(U128(258), Bytes, JsonArray) == Ok(Bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]))
+expect Bind.param(U128(u128_max), Bytes, JsonArray) == Ok(Bytes(List.repeat(255, 16)))
+expect Bind.param(U128(5), BigInt, JsonArray) == Err("the value 5 does not fit a signed 64-bit integer, the largest the engines store")
+expect Bind.param(Int(5), Bytes, JsonArray) == Ok(Bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5]))
+expect Bind.param(Int(-1), Bytes, JsonArray) == Err("the value -1 is negative, and a 128-bit unsigned column holds only 0 or more")
+expect Bind.param(Int(18446744073709551615), Named("UHUGEINT"), JsonArray) == Ok(Text("18446744073709551615"))
+expect Bind.param(Int(5), Named("u128"), JsonArray) == Ok(Int(5))
+expect Bind.param(Tag("Ok", [U128(7)]), Named("u128"), JsonArray) == Ok(Text("7"))
+expect Bind.param(U128(1), Named("BINARY(16)"), JsonArray) == Ok(Bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
+expect Bind.param(Int(1), Named("blob"), JsonArray) == Ok(Bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
 
 # A list parameter: a JSON array on SQLite, an array literal on PostgreSQL.
 expect Bind.param(List([Int(1), Int(2)]), ArrayOf(BigInt), JsonArray) == Ok(Text("[1,2]"))

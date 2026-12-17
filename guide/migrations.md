@@ -44,7 +44,7 @@ main! = |args| MigrateCli.main!(
 | `plan NAME` (`--drop`, `--rename t.from=to`, `--rename-table old=new`) | Writes `<folder>/migrations/NAME.sql` and the new `<folder>/schema.sql`, then writes `Migrations.roc` again with the file in it. A `NAME` that does not start with a digit gets the next number: `plan add_tags` after `0001_init` writes `0002_add_tags.sql` |
 | `check` | Exits 1 when the schema has a change that no file has, or when `Migrations.roc` does not list the folder's files |
 | `files` | Writes `Migrations.roc` again from the folder's files, after you remove or rename one by hand |
-| `squash NAME` | One file in the place of all of them: planned from an empty database, its header names the files it replaces, and they are removed. A database that applied all of them records it and does not run it; an empty database runs it. It refuses while the snapshot is not the schema, or while a `KeepData` file kept a table or a column (plan a `--drop` file first). Statements written by hand in the old files (a plugin's setup, an edit) are not in it: copy them over before you commit |
+| `squash NAME` | One file in the place of all of them: planned from an empty database, its header names the files it replaces, and they are removed. A database that applied all of them records it and does not run it; an empty database runs it. It refuses while the snapshot is not the schema, or while a `KeepData` file kept a table or a column (plan a `--drop` file first). Statements written by hand in the old files (an edit, a `no-transaction` section) are not in it: copy them over before you commit |
 | `up ARGS..` | `connect!(ARGS)`, then the files the database does not have, then `verify!`: what a `KeepData` file kept and what `verify!` cannot compare are printed, other drift exits 1 |
 | `verify ARGS..` | The same, without applying a file |
 | `import NAME ARGS..` (`--schema S`, repeatable; not on SQLite) | Reads the catalog of the session's schema and of each `S`, and writes the Roc module `NAME` (such as `db/Schema.roc`), on every dialect ([below](#start-from-an-existing-database)) |
@@ -61,7 +61,7 @@ A database made by hand, or by another tool, can come under the package's migrat
 | Import | `roc tools/migrate.roc -- import db/Schema.roc --schema app ARGS..` | Reads the catalog of the session's schema (PostgreSQL and DuckDB `current_schema()`, MySQL `DATABASE()`, SQL Server `SCHEMA_NAME()`; SQLite: the database, and `--schema` is refused) and of `app`, and writes `db/Schema.roc`: per table a row type, `Sql.table` or `Sql.table_in`, and a `define()` chain (`identity`, `primary_key`, `unique`, `unique_index`, `references` with its action, `index` of columns, `numeric` ([types](types.md#exact-decimals-of-any-size)), `default` of a literal); for a table with a column that the database fills other than an identity `id` (a default the module writes, an identity with another name), an insert type (`?:` for such a column and for a nullable one), its target `x_new = x.into()` and `.insert_type(x_new)` in the chain ([writes](writes.md#keys-and-columns-that-the-database-makes)); per enum a tag union (labels that are tag names) or an opaque `Str`; per domain over a type of the package a wrapper type; `Postgres.native_types` with the `CREATE TYPE` and `CREATE DOMAIN` statements, or MySQL's `Mysql.enum_type` ([types](types.md#native-enum-and-domain-columns)); and `schema` |
 | Read the list | The top of the module, and the tool's output | Each line is something it did not write as it is in the database (the table below) |
 | Make them agree | Edit the module, or the database | Rename the keys and indexes to the package's names, add a `check`, or change the column; until then `verify!` reports them |
-| Plan | `plan init`, then write the `native_types` setup statements at the top of the file | The first file, `0001_init.sql`, from an empty snapshot. The setup statements are not in a plan; an empty database needs them before its tables. Edit the file before `adopt`: the history keeps its checksum, and a later change is `Changed` |
+| Plan | `plan init` | The first file, `0001_init.sql`, from an empty snapshot: the `native_types` setup statements in its first section, then the tables. The import writes each `CREATE TYPE` and `CREATE DOMAIN` as the catalog gives it: make each one safe to run twice ([below](#plugin-setup-statements)) in `db/Schema.roc` before the plan. Edit the file before `adopt`: the history keeps its checksum, and a later change is `Changed` |
 | Adopt | `adopt 0001_init ARGS..` | `verify!` first: with drift it prints it and records nothing (`--accept-drift` records anyway); then `conn.adopt!` writes the history row of `0001_init` and runs none of its statements |
 | Deploy | As before | `migrate!` skips `0001_init` on that database, and runs it on an empty one |
 
@@ -194,6 +194,7 @@ The plan writes `CREATE INDEX` in the last section of a file, in a transaction. 
 ```sql
 -- reify-sql migration 0001_init dialect postgres from e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 CREATE EXTENSION IF NOT EXISTS vector;
+-- reify: commit
 CREATE TABLE "users" ("id" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL, "deleted_at" TIMESTAMP, "name" TEXT NOT NULL, PRIMARY KEY ("id"));
 CREATE TABLE "posts" ("id" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL, "author" BIGINT NOT NULL, "deleted_at" TIMESTAMP, "title" TEXT NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "posts_author_fkey" FOREIGN KEY ("author") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE NO ACTION);
 -- reify: commit
@@ -208,11 +209,20 @@ Rules for a `no-transaction` section:
 - On PostgreSQL, the runner holds an advisory lock around the section, so two runners do not run it at once.
 - On SQLite, two runners can both run the section. Write it so that this is safe.
 
-The first lines of this file also hold the plugins' setup statements: see the next section.
+The first section of this file is the plugin's setup statement: see the next section.
 
 ## Plugin setup statements
 
-A plugin's setup statements (`CREATE EXTENSION`, FTS5's `CREATE VIRTUAL TABLE`) are not in the snapshot or the plan. `Sql.setup({})` renders them. Write the same statements by hand at the top of the first migration file, or of the file that adds the plugin (the file above has `CREATE EXTENSION IF NOT EXISTS vector`).
+A plugin's setup statements (`CREATE EXTENSION IF NOT EXISTS vector`, FTS5's `CREATE VIRTUAL TABLE IF NOT EXISTS`, the types of `native_types`) are in the snapshot, before the tables, one line each:
+
+```
+-- setup: CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE "users" (..);
+```
+
+A plan writes each setup statement that the snapshot does not have in the first section of the file, as it is, before any table (the file above). A setup statement that the snapshot has and the schema does not is a `-- reify: edit` line: the plan drops no plugin object, because a column may still use it, so drop it by hand when nothing uses it. `Sql.create` runs the setup statements before the tables, and `Sql.setup({})` gives them alone.
+
+Each setup statement must be safe to run twice: `IF NOT EXISTS`, or on PostgreSQL a `DO` block that ignores `duplicate_object` for a statement with no `IF NOT EXISTS` form (`CREATE TYPE`, `CREATE DOMAIN`). A snapshot of 0.0.5 has no setup lines, so the first plan after the upgrade writes every setup statement again, and the database runs them on objects it already has. `Sql.setup` and then `Sql.create` also run each one twice.
 
 ## What a plan writes
 

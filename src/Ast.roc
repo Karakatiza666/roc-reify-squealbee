@@ -247,6 +247,10 @@ Ast :: {}.{
 		SetSchema({ schema : Str, table : Str, to : Str }),
 		CreateSequence({ name : Str }),
 		DropSequence({ name : Str }),
+
+		## A setup statement, written as it is: a plugin's statement given as
+		## text, or in a plan, a snapshot's `-- setup:` line.
+		Setup({ text : Str }),
 		Ext(Ast.ExtNode),
 	].{
 		is_eq : _

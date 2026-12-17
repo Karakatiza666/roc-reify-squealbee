@@ -69,6 +69,7 @@ Pgvector :: {}.{
 	plugin : Dialect.Plugin
 	plugin = {
 		..Dialect.plugin("pgvector", "pgvector"),
+		dialects: ["postgres"],
 		functions: [
 			{ prim: Code.prim(Pgvector.cosine_distance), name: "Pgvector.cosine_distance", lower: lower("cosine") },
 			{ prim: Code.prim(Pgvector.l2_distance), name: "Pgvector.l2_distance", lower: lower("l2") },

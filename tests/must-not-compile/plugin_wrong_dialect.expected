@@ -1,0 +1,3 @@
+plugin_wrong_dialect.roc:17:1
+compile time crash
+plugin conflict: the plugin u128 is for sqlite; this config is for postgres

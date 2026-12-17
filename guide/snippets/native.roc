@@ -82,12 +82,17 @@ positive_int_type : Code.Proxy(PositiveInt)
 positive_int_type = Code.proxy()
 
 ## The config: each Roc type and the SQL name of its type, and the statements
-## that make the types (`Sql.setup`).
+## that make the types. A setup statement must be safe to run twice:
+## PostgreSQL has no `CREATE TYPE IF NOT EXISTS`, so each one is a `DO` block
+## that ignores `duplicate_object`.
 config : Sql.Config
 config = Postgres.config([
 	Postgres.native_types(
 		[Postgres.native_type(mood_type, "mood", Code.prim(Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(PositiveInt.is_eq))],
-		["CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)"],
+		[
+			"DO $$ BEGIN CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad'); EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+			"DO $$ BEGIN CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0); EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+		],
 	),
 ])
 

@@ -353,7 +353,7 @@ mood_proxy : Code.Proxy(Mood)
 mood_proxy = Code.proxy()
 
 native_config : Sql.Config
-native_config = Duckdb.config([Postgres.native_types([Postgres.native_type(mood_proxy, "mood", Code.prim(Mood.is_eq))], ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')"])])
+native_config = Duckdb.config([Postgres.native_types([Postgres.native_type(mood_proxy, "mood", Code.prim(Mood.is_eq))], ["CREATE TYPE IF NOT EXISTS mood AS ENUM ('Calm', 'Happy')"])])
 
 NativeDuck :: {}.{
 	sql_config : {} -> Sql.Config
@@ -377,6 +377,7 @@ natives! = |outer| {
 		Ok(c) => c
 		Err(e) => return ["native enum: cannot connect: ${Str.inspect(e)}"]
 	}
+	# `Sql.create` runs the setup statement again (27 R543): it is safe to run twice.
 	setup : Sql.Prepared(Native, {})
 	setup = Sql.setup({})
 	made = match conn.run!(setup) {

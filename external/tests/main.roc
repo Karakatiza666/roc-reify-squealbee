@@ -343,15 +343,16 @@ vec_config = Postgres.config([Pgvector.plugin])
 
 Vec : Sql.Db(VecT, Postgres.Caps({ pgvector : {} }))
 
-## SQLite with the pgvector plugin in its config: the plugin's nodes list only
-## PostgreSQL, so rendering one here is refused (`NoForm`).
+## SQLite with the pgvector plugin in its config, its dialects cleared (else
+## the config is a conflict): the plugin's nodes list only PostgreSQL, so
+## rendering one here is refused (`NoForm`).
 VecLiteT :: {}.{
 	sql_config : {} -> Sql.Config
 	sql_config = |{}| vec_lite_config
 }
 
 vec_lite_config : Sql.Config
-vec_lite_config = Sqlite.config([Pgvector.plugin])
+vec_lite_config = Sqlite.config([{ ..Pgvector.plugin, dialects: [] }])
 
 VecLite : Sql.Db(VecLiteT, Sqlite.Caps({ pgvector : {} }))
 
@@ -379,9 +380,9 @@ vec = |p| rep(p, [])
 vec_schema : List(Sql.Defined(Vec))
 vec_schema = [vec_items.define().primary_key(|i| i.id).done()]
 
-## The extension, then the table.
+## The extension, then the table: `Sql.create` runs the setup statement first.
 vec_engine_setup : { pg : List(Str), lite : List(Str) }
-vec_engine_setup = { pg: (vec_setup.to_sql() ?? []).map(|st| st.sql).concat(lines(Sql.schema_text(vec_schema))), lite: [] }
+vec_engine_setup = { pg: (Sql.create(vec_schema).to_sql() ?? []).map(|st| st.sql), lite: [] }
 
 ## Three unit vectors, so each distance to `axis` is exact.
 vec_seed : List(Str)

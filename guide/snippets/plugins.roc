@@ -21,7 +21,7 @@ names = |{}| Sql.from(AppDb.users).select(|u| u.name).ready()
 
 # snippet: setup
 ## `CREATE EXTENSION IF NOT EXISTS vector`: a constant, so it renders while
-## the compiler runs. The snapshot and the migration plan do not have it.
+## the compiler runs. The snapshot and the migration plan have it too.
 setup : Sql.Prepared(AppDb.Pg, {})
 setup = Sql.setup({})
 # snippet end: setup

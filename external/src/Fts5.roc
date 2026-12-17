@@ -28,6 +28,7 @@ Fts5 :: {}.{
 	plugin : List(Dialect.TableShape) -> Dialect.Plugin
 	plugin = |tables| {
 		..Dialect.plugin("fts5", "fts5"),
+		dialects: ["sqlite"],
 		functions: [
 			{ prim: Code.prim(Fts5.matches), name: "Fts5.matches", lower: |l| Ok(Ext({ plugin: "fts5", name: "match", args: l.args, attrs: [] })) },
 			{ prim: Code.prim(Fts5.bm25), name: "Fts5.bm25", lower: |l| Ok(Ext({ plugin: "fts5", name: "bm25", args: l.args, attrs: [] })) },
@@ -55,7 +56,8 @@ call_node = |name| {
 	render: |_, _, args| Ok(Dialect.Pieces.concat([Dialect.Pieces.text("${name}("), Dialect.Pieces.join(args, ", "), Dialect.Pieces.text(")")])),
 }
 
-## `CREATE VIRTUAL TABLE "docs" USING fts5("title", "body")`.
+## `CREATE VIRTUAL TABLE IF NOT EXISTS "docs" USING fts5("title", "body")`: a setup
+## statement is safe to run twice.
 virtual_table : Dialect.Node
 virtual_table = {
 	name: "virtual_table",
@@ -63,6 +65,6 @@ virtual_table = {
 	render: |r, n, _| {
 		table = n.attrs.find_first(|a| a.key == "table").map_ok(|a| a.value) ?? ""
 		columns = n.attrs.keep_if(|a| a.key == "column").map_try(|a| r.ident(a.value))?
-		Ok(Dialect.Pieces.concat([Dialect.Pieces.text("CREATE VIRTUAL TABLE "), r.ident(table)?, Dialect.Pieces.text(" USING fts5("), Dialect.Pieces.join(columns, ", "), Dialect.Pieces.text(")")]))
+		Ok(Dialect.Pieces.concat([Dialect.Pieces.text("CREATE VIRTUAL TABLE IF NOT EXISTS "), r.ident(table)?, Dialect.Pieces.text(" USING fts5("), Dialect.Pieces.join(columns, ", "), Dialect.Pieces.text(")")]))
 	},
 }

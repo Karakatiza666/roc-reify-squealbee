@@ -90,11 +90,16 @@ Dialect :: {}.{
 		classify : Dialect.ServerFailure -> Dialect.ServerError,
 	}
 
-	## An opaque Roc type with a column form: the package's
-	## `Sql.Date`, a dialect's or a plugin's type. It is recognised by its
+	## A Roc type with a column form: the package's `Sql.Date`, a dialect's
+	## or a plugin's opaque type, or a builtin integer that has no column form
+	## of its own (`U64`, `I128`, `U128`). An opaque type is recognised by its
 	## identity (`Code.type_id`); `name` is the type's full name, for messages
-	## and for a description made inside the type's own module.
-	ColumnType : { type : Code.TypeId, name : Str, sql_type : Ast.SqlType }
+	## and for a description made inside the type's own module. A builtin type
+	## is recognised by its name: `name: "U128"`.
+	##
+	## `checks` (optional, default none): the column checks written with each
+	## column of the type, such as a range that the SQL type does not hold.
+	ColumnType : { type : Code.TypeId, name : Str, sql_type : Ast.SqlType, checks ?: List(Ast.ColumnCheck) }
 
 	## Facts about a dialect at run time that are not spelling: transactions
 	## and binding. The renderer reads `default_in_values` and
@@ -551,7 +556,7 @@ Dialect :: {}.{
 	## | `functions` | translator, compile time | translator of each clause, compile time |
 	## | `transforms`, `nodes` | `ready()`, compile time | `ready()` of the `Dynamic`, run time |
 	## | `types` | translator and `define()`, compile time | same |
-	## | `ddl` | `Sql.setup`, compile time | same |
+	## | `ddl` | `define()` (snapshot, plan), `Sql.create`, `Sql.setup`, compile time | same |
 	## | `on_connect` | `Sql.connect!`, run time | same |
 	## | `transform_row` | `run!`, before decoding, run time | same |
 	Plugin : {
@@ -559,6 +564,10 @@ Dialect :: {}.{
 
 		## The capability field the plugin adds to the database type, such as `pgvector`.
 		capability : Str,
+
+		## The dialects the plugin is for, by `Spec.name` (`["postgres"]`), or
+		## `[]` for any. A config of another dialect is a plugin conflict.
+		dialects : List(Str),
 
 		## The functions the translator lowers to AST nodes, by identity.
 		functions : List(Dialect.Function),
@@ -578,8 +587,11 @@ Dialect :: {}.{
 		types : List(Dialect.ColumnType),
 
 		## Statements a database needs before the plugin's tables, such as
-		## `CREATE EXTENSION vector` or FTS5's `CREATE VIRTUAL TABLE` (`Ddl.Ext`).
-		## `Sql.setup` renders them; a migration file holds them by hand.
+		## `CREATE EXTENSION IF NOT EXISTS vector` or FTS5's `CREATE VIRTUAL
+		## TABLE IF NOT EXISTS` (`Ddl.Ext`). Each must be safe to run twice:
+		## the snapshot holds them as `-- setup:` lines, a plan writes the new
+		## ones at the top of a migration, `Sql.create` runs them first, and
+		## `Sql.setup` renders them alone.
 		ddl : List(Ast.Ddl),
 
 		## Statements a connection runs when it opens, after the dialect's,
@@ -624,7 +636,7 @@ Dialect :: {}.{
 	## A plugin that adds only a capability: start from it and set the other fields.
 	## `{ ..Dialect.plugin("tenancy", "tenancy"), extras: [..], transforms: [..] }`
 	plugin : Str, Str -> Dialect.Plugin
-	plugin = |name, capability| { name, capability, functions: [], extras: [], nodes: [], transforms: [], types: [], ddl: [], on_connect: [], transform_row: [] }
+	plugin = |name, capability| { name, capability, dialects: [], functions: [], extras: [], nodes: [], transforms: [], types: [], ddl: [], on_connect: [], transform_row: [] }
 
 	## The default renderer: standard SQL, as PostgreSQL spells it. A dialect
 	## overrides the hooks where it differs.
@@ -1781,6 +1793,7 @@ std_ddl = |r, d| match d {
 	DropIndex(x) => Ok(cat([t("DROP INDEX "), r.qualified(x.schema, x.name)?]))
 	CreateSnapTable(x) => Ok(cat([t("CREATE TABLE "), r.qualified(x.schema, x.name)?, t(" (${Str.join_with(x.columns.map(|c| c.text).concat(x.constraints.map(|k| k.text)), ", ")})${if (x.strict) " STRICT" else ""}")]))
 	CreateSnapIndex(x) => Ok(t(x.text))
+	Setup(x) => Ok(t(x.text))
 	AddSnapColumn(x) => Ok(cat([t("ALTER TABLE "), r.qualified(x.schema, x.table)?, t(" ADD COLUMN ${x.column.text}")]))
 	AlterColumn(x) => {
 		change = match x.change {
