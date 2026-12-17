@@ -264,7 +264,11 @@ Ast :: {}.{
 	## A table constraint of a snapshot: `key` is `PRIMARY KEY` or the
 	## constraint's name; `text` its whole text; `refs` the `REFERENCES "t" (..)`
 	## text of a foreign key, `ref_schema` the referenced table's schema or "".
-	SnapConstraint : { key : Str, kind : [PrimaryKey, Unique, ForeignKey, Check], text : Str, columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), refs : Str, on_delete : Str }
+	## A foreign key's `on_delete` and `on_update` are the actions' SQL words
+	## (`NO ACTION`, `CASCADE`, ..), and `deferrable` is `DEFERRABLE`,
+	## `DEFERRABLE INITIALLY DEFERRED` or "" (not deferrable); "" for the
+	## other constraints.
+	SnapConstraint : { key : Str, kind : [PrimaryKey, Unique, ForeignKey, Check], text : Str, columns : List(Str), ref_schema : Str, ref_table : Str, ref_columns : List(Str), refs : Str, on_delete : Str, on_update : Str, deferrable : Str }
 
 	## An index of a snapshot: its whole `CREATE INDEX` text. `schema` is its table's.
 	SnapIndex : { schema : Str, name : Str, table : Str, text : Str }
@@ -309,10 +313,15 @@ Ast :: {}.{
 		Check({ name : Str, test : Ast.Expr }),
 
 		## `schema` is the schema of the referenced `table`, or "".
-		ForeignKey({ name : Str, columns : List(Str), schema : Str, table : Str, ref_columns : List(Str), on_delete : Ast.RefAction, on_update : Ast.RefAction }),
+		ForeignKey({ name : Str, columns : List(Str), schema : Str, table : Str, ref_columns : List(Str), on_delete : Ast.RefAction, on_update : Ast.RefAction, deferrable : Ast.Deferral }),
 	]
 
 	RefAction : [NoAction, Restrict, Cascade, SetNull, SetDefault]
+
+	## When a foreign key is checked: at each statement (`NotDeferrable`), at
+	## each statement until a transaction defers it with `SET CONSTRAINTS`
+	## (`Deferrable`), or at `COMMIT` (`InitiallyDeferred`).
+	Deferral : [NotDeferrable, Deferrable, InitiallyDeferred]
 
 	## What a walk knows at a point of a statement: the names of the CTEs in scope,
 	## so that a transform does not treat a CTE named like a table as that table.

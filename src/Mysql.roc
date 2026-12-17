@@ -216,7 +216,7 @@ Mysql :: {}.{
 	## `DATABASE()`. It shows `AUTO_INCREMENT` as identity. The index of a
 	## key or a foreign key has the key's name and is not an index of the schema.
 	catalog : Dialect.Catalog
-	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.True, strict: Bool.False } })
+	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: catalog_type, reports: { identity: Bool.True, strict: Bool.False, fk_names: Bool.True } })
 
 	## The standard renderer with MySQL's differences.
 	compiler : Dialect.Compiler
@@ -934,14 +934,22 @@ column_def = |r, table, c| {
 	Ok(cat([name, t(" "), column_type(r, c)?, generated, not_null, default, check]))
 }
 
-action_text : Dialect.Renderer, Ast.RefAction -> Try(Str, Dialect.RenderError)
-action_text = |r, a| match a {
+## An action of a foreign key for `ON <event>` (`DELETE`, `UPDATE`).
+action_text : Dialect.Renderer, Str, Ast.RefAction -> Try(Str, Dialect.RenderError)
+action_text = |r, event, a| match a {
 	NoAction => Ok("NO ACTION")
 	Restrict => Ok("RESTRICT")
 	Cascade => Ok("CASCADE")
 	SetNull => Ok("SET NULL")
 	# InnoDB rejects SET DEFAULT (19 G38).
-	SetDefault => Err(NoForm({ what: "ON DELETE SET DEFAULT", dialect: r.dialect() }))
+	SetDefault => Err(NoForm({ what: "ON ${event} SET DEFAULT", dialect: r.dialect() }))
+}
+
+## MySQL checks a foreign key at each statement: a deferrable one is refused.
+not_deferred : Dialect.Renderer, Ast.Deferral -> Try({}, Dialect.RenderError)
+not_deferred = |r, x| match x {
+	NotDeferrable => Ok({})
+	Deferrable | InitiallyDeferred => Err(NoForm({ what: "a deferrable foreign key (MySQL checks a foreign key at each statement)", dialect: r.dialect() }))
 }
 
 ## A foreign key of a table of the database `schema` to a table of
@@ -963,9 +971,10 @@ table_constraint = |r, k| match k {
 	Unique(u) => Ok(cat([t("CONSTRAINT "), r.ident(u.name)?, t(" UNIQUE ("), idents(r, u.columns)?, t(")")]))
 	Check(c) => Ok(cat([t("CONSTRAINT "), r.ident(c.name)?, t(" CHECK ("), r.expr(c.test)?, t(")")]))
 	ForeignKey(f) => {
+		not_deferred(r, f.deferrable)?
 		# Not in the snapshot text: there the key is the constraint alone.
 		index = if (canonical(r)) "" else "${fk_index(r, f.name, f.columns)?}, "
-		Ok(cat([t("${index}CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(r, f.on_delete)?} ON UPDATE ${action_text(r, f.on_update)?}")]))
+		Ok(cat([t("${index}CONSTRAINT "), r.ident(f.name)?, t(" FOREIGN KEY ("), idents(r, f.columns)?, t(") REFERENCES "), r.qualified(f.schema, f.table)?, t(" ("), idents(r, f.ref_columns)?, t(") ON DELETE ${action_text(r, "DELETE", f.on_delete)?} ON UPDATE ${action_text(r, "UPDATE", f.on_update)?}")]))
 	}
 }
 
@@ -1131,7 +1140,7 @@ catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT TABLE_SCHEMA AS `schema`, TABLE_NAME AS `table`, TABLE_SCHEMA = DATABASE() AS `current` FROM information_schema.TABLES WHERE ${user_databases("TABLE_SCHEMA")} AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1, 2", ["schema", "table", "current"]),
 	rows_request("SELECT TABLE_SCHEMA AS `schema`, TABLE_NAME AS `table`, COLUMN_NAME AS `column`, COLUMN_TYPE AS `type`, IS_NULLABLE = 'NO' AS `not_null`, EXTRA LIKE '%auto_increment%' AS `identity`, COALESCE(COLUMN_DEFAULT, '') AS `default`, EXTRA LIKE '%DEFAULT_GENERATED%' AS `expression` FROM information_schema.COLUMNS WHERE ${user_databases("TABLE_SCHEMA")} ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION", ["schema", "table", "column", "type", "not_null", "identity", "default", "expression"]),
-	rows_request("SELECT c.TABLE_SCHEMA AS `schema`, c.TABLE_NAME AS `table`, c.CONSTRAINT_TYPE AS `kind`, c.CONSTRAINT_NAME AS `name`, GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ',') AS `columns`, COALESCE(MAX(k.REFERENCED_TABLE_SCHEMA), '') AS `ref_schema`, COALESCE(MAX(k.REFERENCED_TABLE_NAME), '') AS `ref_table`, COALESCE(GROUP_CONCAT(k.REFERENCED_COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ','), '') AS `ref_columns`, COALESCE(MAX(f.DELETE_RULE), '') AS `on_delete` FROM information_schema.TABLE_CONSTRAINTS AS c JOIN information_schema.KEY_COLUMN_USAGE AS k ON k.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.CONSTRAINT_NAME = c.CONSTRAINT_NAME LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS AS f ON f.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND f.TABLE_NAME = c.TABLE_NAME AND f.CONSTRAINT_NAME = c.CONSTRAINT_NAME WHERE ${user_databases("c.TABLE_SCHEMA")} AND c.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') GROUP BY c.TABLE_SCHEMA, c.TABLE_NAME, c.CONSTRAINT_TYPE, c.CONSTRAINT_NAME ORDER BY 1, 2, 4", ["schema", "table", "kind", "name", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete"]),
+	rows_request("SELECT c.TABLE_SCHEMA AS `schema`, c.TABLE_NAME AS `table`, c.CONSTRAINT_TYPE AS `kind`, c.CONSTRAINT_NAME AS `name`, GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ',') AS `columns`, COALESCE(MAX(k.REFERENCED_TABLE_SCHEMA), '') AS `ref_schema`, COALESCE(MAX(k.REFERENCED_TABLE_NAME), '') AS `ref_table`, COALESCE(GROUP_CONCAT(k.REFERENCED_COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR ','), '') AS `ref_columns`, COALESCE(MAX(f.DELETE_RULE), '') AS `on_delete`, COALESCE(MAX(f.UPDATE_RULE), '') AS `on_update` FROM information_schema.TABLE_CONSTRAINTS AS c JOIN information_schema.KEY_COLUMN_USAGE AS k ON k.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.CONSTRAINT_NAME = c.CONSTRAINT_NAME LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS AS f ON f.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND f.TABLE_NAME = c.TABLE_NAME AND f.CONSTRAINT_NAME = c.CONSTRAINT_NAME WHERE ${user_databases("c.TABLE_SCHEMA")} AND c.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') GROUP BY c.TABLE_SCHEMA, c.TABLE_NAME, c.CONSTRAINT_TYPE, c.CONSTRAINT_NAME ORDER BY 1, 2, 4", ["schema", "table", "kind", "name", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete", "on_update"]),
 	rows_request("SELECT DISTINCT s.TABLE_SCHEMA AS `schema`, s.TABLE_NAME AS `table`, s.INDEX_NAME AS `name` FROM information_schema.STATISTICS AS s WHERE ${user_databases("s.TABLE_SCHEMA")} AND s.INDEX_NAME <> 'PRIMARY' AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS AS c WHERE c.TABLE_SCHEMA = s.TABLE_SCHEMA AND c.TABLE_NAME = s.TABLE_NAME AND c.CONSTRAINT_NAME = s.INDEX_NAME) ORDER BY 1, 2, 3", ["schema", "table", "name"]),
 	rows_request("SELECT t.TABLE_SCHEMA AS `schema`, t.TABLE_NAME AS `table`, c.CONSTRAINT_NAME AS `name`, c.CHECK_CLAUSE AS `check` FROM information_schema.CHECK_CONSTRAINTS AS c JOIN information_schema.TABLE_CONSTRAINTS AS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND t.CONSTRAINT_TYPE = 'CHECK' WHERE ${user_databases("c.CONSTRAINT_SCHEMA")} ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
@@ -1166,7 +1175,11 @@ live_tables = |replies| {
 							"UNIQUE" => Unique
 							_ => ForeignKey
 						}
-						{ kind, columns: split(Dialect.cell_text(x, "columns")), ref_schema: Dialect.cell_text(x, "ref_schema"), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete") }
+						key = Dialect.plain_key(kind, split(Dialect.cell_text(x, "columns")))
+						match kind {
+							ForeignKey => { ..key, ref_schema: Dialect.cell_text(x, "ref_schema"), ref_table: Dialect.cell_text(x, "ref_table"), ref_columns: split(Dialect.cell_text(x, "ref_columns")), on_delete: Dialect.cell_text(x, "on_delete"), on_update: Dialect.cell_text(x, "on_update"), name: Dialect.cell_text(x, "name") }
+							_ => key
+						}
 					},
 				),
 				indexes: mine(indexes).map(|x| Dialect.cell_text(x, "name")),
@@ -1340,9 +1353,16 @@ expect {
 		and sql(Ddl(CreateTable({ schema: "", name: "k", if_absent: Bool.False, columns: [id], constraints: [] }))) == "ERROR: the identity column id outside a key has no form on mysql"
 }
 expect {
-	fk = |action| Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction })] }))
+	fk = |action| Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: action, on_update: NoAction, deferrable: NotDeferrable })] }))
 	sql(fk(Cascade)) == "CREATE TABLE `c` (`p` BIGINT NOT NULL, INDEX `c_p_fkey` (`p`), CONSTRAINT `c_p_fkey` FOREIGN KEY (`p`) REFERENCES `p` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
 		and sql(fk(SetDefault)) == "ERROR: ON DELETE SET DEFAULT has no form on mysql"
+}
+# A foreign key's options (27 K6): every action on update but SET DEFAULT; no deferral.
+expect {
+	fk = |on_update, deferrable| sql(Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [ForeignKey({ name: "c_link", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: Restrict, on_update, deferrable })] })))
+	fk(Cascade, NotDeferrable) == "CREATE TABLE `c` (`p` BIGINT NOT NULL, INDEX `c_link` (`p`), CONSTRAINT `c_link` FOREIGN KEY (`p`) REFERENCES `p` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
+		and fk(SetDefault, NotDeferrable) == "ERROR: ON UPDATE SET DEFAULT has no form on mysql"
+		and fk(NoAction, Deferrable) == "ERROR: a deferrable foreign key (MySQL checks a foreign key at each statement) has no form on mysql"
 }
 expect sql(Ddl(CreateTable({ schema: "", name: "z", if_absent: Bool.False, columns: [column("z", TimestampTz)], constraints: [] }))) == "ERROR: TIMESTAMPTZ (MySQL has no type that keeps an instant) has no form on mysql"
 # No partial index (03 R152).
@@ -1367,11 +1387,11 @@ expect {
 		and planned(DropConstraint({ schema: "", table: "t", name: "t_n_check", kind: Check })) == "ALTER TABLE `t` DROP CONSTRAINT `t_n_check`"
 		and planned(DropIndex({ schema: "", name: "i", table: "t" })) == "DROP INDEX `i` ON `t`"
 		and planned(RenameIndex({ schema: "", table: "t", from: "a", to: "b" })) == "ALTER TABLE `t` RENAME INDEX `a` TO `b`"
-		and planned(AddConstraint({ schema: "", table: "t", constraint: { key: "t_n_check", kind: Check, text: "CONSTRAINT \"t_n_check\" CHECK (\"n\" > 0)", columns: ["n"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" } })) == "ALTER TABLE `t` ADD CONSTRAINT `t_n_check` CHECK (`n` > 0)"
+		and planned(AddConstraint({ schema: "", table: "t", constraint: { key: "t_n_check", kind: Check, text: "CONSTRAINT \"t_n_check\" CHECK (\"n\" > 0)", columns: ["n"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "", on_update: "", deferrable: "" } })) == "ALTER TABLE `t` ADD CONSTRAINT `t_n_check` CHECK (`n` > 0)"
 }
 expect {
 	id = { name: "id", text: "\"id\" BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.True }
-	planned(CreateSnapTable({ schema: "", name: "items", columns: [id], constraints: [{ key: "PRIMARY KEY", kind: PrimaryKey, text: "PRIMARY KEY (\"id\")", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "" }], strict: Bool.False })) == "CREATE TABLE `items` (`id` BIGINT AUTO_INCREMENT NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
+	planned(CreateSnapTable({ schema: "", name: "items", columns: [id], constraints: [{ key: "PRIMARY KEY", kind: PrimaryKey, text: "PRIMARY KEY (\"id\")", columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], refs: "", on_delete: "", on_update: "", deferrable: "" }], strict: Bool.False })) == "CREATE TABLE `items` (`id` BIGINT AUTO_INCREMENT NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
 		and planned(CreateSnapIndex({ schema: "", name: "i", table: "t", text: "CREATE INDEX \"i\" ON \"t\" (\"a\")" })) == "CREATE INDEX `i` ON `t` (`a`)"
 		and planned(CreateSnapIndex({ schema: "", name: "i", table: "t", text: "CREATE INDEX \"i\" ON \"t\" (\"a" })).starts_with("ERROR: the snapshot text")
 }
@@ -1379,7 +1399,7 @@ expect {
 # Each foreign key has its own index with the key's name (03 R156): in a new
 # table, with an added key in one statement, and dropped with the key.
 expect {
-	fk = { key: "c_a_b_fkey", kind: ForeignKey, text: "CONSTRAINT \"c_a_b_fkey\" FOREIGN KEY (\"a\", \"b\") REFERENCES \"p\" (\"x\", \"y\") ON DELETE CASCADE ON UPDATE NO ACTION", columns: ["a", "b"], ref_schema: "", ref_table: "p", ref_columns: ["x", "y"], refs: "REFERENCES \"p\" (\"x\", \"y\")", on_delete: "CASCADE" }
+	fk = { key: "c_a_b_fkey", kind: ForeignKey, text: "CONSTRAINT \"c_a_b_fkey\" FOREIGN KEY (\"a\", \"b\") REFERENCES \"p\" (\"x\", \"y\") ON DELETE CASCADE ON UPDATE NO ACTION", columns: ["a", "b"], ref_schema: "", ref_table: "p", ref_columns: ["x", "y"], refs: "REFERENCES \"p\" (\"x\", \"y\")", on_delete: "CASCADE", on_update: "NO ACTION", deferrable: "" }
 	a = { name: "a", text: "\"a\" BIGINT NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.False }
 	b = { ..a, name: "b", text: "\"b\" BIGINT NOT NULL" }
 	planned(CreateSnapTable({ schema: "", name: "c", columns: [a, b], constraints: [fk], strict: Bool.False })) == "CREATE TABLE `c` (`a` BIGINT NOT NULL, `b` BIGINT NOT NULL, INDEX `c_a_b_fkey` (`a`, `b`), CONSTRAINT `c_a_b_fkey` FOREIGN KEY (`a`, `b`) REFERENCES `p` (`x`, `y`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
@@ -1477,7 +1497,7 @@ expect planned(CreateSchema({ name: "audit" })) == "CREATE DATABASE IF NOT EXIST
 expect planned(SetSchema({ schema: "app", table: "t", to: "audit" })) == "RENAME TABLE `app`.`t` TO `audit`.`t`" and planned(SetSchema({ schema: "", table: "t", to: "audit" })) == "RENAME TABLE `t` TO `audit`.`t`"
 expect planned(RenameTable({ schema: "audit", from: "t", to: "u" })) == "RENAME TABLE `audit`.`t` TO `audit`.`u`"
 expect {
-	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "app", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction })
+	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "app", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction, deferrable: NotDeferrable })
 	planned(CreateTable({ schema: "audit", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [fk] })) == "CREATE TABLE `audit`.`c` (`p` BIGINT NOT NULL, INDEX `c_p_fkey` (`p`), CONSTRAINT `c_p_fkey` FOREIGN KEY (`p`) REFERENCES `app`.`p` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"
 		and planned(CreateIndex({ schema: "app", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Err(None) })) == "CREATE INDEX `i` ON `app`.`t` (`a`)"
 		and planned(DropIndex({ schema: "app", name: "i", table: "t" })) == "DROP INDEX `i` ON `app`.`t`"
@@ -1486,8 +1506,8 @@ expect {
 # A foreign key of a table of a database to a table of `Sql.table` has no
 # form (03 R459): MySQL reads the name in the table's own database (1824).
 expect {
-	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction })
-	snap_fk = { key: "c_p_fkey", kind: ForeignKey, text: "CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE CASCADE ON UPDATE NO ACTION", columns: ["p"], ref_schema: "", ref_table: "p", ref_columns: ["id"], refs: "REFERENCES \"p\" (\"id\")", on_delete: "CASCADE" }
+	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction, deferrable: NotDeferrable })
+	snap_fk = { key: "c_p_fkey", kind: ForeignKey, text: "CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE CASCADE ON UPDATE NO ACTION", columns: ["p"], ref_schema: "", ref_table: "p", ref_columns: ["id"], refs: "REFERENCES \"p\" (\"id\")", on_delete: "CASCADE", on_update: "NO ACTION", deferrable: "" }
 	p = { name: "p", text: "\"p\" BIGINT NOT NULL", ty: "BIGINT", not_null: Bool.True, default: "", checks: "", identity: Bool.False }
 	why = "ERROR: a foreign key from a table of the database `audit` to a table of `Sql.table` (MySQL looks for that table in `audit`; give it `Sql.table_in`) has no form on mysql"
 	planned(CreateTable({ schema: "audit", name: "c", if_absent: Bool.False, columns: [column("p", BigInt)], constraints: [fk] })) == why

@@ -143,6 +143,7 @@ Sqlite :: {}.{
 		},
 		ddl: |r, d| match d {
 			CreateTable(table) => {
+				immediate_refused(r, table.constraints)?
 				# Every integer is stored in 64 bits, so each narrower type keeps
 				# its range as a CHECK; a JSON column checks that it holds JSON.
 				json_checks = table.columns.keep_if(|c| is_json(c.ty)).map(|c| Check({ name: "${table.name}_${c.name}_json", test: Call({ name: "json_valid", args: [Column({ source: "", name: c.name })], distinct: Bool.False }) }))
@@ -279,6 +280,22 @@ strict_column = |c| {
 	}
 }
 
+## SQLite has no `SET CONSTRAINTS`, so a foreign key that is checked at
+## each statement cannot be deferred later: `Deferrable` is refused.
+## `InitiallyDeferred` is checked at `COMMIT`.
+immediate_refused : Dialect.Renderer, List(Ast.TableConstraint) -> Try({}, Dialect.RenderError)
+immediate_refused = |r, constraints| {
+	deferrable = |k| match k {
+		ForeignKey({ deferrable: Deferrable, .. }) => Bool.True
+		_ => Bool.False
+	}
+	if constraints.any(deferrable) {
+		Err(NoForm({ what: "a foreign key deferrable later (`Deferrable`: SQLite has no SET CONSTRAINTS; use `InitiallyDeferred`, checked at COMMIT)", dialect: r.dialect() }))
+	} else {
+		Ok({})
+	}
+}
+
 rows_request : Str, List(Str) -> Dialect.Request
 rows_request = |text, columns| { sql: text, params: [], columns, returns_rows: Bool.True }
 
@@ -286,7 +303,7 @@ catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT \"name\" AS \"table\", \"strict\" AS \"strict\" FROM pragma_table_list WHERE \"schema\" = 'main' AND \"type\" = 'table' AND \"name\" NOT LIKE 'sqlite_%' ORDER BY 1", ["table", "strict"]),
 	rows_request("SELECT m.\"name\" AS \"table\", c.\"name\" AS \"column\", c.\"type\" AS \"type\", c.\"notnull\" AS \"not_null\", c.\"pk\" AS \"pk\", c.\"dflt_value\" AS \"default\" FROM sqlite_schema AS m, pragma_table_xinfo(m.\"name\") AS c WHERE m.\"type\" = 'table' AND m.\"name\" NOT LIKE 'sqlite_%' ORDER BY m.\"name\", c.\"cid\"", ["table", "column", "type", "not_null", "pk", "default"]),
-	rows_request("SELECT m.\"name\" AS \"table\", f.\"id\" AS \"id\", f.\"seq\" AS \"seq\", f.\"table\" AS \"ref_table\", f.\"from\" AS \"from\", f.\"to\" AS \"to\", f.\"on_delete\" AS \"on_delete\" FROM sqlite_schema AS m, pragma_foreign_key_list(m.\"name\") AS f WHERE m.\"type\" = 'table' ORDER BY 1, 2, 3", ["table", "id", "seq", "ref_table", "from", "to", "on_delete"]),
+	rows_request("SELECT m.\"name\" AS \"table\", f.\"id\" AS \"id\", f.\"seq\" AS \"seq\", f.\"table\" AS \"ref_table\", f.\"from\" AS \"from\", f.\"to\" AS \"to\", f.\"on_delete\" AS \"on_delete\", f.\"on_update\" AS \"on_update\" FROM sqlite_schema AS m, pragma_foreign_key_list(m.\"name\") AS f WHERE m.\"type\" = 'table' ORDER BY 1, 2, 3", ["table", "id", "seq", "ref_table", "from", "to", "on_delete", "on_update"]),
 	rows_request("SELECT m.\"name\" AS \"table\", l.\"name\" AS \"name\", l.\"origin\" AS \"origin\", i.\"name\" AS \"column\" FROM sqlite_schema AS m, pragma_index_list(m.\"name\") AS l, pragma_index_info(l.\"name\") AS i WHERE m.\"type\" = 'table' ORDER BY 1, 2, i.\"seqno\"", ["table", "name", "origin", "column"]),
 	rows_request("SELECT \"name\" AS \"table\", \"sql\" AS \"sql\" FROM sqlite_schema WHERE \"type\" = 'table' AND \"name\" NOT LIKE 'sqlite_%' ORDER BY 1", ["table", "sql"]),
 ]
@@ -309,17 +326,17 @@ live_tables = |replies| {
 			cols = mine(columns)
 			pk_rows = cols.keep_if(|r| Dialect.cell_int(r, "pk") > 0)
 			pk_cols = Sort.by_int(pk_rows, pk_rows.map(|r| Dialect.cell_int(r, "pk"))).map(|r| Dialect.cell_text(r, "column"))
-			pk = if (pk_cols.is_empty()) [] else [{ kind: PrimaryKey, columns: pk_cols, ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" }]
+			pk = if (pk_cols.is_empty()) [] else [Dialect.plain_key(PrimaryKey, pk_cols)]
 			index_rows = mine(indexes)
 			index_names = distinct(index_rows.map(|r| Dialect.cell_text(r, "name")))
 			made_by = |i, origin| index_rows.any(|r| Dialect.cell_text(r, "name") == i and Dialect.cell_text(r, "origin") == origin)
-			uniques = index_names.keep_if(|i| made_by(i, "u")).map(|i| { kind: Unique, columns: index_rows.keep_if(|r| Dialect.cell_text(r, "name") == i).map(|r| Dialect.cell_text(r, "column")), ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" })
+			uniques = index_names.keep_if(|i| made_by(i, "u")).map(|i| Dialect.plain_key(Unique, index_rows.keep_if(|r| Dialect.cell_text(r, "name") == i).map(|r| Dialect.cell_text(r, "column"))))
 			fk_rows = mine(keys)
 			fks = distinct(fk_rows.map(|r| Dialect.cell_int(r, "id"))).map(
 				|id| {
 					parts = fk_rows.keep_if(|r| Dialect.cell_int(r, "id") == id)
 					first = parts.first() ?? []
-					{ kind: ForeignKey, columns: parts.map(|r| Dialect.cell_text(r, "from")), ref_schema: "", ref_table: Dialect.cell_text(first, "ref_table"), ref_columns: parts.map(|r| Dialect.cell_text(r, "to")), on_delete: Dialect.cell_text(first, "on_delete") }
+					{ ..Dialect.plain_key(ForeignKey, parts.map(|r| Dialect.cell_text(r, "from"))), ref_table: Dialect.cell_text(first, "ref_table"), ref_columns: parts.map(|r| Dialect.cell_text(r, "to")), on_delete: Dialect.cell_text(first, "on_delete"), on_update: Dialect.cell_text(first, "on_update") }
 				},
 			)
 			{
@@ -475,6 +492,14 @@ expect {
 
 # Row locks and DISTINCT ON are not SQLite capabilities.
 expect text_of(lite_only(Select({ ..Ast.select, outputs: [{ alias: "a", value: col("a") }], source: Ok(Table({ schema: "", name: "t", alias: "t1" })), locks: [{ strength: Update, of: [], wait: Wait }] }))) == "ERROR: a row lock needs the capability `row_locks`, which this sqlite database type does not declare"
+
+# A foreign key's options (27 K6): checked at COMMIT, or refused when a
+# transaction would have to defer it (no SET CONSTRAINTS).
+expect {
+	fk = |on_update, deferrable| sql(Ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [{ name: "p", ty: BigInt, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.True }], constraints: [ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update, deferrable })] })))
+	fk(SetNull, InitiallyDeferred) == "CREATE TABLE \"c\" (\"p\" INTEGER NOT NULL, CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE CASCADE ON UPDATE SET NULL DEFERRABLE INITIALLY DEFERRED) STRICT"
+		and fk(Cascade, Deferrable) == "ERROR: a foreign key deferrable later (`Deferrable`: SQLite has no SET CONSTRAINTS; use `InitiallyDeferred`, checked at COMMIT) has no form on sqlite"
+}
 
 expect Sqlite.begin({ isolation: Serializable, sqlite_mode: Immediate, read_only: Bool.False }) == { begin: "BEGIN IMMEDIATE", enter: [], leave: [] }
 expect Sqlite.begin({ isolation: Default, sqlite_mode: Deferred, read_only: Bool.False }).begin == "BEGIN DEFERRED"

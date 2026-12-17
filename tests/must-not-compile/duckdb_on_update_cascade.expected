@@ -1,0 +1,3 @@
+duckdb_on_update_cascade.roc:23:1
+compile time crash
+schema refused: the table `posts`: ON UPDATE CASCADE has no form on duckdb

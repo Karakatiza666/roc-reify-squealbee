@@ -31,6 +31,7 @@ import sql.Mysql
 import sql.Mssql
 import sql.Migrate
 import sql.Schema
+import ForeignKeys
 
 Pg : Postgres.Db({})
 
@@ -360,12 +361,17 @@ main! = |_args| {
 			echo!(c)
 			echo!(d)
 			echo!(f)
-			match clock {
-				Ok(text) => {
+			match (clock, fk_plans({})) {
+				(Ok(text), Ok(fk_text)) => {
 					echo!(text)
+					echo!(fk_text)
 					Ok({})
 				}
-				Err(e) => {
+				(_, Err(e)) => {
+					echo!("FAIL ${e}\n")
+					Err(Exit(1))
+				}
+				(Err(e), _) => {
 					echo!("FAIL ${e}\n")
 					Err(Exit(1))
 				}
@@ -376,6 +382,20 @@ main! = |_args| {
 			Err(Exit(1))
 		}
 	}
+}
+
+# ---------------------------------------------- a foreign key's options
+
+## The plans of tests/migrate/ForeignKeys.roc on every dialect (27 K6).
+fk_plans : {} -> Try(Str, Str)
+fk_plans = |{}| {
+	fk_steps = ForeignKeys.names.map(|name| { name, mode: KeepData, renames: [], tables: [] })
+	a = sequence_of("postgres foreign key options", fk_steps, ForeignKeys.pg)?
+	b = sequence_of("sqlite foreign key options", fk_steps, ForeignKeys.lite)?
+	c = sequence_of("duckdb foreign key options", fk_steps, ForeignKeys.duck)?
+	d = sequence_of("mysql foreign key options", fk_steps, ForeignKeys.my)?
+	e = sequence_of("mssql foreign key options", fk_steps, ForeignKeys.ms)?
+	Ok(Str.join_with([a, b, c, d, e], ""))
 }
 
 # ------------------------------------------------------------- the check
@@ -899,7 +919,7 @@ live_acct = |schema, current, name| {
 	name,
 	strict: Bool.False,
 	columns: [{ name: "id", ty: "bigint", not_null: Bool.True, identity: Bool.True, default: "" }, { name: "email", ty: "text", not_null: Bool.True, identity: Bool.False, default: "" }],
-	keys: [{ kind: PrimaryKey, columns: ["id"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" }, { kind: Unique, columns: ["email"], ref_schema: "", ref_table: "", ref_columns: [], on_delete: "" }],
+	keys: [Dialect.plain_key(PrimaryKey, ["id"]), Dialect.plain_key(Unique, ["email"])],
 	indexes: [],
 	checks: [],
 }

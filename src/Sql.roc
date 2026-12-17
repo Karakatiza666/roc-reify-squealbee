@@ -3332,9 +3332,27 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 	## A foreign key: `.references(|p| p.author, users, |u| u.id, Cascade)`.
 	## The referenced columns must be the other table's primary key or a
 	## unique key; `schema_text` writes the other table first.
-	## The last argument is what deleting the referenced row does.
+	## The last argument is what deleting the referenced row does. The key
+	## is `ON UPDATE NO ACTION`, not deferrable, and named
+	## `<table>_<columns>_fkey`: `references_with` sets those.
 	references : Sql.Def(db, row), Code(row -> k), Sql.Table(db, other), Code(other -> k2), [NoAction, Restrict, Cascade, SetNull, SetDefault] -> Sql.Def(db, row)
-	references = |SqlDef.(d), ours, target, theirs, on_delete| {
+	references = |def, ours, target, theirs, on_delete| def.references_with(ours, target, theirs, { on_delete: on_delete })
+
+	## A foreign key with its options: what deleting and updating the
+	## referenced row does, when the key is checked, and its name.
+	##
+	## lines.define().primary_key(|l| (l.order, l.line)).references_with(|l| l.order, orders, |o| o.id, { on_delete: Cascade, on_update: Cascade, deferrable: InitiallyDeferred, name: "line_order" }).done()
+	##
+	## - `on_update` (default `NoAction`): DuckDB has `NoAction` and
+	##   `Restrict` only, MySQL no `SetDefault`. `SetNull` needs nullable columns.
+	## - `deferrable` (default `NotDeferrable`): `Deferrable` is checked at each
+	##   statement until a transaction runs `SET CONSTRAINTS .. DEFERRED`
+	##   (PostgreSQL only); `InitiallyDeferred` is checked at `COMMIT`
+	##   (PostgreSQL and SQLite). The other dialects refuse both.
+	## - `name` (default `<table>_<columns>_fkey`): 1 to 63 letters, digits
+	##   and `_`, unique among the constraint and index names of the schema.
+	references_with : Sql.Def(db, row), Code(row -> k), Sql.Table(db, other), Code(other -> k2), { on_delete : [NoAction, Restrict, Cascade, SetNull, SetDefault], on_update ?: [NoAction, Restrict, Cascade, SetNull, SetDefault], deferrable ?: [NotDeferrable, Deferrable, InitiallyDeferred], name ?: Str } -> Sql.Def(db, row)
+	references_with = |SqlDef.(d), ours, target, theirs, options| {
 		other_proxy : Code.Proxy(other)
 		other_proxy = Code.proxy()
 		env = stored_env(d.cfg, "a foreign key")
@@ -3348,7 +3366,9 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 		}
 		match (mine, referenced) {
 			(Ok(cols), Ok(ref_cols)) => {
-				r = { columns: cols, types: field_types(d.draft.row, cols), schema: target.schema(), table: target.name(), ref_columns: ref_cols, ref_types: field_types(Code.ty_of(other_proxy), ref_cols), on_delete: ref_action(on_delete) }
+				on_update = options.?on_update.map_ok(ref_action) ?? NoAction
+				deferrable = options.?deferrable.map_ok(deferral) ?? NotDeferrable
+				r = { columns: cols, types: field_types(d.draft.row, cols), schema: target.schema(), table: target.name(), ref_columns: ref_cols, ref_types: field_types(Code.ty_of(other_proxy), ref_cols), on_delete: ref_action(options.on_delete), on_update, deferrable, name: options.?name ?? "" }
 				SqlDef.({ ..d, draft: { ..d.draft, refs: d.draft.refs.append(r) } })
 			}
 			(Err(why), _) | (_, Err(why)) => SqlDef.(def_problem(d, why))
@@ -3416,6 +3436,13 @@ ref_action = |a| match a {
 	Cascade => Cascade
 	SetNull => SetNull
 	SetDefault => SetDefault
+}
+
+deferral : [NotDeferrable, Deferrable, InitiallyDeferred] -> Ast.Deferral
+deferral = |x| match x {
+	NotDeferrable => NotDeferrable
+	Deferrable => Deferrable
+	InitiallyDeferred => InitiallyDeferred
 }
 
 ## The canonical lowercase form of a UUID: 8-4-4-4-12 hexadecimal digits.

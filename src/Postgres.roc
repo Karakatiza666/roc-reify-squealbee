@@ -118,7 +118,7 @@ Postgres :: {}.{
 	## Column types are `format_type`'s text, so a snapshot's type is
 	## compared in that form; defaults and checks are `pg_get_expr`'s text.
 	catalog : Dialect.Catalog
-	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: pg_type, reports: { identity: Bool.True, strict: Bool.False } })
+	catalog = Dialect.Catalog.from({ requests: catalog_requests, read: |replies| Ok(live_tables(replies)), column_type: pg_type, reports: { identity: Bool.True, strict: Bool.False, fk_names: Bool.True, fk_deferral: Bool.True } })
 
 	## A point in time with an offset: `TIMESTAMPTZ`. SQLite
 	## has no such type. PostgreSQL stores the instant only, and the session is
@@ -360,11 +360,21 @@ expect !native_name_ok("") and !native_name_ok("1x") and !native_name_ok("a.b.c"
 rows_request : Str, List(Str) -> Dialect.Request
 rows_request = |text, columns| { sql: text, params: [], columns, returns_rows: Bool.True }
 
+## A foreign key action of `pg_constraint` (`confdeltype`, `confupdtype`) in SQL words.
+action_words : Str -> Str
+action_words = |code| match code {
+	"r" => "RESTRICT"
+	"c" => "CASCADE"
+	"n" => "SET NULL"
+	"d" => "SET DEFAULT"
+	_ => "NO ACTION"
+}
+
 catalog_requests : List(Dialect.Request)
 catalog_requests = [
 	rows_request("SELECT n.nspname::text AS \"schema\", c.relname::text AS \"table\", n.nspname = current_schema() AS \"current\", FALSE AS \"strict\" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'r' AND ${user_schemas} ORDER BY 1, 2", ["schema", "table", "current", "strict"]),
 	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", a.attname::text AS \"column\", format_type(a.atttypid, a.atttypmod) AS \"type\", a.attnotnull AS \"not_null\", a.attidentity IN ('a', 'd') AS \"identity\", COALESCE(pg_get_expr(d.adbin, d.adrelid), '') AS \"default\" FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid JOIN pg_namespace n ON n.oid = t.relnamespace LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE t.relkind = 'r' AND ${user_schemas} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY n.nspname, t.relname, a.attnum", ["schema", "table", "column", "type", "not_null", "identity", "default"]),
-	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", c.contype::text AS \"kind\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"columns\", COALESCE(fn.nspname::text, '') AS \"ref_schema\", COALESCE(f.relname::text, '') AS \"ref_table\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"ref_columns\", c.confdeltype::text AS \"on_delete\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace LEFT JOIN pg_class f ON f.oid = c.confrelid LEFT JOIN pg_namespace fn ON fn.oid = f.relnamespace WHERE ${user_schemas} AND c.contype IN ('p', 'u', 'f') ORDER BY 1, 2, c.conname", ["schema", "table", "kind", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete"]),
+	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", c.contype::text AS \"kind\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"columns\", COALESCE(fn.nspname::text, '') AS \"ref_schema\", COALESCE(f.relname::text, '') AS \"ref_table\", array_to_string(ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(n, i) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.n ORDER BY k.i), ',') AS \"ref_columns\", c.confdeltype::text AS \"on_delete\", c.confupdtype::text AS \"on_update\", CASE WHEN c.condeferred THEN 'DEFERRABLE INITIALLY DEFERRED' WHEN c.condeferrable THEN 'DEFERRABLE' ELSE '' END AS \"deferrable\", c.conname::text AS \"name\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace LEFT JOIN pg_class f ON f.oid = c.confrelid LEFT JOIN pg_namespace fn ON fn.oid = f.relnamespace WHERE ${user_schemas} AND c.contype IN ('p', 'u', 'f') ORDER BY 1, 2, c.conname", ["schema", "table", "kind", "columns", "ref_schema", "ref_table", "ref_columns", "on_delete", "on_update", "deferrable", "name"]),
 	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", i.relname::text AS \"name\" FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE ${user_schemas} AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid AND c.contype IN ('p', 'u')) ORDER BY 1, 2, 3", ["schema", "table", "name"]),
 	rows_request("SELECT n.nspname::text AS \"schema\", t.relname::text AS \"table\", c.conname::text AS \"name\", pg_get_expr(c.conbin, c.conrelid) AS \"check\" FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE ${user_schemas} AND c.contype = 'c' ORDER BY 1, 2, 3", ["schema", "table", "name", "check"]),
 ]
@@ -402,18 +412,11 @@ live_tables = |replies| {
 							"u" => Unique
 							_ => ForeignKey
 						}
-						on_delete = match kind {
-							ForeignKey =>
-								match Dialect.cell_text(r, "on_delete") {
-									"r" => "RESTRICT"
-									"c" => "CASCADE"
-									"n" => "SET NULL"
-									"d" => "SET DEFAULT"
-									_ => "NO ACTION"
-								}
-							_ => ""
+						key = Dialect.plain_key(kind, split(Dialect.cell_text(r, "columns")))
+						match kind {
+							ForeignKey => { ..key, ref_schema: Dialect.cell_text(r, "ref_schema"), ref_table: Dialect.cell_text(r, "ref_table"), ref_columns: split(Dialect.cell_text(r, "ref_columns")), on_delete: action_words(Dialect.cell_text(r, "on_delete")), on_update: action_words(Dialect.cell_text(r, "on_update")), deferrable: Dialect.cell_text(r, "deferrable"), name: Dialect.cell_text(r, "name") }
+							_ => key
 						}
-						{ kind, columns: split(Dialect.cell_text(r, "columns")), ref_schema: Dialect.cell_text(r, "ref_schema"), ref_table: Dialect.cell_text(r, "ref_table"), ref_columns: split(Dialect.cell_text(r, "ref_columns")), on_delete }
 					},
 				),
 				indexes: mine(indexes).map(|r| Dialect.cell_text(r, "name")),
@@ -578,9 +581,16 @@ expect sql(Insert({ ctes: [], schema: "app", table: "w", alias: "t1", columns: [
 expect sql(Update({ ctes: [], schema: "app", table: "w", alias: "t1", set: [{ column: "a", value: Literal(Int(2)) }], from: Err(None), filter: Err(None), returning: [] })) == "UPDATE \"app\".\"w\" AS \"t1\" SET \"a\" = 2"
 expect sql(Delete({ ctes: [], schema: "app", table: "w", alias: "t1", using: Err(None), filter: Err(None), returning: [] })) == "DELETE FROM \"app\".\"w\" AS \"t1\""
 expect {
-	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "app", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction })
+	fk = ForeignKey({ name: "c_p_fkey", columns: ["p"], schema: "app", table: "p", ref_columns: ["id"], on_delete: Cascade, on_update: NoAction, deferrable: NotDeferrable })
 	pg_ddl(CreateTable({ schema: "audit", name: "c", if_absent: Bool.False, columns: [{ name: "p", ty: BigInt, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.True }], constraints: [fk] }))
 		== "CREATE TABLE \"audit\".\"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_p_fkey\" FOREIGN KEY (\"p\") REFERENCES \"app\".\"p\" (\"id\") ON DELETE CASCADE ON UPDATE NO ACTION)"
+}
+# A foreign key's options (27 K6): every action on update, and both deferrals.
+expect {
+	fk = |on_update, deferrable| pg_ddl(CreateTable({ schema: "", name: "c", if_absent: Bool.False, columns: [{ name: "p", ty: BigInt, nullable: Bool.False, default: Err(None), generated: No, checks: [], keyed: Bool.True }], constraints: [ForeignKey({ name: "c_link", columns: ["p"], schema: "", table: "p", ref_columns: ["id"], on_delete: NoAction, on_update, deferrable })] }))
+	fk(Cascade, InitiallyDeferred) == "CREATE TABLE \"c\" (\"p\" BIGINT NOT NULL, CONSTRAINT \"c_link\" FOREIGN KEY (\"p\") REFERENCES \"p\" (\"id\") ON DELETE NO ACTION ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED)"
+		and fk(SetDefault, Deferrable).ends_with(" ON DELETE NO ACTION ON UPDATE SET DEFAULT DEFERRABLE)")
+		and fk(Restrict, NotDeferrable).ends_with(" ON DELETE NO ACTION ON UPDATE RESTRICT)")
 }
 expect pg_ddl(CreateIndex({ schema: "app", name: "i", table: "t", unique: Bool.False, keys: [Column({ source: "", name: "a" })], filter: Err(None) })) == "CREATE INDEX \"i\" ON \"app\".\"t\" (\"a\")"
 expect pg_ddl(DropIndex({ schema: "app", name: "i", table: "t" })) == "DROP INDEX \"app\".\"i\""
