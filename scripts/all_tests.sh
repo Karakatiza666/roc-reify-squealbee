@@ -153,6 +153,9 @@ roc_capped check tests/e2e/server_pg.roc
 roc_capped check tests/e2e/serve_pg.roc
 roc_capped check tests/e2e/race.roc
 roc_capped check tests/e2e/uniques.roc
+roc_capped check tests/e2e/keys_my.roc
+roc_capped check tests/e2e/keys_ms.roc
+roc_capped check tests/e2e/keys_pg.roc
 roc_capped check tests/e2e/numeric.roc
 roc_capped check tests/e2e/arrays.roc
 roc_capped check tests/e2e/rows.roc

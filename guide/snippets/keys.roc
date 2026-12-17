@@ -127,9 +127,9 @@ badges = Sql.table("badges")
 
 # snippet: generated
 ## A generated key (`identity`) is left out of `insert_new`, and
-## `returning_one` gives it back, typed: a `Sql.Key(Post)`, not an `I64`.
+## `returning_key` gives it back, typed: a `Sql.Key(Post)`, not an `I64`.
 add : Sql.Key(Author), Str -> Sql.Prepared(Pg, Sql.Key(Post))
-add = |who, title| Sql.insert_new(posts, { author: who, title, score: 0 }).returning_one(|p| p.id).ready()
+add = |who, title| Sql.insert_new(posts, { author: who, title, score: 0 }).returning_key().ready()
 
 # snippet end: generated
 

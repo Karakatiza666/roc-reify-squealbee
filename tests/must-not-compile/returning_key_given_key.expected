@@ -1,0 +1,4 @@
+returning_key_given_key.roc:21:5
+type mismatch
+The returning_key method on Sql.Insert has an incompatible type
+Sql.Keyed(Country, Str, Sql.Generated)

@@ -110,6 +110,44 @@ MyTx :: [].{
 		}
 		Ok($failed)
 	}
+
+	## The key of an insert (`returning_key`, 27 R540), on two sessions of one
+	## database: the insert and `SELECT LAST_INSERT_ID()` are two steps of one
+	## statement, and each session reads the key of its own insert. The raw
+	## read shows the premise: after the other session inserted, this
+	## session's `LAST_INSERT_ID()` is still its own.
+	keys! : Sql.Conn(MyTx.My), Sql.Conn(MyTx.My), (MyTx.Outcome => {}) => Try(U64, [Db(Sql.Error)])
+	keys! = |conn, other, report!| {
+		_ = conn.run!(Sql.create(notes_schema))?
+		var $out = []
+
+		first = conn.run!(add_note("a"))
+		second = other.run!(add_note("b"))
+		$out = $out.append(equal("returning_key: the first session's key", first.map_ok(|k| k.value()), Ok(1)))
+		$out = $out.append(equal("returning_key: the second session's key", second.map_ok(|k| k.value()), Ok(2)))
+		own = conn.run!(last_insert_id({}))
+		$out = $out.append(equal("LAST_INSERT_ID() is the session's own after another session inserted", own, Ok([["1"]])))
+
+		in_tx = conn.transaction!(
+			{},
+			|tx| {
+				a = tx.run!(add_note("c"))?
+				b = tx.run!(add_note("d"))?
+				Ok((a.value(), b.value()))
+			},
+		)
+		$out = $out.append(equal("returning_key in a transaction", in_tx.map_err(Str.inspect), Ok((3, 4))))
+		$out = $out.append(equal("the keys name the rows", conn.run!(note_rows({})), Ok([(1, "a"), (2, "b"), (3, "c"), (4, "d")])))
+
+		var $failed = 0
+		for o in $out {
+			if o.problem.is_err() {
+				$failed = $failed + 1
+			}
+			report!(o)
+		}
+		Ok($failed)
+	}
 }
 
 equal : Str, a, a -> MyTx.Outcome where [a.is_eq : a, a -> Bool]
@@ -177,3 +215,22 @@ tx_brief = |e| match e {
 }
 
 accounts_new = accounts.without(|{ id: _, ..r }| r)
+
+Note := { id : Sql.Key(Note), text : Str }.{
+	parser_for : _
+}
+
+notes : Sql.Table(MyTx.My, Note)
+notes = Sql.table("notes")
+
+notes_schema : List(Sql.Defined(MyTx.My))
+notes_schema = [notes.define().identity(|n| n.id).done()]
+
+add_note : Str -> Sql.Prepared(MyTx.My, Sql.Key(Note))
+add_note = |t| Sql.insert_new(notes, { text: t }).returning_key().ready()
+
+note_rows : {} -> Sql.Prepared(MyTx.My, List((I64, Str)))
+note_rows = |{}| Sql.from(notes).select(|n| { id: n.id, text: n.text }).order_by(|r| r.id, Asc).ready().map(|rows| rows.map(|r| (r.id.value(), r.text)))
+
+last_insert_id : {} -> Sql.Prepared(MyTx.My, List(List(Str)))
+last_insert_id = |{}| Sql.Unchecked.rows("SELECT LAST_INSERT_ID()").map(|r| r.rows.map(|row| row.map(|x| Sql.Unchecked.cell_text(x.cell))))

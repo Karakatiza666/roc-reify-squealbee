@@ -145,6 +145,8 @@ runs_app() {
 		postgres:cli_pg | postgres:uniques) [ -n "${E2E_BUILD_ONLY:-}" ] || pg_part cli ;;
 		duckdb:cli_duck | mysql:cli_my | mssql:cli_ms) [ -n "${E2E_BUILD_ONLY:-}" ] || relay_part cli ;;
 		duckdb:uniques | mysql:uniques | mssql:uniques) [ -n "${E2E_BUILD_ONLY:-}" ] || relay_part uniques ;;
+		mysql:keys_my | mssql:keys_ms) [ -n "${E2E_BUILD_ONLY:-}" ] || relay_part cli ;;
+		postgres:keys_pg) [ -n "${E2E_BUILD_ONLY:-}" ] || pg_part cli ;;
 		postgres:* | duckdb:* | mysql:* | mssql:*) false ;;
 		# A SQLite library: tests/e2e.py runs cli_lite and search (the part cli).
 		*:cli_lite | *:search) [ -n "${E2E_BUILD_ONLY:-}" ] || e2e_part cli ;;
@@ -163,6 +165,9 @@ build_app() {
 }
 
 build_app uniques tests/e2e/uniques.roc "$@"
+build_app keys_my tests/e2e/keys_my.roc "$@"
+build_app keys_ms tests/e2e/keys_ms.roc "$@"
+build_app keys_pg tests/e2e/keys_pg.roc "$@"
 if [ "$#" = 0 ] && e2e_part uniques; then
 	echo "# unique keys, basic-cli's SQLite"
 	"$CAPPED" 2G 60 "$out/uniques" lite
@@ -223,6 +228,8 @@ else
 			# PostgreSQL through the driver of Phase 10, then two runners at once.
 			if pg_part cli; then
 			"$CAPPED" 4G 120 "$out/cli_pg"
+			echo "# the key of an insert, PostgreSQL (returning_key)"
+			"$CAPPED" 2G 60 "$out/keys_pg"
 			echo "# unique keys, PostgreSQL"
 			"$CAPPED" 2G 60 "$out/uniques" pg
 			fi
@@ -345,6 +352,8 @@ else
 			if relay_part cli; then
 			echo "# MySQL, transactions and migrations"
 			"$CAPPED" 4G 300 python3 -I tests/relay_mysql.py --contend tests/relay/mysql_contend.sql "$out/cli_my" my
+			echo "# MySQL, the key of an insert on two sessions (returning_key)"
+			"$CAPPED" 2G 120 python3 -I tests/relay_mysql.py "$out/keys_my" my
 			fi
 			if relay_part uniques; then
 			echo "# unique keys, MySQL"
@@ -383,6 +392,8 @@ else
 			if relay_part cli; then
 			echo "# SQL Server, transactions and migrations"
 			"$CAPPED" 4G 600 python3 -I tests/relay_mssql.py --contend tests/relay/mssql_contend.sql "$out/cli_ms" ms
+			echo "# SQL Server, the key of an insert (returning_key)"
+			"$CAPPED" 2G 120 python3 -I tests/relay_mssql.py "$out/keys_ms" ms
 			fi
 			if relay_part uniques; then
 			echo "# unique keys, SQL Server"

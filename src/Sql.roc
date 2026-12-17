@@ -2553,6 +2553,20 @@ Sql :: {}.{
 			ReturningOne.(with_returning(one_insert(w, code), code, Code.ty_of(proxy)))
 		}
 
+		## The key that the database made for this row: `RETURNING "id"`
+		## (`OUTPUT INSERTED."id"` on SQL Server), on every dialect with no
+		## capability. On MySQL, which has no `RETURNING`, the insert and then
+		## `SELECT LAST_INSERT_ID()` run as two steps of one `Prepared`, on
+		## one session. The build stops for an insert of other than one row. On
+		## MySQL it also stops for an insert that gives its own `id`, an
+		## upsert, and a key not stored as an integer.
+		returning_key : Sql.Insert(Sql.Db(d, c), { id : Sql.Keyed(t, k, Sql.Generated), ..r }) -> Sql.ReturningOne(Sql.Db(d, c), Sql.Keyed(t, k, Sql.Generated))
+		returning_key = |Insert.(w)| {
+			proxy : Code.Proxy({ id : Sql.Keyed(t, k, Sql.Generated), ..r })
+			proxy = Code.proxy()
+			ReturningOne.(with_returned_key(w, Code.ty_of(proxy)))
+		}
+
 		## The finished statement: how many rows it wrote.
 		ready : Sql.Insert(db, row) -> Sql.Prepared(db, Sql.Written)
 		ready = |Insert.(w)| write_ready(w, [], read_written_of)
@@ -2608,7 +2622,8 @@ Sql :: {}.{
 		ready = |ReturningOne.(w)| {
 			proxy : Code.Proxy(out)
 			proxy = Code.proxy()
-			write_ready(w, Decode.nullable_columns(Code.ty_of(proxy)), read_returned_one)
+			nullable = Decode.nullable_columns(Code.ty_of(proxy))
+			if (reads_last_insert_id(w.cfg)) last_insert_id_ready(w, nullable) else write_ready(w, nullable, read_returned_one)
 		}
 	}
 
@@ -3639,27 +3654,100 @@ one_total = |b| {
 ## The insert of `returning_one`, or the reason it can write another
 ## number of rows than one, refused at the `returning_one` lambda.
 one_insert : Sql.Write, Code(f) -> Sql.Write
-one_insert = |w, code| {
-	hint = "; use `returning(..).ready()`, which gives a list"
-	why = match (w.rows, w.stmt) {
-		(Captured(x), _) if x.many => Ok("`returning_one` needs an insert of one row, and `insert_many` of a list writes any number of rows${hint}")
-		(_, Insert(x)) =>
-			match (x.rows, x.conflict) {
-				(Query(_), _) => Ok("`returning_one` needs an insert of one row, and `insert_from` writes any number of rows${hint}")
-				(Values(rows), _) if rows.len() != 1 => Ok("`returning_one` needs an insert of one row, and this one writes ${rows.len().to_str()}${hint}")
-				(_, Ok({ action: Nothing, .. })) => Ok("`returning_one` needs an insert of one row, and `on_conflict_ignore` can write none${hint}")
-				_ => Err(None)
+one_insert = |w, code| match not_one_row(w, "returning_one", "; use `returning(..).ready()`, which gives a list") {
+	Err(_) => w
+	Ok(text) =>
+		match Translate.refuse(code, text) {
+			Ok(never) => never
+			Err(e) => { ..w, err: w.err.append(e) }
+		}
+}
+
+## Why an insert can write another number of rows than one, said for the
+## method `name` that needs one row.
+not_one_row : Sql.Write, Str, Str -> Try(Str, [None])
+not_one_row = |w, name, hint| match (w.rows, w.stmt) {
+	(Captured(x), _) if x.many => Ok("`${name}` needs an insert of one row, and `insert_many` of a list writes any number of rows${hint}")
+	(_, Insert(x)) =>
+		match (x.rows, x.conflict) {
+			(Query(_), _) => Ok("`${name}` needs an insert of one row, and `insert_from` writes any number of rows${hint}")
+			(Values(rows), _) if rows.len() != 1 => Ok("`${name}` needs an insert of one row, and this one writes ${rows.len().to_str()}${hint}")
+			(_, Ok({ action: Nothing, .. })) => Ok("`${name}` needs an insert of one row, and `on_conflict_ignore` can write none${hint}")
+			_ => Err(None)
+		}
+	_ => Err(None)
+}
+
+## The insert of `returning_key`: `RETURNING "id"` where the dialect has it,
+## else (MySQL) an insert that `LAST_INSERT_ID()` can answer for (27 §6),
+## with the reason it cannot in `err`. `row_ty` is the row the key belongs to.
+with_returned_key : Sql.Write, Code.Ty -> Sql.Write
+with_returned_key = |w, row_ty| {
+	refused = |why| { ..w, err: w.err.append(why) }
+	match (not_one_row(w, "returning_key", ""), w.stmt) {
+		(Ok(why), _) => refused(why)
+		(Err(_), Insert(x)) if reads_last_insert_id(w.cfg) =>
+			match last_insert_id_problem(w, x.conflict.is_ok(), row_ty) {
+				Ok(why) => refused(why)
+				Err(_) => w
 			}
-		_ => Err(None)
+		(Err(_), Insert(x)) => { ..w, stmt: Insert({ ..x, returning: [{ alias: "value", value: Column({ source: x.alias, name: "id" }) }] }) }
+		_ => refused("`returning_key` belongs to an insert")
 	}
-	match why {
-		Err(_) => w
-		Ok(text) =>
-			match Translate.refuse(code, text) {
-				Ok(never) => never
-				Err(e) => { ..w, err: w.err.append(e) }
+}
+
+## Whether the key of an insert is read with `LAST_INSERT_ID()`: on MySQL,
+## which has no `RETURNING`.
+reads_last_insert_id : Sql.Config -> Bool
+reads_last_insert_id = |cfg| cfg.spec().name == "mysql" and !cfg.capabilities().contains("returning")
+
+## Why `LAST_INSERT_ID()` is not the key of this insert. It is the value that
+## the session's last insert generated: not a given `id`, not the row that
+## an upsert updated, and only an integer column generates one.
+last_insert_id_problem : Sql.Write, Bool, Code.Ty -> Try(Str, [None])
+last_insert_id_problem = |w, is_upsert, row_ty| {
+	gives_id = match (w.rows, w.stmt) {
+		(Captured(c), _) => c.fields.any(|f| f.name == "id")
+		(_, Insert(x)) => x.columns.contains("id")
+		_ => Bool.False
+	}
+	stored_as_integer = match row_ty {
+		Record(fields) =>
+			match fields.find_first(|f| f.name == "id") {
+				Ok({ ty: Named(_, [_, storage, _], _), .. }) => Translate.sql_type(storage) == Ok(BigInt)
+				_ => Bool.False
 			}
+		_ => Bool.False
 	}
+	if gives_id {
+		Ok("`returning_key` on mysql reads `LAST_INSERT_ID()`, which a given `id` does not set: use `Sql.insert_new`, which leaves `id` to the database")
+	} else if is_upsert {
+		Ok("`returning_key` on mysql reads `LAST_INSERT_ID()`, which an upsert does not set for a row it updates")
+	} else if !stored_as_integer {
+		Ok("`returning_key` on mysql reads `LAST_INSERT_ID()`, which only an integer key sets")
+	} else {
+		Err(None)
+	}
+}
+
+## The finished insert of `returning_key` on MySQL: the insert, then
+## `SELECT LAST_INSERT_ID()`, as two steps of one `Prepared`. They run on one
+## session, so no other client's insert comes between them.
+last_insert_id_ready : Sql.Write, List(Str) -> Sql.Prepared(db, out) where [out.Sql.Readable]
+last_insert_id_ready = |w, nullable| match w.err {
+	[first, ..] => crash "translation refused: ${first}"
+	[] => {
+		Prepared.(b) = write_ready(w, nullable, read_inserted_key)
+		key_step = { sql: "SELECT CAST(LAST_INSERT_ID() AS SIGNED) AS `value`", plan: [], columns: ["value"], kind: Read }
+		Prepared.(Code.Bound.of(Box.box(Box.unbox(b.value()).map_ok(|p| { ..p, steps: p.steps.append(key_step) }))))
+	}
+}
+
+## The decoder of `returning_key` on MySQL: the one row of the second reply.
+read_inserted_key : List(Str), List(Dialect.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
+read_inserted_key = |nullable, replies| match replies {
+	[_, key] => read_returned_one(nullable, [key])
+	_ => Err(Protocol("`returning_key` reads the reply of the insert and of `LAST_INSERT_ID()`, and the driver gave ${replies.len().to_str()}"))
 }
 
 ## The statement of a read, with every output column named by its path.
