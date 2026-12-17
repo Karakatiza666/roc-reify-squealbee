@@ -334,6 +334,12 @@ Mssql :: {}.{
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Mssql.spec, plugins, tables)
 
+	## `U128` columns as `BINARY(16)`, big-endian (so that `<`, `ORDER BY` and
+	## keys follow the number; `VARBINARY(MAX)` cannot be in a key). Comparisons
+	## only; capability `u128`: `Mssql.Caps({ u128 : {} })`.
+	u128 : Dialect.Plugin
+	u128 = Dialect.u128({ dialect: "mssql", name: "u128", sql_type: Named("BINARY(16)"), checks: [], ddl: [], stored: Bytes })
+
 	## SQL Server with no plugins.
 	Plain :: {}.{
 		sql_config : {} -> Sql.Config
@@ -1051,6 +1057,8 @@ column_def = |r, table, c| {
 			}
 			# The column type (`VARCHAR(n)`) holds the length.
 			MaxLength(_) => Ok([])
+			Exact(range) => Ok([cat([name, t(" BETWEEN ${range.min} AND ${range.max}")])])
+			Width(n) => Ok([cat([t("DATALENGTH("), name, t(") = ${n.to_str()}")])])
 		},
 	)?
 	all = json.concat(tests.join())

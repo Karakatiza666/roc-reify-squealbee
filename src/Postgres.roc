@@ -249,6 +249,35 @@ Postgres :: {}.{
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Postgres.spec, plugins, tables)
 
+	## `U128` columns as the domain `u128` over `NUMERIC(39)`, with a `CHECK` of
+	## the exact range 0 to 2^128 - 1 (`2 ^ 128` would be a double here). The
+	## setup statement is a `DO` block that ignores `duplicate_object`, so it is
+	## safe to run twice. Comparisons only; capability `u128`:
+	## `Postgres.Caps({ u128 : {} })`.
+	u128 : Dialect.Plugin
+	u128 = Dialect.u128({
+		dialect: "postgres",
+		name: "u128",
+		sql_type: Named("u128"),
+		checks: [],
+		ddl: [Setup({ text: "DO $$ BEGIN CREATE DOMAIN u128 AS NUMERIC(39) CHECK (VALUE >= 0 AND VALUE <= ${Dialect.u128_max}); EXCEPTION WHEN duplicate_object THEN NULL; END $$" })],
+		stored: Digits,
+	})
+
+	## `U128` columns as `uint16` of the extension pg-uint128 (the number is its
+	## width in bytes; `CREATE EXTENSION uint128`). The extension must be
+	## installed on the server. Comparisons only; capability `uint128`:
+	## `Postgres.Caps({ uint128 : {} })`. Not with `Postgres.u128`.
+	uint128 : Dialect.Plugin
+	uint128 = Dialect.u128({
+		dialect: "postgres",
+		name: "uint128",
+		sql_type: Named("uint16"),
+		checks: [],
+		ddl: [Setup({ text: "CREATE EXTENSION IF NOT EXISTS uint128" })],
+		stored: Digits,
+	})
+
 	## A column type that the database defines (`CREATE TYPE mood AS ENUM ..`,
 	## `CREATE DOMAIN ..`), for the plugin of `native_types`: a
 	## column of the Roc type `t` is written `name` in DDL, with no `CHECK` of

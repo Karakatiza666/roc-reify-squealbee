@@ -240,6 +240,11 @@ Duckdb :: {}.{
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Duckdb.spec, plugins, tables)
 
+	## `U128` columns as `UHUGEINT`, which holds exactly 0 to 2^128 - 1.
+	## Comparisons only; capability `u128`: `Duckdb.Caps({ u128 : {} })`.
+	u128 : Dialect.Plugin
+	u128 = Dialect.u128({ dialect: "duckdb", name: "u128", sql_type: Named("UHUGEINT"), checks: [], ddl: [], stored: Digits })
+
 	## DuckDB with no plugins.
 	Plain :: {}.{
 		sql_config : {} -> Sql.Config

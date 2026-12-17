@@ -157,6 +157,8 @@ roc_capped check tests/e2e/keys_my.roc
 roc_capped check tests/e2e/keys_ms.roc
 roc_capped check tests/e2e/keys_pg.roc
 roc_capped check tests/e2e/numeric.roc
+roc_capped check tests/e2e/u128.roc
+roc_capped check tests/e2e/uint128.roc
 roc_capped check tests/e2e/arrays.roc
 roc_capped check tests/e2e/rows.roc
 roc_capped check tests/e2e/nested.roc

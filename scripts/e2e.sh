@@ -83,7 +83,7 @@ e2e_part() {
 }
 # E2E_NO_BUILD=1 reuses the cli_* and search binaries already in .tmp/e2e/, so
 # that one job builds them (`E2E_BUILD_ONLY=1 scripts/e2e.sh x`) and each
-# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric arrays rows import
+# engine run is its own job of at most 600 s. E2E_PG_PARTS="cli numeric u128 arrays rows import
 # server http race" (default all) splits the LIBRARY `postgres` the same way.
 pg_part() {
 	[ -z "${E2E_PG_PARTS:-}" ] && return 0
@@ -245,6 +245,12 @@ else
 			}
 			echo "# exact decimals, PostgreSQL"
 			"$CAPPED" 2G 60 "$out/numeric"
+			fi
+			# `Postgres.u128` (27 R544; tests/e2e/u128.roc, an app of its own).
+			if pg_part u128; then
+			build_one u128 tests/e2e/u128.roc
+			echo "# U128 as a domain over NUMERIC(39), PostgreSQL"
+			"$CAPPED" 2G 60 "$out/u128"
 			fi
 			# List columns read back (03 R300; tests/e2e/arrays.roc, an app of its own).
 			if pg_part arrays; then

@@ -652,6 +652,25 @@ Dialect :: {}.{
 		Err(_) => ty
 	}
 
+	## The built-in `U128` plugin of a dialect (27 R544): `U128` columns of
+	## `sql_type` with `checks`, and the comparisons `==`, `<`, `<=`, `>`, `>=`
+	## in a query. `stored` is `Bytes` for a type that holds 16 bytes
+	## big-endian (a number literal in a query is then written as bytes) and
+	## `Digits` for a numeric type. Arithmetic on a `U128` is refused: a sum
+	## can pass 2^128 - 1, which SQL would take or refuse only on write.
+	u128 : { dialect : Str, name : Str, sql_type : Ast.SqlType, checks : List(Ast.ColumnCheck), ddl : List(Ast.Ddl), stored : [Digits, Bytes] } -> Dialect.Plugin
+	u128 = |x| {
+		..Dialect.plugin(x.name, x.name),
+		dialects: [x.dialect],
+		functions: u128_functions(x.stored),
+		types: [{ type: Code.type_id(u128_proxy), name: "U128", sql_type: x.sql_type, checks: x.checks }],
+		ddl: x.ddl,
+	}
+
+	## 2^128 - 1 in digits, the largest `U128`.
+	u128_max : Str
+	u128_max = "340282366920938463463374607431768211455"
+
 	## A plugin that adds only a capability: start from it and set the other fields.
 	## `{ ..Dialect.plugin("tenancy", "tenancy"), extras: [..], transforms: [..] }`
 	plugin : Str, Str -> Dialect.Plugin
@@ -1089,6 +1108,21 @@ last_quoted = |text| {
 expect last_quoted("duplicate key value violates unique constraint \"users_email_unique\"") == "users_email_unique"
 expect last_quoted("doppelter Schlüsselwert verletzt Unique-Constraint »k« (constraint \"k\")") == "k"
 expect last_quoted("no name") == ""
+
+# The 16 bytes of a `U128`, the most significant first (27 R544).
+expect u128_bytes(1) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+expect u128_bytes(18446744073709551616) == [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+expect u128_bytes(340282366920938463463374607431768211455) == List.repeat(255, 16)
+expect
+	match u128_operands(Bytes, [Literal(Int(258)), Literal(Int(-1))]) {
+		[Literal(Bytes(b)), Literal(Int(-1))] => b == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]
+		_ => Bool.False
+	}
+expect
+	match u128_operands(Digits, [Literal(Int(258))]) {
+		[Literal(Int(258))] => Bool.True
+		_ => Bool.False
+	}
 expect last_quoted("an odd \" quote") == ""
 
 # The classifiers fill each class's payload from the failure.
@@ -1139,6 +1173,75 @@ cat = |ps| Dialect.Pieces.concat(ps)
 
 paren : List(Dialect.Pieces) -> Dialect.Pieces
 paren = |ps| cat([t("(")].concat(ps).append(t(")")))
+
+u128_proxy : Code.Proxy(U128)
+u128_proxy = Code.proxy()
+
+## The comparisons of `U128` (`a >= b` reaches the translator as `is_lte(b, a)`,
+## so `is_gt` and `is_gte` are never seen) and the refusal of its arithmetic.
+u128_functions : [Digits, Bytes] -> List(Dialect.Function)
+u128_functions = |stored| [
+	{ prim: Code.prim(U128.is_eq), name: "U128.is_eq", lower: u128_equal(stored) },
+	{ prim: Code.prim(U128.is_lt), name: "U128.is_lt", lower: u128_ordered(stored, Lt) },
+	{ prim: Code.prim(U128.is_lte), name: "U128.is_lte", lower: u128_ordered(stored, Le) },
+	{ prim: Code.prim(U128.plus), name: "U128.plus", lower: u128_refused("+") },
+	{ prim: Code.prim(U128.minus), name: "U128.minus", lower: u128_refused("-") },
+	{ prim: Code.prim(U128.times), name: "U128.times", lower: u128_refused("*") },
+	{ prim: Code.prim(U128.div_by), name: "U128.div_by", lower: u128_refused("/") },
+	{ prim: Code.prim(U128.div_trunc_by), name: "U128.div_trunc_by", lower: u128_refused("//") },
+	{ prim: Code.prim(U128.rem_by), name: "U128.rem_by", lower: u128_refused("%") },
+]
+
+u128_refused : Str -> (Dialect.Lowering -> Try(Ast.Expr, Str))
+u128_refused = |op| |_| Err("`${op}` on a U128 has no SQL form: a result can pass 2^128 - 1, which SQL accepts or refuses only on write; compare the values in the query and calculate after the read")
+
+## `==` of two `U128`, by which sides may be absent (as `==` of the builtins, 03 U7).
+u128_equal : [Digits, Bytes] -> (Dialect.Lowering -> Try(Ast.Expr, Str))
+u128_equal = |stored| |l| match (u128_operands(stored, l.args), l.nullable) {
+	([a, b], [Bool.True, Bool.True]) => Ok(Compare({ op: Same, left: a, right: b }))
+	([a, b], [Bool.False, Bool.False]) => Ok(Compare({ op: Eq, left: a, right: b }))
+	([a, b], _) => Ok(Compare({ op: MaybeEq, left: a, right: b }))
+	_ => Err("`==` takes two values")
+}
+
+## `<` or `<=` of two `U128`; an operand that may be absent is refused.
+u128_ordered : [Digits, Bytes], [Lt, Le] -> (Dialect.Lowering -> Try(Ast.Expr, Str))
+u128_ordered = |stored, op| |l| match (u128_operands(stored, l.args), l.nullable) {
+	([left, right], [Bool.False, Bool.False]) =>
+		Ok(
+			match op {
+				Lt => Compare({ op: Lt, left, right })
+				Le => Compare({ op: Le, left, right })
+			},
+		)
+	([_, _], _) => Err("this operand may be absent here; unwrap it with `??` or a `match` first")
+	_ => Err("a comparison takes two values")
+}
+
+## A number literal of a `U128` as its 16 bytes, for a type that stores bytes.
+u128_operands : [Digits, Bytes], List(Ast.Expr) -> List(Ast.Expr)
+u128_operands = |stored, args| match stored {
+	Digits => args
+	Bytes =>
+		args.map(
+			|e| match e {
+				Literal(Int(n)) if n >= 0 => Literal(Bytes(u128_bytes(n.to_u128_wrap())))
+				_ => e
+			},
+		)
+}
+
+## The 16 bytes of `n`, the most significant first.
+u128_bytes : U128 -> List(U8)
+u128_bytes = |n| {
+	var $out = []
+	var $k = 16
+	while $k > 0 {
+		$k = $k - 1
+		$out = $out.append(n.shr_zf_wrap(($k * 8).to_u8_wrap()).to_u8_wrap())
+	}
+	$out
+}
 
 ## The placeholder of a slot, with its type on a dialect that types placeholders.
 placeholder : Dialect.Renderer, [Input(U64), Extra(Str)], Ast.SqlType -> Out
@@ -1783,6 +1886,8 @@ column_check = |r, c, k| match k {
 		} else {
 			Ok(t(""))
 		}
+	Exact(range) => Ok(cat([t(" CHECK ("), r.ident(c.name)?, t(" BETWEEN ${range.min} AND ${range.max})")]))
+	Width(n) => Ok(cat([t(" CHECK (length("), r.ident(c.name)?, t(") = ${n.to_str()})")]))
 }
 
 ## Whether a column type holds exactly this range, so the range needs no `CHECK`.
