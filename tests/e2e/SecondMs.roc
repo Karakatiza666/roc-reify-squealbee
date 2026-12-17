@@ -28,7 +28,7 @@ SecondMs :: [].{
 
 	## The failures of the engine's own checks.
 	checks! : Sql.Conn(Mssql.Db({})) => List(Str)
-	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(scripts!(conn)).concat(reply_check!(conn))
+	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(scripts!(conn)).concat(reply_check!(conn))
 }
 
 Ms : Mssql.Db({})
@@ -266,6 +266,33 @@ decimals! = |conn| {
 		.concat(equal("decimals: unary minus in the database equals Roc's", minus, in_roc))
 		.concat(equal("decimals: a captured value of 19 places is a bind error", too_fine, "bind"))
 		.concat(equal("decimals: verify! is clean", drifts!(conn, [entries_def]), Ok([])))
+}
+
+# ------------------------------------------------------------ Def.varchar
+
+VarcharLabel : { id : I64, code : Str, note ?: Str }
+
+varchar_labels : Sql.Table(Ms, VarcharLabel)
+varchar_labels = Sql.table("varchar_labels")
+
+varchar_labels_def : Sql.Defined(Ms)
+varchar_labels_def = varchar_labels.define().identity(|l| l.id).varchar(|l| l.code, 12).varchar(|l| l.?note, 5).unique(|l| l.code).done()
+
+## `Def.varchar` on the live engine: a text of the column's length is kept, one
+## character more is refused, and `verify!` reads the lengths back equal to the
+## definition.
+varchars! : Sql.Conn(Ms) => List(Str)
+varchars! = |conn| {
+	made = conn.run!(Sql.create([varchar_labels_def])).map_ok(|_| {}).map_err(Str.inspect)
+	fits = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES (N'abcdefghijkl', N'abcde')").map_err(Str.inspect)
+	too_long = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES (N'abcdefghijklm', NULL)")
+	too_long_note = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES (N'a', N'abcdef')")
+	drift = conn.verify!([varchar_labels_def]).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+	equal("varchar: Sql.create", made, Ok({}))
+		.concat(equal("varchar: a text of the length is kept", fits, Ok({})))
+		.concat(equal("varchar: a code one character too long is refused", too_long.is_err(), Bool.True))
+		.concat(equal("varchar: a note one character too long is refused", too_long_note.is_err(), Bool.True))
+		.concat(equal("varchar: verify! is clean", drift, Ok([])))
 }
 
 # ------------------------------------------------------------ scripts

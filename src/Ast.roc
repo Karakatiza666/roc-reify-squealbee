@@ -305,7 +305,10 @@ Ast :: {}.{
 	##   leaves it out where the column type has exactly that range (`I16` in a
 	##   `SMALLINT`); SQLite stores every integer in 64 bits, so it always writes it.
 	## - `OneOf`: the tags of a union without payloads, stored as their names.
-	ColumnCheck : [Range({ min : I128, max : I128 }), OneOf(List(Str))]
+	## - `MaxLength`: the most characters of a `Def.varchar` column. SQLite and
+	##   DuckDB write it as a `CHECK` (their text type has no length); the other
+	##   dialects leave it out, because the column type holds it.
+	ColumnCheck : [Range({ min : I128, max : I128 }), OneOf(List(Str)), MaxLength(U32)]
 
 	TableConstraint : [
 		PrimaryKey(List(Str)),

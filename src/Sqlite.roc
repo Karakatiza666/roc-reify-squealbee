@@ -265,6 +265,7 @@ strict_column = |c| {
 		|k| match k {
 			Range(_) => Bool.True
 			OneOf(_) => Bool.False
+			MaxLength(_) => Bool.False
 		},
 	)
 	width = match c.ty {

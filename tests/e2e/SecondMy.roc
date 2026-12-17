@@ -74,7 +74,7 @@ SecondMy :: [].{
 
 	## The failures of the engine's own checks.
 	checks! : Sql.Conn(SecondMy.Db) => List(Str)
-	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(enums!(conn)).concat(scripts!(conn)).concat(reply_check!(conn))
+	checks! = |conn| errors!(conn).concat(schemas!(conn)).concat(decimals!(conn)).concat(varchars!(conn)).concat(enums!(conn)).concat(scripts!(conn)).concat(reply_check!(conn))
 }
 
 My : SecondMy.Db
@@ -105,7 +105,7 @@ texts! = |conn, text| {
 ## database that the other checks made (`dl`, `my_p`, ..).
 drift! : Sql.Conn(My), List(Sql.Defined(My)) => Try(List(Str), [Db(Sql.Error)])
 drift! = |conn, ds| {
-	others = ["dl", "my_c", "my_p", "my_prices", "my_feelings", "my_s", "my_accts", "my_items", "my_moved"]
+	others = ["dl", "my_c", "my_p", "my_prices", "my_feelings", "my_s", "my_accts", "my_items", "my_moved", "varchar_labels"]
 	conn.verify!(ds).map_ok(|found| found.map(Sql.drift_text).drop_if(|line| others.any(|t| line == "the table `${t}` is not in the schema")))
 }
 
@@ -408,3 +408,30 @@ moved_here_new = moved_here.without(|{ id: _, ..r }| r)
 prices_new = prices.without(|{ id: _, ..r }| r)
 
 feelings_new = feelings.without(|{ id: _, ..r }| r)
+
+# ------------------------------------------------------------ Def.varchar
+
+VarcharLabel : { id : I64, code : Str, note ?: Str }
+
+varchar_labels : Sql.Table(My, VarcharLabel)
+varchar_labels = Sql.table("varchar_labels")
+
+varchar_labels_def : Sql.Defined(My)
+varchar_labels_def = varchar_labels.define().identity(|l| l.id).varchar(|l| l.code, 12).varchar(|l| l.?note, 5).unique(|l| l.code).done()
+
+## `Def.varchar` on the live engine: a text of the column's length is kept, one
+## character more is refused, and `verify!` reads the lengths back equal to the
+## definition.
+varchars! : Sql.Conn(My) => List(Str)
+varchars! = |conn| {
+	made = conn.run!(Sql.create([varchar_labels_def])).map_ok(|_| {}).map_err(Str.inspect)
+	fits = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('abcdefghijkl', 'abcde')").map_err(Str.inspect)
+	too_long = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('abcdefghijklm', NULL)")
+	too_long_note = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('a', 'abcdef')")
+	drift = conn.verify!([varchar_labels_def]).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+	check("varchar: Sql.create", made, Ok({}))
+		.concat(check("varchar: a text of the length is kept", fits, Ok({})))
+		.concat(check("varchar: a code one character too long is refused", too_long.is_err(), Bool.True))
+		.concat(check("varchar: a note one character too long is refused", too_long_note.is_err(), Bool.True))
+		.concat(check("varchar: verify! is clean", drift, Ok([])))
+}

@@ -9,7 +9,9 @@
 # `Def.numeric`) equal to it. Values round trip with their scale; a lambda's
 # arithmetic, run by the database and read back, equals plain Roc's;
 # `NUMERIC(30, 2)` rounds and refuses as PostgreSQL does; `NaN` is a `Decode`
-# error. Prints one line per check and exits with an error when one fails.
+# error. It also holds the checks of `Def.varchar` (`VARCHAR(12)`): `Sql.create`,
+# a text of the length kept and one more refused, `verify!` clean. Prints one
+# line per check and exits with an error when one fails.
 app [main!] {
 	cli_sql: "../../adapters/basic-cli/main.roc",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
@@ -37,6 +39,18 @@ ledger_def = ledger.define().identity(|l| l.id).numeric(|l| l.fee, 30, 2).done()
 ## The table before `Def.numeric`: `fee` is `NUMERIC`.
 ledger_def0 : Sql.Defined(Pg)
 ledger_def0 = ledger.define().identity(|l| l.id).done()
+
+VarcharLabel : { id : I64, code : Str, note ?: Str }
+
+varchar_labels : Sql.Table(Pg, VarcharLabel)
+varchar_labels = Sql.table("varchar_labels")
+
+varchar_labels_def : Sql.Defined(Pg)
+varchar_labels_def = varchar_labels.define().identity(|l| l.id).varchar(|l| l.code, 12).varchar(|l| l.?note, 5).unique(|l| l.code).done()
+
+## An insert of text into `varchar_labels`, with `NULL` for no note.
+label_insert : Str, Str -> Sql.Prepared(Pg, Sql.Written)
+label_insert = |code, note| Sql.Unchecked.execute(Sql.Unchecked.pieces([Text("INSERT INTO varchar_labels (code, note) VALUES (${code}, ${note})")]))
 
 ## The statements of the plan from `previous` to the definition, in one text.
 planned : Str -> Str
@@ -114,6 +128,11 @@ main! = |_args| {
 		Err(Db(Decode(d))) => "decode ${d.column}: ${d.found}"
 		Err(Db(e)) => Str.inspect(e)
 	}
+	varchar_made = conn.run!(Sql.create([varchar_labels_def])).map_ok(|_| {}).map_err(Str.inspect)
+	varchar_fits = conn.run!(label_insert("'abcdefghijkl'", "'abcde'")).map_ok(|_| {}).map_err(Str.inspect)
+	varchar_long = conn.run!(label_insert("'abcdefghijklm'", "NULL"))
+	varchar_note_long = conn.run!(label_insert("'a'", "'abcdef'"))
+	varchar_drift = conn.verify!([varchar_labels_def]).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
 	outcomes = [
 		equal("numeric: the table made by hand", made, Ok({})),
 		equal("numeric: verify! finds the definition equal to the table made by hand", drift, Ok([])),
@@ -127,6 +146,11 @@ main! = |_args| {
 		equal("numeric: the database's arithmetic equals plain Roc's", in_db, Ok(in_roc)),
 		equal("numeric: 29 integer digits in NUMERIC(30, 2) is refused (22003)", too_big, "22003"),
 		equal("numeric: NaN is a Decode error", nan_read, "decode value: the text \"NaN\""),
+		equal("varchar: Sql.create", varchar_made, Ok({})),
+		equal("varchar: a text of the length is kept", varchar_fits, Ok({})),
+		equal("varchar: a code one character too long is refused", varchar_long.is_err(), Bool.True),
+		equal("varchar: a note one character too long is refused", varchar_note_long.is_err(), Bool.True),
+		equal("varchar: verify! is clean", varchar_drift, Ok([])),
 	]
 	var $failed = 0.U64
 	for o in outcomes {
