@@ -188,6 +188,25 @@ reference_schema = [
 
 # snippet end: references
 
+# snippet: references_with
+## `references_with` sets what updating the referenced key does, when the
+## key is checked, and its name. A country's new code reaches its offices,
+## and a transaction may write an office before its country: the key is
+## checked at `COMMIT`.
+Office := { id : Sql.Key(Office), country : Sql.KeyOf(Country, Str), city : Str }.{
+	parser_for : _
+}
+
+offices : Sql.Table(Pg, Office)
+offices = Sql.table("offices")
+
+office_schema : List(Sql.Defined(Pg))
+office_schema = [
+	offices.define().identity(|o| o.id).references_with(|o| o.country, countries, |c| c.code, { on_delete: Restrict, on_update: Cascade, deferrable: InitiallyDeferred, name: "office_country" }).done(),
+]
+
+# snippet end: references_with
+
 # snippet: composite_queries
 ## A composite key is read pair by pair: `and` joins the tests. The pair
 ## `(order, line)` of a refund is the pair of the line it refunds.
@@ -263,6 +282,6 @@ expect Json.to_str({ id: post_key(5) }) == "{\"id\":5}"
 # snippet end: in_roc
 
 main! = |_args| {
-	echo!(Sql.schema_text(schema.concat(order_schema).concat(device_schema).concat(reference_schema).concat(tag_schema)))
+	echo!(Sql.schema_text(schema.concat(order_schema).concat(device_schema).concat(reference_schema).concat(office_schema).concat(tag_schema)))
 	Ok({})
 }

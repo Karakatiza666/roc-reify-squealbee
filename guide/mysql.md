@@ -23,7 +23,7 @@ What this engine does for each feature that release 0.0.2 added, next to the oth
 | `DISTINCT ON` | `distinct_on` does not compile (`Mysql.Caps` has no `distinct_on`) | Number the rows of each key with `Sql.row_number` and keep the first ([queries](queries.md)) |
 | Window frames | `GROUPS` and `EXCLUDE` have no form: the build stops | Use `ROWS` or `RANGE` |
 | Identifiers | 64 characters at most. A longer name stops the build; the package never cuts it | Use shorter table, column and constraint names |
-| Foreign key actions | `ON DELETE SET DEFAULT` has no form: the build stops | Use `SetNull`, `Cascade`, `Restrict` or `NoAction` |
+| Foreign key actions | `SET DEFAULT`, on delete or on update, has no form, and MySQL checks a foreign key at each statement, so a deferrable key (`references_with`) has none either: the build stops | Use `SetNull`, `Cascade`, `Restrict` or `NoAction`, and `NotDeferrable` |
 | Partial index | No form: rendering it is an error | Index the whole table |
 | Errors | 1062 is `Unique` (with the key name; the primary key as `<table>.PRIMARY`), 1451 and 1452 `ForeignKey`, 3819 `Check`, 1048 and 1364 `NotNull`, each with the names of the message ([Server errors](#server-errors)); 1213 `Deadlock` (and `transaction!` retries it), 1205 and 3572 `LockNotAvailable` | Nothing |
 | Lists (`List(a)` columns) | MySQL has no array type: a list column stops the build | Use `Sql.JsonOf(List(a))`, a `JSON` column |

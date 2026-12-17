@@ -242,7 +242,7 @@ The package cannot do these, so far: set the length or the type of one key colum
 
 ## Foreign keys
 
-`references(ours, table, theirs, action)` makes a foreign key. `ours` is the column of this table, `theirs` the column of the other table, and `action` says what deleting the referenced row does. Both columns must have one type, and `theirs` must be the other table's primary key or a unique key. A foreign key is named `<table>_<columns>_fkey`, and updating the referenced key is always `NO ACTION`.
+`references(ours, table, theirs, action)` makes a foreign key. `ours` is the column of this table, `theirs` the column of the other table, and `action` says what deleting the referenced row does. Both columns must have one type, and `theirs` must be the other table's primary key or a unique key. A foreign key of `references` is named `<table>_<columns>_fkey`, updating the referenced key is `NO ACTION`, and the engine checks the key at each statement. `references_with` sets those three ([below](#the-options-of-a-foreign-key-references_with)).
 
 The actions, and the dialects that have them:
 
@@ -258,6 +258,48 @@ A dialect that has no form for an action stops the build where the schema is eva
 
 - SQLite checks foreign keys only when `PRAGMA foreign_keys = ON`. The package's drivers set it at the start of each session ([SQLite](sqlite.md)).
 - SQL Server refuses a foreign key with `Cascade` or `SetNull` that makes a second path of actions to one table, or a cycle: a self-reference with an action. The error comes when the `CREATE TABLE` runs, as error 1785. Use `NoAction` for one of the keys there ([SQL Server](mssql.md)).
+
+### The options of a foreign key: `references_with`
+
+`references_with(ours, table, theirs, { on_delete, on_update, deferrable, name })` makes the foreign key of `references` with a record of options. `on_delete` is the action of `references`. The other three fields are optional:
+
+| Field | Default | What it says |
+| --- | --- | --- |
+| `on_update` | `NoAction` | What updating the referenced key does: an action of the table above, with the same dialects. `SetNull` needs a nullable column |
+| `deferrable` | `NotDeferrable` | When the engine checks the key. `NotDeferrable`: at each statement. `InitiallyDeferred`: at `COMMIT`, so a transaction may write a child row before its parent. `Deferrable`: at each statement, until the transaction runs `SET CONSTRAINTS ALL DEFERRED` (`Sql.Unchecked.execute`) |
+| `name` | `<table>_<columns>_fkey` | The constraint's name: 1 to 63 letters, digits and `_`, unique among the constraint and index names of the schema |
+
+<!-- snippet: guide/snippets/keys.roc#references_with -->
+```roc
+## `references_with` sets what updating the referenced key does, when the
+## key is checked, and its name. A country's new code reaches its offices,
+## and a transaction may write an office before its country: the key is
+## checked at `COMMIT`.
+Office := { id : Sql.Key(Office), country : Sql.KeyOf(Country, Str), city : Str }.{
+	parser_for : _
+}
+
+offices : Sql.Table(Pg, Office)
+offices = Sql.table("offices")
+
+office_schema : List(Sql.Defined(Pg))
+office_schema = [
+	offices.define().identity(|o| o.id).references_with(|o| o.country, countries, |c| c.code, { on_delete: Restrict, on_update: Cascade, deferrable: InitiallyDeferred, name: "office_country" }).done(),
+]
+
+```
+
+What each dialect has. An option it does not have stops the build where the schema is evaluated:
+
+| Dialect | `on_update` | `deferrable` | `name` |
+| --- | --- | --- | --- |
+| PostgreSQL | All five actions | Both | `verify!` compares it |
+| SQLite | All five actions | `InitiallyDeferred` only: SQLite has no `SET CONSTRAINTS`, so `Deferrable` stops the build | Written; SQLite does not report it, so `verify!` does not compare it |
+| DuckDB | `NoAction`, `Restrict` (written `NO ACTION`) | Neither | Written; DuckDB does not report it |
+| MySQL | All but `SetDefault` | Neither | `verify!` compares it |
+| SQL Server | All five; `Restrict` is written `NO ACTION` | Neither | `verify!` compares it |
+
+`verify!` compares the update action on every dialect, and the deferral on PostgreSQL. A plan drops a key whose action or deferral changed and adds it again (SQLite rebuilds the table, DuckDB copies it). A key whose name alone changed is renamed on PostgreSQL (`RENAME CONSTRAINT`) and SQL Server (`sp_rename`); MySQL drops it and adds it ([migrations](migrations.md#what-a-plan-writes)). The import tool writes `references_with` for a key whose options are not the defaults.
 
 ### A foreign key that may be absent
 

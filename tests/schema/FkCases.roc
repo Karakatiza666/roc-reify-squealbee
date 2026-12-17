@@ -146,15 +146,13 @@ pg_cases : List(FkCases.Case)
 pg_cases = {
 	setup = created(pg_schema)
 	s = sqls(dq)
-	updates("postgres", dq, setup, created(pg_v1), planned(pg_v1, pg_v2)).concat(
-		[
-			case("fk_deferred_repaired", "postgres", setup, ["INSERT INTO \"fk_lines\" (\"parent\") VALUES (9)", "INSERT INTO \"fk_parents\" (\"id\", \"name\") VALUES (9, 'late')", "SET CONSTRAINTS ALL IMMEDIATE", "SELECT \"parent\" FROM \"fk_lines\""], ["{\"parent\":9}"]),
-			refused("fk_deferred_violated", "postgres", setup, ["INSERT INTO \"fk_lines\" (\"parent\") VALUES (9)", "SET CONSTRAINTS ALL IMMEDIATE"]),
-			case("fk_deferrable_deferred", "postgres", setup, ["SET CONSTRAINTS ALL DEFERRED", "INSERT INTO \"fk_later\" (\"parent\") VALUES (9)", "INSERT INTO \"fk_parents\" (\"id\", \"name\") VALUES (9, 'late')", "SET CONSTRAINTS ALL IMMEDIATE", "SELECT \"parent\" FROM \"fk_later\""], ["{\"parent\":9}"]),
-			refused("fk_deferrable_immediate", "postgres", setup, [s.parents, "INSERT INTO \"fk_later\" (\"parent\") VALUES (9)"]),
-			case("fk_plan_name", "postgres", created(pg_v2), planned(pg_v2, pg_v3).append("SELECT conname::text AS \"name\" FROM pg_constraint WHERE conrelid = 'fk_children'::regclass AND contype = 'f'"), ["{\"name\":\"fk_children_parent_link\"}"]),
-		],
-	)
+	updates("postgres", dq, setup, created(pg_v1), planned(pg_v1, pg_v2)).concat([
+		case("fk_deferred_repaired", "postgres", setup, ["INSERT INTO \"fk_lines\" (\"parent\") VALUES (9)", "INSERT INTO \"fk_parents\" (\"id\", \"name\") VALUES (9, 'late')", "SET CONSTRAINTS ALL IMMEDIATE", "SELECT \"parent\" FROM \"fk_lines\""], ["{\"parent\":9}"]),
+		refused("fk_deferred_violated", "postgres", setup, ["INSERT INTO \"fk_lines\" (\"parent\") VALUES (9)", "SET CONSTRAINTS ALL IMMEDIATE"]),
+		case("fk_deferrable_deferred", "postgres", setup, ["SET CONSTRAINTS ALL DEFERRED", "INSERT INTO \"fk_later\" (\"parent\") VALUES (9)", "INSERT INTO \"fk_parents\" (\"id\", \"name\") VALUES (9, 'late')", "SET CONSTRAINTS ALL IMMEDIATE", "SELECT \"parent\" FROM \"fk_later\""], ["{\"parent\":9}"]),
+		refused("fk_deferrable_immediate", "postgres", setup, [s.parents, "INSERT INTO \"fk_later\" (\"parent\") VALUES (9)"]),
+		case("fk_plan_name", "postgres", created(pg_v2), planned(pg_v2, pg_v3).append("SELECT conname::text AS \"name\" FROM pg_constraint WHERE conrelid = 'fk_children'::regclass AND contype = 'f'"), ["{\"name\":\"fk_children_parent_link\"}"]),
+	])
 }
 
 # ----------------------------------------------------------------- SQLite
@@ -179,13 +177,11 @@ lite_rebuilt = |before, after| planned(before, after).concat(Migrate.swap("fk_ch
 lite_cases : List(FkCases.Case)
 lite_cases = {
 	setup = created(lite_schema)
-	updates("sqlite", dq, setup, created(lite_v1), lite_rebuilt(lite_v1, lite_v2)).concat(
-		[
-			case("fk_deferred_repaired", "sqlite", setup, ["BEGIN", "INSERT INTO \"fk_lines\" (\"parent\") VALUES (9)", "INSERT INTO \"fk_parents\" (\"id\", \"name\") VALUES (9, 'late')", "COMMIT", "SELECT \"parent\" FROM \"fk_lines\""], ["{\"parent\":9}"]),
-			refused("fk_deferred_violated", "sqlite", setup, ["BEGIN", "INSERT INTO \"fk_lines\" (\"parent\") VALUES (9)", "COMMIT"]),
-			case("fk_plan_name", "sqlite", created(lite_v2), lite_rebuilt(lite_v2, lite_v3).append("SELECT \"name\" FROM sqlite_schema WHERE \"sql\" LIKE '%\"fk_children_parent_link\"%'"), ["{\"name\":\"fk_children\"}"]),
-		],
-	)
+	updates("sqlite", dq, setup, created(lite_v1), lite_rebuilt(lite_v1, lite_v2)).concat([
+		case("fk_deferred_repaired", "sqlite", setup, ["BEGIN", "INSERT INTO \"fk_lines\" (\"parent\") VALUES (9)", "INSERT INTO \"fk_parents\" (\"id\", \"name\") VALUES (9, 'late')", "COMMIT", "SELECT \"parent\" FROM \"fk_lines\""], ["{\"parent\":9}"]),
+		refused("fk_deferred_violated", "sqlite", setup, ["BEGIN", "INSERT INTO \"fk_lines\" (\"parent\") VALUES (9)", "COMMIT"]),
+		case("fk_plan_name", "sqlite", created(lite_v2), lite_rebuilt(lite_v2, lite_v3).append("SELECT \"name\" FROM sqlite_schema WHERE \"sql\" LIKE '%\"fk_children_parent_link\"%'"), ["{\"name\":\"fk_children\"}"]),
+	])
 }
 
 # ----------------------------------------------------------------- DuckDB
@@ -220,12 +216,10 @@ my_cases : List(FkCases.Case)
 my_cases = {
 	setup = created(my_schema)
 	s = sqls(bq)
-	updates("mysql", bq, setup, created(my_v1), planned(my_v1, my_v2)).concat(
-		[
-			refused("fk_update_no_action", "mysql", setup, [s.parents, "INSERT INTO `fk_lines` (`parent`) VALUES (1)", s.update]),
-			case("fk_plan_name", "mysql", created(my_v2), planned(my_v2, my_v3).append("SELECT CONSTRAINT_NAME AS `name` FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'fk_children'"), ["{\"name\":\"fk_children_parent_link\"}"]),
-		],
-	)
+	updates("mysql", bq, setup, created(my_v1), planned(my_v1, my_v2)).concat([
+		refused("fk_update_no_action", "mysql", setup, [s.parents, "INSERT INTO `fk_lines` (`parent`) VALUES (1)", s.update]),
+		case("fk_plan_name", "mysql", created(my_v2), planned(my_v2, my_v3).append("SELECT CONSTRAINT_NAME AS `name` FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'fk_children'"), ["{\"name\":\"fk_children_parent_link\"}"]),
+	])
 }
 
 # ------------------------------------------------------------- SQL Server
@@ -250,10 +244,8 @@ ms_cases : List(FkCases.Case)
 ms_cases = {
 	setup = created(ms_schema)
 	s = sqls(sq)
-	updates("mssql", sq, setup, created(ms_v1), planned(ms_v1, ms_v2)).concat(
-		[
-			refused("fk_update_no_action", "mssql", setup, [s.parents, "INSERT INTO [fk_lines] ([parent]) VALUES (1)", s.update]),
-			case("fk_plan_name", "mssql", created(ms_v2), planned(ms_v2, ms_v3).append("SELECT [name] FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID(N'fk_children')"), ["{\"name\":\"fk_children_parent_link\"}"]),
-		],
-	)
+	updates("mssql", sq, setup, created(ms_v1), planned(ms_v1, ms_v2)).concat([
+		refused("fk_update_no_action", "mssql", setup, [s.parents, "INSERT INTO [fk_lines] ([parent]) VALUES (1)", s.update]),
+		case("fk_plan_name", "mssql", created(ms_v2), planned(ms_v2, ms_v3).append("SELECT [name] FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID(N'fk_children')"), ["{\"name\":\"fk_children_parent_link\"}"]),
+	])
 }

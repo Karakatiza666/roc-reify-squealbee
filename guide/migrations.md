@@ -95,12 +95,12 @@ A check counts as the package's own, and is not listed, when it is the one the p
 
 | Dialect | Listed |
 | --- | --- |
-| Every dialect | A `CHECK` that is not the package's, a default that is not a literal, an index of an expression (or with an order, a prefix, `INCLUDE` or a `WHERE`), an index whose name differs from the package's name, a foreign key to a table not read (`--schema`), a type with no Roc form (written `Str`) |
-| PostgreSQL | A key whose name differs from the package's name; `VARCHAR(n)` (written `Str`, a `TEXT` column); `json`; a domain over a type with no Roc form; `ON UPDATE` other than `NO ACTION` |
+| Every dialect | A `CHECK` that is not the package's, a default that is not a literal, an index of an expression (or with an order, a prefix, `INCLUDE` or a `WHERE`), an index whose name differs from the package's name, a foreign key to a table not read (`--schema`), a foreign key whose name is not 1 to 63 letters, digits and `_` (written with the package's name), a type with no Roc form (written `Str`) |
+| PostgreSQL | A primary or unique key whose name differs from the package's name; `VARCHAR(n)` (written `Str`, a `TEXT` column); `json`; a domain over a type with no Roc form |
 | SQLite | A table that is not `STRICT` (each column's type is read from its declared type); a type that is not `STRICT`'s (`INT`, `VARCHAR(n)`). SQLite keeps no name of a key, so a key's name is never listed |
 | DuckDB | An identity whose sequence has another name. DuckDB keeps no name of a key, so the module's keys get the package's names |
 | MySQL | A unique key whose name differs; `varchar(n)` other than a key's `varchar(255)` (written `Str`, a `LONGTEXT` column); a `tinyint` without the package's check (written `Bool`); `json` |
-| SQL Server | A key whose name differs; `nvarchar(n)` other than a key's `nvarchar(450)`; an `IDENTITY` column (written `identity`, which the package writes as a sequence default); a column of an alias type (read as its base type); `uniqueidentifier` (written `Str`) |
+| SQL Server | A unique key whose name differs; `nvarchar(n)` other than a key's `nvarchar(450)`; an `IDENTITY` column (written `identity`, which the package writes as a sequence default); a column of an alias type (read as its base type); `uniqueidentifier` (written `Str`) |
 
 ## The CI snapshot check
 
@@ -155,6 +155,8 @@ start! = |conn, log!| {
 ## What `verify!` compares
 
 `conn.verify!(schema)` reads the live catalog and gives a `List(Sql.Drift)`; `[]` means the database is the schema. It compares tables, columns (type and `NOT NULL`), primary, unique and foreign keys, indexes, SQLite's `STRICT`, each column's default and each `CHECK`.
+
+A foreign key is written `references` when its options are the defaults, and `references_with` otherwise ([keys](keys.md#the-options-of-a-foreign-key-references_with)): `on_update` when it is not `NO ACTION`, `deferrable` when the key is deferrable (PostgreSQL), and `name` when its name is not the package's `<table>_<columns>_fkey`.
 
 Each engine stores a default or a check rewritten: PostgreSQL adds casts and writes `IN (..)` as `= ANY (ARRAY[..])`, SQL Server writes `IN` as `OR` and puts each literal in parentheses, MySQL writes `NOT (a = b)` as `a <> b` and puts a charset before each string. So `verify!` reads both texts, the schema's and the catalog's, into one canonical form and compares those: casts dropped, `BETWEEN` as two comparisons, the items of `AND`, `OR` and `IN` in one order. It reads literals, column names, comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `IS NULL`, arithmetic, casts, the current time, and the functions `coalesce`, `lower`, `upper`, `length`, `abs`, `trim`, `json_valid` and `ISJSON`. A text outside that is not compared: `verify!` gives `NotCompared` for it, never drift. The clock of `default_now` is read as one default in each dialect's spelling and in the catalog's (`timezone('UTC'::text, CURRENT_TIMESTAMP)` on PostgreSQL, `(sysutcdatetime())` on SQL Server, `utc_timestamp(6)` on MySQL), so it is neither drift nor `NotCompared`.
 
@@ -218,11 +220,13 @@ A plugin's setup statements (`CREATE EXTENSION`, FTS5's `CREATE VIRTUAL TABLE`) 
 
 | Dialect | Statements |
 | --- | --- |
-| PostgreSQL | `CREATE TABLE`, `ADD COLUMN`, the `ALTER COLUMN` forms (type, `SET`/`DROP NOT NULL`, `SET`/`DROP DEFAULT`), `DROP CONSTRAINT` and `ADD ..` for keys and checks, `RENAME COLUMN`, `ALTER TABLE .. RENAME TO`, `ALTER TABLE .. SET SCHEMA`, `CREATE SCHEMA IF NOT EXISTS` |
+| PostgreSQL | `CREATE TABLE`, `ADD COLUMN`, the `ALTER COLUMN` forms (type, `SET`/`DROP NOT NULL`, `SET`/`DROP DEFAULT`), `DROP CONSTRAINT` and `ADD ..` for keys and checks, `RENAME COLUMN`, `RENAME CONSTRAINT` for a foreign key whose name alone changed, `ALTER TABLE .. RENAME TO`, `ALTER TABLE .. SET SCHEMA`, `CREATE SCHEMA IF NOT EXISTS` |
 | SQLite | `CREATE TABLE .. STRICT`, `ADD COLUMN`, `DROP COLUMN` and `RENAME COLUMN` where SQLite allows them; any other change rebuilds the table (a new table, the rows copied, the old one dropped, the new one renamed, with foreign keys off around the transaction and `PRAGMA foreign_key_check` before `COMMIT`). A NOT NULL column with the clock as its default (`default_now`) is a rebuild: SQLite's `ADD COLUMN` takes a constant default only |
 | DuckDB | `ALTER TABLE` where DuckDB can change the table in place, else a copy of the table ([DuckDB](duckdb.md#migrations)) |
-| MySQL | `ALTER TABLE .. MODIFY COLUMN` with the whole column, `RENAME TABLE`, a foreign key with its own index; each DDL statement is a section of its own, with no transaction ([MySQL](mysql.md#migrations)) |
-| SQL Server | `ALTER TABLE .. ALTER COLUMN` with the column's default and indexes dropped first and made again, `EXEC sp_rename` for renames ([SQL Server](mssql.md#migrations)) |
+| MySQL | `ALTER TABLE .. MODIFY COLUMN` with the whole column, `RENAME TABLE`, a foreign key with its own index (a new name drops the key and adds it); each DDL statement is a section of its own, with no transaction ([MySQL](mysql.md#migrations)) |
+| SQL Server | `ALTER TABLE .. ALTER COLUMN` with the column's default and indexes dropped first and made again, `EXEC sp_rename` for renames, a foreign key's name too ([SQL Server](mssql.md#migrations)) |
+
+A changed action or deferral of a foreign key drops the key and adds it again (SQLite rebuilds the table, DuckDB copies it).
 
 A person must decide: a NOT NULL column with no default on a table with rows (`-- reify: edit`), a type change that can lose values, and a dropped column or table (`KeepData`, the default, keeps it until a `--drop` plan). A dropped and an added column of the same type is a `MaybeRenamed` warning: plan it with `--rename`.
 
