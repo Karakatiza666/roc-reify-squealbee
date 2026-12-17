@@ -229,12 +229,17 @@ positive_int_type : Code.Proxy(PositiveInt)
 positive_int_type = Code.proxy()
 
 ## The config: each Roc type and the SQL name of its type, and the statements
-## that make the types (`Sql.setup`).
+## that make the types. A setup statement must be safe to run twice:
+## PostgreSQL has no `CREATE TYPE IF NOT EXISTS`, so each one is a `DO` block
+## that ignores `duplicate_object`.
 config : Sql.Config
 config = Postgres.config([
 	Postgres.native_types(
 		[Postgres.native_type(mood_type, "mood", Code.prim(Mood.is_eq)), Postgres.native_type(positive_int_type, "positive_int", Code.prim(PositiveInt.is_eq))],
-		["CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad')", "CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0)"],
+		[
+			"DO $$ BEGIN CREATE TYPE mood AS ENUM ('Calm', 'Happy', 'Sad'); EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+			"DO $$ BEGIN CREATE DOMAIN positive_int AS integer CHECK (VALUE > 0); EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+		],
 	),
 ])
 
@@ -284,7 +289,7 @@ On the other dialects:
 | MySQL | The column's own `ENUM('..')`: `Mysql.enum_type(proxy, labels, Code.prim(T.is_eq))` in `Postgres.native_types(types, [])`, with no setup statement; a captured value binds as its label ([MySQL](mysql.md#native-enum-columns)) |
 | SQLite, SQL Server | None: the config does not compile ([errors](errors.md#schema-and-config-checks)); the message says that the plugin is for PostgreSQL, DuckDB and MySQL |
 
-The setup statements are not in the snapshot or a plan. `Sql.setup({})` runs them (for tests); a migration file holds them by hand, at its top, as for a plugin ([Migrations](migrations.md#plugin-setup-statements)). A label added to an enum later (`ALTER TYPE .. ADD VALUE`) is a hand-written statement too, and it cannot be used in the transaction that adds it.
+The setup statements are in the snapshot and the plan, before the tables, as for a plugin ([Migrations](migrations.md#plugin-setup-statements)), and `Sql.create` runs them first. Each must be safe to run twice. A label added to an enum later (`ALTER TYPE .. ADD VALUE`) is a hand-written statement too, and it cannot be used in the transaction that adds it.
 
 ## Lists on PostgreSQL
 

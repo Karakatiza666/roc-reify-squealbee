@@ -260,8 +260,12 @@ sequence = |title, versions| sequence_of(title, steps, versions)
 
 ## As `sequence`, with the steps given.
 sequence_of : Str, List(Step), List(List(Sql.Defined(Sql.Db(d, c)))) -> Try(Str, Str) where [d.Sql.Dialect]
-sequence_of = |title, the_steps, versions| {
-	var $snapshot = ""
+sequence_of = |title, the_steps, versions| sequence_from(title, "", the_steps, versions)
+
+## As `sequence_of`, from the snapshot `start`.
+sequence_from : Str, Str, List(Step), List(List(Sql.Defined(Sql.Db(d, c)))) -> Try(Str, Str) where [d.Sql.Dialect]
+sequence_from = |title, start, the_steps, versions| {
+	var $snapshot = start
 	var $out = "######## ${title}\n"
 	for (schema, i) in versions.map_with_index(|v, i| (v, i)) {
 		step = the_steps.get(i) ?? { name: "?", mode: KeepData, renames: [], tables: [] }
@@ -346,13 +350,83 @@ expect
 		Err(_) => Bool.False
 	}
 
+# ------------------------------------------------------------- setup statements
+
+# A plugin's setup statements (27 R543): `-- setup:` lines first in the
+# snapshot, and the ones that the snapshot lacks in the first section of the
+# plan, written as they are. A snapshot of 0.0.5 has no setup lines, so its
+# next plan writes them again; a setup statement that the schema dropped is
+# an edit.
+setup_texts : List(Str)
+setup_texts = [
+	"CREATE EXTENSION IF NOT EXISTS citext",
+	"DO $$ BEGIN CREATE DOMAIN positive AS BIGINT CHECK (VALUE > 0); EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+]
+
+SetupPgApp :: {}.{
+	sql_config : {} -> Sql.Config
+	sql_config = |{}| Postgres.config([Postgres.native_types([], setup_texts)])
+}
+
+SetupPg : Sql.Db(SetupPgApp, Postgres.Caps({ native_types : {} }))
+
+SetupMyApp :: {}.{
+	sql_config : {} -> Sql.Config
+	sql_config = |{}| Mysql.config([{ ..Dialect.plugin("audit", "audit"), dialects: ["mysql"], ddl: [Setup({ text: "CREATE TABLE IF NOT EXISTS audit (id BIGINT)" }), Setup({ text: "CREATE TABLE IF NOT EXISTS audit_old (id BIGINT)" })] }])
+}
+
+SetupMy : Sql.Db(SetupMyApp, Mysql.Caps({ audit : {} }))
+
+setup_steps : List(Step)
+setup_steps = [
+	{ name: "0001_init", mode: KeepData, renames: [], tables: [] },
+	{ name: "0002_nothing", mode: KeepData, renames: [], tables: [] },
+]
+
+setup_pg : List(List(Sql.Defined(SetupPg)))
+setup_pg = [[stamps0({}).define().identity(|x| x.id).done()], [stamps0({}).define().identity(|x| x.id).done()]]
+
+setup_my : List(List(Sql.Defined(SetupMy)))
+setup_my = [[stamps0({}).define().identity(|x| x.id).done()]]
+
+## The snapshot of `setup_pg` with its first setup line and without the
+## second, and a setup line that the schema does not have.
+setup_old : Str
+setup_old = Sql.schema_text(setup_pg.get(0) ?? []).replace_first("-- setup: DO", "-- setup: CREATE EXTENSION IF NOT EXISTS hstore;\n-- removed: DO")
+
+## The setup statements' plans: from an empty database, then the same schema
+## again; from a snapshot of 0.0.5 (no setup lines); from a snapshot with one
+## setup statement more and one less; and on MySQL, one statement per section.
+setup_plans : {} -> Try(Str, Str)
+setup_plans = |{}| {
+	pg_snapshot = Sql.schema_text(setup_pg.get(0) ?? [])
+	old_snapshot = Str.join_with(pg_snapshot.split_on("\n").drop_if(|l| l.starts_with("-- setup: ")), "\n")
+	a = sequence_of("postgres setup", setup_steps, setup_pg)?
+	b = sequence_from("postgres setup from 0.0.5", old_snapshot, setup_steps, setup_pg)?
+	c = sequence_from("postgres setup changed", setup_old, setup_steps, setup_pg)?
+	d = sequence_of("mysql setup", setup_steps, setup_my)?
+	Ok(Str.join_with([a, b, c, d], ""))
+}
+
+expect Sql.schema_text(setup_pg.get(0) ?? []).starts_with("-- setup: CREATE EXTENSION IF NOT EXISTS citext;\n-- setup: DO $$ BEGIN CREATE DOMAIN positive")
+
+# `Sql.create` runs the setup statements first, each once.
+expect
+	match Sql.create(setup_pg.get(0) ?? []).to_sql() {
+		Ok(made) => made.map(|s| s.sql).take_first(2) == setup_texts and made.len() == 3
+		Err(_) => Bool.False
+	}
+
 main! = |_args| {
 	pg = sequence("postgres", pg_versions)
 	lite = sequence("sqlite", lite_versions)
 	duck = sequence("duckdb", duck_versions)
 	my = sequence("mysql", my_versions)
 	ms = sequence("mssql", ms_versions)
-	clock = clock_plans({})
+	clock = match (clock_plans({}), setup_plans({})) {
+		(Ok(a), Ok(b)) => Ok(a.concat(b))
+		(Err(e), _) | (_, Err(e)) => Err(e)
+	}
 	match (pg, lite, duck, my, ms) {
 		(Ok(a), Ok(b), Ok(c), Ok(d), Ok(f)) => {
 			echo!(a)

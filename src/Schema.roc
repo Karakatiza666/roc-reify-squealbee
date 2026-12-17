@@ -82,6 +82,11 @@ Schema :: {}.{
 		## DATABASE IF NOT EXISTS`), or "" for a
 		## table with no schema.
 		schema_create : Str,
+
+		## The setup statements of the config's plugins (`Plugin.ddl`),
+		## rendered, in plugin order. Every table of one config has the same
+		## list: `text` and `statements` write each statement once.
+		setup_texts : List(Str),
 	}
 
 	## The start of a definition.
@@ -144,6 +149,12 @@ Schema :: {}.{
 	scalar : Code.Ty, List(Dialect.ColumnType) -> Try({ ty : Ast.SqlType, checks : List(Ast.ColumnCheck) }, Str)
 	scalar = |ty, types| {
 		plain = |t| Ok({ ty: t, checks: [] })
+		mapped = |m| Ok({ ty: m.sql_type, checks: m.?checks ?? [] })
+		# A builtin integer with no column form of its own, which a plugin may map by name.
+		by_name = |refused| match types.find_first(|m| m.name == ty.name()) {
+			Ok(m) => mapped(m)
+			Err(_) => Err(refused)
+		}
 		ranged = |t, min, max| Ok({ ty: t, checks: [Range({ min, max })] })
 		match ty {
 			Bool => plain(Boolean)
@@ -154,8 +165,8 @@ Schema :: {}.{
 			I32 => ranged(Integer, -2147483648, 2147483647)
 			U32 => ranged(BigInt, 0, 4294967295)
 			I64 => plain(BigInt)
-			U64 => Err("a U64 has no column type: it does not fit a signed 64-bit integer; use I64")
-			I128 | U128 => Err("a ${ty.name()} has no column type: it does not fit 64 bits; use I64")
+			U64 => by_name("a U64 has no column type: it does not fit a signed 64-bit integer; use I64")
+			I128 | U128 => by_name("a ${ty.name()} has no column type: it does not fit 64 bits; use I64")
 			F32 => plain(Real)
 			F64 => plain(Double)
 			Dec => plain(Numeric({ precision: 39, scale: 18 }))
@@ -181,7 +192,7 @@ Schema :: {}.{
 			Tuple(_) => Err("a tuple has no column type; use Sql.JsonOf(a), or a column for each item")
 			Opaque(name, id, _) =>
 				match types.find_first(|m| m.type == id) {
-					Ok(m) => plain(m.sql_type)
+					Ok(m) => mapped(m)
 					Err(_) => Err("the type ${name} has no column type: neither the dialect nor a plugin of this database maps it")
 				}
 			Named(name, _, backing) =>
@@ -190,7 +201,7 @@ Schema :: {}.{
 				} else {
 					match types.find_first(|m| m.name == name) {
 						# A type of the package or a plugin, described from inside its own module.
-						Ok(m) => plain(m.sql_type)
+						Ok(m) => mapped(m)
 						# A nominal type over a mapped type is stored as its backing.
 						Err(_) => Schema.scalar(backing, types)
 					}
@@ -478,10 +489,12 @@ Schema :: {}.{
 		schema_create = if (d.schema.is_empty()) "" else rendered(spec, plugins, CreateSchema({ name: d.schema }))?
 		index_texts = indexes.map_try(|x| rendered(spec, plugins, x))?
 		snap_index_texts = indexes.map_try(|x| rendered({ ..spec, quote_ident: Dialect.sql_ident }, plugins, x))?
-		Ok({ schema: d.schema, name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names, schema_create })
+		setup_texts = setup_of(spec, plugins)?
+		Ok({ schema: d.schema, name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names, schema_create, setup_texts })
 	}
 
-	## The checks of a whole schema list, and its snapshot text: the
+	## The checks of a whole schema list, and its snapshot text: each setup
+	## statement of the plugins as a line `-- setup: <statement>;`, then the
 	## `CREATE TABLE` of each table, then each `CREATE INDEX`, one statement
 	## per line. A table comes after the tables it references: the
 	## order is the list's, except that a table moves down until those it
@@ -519,7 +532,8 @@ Schema :: {}.{
 			$seen = $seen.append(t)
 		}
 		ordered = by_references(tables)?
-		lines = ordered.map(|t| t.snap_text).concat(ordered.join_map(|t| t.snap_index_texts))
+		setup_lines = setups(tables).map(|s| "-- setup: ${s}")
+		lines = setup_lines.concat(ordered.map(|t| t.snap_text)).concat(ordered.join_map(|t| t.snap_index_texts))
 		Ok(lines.map(|l| "${l};\n").fold("", Str.concat))
 	}
 
@@ -528,16 +542,17 @@ Schema :: {}.{
 	shown_name : Str, Str -> Str
 	shown_name = |schema, name| if (schema.is_empty()) name else "${schema}.${name}"
 
-	## The statements of `text`, in its order, each without `;`, after a
-	## `CREATE SCHEMA IF NOT EXISTS` for each schema the tables name. The checks of
-	## `text` run first, so `Sql.create` refuses what `schema_text` refuses.
+	## The statements of `text`, in its order, each without `;`: the setup
+	## statements, then a `CREATE SCHEMA IF NOT EXISTS` for each schema the
+	## tables name, then the tables and indexes. The checks of `text` run
+	## first, so `Sql.create` refuses what `schema_text` refuses.
 	statements : List(Schema.Table) -> Try(List(Str), Str)
 	statements = |tables| {
 		_ = Schema.text(tables)?
 		ordered = by_references(tables)?
 		# The schemas of `Sql.table_in` first (03 R304), in the dialect's form (03 R405).
 		made = tables.map(|t| t.schema_create).keep_if(|x| !x.is_empty()).fold([], |acc, x| if (acc.contains(x)) acc else acc.append(x))
-		Ok(made.concat(ordered.join_map(|t| t.pre_texts.append(t.create_text))).concat(ordered.join_map(|t| t.index_texts)))
+		Ok(setups(tables).concat(made).concat(ordered.join_map(|t| t.pre_texts.append(t.create_text))).concat(ordered.join_map(|t| t.index_texts)))
 	}
 
 	## The key of the tables that a unique violation names, as
@@ -683,6 +698,28 @@ cycle_of = |rest| {
 	ring = $path.drop_first(start).append($at)
 	"the tables ${names($path.drop_first(start))} reference each other in a cycle (${Str.join_with(ring.map(|n| "`${n}`"), " → ")}): no order creates each after the tables it references; make one of the foreign keys a plain column"
 }
+
+## The setup statements of the plugins (`Plugin.ddl`), rendered for the
+## dialect, each without a final `;`. A snapshot holds each on one line, so a
+## statement of more than one line is refused.
+setup_of : Dialect.Spec, List(Dialect.Plugin) -> Try(List(Str), Str)
+setup_of = |spec, plugins| {
+	var $texts = []
+	for p in plugins {
+		for x in p.ddl {
+			text = rendered(spec, plugins, x).map_err(|why| "the setup of the plugin ${p.name}: ${why}")?.trim().drop_suffix(";").trim()
+			if text.contains("\n") {
+				return Err("the setup statement `${text}` of the plugin ${p.name} has more than one line; a snapshot holds a setup statement on one line")
+			}
+			$texts = $texts.append(text)
+		}
+	}
+	Ok($texts)
+}
+
+## The setup statements of a schema list, each once, in the order of the first table's list.
+setups : List(Schema.Table) -> List(Str)
+setups = |tables| tables.join_map(|t| t.setup_texts).fold([], |acc, s| if (acc.contains(s)) acc else acc.append(s))
 
 ## Whether two definitions are of one table: the same schema and name.
 same : Schema.Table, Schema.Table -> Bool

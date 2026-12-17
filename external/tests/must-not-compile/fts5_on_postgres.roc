@@ -1,4 +1,6 @@
-# Must not compile: FTS5's functions need `sqlite` in the database type.
+# Must not compile: FTS5's functions need `sqlite` in the database type, and
+# the plugin names SQLite as its dialect, so the PostgreSQL config is a
+# conflict too (27 R543).
 # Control: ../must-compile/fts5_on_postgres.roc.
 app [] { ext: "../../src/main.roc", sql: "../../../src/main.roc" }
 

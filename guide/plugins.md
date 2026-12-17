@@ -5,11 +5,12 @@ A plugin adds functions, column types, statement transforms, run-time values, se
 | Plugin field | What it does | When it runs |
 | --- | --- | --- |
 | `functions` | A function with no body in the plugin's module (`Pgvector.cosine_distance`), lowered to an AST node | The translator, at compile time |
-| `types` | An opaque column type; a value binds through its own `encoder_for` | The translator; binding at run time |
+| `types` | An opaque column type, whose value binds through its own `encoder_for`; or a builtin integer by name (`U128`). Each may add column checks | The translator and `define()`; binding at run time |
 | `nodes` | How the plugin's `Ext` nodes are written, for each dialect | `ready()` |
 | `transforms` | `Ast.Stmt -> Ast.Stmt`, with the table shapes of the config | `ready()` |
 | `extras` | Run-time values by name (`conn.with_extra`) | Binding |
-| `ddl` | Setup statements, rendered by `Sql.setup({})` | A constant, at compile time |
+| `ddl` | Setup statements, each safe to run twice: in the snapshot and the plan, run by `Sql.create` and `Sql.setup({})` | `define()`, at compile time |
+| `dialects` | The dialects the plugin is for (`["postgres"]`), or `[]` for any | The config constant |
 | `on_connect`, `transform_row` | Session statements; a change of each row before decoding | `connect!`, `run!` |
 
 ## The database type and its config
@@ -75,15 +76,27 @@ names = |{}| Sql.from(AppDb.users).select(|u| u.name).ready()
 
 ## Setup statements
 
-`Sql.setup({})` gives the plugins' setup statements, such as `CREATE EXTENSION IF NOT EXISTS vector`. They are not in the snapshot or the migration plan: write the same statements at the top of the first migration file, or of the file that adds the plugin ([migrations](migrations.md#plugin-setup-statements)).
+A plugin's setup statements (`ddl`), such as `CREATE EXTENSION IF NOT EXISTS vector`, are the first lines of the snapshot (`-- setup: <statement>;`). A migration plan writes the ones that the snapshot does not have in the first section of the file, and `Sql.create` runs them before the tables ([migrations](migrations.md#plugin-setup-statements)). `Sql.setup({})` gives them alone.
+
+Each setup statement must be safe to run twice: `IF NOT EXISTS`, or on PostgreSQL a `DO $$ BEGIN ..; EXCEPTION WHEN duplicate_object THEN NULL; END $$` block. The package does not check this. A snapshot holds each statement on one line, so `define()` refuses a setup statement of more than one line. A plugin that writes its statement as text uses the node `Setup({ text: ".." })`, which every dialect writes as it is.
 
 <!-- snippet: guide/snippets/plugins.roc#setup -->
 ```roc
 ## `CREATE EXTENSION IF NOT EXISTS vector`: a constant, so it renders while
-## the compiler runs. The snapshot and the migration plan do not have it.
+## the compiler runs. The snapshot and the migration plan have it too.
 setup : Sql.Prepared(AppDb.Pg, {})
 setup = Sql.setup({})
 ```
+
+## A builtin type, column checks and dialects
+
+A plugin may map a builtin integer that has no column type of its own (`U64`, `I128`, `U128`) by its name: `{ type: Code.type_id(proxy), name: "U128", sql_type: Named("u128") }`, with `proxy : Code.Proxy(U128)`. A column of that type then has the plugin's SQL type, and a captured value binds with the type's cast (`$1::u128`): its digits, or 16 bytes with the most significant first when the SQL type is `Bytes` or a binary type by name (`Named("BINARY(16)")`, `BLOB`). A row decodes a `U128` from an integer, its digits, or those 16 bytes. Without such a plugin the type stays refused (`a U128 has no column type`).
+
+`checks` (optional) are column checks written with each column of the type, such as `[Range({ min: 0, max: 1000 })]`.
+
+`dialects` names the dialects the plugin works on, by `Spec.name` (`postgres`, `sqlite`, `duckdb`, `mysql`, `mssql`). In the config of another dialect the plugin is a conflict, and the config does not compile: `the plugin u128 is for sqlite; this config is for postgres`. `Dialect.plugin(name, capability)` starts with `[]`, any dialect.
+
+The comparisons of a builtin type are its builtin functions, which the plugin lowers in `functions` (`Code.prim(U128.is_lt)`). `a >= b` reaches the translator as `U128.is_lte(b, a)`, and `a > b` as `U128.is_lt(b, a)`.
 
 ## Check a config from a test
 
@@ -104,5 +117,5 @@ expect Sql.conflicts(Postgres.spec, [Pgvector.plugin, SoftDelete.plugin("deleted
 ## Rules
 
 - Transforms never conflict: they run in the order of the plugin list, each on the output of the one before. Order the list when two transforms touch the same part of a statement.
-- A conflict between plugins (one capability, extra, type or function twice; a function that the package translates; one node twice on a dialect) stops the build at the config constant.
+- A conflict between plugins (one capability, extra, type or function twice; a function that the package translates; one node twice on a dialect; a plugin for another dialect) stops the build at the config constant.
 - `on_connect` statements run when `connect!` acquires a connection. On basic-webserver, `SqliteServer` uses the platform's pool, so they reach only the one pooled connection that `connect!` acquired: do not rely on them there. `PgServer` and the basic-cli drivers open one session for each `Conn`, so there they reach every session.

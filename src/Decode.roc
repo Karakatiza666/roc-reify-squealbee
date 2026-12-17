@@ -110,8 +110,24 @@ Decode :: {}.{
 		parse_u64 : Decode.Format, Decode.State -> Try({ value : U64, rest : Decode.State }, Decode.Problem)
 		parse_u64 = |_, state| int(state, "U64", |n| n.to_u64_try())
 
+		## A `U128` in each form that a plugin's column type stores it (27
+		## R543): an integer, its digits (`NUMERIC(39)`, `UHUGEINT`), or 16
+		## bytes, the most significant first (`BLOB`, `BINARY(16)`).
 		parse_u128 : Decode.Format, Decode.State -> Try({ value : U128, rest : Decode.State }, Decode.Problem)
-		parse_u128 = |_, state| int(state, "U128", |n| n.to_u128_try())
+		parse_u128 = |_, state| {
+			t = take(state)?
+			value = match t.cell {
+				Int(n) => n.to_u128_try()
+				Text(x) => U128.from_str(x)
+				Typed(x) => U128.from_str(x.text)
+				Bytes(bs) => u128_of_bytes(bs)
+				_ => Err(NotU128)
+			}
+			match value {
+				Ok(n) => Ok({ value: n, rest: t.rest })
+				Err(_) => Err(wrong(t.name, "a U128 (an integer from 0, its digits, or 16 bytes big-endian)", t.cell))
+			}
+		}
 
 		parse_f64 : Decode.Format, Decode.State -> Try({ value : F64, rest : Decode.State }, Decode.Problem)
 		parse_f64 = |_, state| {
@@ -713,6 +729,15 @@ int = |state, ty, narrow| {
 	}
 }
 
+## 16 bytes, the most significant first, as a `U128`.
+u128_of_bytes : List(U8) -> Try(U128, [NotU128])
+u128_of_bytes = |bytes| {
+	if bytes.len() != 16 {
+		return Err(NotU128)
+	}
+	Ok(bytes.fold(0, |acc, b| acc.shl_wrap(8).bitwise_or(b.to_u128())))
+}
+
 wrong : Str, Str, Dialect.Cell -> Decode.Problem
 wrong = |column, expected, cell| Decode({ column, expected, found: describe(cell) })
 
@@ -892,6 +917,19 @@ expect {
 	r = Decode.row([col("n", Int(256))], [])
 	r == Err(Decode({ column: "n", expected: "an integer in the range of U8", found: "the integer 256" }))
 }
+
+# A `U128` from each form a plugin's column type stores (27 R543).
+u128_of : Dialect.Cell -> Try(U128, Decode.Problem)
+u128_of = |cell| Decode.row([col("value", cell)], [])
+
+expect u128_of(Int(7)) == Ok(7)
+expect u128_of(Text("340282366920938463463374607431768211455")) == Ok(340282366920938463463374607431768211455)
+expect u128_of(Typed({ type_name: "u128", text: "18446744073709551616" })) == Ok(18446744073709551616)
+expect u128_of(Bytes([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2])) == Ok(18446744073709551618)
+expect u128_of(Int(-1)) == Err(Decode({ column: "value", expected: "a U128 (an integer from 0, its digits, or 16 bytes big-endian)", found: "the integer -1" }))
+expect u128_of(Text("-1")).is_err() and u128_of(Text("340282366920938463463374607431768211456")).is_err()
+expect u128_of(Bytes([1, 2])) == Err(Decode({ column: "value", expected: "a U128 (an integer from 0, its digits, or 16 bytes big-endian)", found: "2 bytes" }))
+expect u128_of(Real(1.0)).is_err()
 
 # A value result (`value`), and a pair of a row and a left-joined row.
 expect {

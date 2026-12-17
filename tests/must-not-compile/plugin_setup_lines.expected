@@ -1,0 +1,3 @@
+plugin_setup_lines.roc:22:1
+compile time crash
+of the plugin audit has more than one line; a snapshot holds a setup statement on one line

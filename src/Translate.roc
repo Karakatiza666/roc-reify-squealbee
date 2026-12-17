@@ -68,7 +68,7 @@ Translate :: {}.{
 	Function : { prim : Code.PrimId, name : Str, lower : { args : List(Ast.Expr), nullable : List(Bool), result : Code.Ty } -> Try(Ast.Expr, Str) }
 
 	## A column type of `Env`: the same record as `Dialect.ColumnType`.
-	ColumnType : { type : Code.TypeId, name : Str, sql_type : Ast.SqlType }
+	ColumnType : { type : Code.TypeId, name : Str, sql_type : Ast.SqlType, checks ?: List(Ast.ColumnCheck) }
 
 	## Translates one lambda. Its parameters mean `params`, in order. A clause
 	## with no SQL form stops the build at the node that has none,
@@ -258,7 +258,8 @@ Translate :: {}.{
 
 	## `sql_type`, where a column type of the package, the dialect or a plugin
 	## (`types`) is its SQL type. It is recognised by its type id, or by its
-	## name where the compiler describes it from inside its own module.
+	## name where the compiler describes it from inside its own module or
+	## where it is a builtin integer (`U128`).
 	sql_type_in : Code.Ty, List(Translate.ColumnType) -> Try(Ast.SqlType, Str)
 	sql_type_in = |ty, types| match ty {
 		Opaque(name, id, _) =>
@@ -275,6 +276,12 @@ Translate :: {}.{
 		ListOf(U8) => Ok(Bytes)
 		# A list column (03 R300, R361): an array of its item's type.
 		ListOf(item) => Translate.sql_type_in(item, types).map_ok(|x| ArrayOf(x))
+		# A builtin integer that may not fit a signed 64-bit column, which a plugin may map by name (27 R543).
+		U64 | I128 | U128 =>
+			match types.find_first(|m| m.name == ty.name()) {
+				Ok(m) => Ok(m.sql_type)
+				Err(_) => Translate.sql_type(ty)
+			}
 		_ => Translate.sql_type(ty)
 	}
 

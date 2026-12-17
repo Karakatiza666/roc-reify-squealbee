@@ -92,10 +92,10 @@ A `List(T)` column is `T[]` (`BIGINT[]`, `VARCHAR[]`). A captured list (an inser
 
 ## Native enum types
 
-`Postgres.native_types` works on DuckDB, with `CREATE TYPE .. AS ENUM` as its setup statement:
+`Postgres.native_types` works on DuckDB, with `CREATE TYPE IF NOT EXISTS .. AS ENUM` as its setup statement (a setup statement must be safe to run twice):
 
 ```
-Duckdb.config([Postgres.native_types([Postgres.native_type(mood, "mood", Code.prim(Mood.is_eq))], ["CREATE TYPE mood AS ENUM ('Calm', 'Happy')"])])
+Duckdb.config([Postgres.native_types([Postgres.native_type(mood, "mood", Code.prim(Mood.is_eq))], ["CREATE TYPE IF NOT EXISTS mood AS ENUM ('Calm', 'Happy')"])])
 ```
 
 A slot is `$1::mood`; a label the type does not have is `Server(Other({ code: "Conversion Error", .. }))`. `verify!` reads the column's type as `ENUM('Calm', 'Happy')` and writes it as the name of the enum type with those labels, so a native column is not drift. DuckDB also takes an alias type (`CREATE TYPE pos AS INTEGER`), but its catalog writes such a column with the base type (`INTEGER`), so `verify!` would report the column as changed: use enums only.

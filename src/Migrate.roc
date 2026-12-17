@@ -28,8 +28,9 @@ Migrate :: {}.{
 
 	Index : Ast.SnapIndex
 
-	## A snapshot, read: its tables and indexes in the order of the text.
-	Model : { tables : List(Migrate.Table), indexes : List(Migrate.Index) }
+	## A snapshot, read: its tables and indexes in the order of the text, and
+	## the plugins' setup statements of its `-- setup:` lines, in their order.
+	Model : { tables : List(Migrate.Table), indexes : List(Migrate.Index), setups : List(Str) }
 
 	## A column renamed by `Plan.renaming`, of the table `table` of `schema`.
 	Rename : { schema : Str, table : Str, from : Str, to : Str }
@@ -94,16 +95,20 @@ Migrate :: {}.{
 	hash = |text| Crypto.SHA256.hash(text.to_utf8()).to_hex()
 
 	## A snapshot's text, read. Each statement is one line ending in `;`, as
-	## `Sql.schema_text` writes it; blank lines and `--` comments are skipped.
+	## `Sql.schema_text` writes it. A line `-- setup: <statement>;` is a setup
+	## statement; blank lines and other `--` comments are skipped.
 	## A line that is not a `CREATE TABLE` or `CREATE INDEX` of that form is
 	## an error that names it.
 	read : Str -> Try(Migrate.Model, Migrate.Problem)
 	read = |text| {
 		var $tables = []
 		var $indexes = []
+		var $setups = []
 		for raw in text.split_on("\n") {
 			line = raw.trim()
-			if line != "" and !line.starts_with("--") {
+			if line.starts_with(setup_prefix) {
+				$setups = $setups.append(line.drop_prefix(setup_prefix).drop_suffix(";"))
+			} else if line != "" and !line.starts_with("--") {
 				body = line.drop_suffix(";")
 				if body.starts_with("CREATE TABLE ") {
 					match table_of(body) {
@@ -122,12 +127,12 @@ Migrate :: {}.{
 				}
 			}
 		}
-		Ok({ tables: $tables, indexes: $indexes })
+		Ok({ tables: $tables, indexes: $indexes, setups: $setups })
 	}
 
-	## A model as snapshot text: each `CREATE TABLE`, then each `CREATE INDEX`.
+	## A model as snapshot text: each setup line, then each `CREATE TABLE`, then each `CREATE INDEX`.
 	text_of : Migrate.Model -> Str
-	text_of = |m| m.tables.map(table_text).concat(m.indexes.map(|i| i.text)).map(|l| "${l};\n").fold("", Str.concat)
+	text_of = |m| m.setups.map(|s| "${setup_prefix}${s}").concat(m.tables.map(table_text)).concat(m.indexes.map(|i| i.text)).map(|l| "${l};\n").fold("", Str.concat)
 
 	# ------------------------------------------------------------ plans
 
@@ -188,6 +193,8 @@ Migrate :: {}.{
 	}
 
 	## The sections and warnings of a plan. Sections, each one transaction:
+	## 0. the setup statements that the snapshot does not have, written as
+	##    they are, and an edit for each one that the schema dropped;
 	## 1. renames, dropped and changed indexes, new tables, the `ALTER TABLE`
 	##    forms (constraints dropped, columns, constraints added, foreign keys
 	##    last), and dropped tables when nothing is rebuilt;
@@ -286,7 +293,7 @@ Migrate :: {}.{
 		alters = $drop_fks.concat($drop_others).concat($columns).concat($add_keys).concat($add_fks)
 		main = schema_creates.concat(renaming_items).concat(index_drops).concat(dependent_drops).concat(creates).concat(alters).concat(if ($rebuilds.is_empty()) table_drops else [])
 		later_drops = if ($rebuilds.is_empty()) [] else table_drops
-		all_sections = [{ rebuild: "", items: main }]
+		all_sections = [{ rebuild: "", items: setup_items(w, p.old.setups, new.setups) }, { rebuild: "", items: main }]
 			.concat($rebuilds)
 			.concat([{ rebuild: "", items: later_drops }, { rebuild: "", items: index_creates.concat(dependent_creates) }])
 			.keep_if(|s| !s.items.is_empty())
@@ -995,6 +1002,21 @@ table_text = |t| {
 # ---------------------------------------------------------------------------
 # The diff.
 
+## The start of a snapshot's setup line.
+setup_prefix : Str
+setup_prefix = "-- setup: "
+
+## The setup statements of the schema that the snapshot lacks, in the
+## schema's order (each is safe to run twice, so a snapshot without setup
+## lines gets all of them again), then a comment with an edit for each
+## statement that the schema no longer has: its object may still be in use.
+setup_items : Dialect.Renderer, List(Str), List(Str) -> List(Migrate.Item)
+setup_items = |w, old, new| {
+	added = new.keep_if(|s| !old.contains(s)).map(|s| stmt(w, Setup({ text: s })))
+	dropped = old.keep_if(|s| !new.contains(s)).map(|s| { line: "-- the setup statement `${s}` is no longer in the schema", edit: Ok("drop its object by hand when nothing uses it") })
+	added.concat(dropped)
+}
+
 plain : Str -> Migrate.Item
 plain = |line| { line, edit: Err(NoEdit) }
 
@@ -1082,7 +1104,7 @@ rename_table_one = |kind, new, m, r| {
 				i
 			},
 	)
-	{ tables, indexes }
+	{ ..m, tables, indexes }
 }
 
 ## The statements of a table rename: `RENAME TO`, and on PostgreSQL the
@@ -1148,7 +1170,7 @@ rename_one = |m, r| {
 			},
 	)
 	indexes = m.indexes.map(|i| if (ours(i.schema, i.table)) { ..i, text: i.text.replace_each(from, to) } else i)
-	{ tables, indexes }
+	{ ..m, tables, indexes }
 }
 
 ## The statements of a rename: `RENAME COLUMN`, and on PostgreSQL the
@@ -1556,7 +1578,7 @@ model_after = |p, mode| match mode {
 		)
 		kept = old.tables.keep_if(|o| !p.new.tables.any(|n| same(n, o)))
 		kept_indexes = old.indexes.keep_if(|i| kept.any(|k| on_table(i, k)) and !p.new.indexes.any(|n| same_index(n, i)))
-		{ tables: tables.concat(kept), indexes: p.new.indexes.concat(kept_indexes) }
+		{ tables: tables.concat(kept), indexes: p.new.indexes.concat(kept_indexes), setups: p.new.setups }
 	}
 }
 

@@ -1,3 +1,5 @@
-fts5_on_postgres.roc:25:60
+fts5_on_postgres.roc:27:60
 type mismatch
 This record is missing the field: sqlite
+errors: 2
+plugin conflict: the plugin fts5 is for sqlite; this config is for postgres
