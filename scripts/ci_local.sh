@@ -195,15 +195,33 @@ step "engines: duckdb-2.0.1 (e2e import, nested, race)" duck_e2e "import nested 
 step "engines: duckdb-2.0.1 (e2e dialects)" duck_e2e dialects
 step "engines: duckdb-2.0.1 (e2e rows)" duck_e2e rows
 
+# engine_ours NAME STATE INNER_PORT: true when the running container NAME was started
+# from this checkout, i.e. STATE holds its password and the port it publishes. A
+# container of another checkout (a worktree) would fail the relay with no password.
+engine_ours() {
+	local published
+	[ -s "$2/password" ] && [ -s "$2/port" ] || return 1
+	published="$(docker port "$1" "$3" 2>/dev/null | head -n1)"
+	[ "${published##*:}" = "$(cat "$2/port")" ]
+}
+# engine_up NAME STATE INNER_PORT SCRIPT: 0 when NAME runs and is ours, 2 when it is
+# not running, 1 (with a message) when it runs with another checkout's credentials.
+engine_up() {
+	docker ps --format '{{.Names}}' | grep -qx "$1" || return 2
+	engine_ours "$1" "$2" "$3" && return 0
+	echo "ci_local.sh: $1 runs, but $2 does not hold its password and port (another checkout started it); stop it there with $4 stop, or copy that checkout's ${2##*/}" >&2
+	return 1
+}
 # engines: mysql-8.4 (the relay runs capped; the container has a 1 GB limit)
 # my_smoke and ms_smoke start the container when it is not running and stop it at the
 # end; their e2e steps do the same, so each step is a job of its own.
 my_smoke() {
 	local started=0 status=0
-	if ! docker ps --format '{{.Names}}' | grep -qx "${MYSQL_CONTAINER:-reify-mysql-local}"; then
-		scripts/mysql_local.sh start || return 1
-		started=1
-	fi
+	engine_up "${MYSQL_CONTAINER:-reify-mysql-local}" "$REPO/.tmp/mysql-local" 3306 scripts/mysql_local.sh
+	case $? in
+	1) return 1 ;;
+	2) scripts/mysql_local.sh start || return 1; started=1 ;;
+	esac
 	"$CAPPED" 2G 300 python3 -I tests/relay_smoke.py mysql &&
 		"$CAPPED" 2G 900 python3 -I tests/differential.py tests/expected/differential.jsonl mysql &&
 		"$CAPPED" 2G 600 python3 -I tests/schema.py tests/expected/schema.jsonl mysql &&
@@ -214,10 +232,11 @@ my_smoke() {
 # my_e2e PARTS: scripts/e2e.sh with the relay parts E2E_RELAY_PARTS.
 my_e2e() {
 	local started=0 status=0
-	if ! docker ps --format '{{.Names}}' | grep -qx "${MYSQL_CONTAINER:-reify-mysql-local}"; then
-		scripts/mysql_local.sh start || return 1
-		started=1
-	fi
+	engine_up "${MYSQL_CONTAINER:-reify-mysql-local}" "$REPO/.tmp/mysql-local" 3306 scripts/mysql_local.sh
+	case $? in
+	1) return 1 ;;
+	2) scripts/mysql_local.sh start || return 1; started=1 ;;
+	esac
 	E2E_RELAY_PARTS="$1" scripts/e2e.sh mysql || status=1
 	[ "$started" = 1 ] && scripts/mysql_local.sh stop
 	return $status
@@ -231,10 +250,11 @@ step "engines: mysql-8.4 (e2e rows)" my_e2e rows
 # engines: mssql-2022 (the relay runs capped; the container has its own memory limit)
 ms_smoke() {
 	local started=0 status=0
-	if ! docker ps --format '{{.Names}}' | grep -qx "${MSSQL_CONTAINER:-reify-mssql-local}"; then
-		scripts/mssql_local.sh start || return 1
-		started=1
-	fi
+	engine_up "${MSSQL_CONTAINER:-reify-mssql-local}" "$REPO/.tmp/mssql-local" 1433 scripts/mssql_local.sh
+	case $? in
+	1) return 1 ;;
+	2) scripts/mssql_local.sh start || return 1; started=1 ;;
+	esac
 	"$CAPPED" 2G 300 python3 -I tests/relay_smoke.py mssql &&
 		"$CAPPED" 2G 1200 python3 -I tests/differential.py tests/expected/differential.jsonl mssql &&
 		"$CAPPED" 2G 900 python3 -I tests/schema.py tests/expected/schema.jsonl mssql &&
@@ -245,10 +265,11 @@ ms_smoke() {
 # ms_e2e PARTS: scripts/e2e.sh with the relay parts E2E_RELAY_PARTS.
 ms_e2e() {
 	local started=0 status=0
-	if ! docker ps --format '{{.Names}}' | grep -qx "${MSSQL_CONTAINER:-reify-mssql-local}"; then
-		scripts/mssql_local.sh start || return 1
-		started=1
-	fi
+	engine_up "${MSSQL_CONTAINER:-reify-mssql-local}" "$REPO/.tmp/mssql-local" 1433 scripts/mssql_local.sh
+	case $? in
+	1) return 1 ;;
+	2) scripts/mssql_local.sh start || return 1; started=1 ;;
+	esac
 	E2E_RELAY_PARTS="$1" scripts/e2e.sh mssql || status=1
 	[ "$started" = 1 ] && scripts/mssql_local.sh stop
 	return $status
