@@ -598,7 +598,19 @@ expect Json.to_str({ id: post_key(5) }) == "{\"id\":5}"
 
 - Two foreign keys of one row to one table, swapped (`p.author` for `p.editor`): they have the same type.
 - A key of the right table with the wrong value.
+- The length of a text. `varchar(|p| p.code, 12)` is not in the type: a `Str` of 13 characters type checks, and the database refuses it when it runs (SQLite and DuckDB by the `CHECK` that `varchar` writes, SQL Server with error 2628).
+- The range of a smaller key. A `Sql.GeneratedOf(Row, I32)` is an `I64` in a lambda and in a read as far as the types say; the database refuses the key after 2147483647.
 - A plain column against a key: `l.owner == a.id` with `owner : I64` is a type error, which is the point, but it also means that a table that is not yet moved to keys breaks a join with a table that is ([Moving an existing schema](#moving-an-existing-schema)).
+
+Some rules are not types but are still checked before the program runs. They stop the build with a report that names the table and the column ([Errors](errors.md#schema-and-config-checks)), when the definition or the schema list is a top-level constant:
+
+- The origin of a key against what the definition does with it: `primary_key` on the row's own `Sql.Key(Row)`, and `identity` on a `Sql.KeyOf(Row, I64)`. Both type check, because the definition takes any column.
+- `insert_new` on a nominal row whose `id` is the key of another row (`Profile := { id : Sql.Key(User), .. }`).
+- `returning_key` on MySQL after an insert that gives `id`, after an upsert, and for a key stored as text.
+- A UUID key with `identity` on MySQL.
+- A text key wider than MySQL or SQL Server holds, and a foreign key whose column and referenced column have different `varchar` ([Long text keys](#long-text-keys)).
+- A second path of foreign key actions on SQL Server, which the engine refuses with error 1785 ([Foreign keys](#foreign-keys)).
+- A `U128` column with no plugin of the dialect, and `+`, `-` or `*` of `U128` values in a lambda ([types](types.md#128-bit-unsigned-integers)).
 
 Two limits of the compiler, both worked around:
 
@@ -646,4 +658,12 @@ A key type of 0.0.6 says who makes the key, and three programs of 0.0.5 stop com
 | `Sql.Key(Row)` with `primary_key` on its own row | `done()` stops the build. Mark it `identity`, or make it `Sql.KeyOf(Row, I64)` if the app gives it |
 | `Sql.KeyOf(Row, I64)` with `identity` | `done()` stops the build. Make it `Sql.Key(Row)` |
 
-`insert_new` on a table whose key the app gives (`Sql.KeyOf`) compiled in 0.0.5 and failed when it ran. It is a type error now. The DDL, the snapshots and the migration plans do not change.
+`insert_new` on a table whose key the app gives (`Sql.KeyOf`) compiled in 0.0.5 and failed when it ran. It is a type error now. The DDL and the migration plans do not change.
+
+A snapshot changes in one case: a config with a plugin that has setup statements (`Postgres.native_types` with types, `Pgvector`, `Fts5`, `Postgres.u128`) writes each statement as a `-- setup:` line before the tables, which a snapshot of 0.0.5 does not have. `Sql.check` fails until a plan adds the statements, in a first section of the file. Write each setup statement so that it is safe to run twice, and check the plan before you apply it ([Plugin setup statements](migrations.md#plugin-setup-statements)). A config with no plugin, or with plugins that have no setup statement, has the snapshot of 0.0.5.
+
+Three more checks can stop a schema that built in 0.0.5, because the package now finds what the engine would refuse:
+
+- A text key wider than MySQL or SQL Server holds ([Long text keys](#long-text-keys)).
+- Two foreign keys with one name, in one table or in two tables of one schema, which PostgreSQL took (two keys on the same columns, or `a_b`.`c` and `a`.`b_c`, both `a_b_c_fkey`). Give one of them a `name` ([The options of a foreign key](#the-options-of-a-foreign-key-references_with)).
+- On SQL Server, a second path of foreign key actions or a cycle of them ([Foreign keys](#foreign-keys)).
