@@ -121,6 +121,13 @@ else
 	results+=("skip  engines: pgvector (no docker or no image pgvector/pgvector:pg15)")
 fi
 
+# engines: pg-uint128 (27 R544), when UINT128_IMAGE names a PostgreSQL image with the extension
+if [ -n "${UINT128_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
+	step "engines: pg-uint128" scripts/uint128_local.sh
+else
+	results+=("skip  engines: pg-uint128 (UINT128_IMAGE names no image)")
+fi
+
 # engines: sqlite-3.37.2
 if [ -z "${CC:-}" ] && ! command -v cc >/dev/null 2>&1; then
 	zig="$(command -v zig || ls -d "$HOME"/.local/zig/*/zig 2>/dev/null | sort -V | tail -1)"

@@ -96,6 +96,8 @@ A plugin may map a builtin integer that has no column type of its own (`U64`, `I
 
 `dialects` names the dialects the plugin works on, by `Spec.name` (`postgres`, `sqlite`, `duckdb`, `mysql`, `mssql`). In the config of another dialect the plugin is a conflict, and the config does not compile: `the plugin u128 is for sqlite; this config is for postgres`. `Dialect.plugin(name, capability)` starts with `[]`, any dialect.
 
+The package has such plugins for `U128` in each dialect module (`Postgres.u128`, `Postgres.uint128`, `Mysql.u128`, `Duckdb.u128`, `Sqlite.u128`, `Mssql.u128`): [128-bit unsigned integers](types.md#128-bit-unsigned-integers). A new one is `Dialect.u128({ dialect, name, sql_type, checks, ddl, stored })`: the type, its column checks, its setup statements, and whether the column holds `Digits` or 16 `Bytes`. A check that `I128` cannot write is `Exact({ min: "0", max: "340282366920938463463374607431768211455" })` (the bounds as digits), and `Width(16)` is the length of a binary column.
+
 The comparisons of a builtin type are its builtin functions, which the plugin lowers in `functions` (`Code.prim(U128.is_lt)`). `a >= b` reaches the translator as `U128.is_lte(b, a)`, and `a > b` as `U128.is_lt(b, a)`.
 
 ## Check a config from a test

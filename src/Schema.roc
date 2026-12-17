@@ -99,6 +99,10 @@ Schema :: {}.{
 		## rendered, in plugin order. Every table of one config has the same
 		## list: `text` and `statements` write each statement once.
 		setup_texts : List(Str),
+
+		## Whether the dialect refuses a second path of foreign key actions
+		## (`Migrations.cascade_paths`): `text` checks it over the list.
+		cascade_paths : [Any, One],
 	}
 
 	## The start of a definition.
@@ -178,7 +182,7 @@ Schema :: {}.{
 			U32 => ranged(BigInt, 0, 4294967295)
 			I64 => plain(BigInt)
 			U64 => by_name("a U64 has no column type: it does not fit a signed 64-bit integer; use I64")
-			I128 | U128 => by_name("a ${ty.name()} has no column type: it does not fit 64 bits; use I64")
+			I128 | U128 => by_name("a ${ty.name()} has no column type: it does not fit 64 bits; use I64, or for a U128 add the plugin `u128` of your dialect (`Postgres.u128`, `Mysql.u128`, `Duckdb.u128`, `Sqlite.u128`, `Mssql.u128`)")
 			F32 => plain(Real)
 			F64 => plain(Double)
 			Dec => plain(Numeric({ precision: 39, scale: 18 }))
@@ -609,7 +613,7 @@ Schema :: {}.{
 		index_texts = indexes.map_try(|x| rendered(spec, plugins, x))?
 		snap_index_texts = indexes.map_try(|x| rendered({ ..spec, quote_ident: Dialect.sql_ident }, plugins, x))?
 		setup_texts = setup_of(spec, plugins)?
-		Ok({ schema: d.schema, name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names, schema_create, setup_texts })
+		Ok({ schema: d.schema, name: d.table, create, indexes, create_text, index_texts, snap_index_texts, snap_text, pre_texts: pre, keys: (if (primary.is_empty()) [] else [primary]).concat(d.uniques), index_keys: d.unique_indexes, refs: d.refs, index_names: all_index_names, schema_create, setup_texts, cascade_paths: spec.migrations.?cascade_paths ?? Any })
 	}
 
 	## The checks of a whole schema list, and its snapshot text: each setup
@@ -664,6 +668,7 @@ Schema :: {}.{
 			}
 			$seen = $seen.append(t)
 		}
+		cascade_fault(tables)?
 		ordered = by_references(tables)?
 		setup_lines = setups(tables).map(|s| "-- setup: ${s}")
 		lines = setup_lines.concat(ordered.map(|t| t.snap_text)).concat(ordered.join_map(|t| t.snap_index_texts))
@@ -855,6 +860,98 @@ by_references = |tables| {
 	}
 	Ok($placed)
 }
+
+## The refusal of a second path of foreign key actions, for a dialect with
+## `Migrations.cascade_paths: One` (SQL Server, error 1785). The `on_delete`
+## actions and the `on_update` actions are two graphs: SQL Server counts a
+## delete path and an update path to one table apart.
+cascade_fault : List(Schema.Table) -> Try({}, Str)
+cascade_fault = |tables| {
+	if !tables.any(|t| t.cascade_paths == One) {
+		return Ok({})
+	}
+	for which in [OnDelete, OnUpdate] {
+		edges = action_edges(tables, which)
+		label = match which {
+			OnDelete => "on_delete"
+			OnUpdate => "on_update"
+		}
+		var $sources = []
+		for e in edges {
+			if !$sources.contains(e.parent) {
+				$sources = $sources.append(e.parent)
+			}
+		}
+		for source in $sources {
+			_ = walk({ edges, label, source }, [], [])?
+		}
+	}
+	Ok({})
+}
+
+## The foreign keys whose action changes the rows of the table that holds
+## the key (`Cascade`, `SetNull`, `SetDefault`), as edges from the referenced
+## table to that table.
+action_edges : List(Schema.Table), [OnDelete, OnUpdate] -> List({ parent : Str, child : Str, key : Str })
+action_edges = |tables, which| tables.join_map(
+	|t| t
+		.refs
+		.keep_if(
+			|r| match which {
+				OnDelete => acts(r.on_delete)
+				OnUpdate => acts(r.on_update)
+			},
+		)
+		.map(|r| { parent: Schema.shown_name(r.schema, r.table), child: shown(t), key: Schema.fk_name(t.name, r) }),
+)
+
+acts : Ast.RefAction -> Bool
+acts = |action| match action {
+	NoAction | Restrict => Bool.False
+	Cascade | SetNull | SetDefault => Bool.True
+}
+
+## Follows the edges from the end of `path` (from `ctx.source` when it is
+## empty) and refuses a table that two paths reach, or a path that returns
+## to a table it has passed. `reached` holds each table the walk has met, with
+## its path. A table reached twice is refused at once, so the walk meets each
+## table at most once, cycles included.
+walk : { edges : List({ parent : Str, child : Str, key : Str }), label : Str, source : Str }, List({ parent : Str, child : Str, key : Str }), List({ table : Str, path : List({ parent : Str, child : Str, key : Str }) }) -> Try(List({ table : Str, path : List({ parent : Str, child : Str, key : Str }) }), Str)
+walk = |ctx, path, reached| {
+	at = match path.last() {
+		Ok(e) => e.child
+		Err(_) => ctx.source
+	}
+	trail = trail_of(ctx.source, path)
+	var $reached = reached
+	for e in ctx.edges.keep_if(|x| x.parent == at) {
+		next = path.append(e)
+		if trail.contains(e.child) {
+			start = trail.find_first_index(|n| n == e.child) ?? 0
+			ring = trail.drop_first(start).append(e.child)
+			keys = next.drop_first(start).map(|x| x.key)
+			return Err("on SQL Server, the foreign keys ${names(keys)} make a cycle of `${ctx.label}` actions (${arrows(ring)}): SQL Server refuses the last one (error 1785); make one of them `NoAction` and do that action in the app")
+		}
+		match $reached.find_first(|r| r.table == e.child) {
+			Ok(r) => {
+				first = r.path.last().map_ok(|x| x.key) ?? ""
+				return Err("on SQL Server, the foreign keys `${first}` and `${e.key}` make two paths of `${ctx.label}` actions from `${ctx.source}` to `${e.child}` (${arrows(trail_of(ctx.source, r.path))}; ${arrows(trail_of(ctx.source, next))}): SQL Server refuses the second one (error 1785); make one foreign key on these paths `NoAction` and do that action in the app")
+			}
+			Err(_) => {
+				$reached = walk(ctx, next, $reached.append({ table: e.child, path: next }))?
+			}
+		}
+	}
+	Ok($reached)
+}
+
+## The tables of a path of edges, from `source`.
+trail_of : Str, List({ parent : Str, child : Str, key : Str }) -> List(Str)
+trail_of = |source, path| [source].concat(path.map(|e| e.child))
+
+## Table names as a path: `a` → `b`.
+arrows : List(Str) -> Str
+arrows = |tables| Str.join_with(tables.map(|n| "`${n}`"), " → ")
 
 ## The message for tables whose references form a cycle: one cycle, found by
 ## following the first unplaced reference of each table from the first table.

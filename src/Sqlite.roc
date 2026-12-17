@@ -240,6 +240,12 @@ Sqlite :: {}.{
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Sqlite.spec, plugins, tables)
 
+	## `U128` columns as a `BLOB` of 16 bytes big-endian (so that `<`, `ORDER BY`
+	## and keys follow the number), with a `CHECK` of the length. Comparisons
+	## only; capability `u128`: `Sqlite.Caps({ u128 : {} })`.
+	u128 : Dialect.Plugin
+	u128 = Dialect.u128({ dialect: "sqlite", name: "u128", sql_type: Bytes, checks: [Width(16)], ddl: [], stored: Bytes })
+
 	## SQLite with no plugins.
 	Plain :: {}.{
 		sql_config : {} -> Sql.Config
@@ -276,6 +282,8 @@ strict_column = |c| {
 			Range(_) => Bool.True
 			OneOf(_) => Bool.False
 			MaxLength(_) => Bool.False
+			Exact(_) => Bool.False
+			Width(_) => Bool.False
 		},
 	)
 	width = match c.ty {

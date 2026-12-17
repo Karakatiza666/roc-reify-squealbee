@@ -1,0 +1,4 @@
+u128_without_plugin.roc:21:1
+compile time crash
+the column `balance`: a U128 has no column type
+add the plugin `u128` of your dialect (`Postgres.u128`

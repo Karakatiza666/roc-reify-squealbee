@@ -61,6 +61,8 @@ Mssql :: {}.{
 			# T-SQL has no `CREATE TABLE IF NOT EXISTS` (19 G53, 03 R155).
 			# A unique key holds one NULL (03 R180): `unique_index` is filtered (03 R192).
 			unique_nulls: One,
+			# A second path of foreign key actions is error 1785: `Schema.text` refuses it (03 R542).
+			cascade_paths: One,
 			history_table: "IF OBJECT_ID(N'_reify_sql_migration', N'U') IS NULL CREATE TABLE [_reify_sql_migration] ([name] NVARCHAR(450) COLLATE ${Mssql.collation} NOT NULL, [checksum] NVARCHAR(64) COLLATE ${Mssql.collation} NOT NULL, [sections] INT NOT NULL, [done] INT NOT NULL, [kind] NVARCHAR(16) COLLATE ${Mssql.collation} NOT NULL, [applied_at] DATETIME2(6), CONSTRAINT [_reify_sql_migration_pkey] PRIMARY KEY ([name]))",
 		},
 		capabilities: ["mssql", "returning", "right_join", "on_conflict", "savepoints", "schemas"],
@@ -332,6 +334,12 @@ Mssql :: {}.{
 	## As `config`, with the table shapes that plugin transforms see (`Sql.shape`).
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Mssql.spec, plugins, tables)
+
+	## `U128` columns as `BINARY(16)`, big-endian (so that `<`, `ORDER BY` and
+	## keys follow the number; `VARBINARY(MAX)` cannot be in a key). Comparisons
+	## only; capability `u128`: `Mssql.Caps({ u128 : {} })`.
+	u128 : Dialect.Plugin
+	u128 = Dialect.u128({ dialect: "mssql", name: "u128", sql_type: Named("BINARY(16)"), checks: [], ddl: [], stored: Bytes })
 
 	## SQL Server with no plugins.
 	Plain :: {}.{
@@ -1050,6 +1058,8 @@ column_def = |r, table, c| {
 			}
 			# The column type (`VARCHAR(n)`) holds the length.
 			MaxLength(_) => Ok([])
+			Exact(range) => Ok([cat([name, t(" BETWEEN ${range.min} AND ${range.max}")])])
+			Width(n) => Ok([cat([t("DATALENGTH("), name, t(") = ${n.to_str()}")])])
 		},
 	)?
 	all = json.concat(tests.join())

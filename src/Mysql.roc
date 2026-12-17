@@ -309,6 +309,11 @@ Mysql :: {}.{
 	config_with : List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
 	config_with = |plugins, tables| Sql.config_with(Mysql.spec, plugins, tables)
 
+	## `U128` columns as `DECIMAL(39)` with a `CHECK` of the exact range 0 to
+	## 2^128 - 1. Comparisons only; capability `u128`: `Mysql.Caps({ u128 : {} })`.
+	u128 : Dialect.Plugin
+	u128 = Dialect.u128({ dialect: "mysql", name: "u128", sql_type: Numeric({ precision: 39, scale: 0 }), checks: [Exact({ min: "0", max: Dialect.u128_max })], ddl: [], stored: Digits })
+
 	## A column of MySQL's inline enum type, `ENUM('happy','in_progress')`:
 	## a column of the Roc type `t` is written with that type, with
 	## no `CHECK` of the package; a captured value binds as text (MySQL
@@ -925,6 +930,8 @@ column_def = |r, table, c| {
 			}
 			# The column type (`VARCHAR(n)`) holds the length.
 			MaxLength(_) => Ok([])
+			Exact(range) => Ok([cat([name, t(" BETWEEN ${range.min} AND ${range.max}")])])
+			Width(n) => Ok([cat([t("LENGTH("), name, t(") = ${n.to_str()}")])])
 		},
 	)?
 	all = bool_check.concat(tests.join())

@@ -1,0 +1,3 @@
+mssql_cascade_paths.roc:29:1
+compile time crash
+schema refused: on SQL Server, the foreign keys `posts_team_fkey` and `posts_author_fkey` make two paths of `on_delete` actions from `users` to `posts` (`users` → `teams` → `posts`; `users` → `posts`): SQL Server refuses the second one (error 1785)

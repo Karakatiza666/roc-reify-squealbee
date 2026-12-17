@@ -41,14 +41,18 @@ main! = |args| {
 			# basic-cli's SQLite is one connection: a captured `Conn` runs
 			# inside the transaction.
 			common = DialectsCommon.common!(conn, ddl, Inside, SecondLite.scripts, Answers)
-			(Bool.False, common.concat(DialectsCommon.own("sqlite", SecondLite.checks!(conn))))
+			wide : Sql.Conn(SecondLite.U128Db)
+			wide = Sql.connect!(SqliteCli.driver(db)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
+			(Bool.False, common.concat(DialectsCommon.own("sqlite", SecondLite.checks!(conn))).concat(DialectsCommon.own("sqlite u128", SecondLite.u128!(wide))))
 		}
 		["pipe"] => {
 			conn : Sql.Conn(Lite.Db({}))
 			conn = Sql.connect!(DialectsCommon.pipe_driver(0, line!)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
 			# tests/e2e.py has the busy guard and runs scripts.
 			common = DialectsCommon.common!(conn, ddl, Refused, Runs, Answers)
-			(Bool.True, common.concat(DialectsCommon.own("sqlite", SecondLite.checks!(conn))))
+			wide : Sql.Conn(SecondLite.U128Db)
+			wide = Sql.connect!(DialectsCommon.pipe_driver(0, line!)) ? |e| Exit(fail!("cannot connect: ${Str.inspect(e)}"))
+			(Bool.True, common.concat(DialectsCommon.own("sqlite", SecondLite.checks!(conn))).concat(DialectsCommon.own("sqlite u128", SecondLite.u128!(wide))))
 		}
 		_ => return Err(Exit(fail!("usage: dialects_lite lite FILE | pipe")))
 	}

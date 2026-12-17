@@ -315,7 +315,10 @@ Ast :: {}.{
 	## - `MaxLength`: the most characters of a `Def.varchar` column. SQLite and
 	##   DuckDB write it as a `CHECK` (their text type has no length); the other
 	##   dialects leave it out, because the column type holds it.
-	ColumnCheck : [Range({ min : I128, max : I128 }), OneOf(List(Str)), MaxLength(U32)]
+	## - `Exact`: a range of integers written as digits, for a bound that `I128`
+	##   cannot hold (`U128`'s 2^128 - 1 on MySQL).
+	## - `Width`: the bytes of a binary column (`U128` stored as 16 bytes).
+	ColumnCheck : [Range({ min : I128, max : I128 }), OneOf(List(Str)), MaxLength(U32), Exact({ min : Str, max : Str }), Width(U32)]
 
 	TableConstraint : [
 		PrimaryKey(List(Str)),
