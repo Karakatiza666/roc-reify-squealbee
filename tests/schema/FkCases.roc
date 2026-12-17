@@ -250,5 +250,36 @@ ms_cases = {
 	updates("mssql", sq, setup, created(ms_v1), planned(ms_v1, ms_v2)).concat([
 		refused("fk_update_no_action", "mssql", setup, [s.parents, "INSERT INTO [fk_lines] ([parent]) VALUES (1)", s.update]),
 		case("fk_plan_name", "mssql", created(ms_v2), planned(ms_v2, ms_v3).append("SELECT [name] FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID(N'fk_children')"), ["{\"name\":\"fk_children_parent_link\"}"]),
+		case("fk_paths_delete", "mssql", created(ms_paths), ms_paths_rows.append("DELETE FROM [paths_users] WHERE [id] = 1").append("SELECT (SELECT COUNT(*) FROM [paths_teams]) AS [teams], (SELECT COUNT(*) FROM [paths_posts]) AS [posts]"), ["{\"teams\":0,\"posts\":0}"]),
+		case("fk_paths_update", "mssql", created(ms_paths), ms_paths_rows.append("UPDATE [paths_users] SET [id] = 5 WHERE [id] = 1").append("SELECT [author] FROM [paths_posts]"), ["{\"author\":5}"]),
 	])
 }
+
+# What SQL Server takes at the edge of error 1785 (27 K7, 03 R542): `paths_posts`
+# is reached from `paths_users` by a path of delete actions (through
+# `paths_teams`) and by update actions (directly, and by `paths_teams`'
+# owner), which the schema list check takes and the engine creates.
+PathsUser : { id : I64, name : Str }
+
+PathsTeam : { id : I64, owner : I64 }
+
+PathsPost : { id : I64, author : I64, team : I64 }
+
+paths_users : {} -> Sql.Table(db, PathsUser)
+paths_users = |{}| Sql.table("paths_users")
+
+paths_teams : {} -> Sql.Table(db, PathsTeam)
+paths_teams = |{}| Sql.table("paths_teams")
+
+paths_posts : {} -> Sql.Table(db, PathsPost)
+paths_posts = |{}| Sql.table("paths_posts")
+
+ms_paths : List(Sql.Defined(Ms))
+ms_paths = [
+	paths_users({}).define().primary_key(|u| u.id).done(),
+	paths_teams({}).define().primary_key(|t| t.id).references_with(|t| t.owner, paths_users({}), |u| u.id, { on_delete: Cascade, on_update: Cascade }).done(),
+	paths_posts({}).define().identity(|p| p.id).references_with(|p| p.author, paths_users({}), |u| u.id, { on_delete: NoAction, on_update: Cascade }).references_with(|p| p.team, paths_teams({}), |t| t.id, { on_delete: Cascade }).done(),
+]
+
+ms_paths_rows : List(Str)
+ms_paths_rows = ["INSERT INTO [paths_users] ([id], [name]) VALUES (1, 'a')", "INSERT INTO [paths_teams] ([id], [owner]) VALUES (1, 1)", "INSERT INTO [paths_posts] ([author], [team]) VALUES (1, 1)"]

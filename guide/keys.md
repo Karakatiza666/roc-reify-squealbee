@@ -315,7 +315,7 @@ The actions, and the dialects that have them:
 A dialect that has no form for an action stops the build where the schema is evaluated, not when the DDL runs. Two more rules of the engines:
 
 - SQLite checks foreign keys only when `PRAGMA foreign_keys = ON`. The package's drivers set it at the start of each session ([SQLite](sqlite.md)).
-- SQL Server refuses a foreign key with `Cascade` or `SetNull` that makes a second path of actions to one table, or a cycle: a self-reference with an action. The error comes when the `CREATE TABLE` runs, as error 1785. Use `NoAction` for one of the keys there ([SQL Server](mssql.md)).
+- SQL Server refuses a foreign key with `Cascade`, `SetNull` or `SetDefault` that makes a second path of actions from one table to another, or a cycle: a self-reference with an action. The engine reports error 1785 when the `CREATE TABLE` runs; the package stops the build first, where the schema list is evaluated (`Sql.schema_text`, `Sql.create`, the migration tool), and names the two keys and their paths. Delete actions and update actions are counted apart: one table may be reached by a path of each. Use `NoAction` for one of the keys there, and do that action in the app ([SQL Server](mssql.md)).
 
 ### The options of a foreign key: `references_with`
 

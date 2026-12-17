@@ -212,6 +212,13 @@ Dialect :: {}.{
 		## index, `WHERE c IS NOT NULL` for each nullable column of its key,
 		## and lets many rows leave the key absent, as the other engines do.
 		unique_nulls ?: [Many, One],
+
+		## Optional, default `Any`: the engine takes any graph of the foreign
+		## keys whose action changes the child's rows. `One` (SQL Server): it
+		## refuses a cycle, a self-reference included, and a second path from
+		## one table to another, of `on_delete` actions and of `on_update`
+		## actions apart (error 1785); `Schema.text` checks it.
+		cascade_paths ?: [Any, One],
 	}
 
 	## The runner's lock. `poll`: a session lock taken before each

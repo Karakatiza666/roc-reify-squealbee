@@ -32,6 +32,7 @@ import sql.Mssql
 import sql.Migrate
 import sql.Schema
 import ForeignKeys
+import CascadePaths
 
 Pg : Postgres.Db({})
 

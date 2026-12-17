@@ -61,6 +61,8 @@ Mssql :: {}.{
 			# T-SQL has no `CREATE TABLE IF NOT EXISTS` (19 G53, 03 R155).
 			# A unique key holds one NULL (03 R180): `unique_index` is filtered (03 R192).
 			unique_nulls: One,
+			# A second path of foreign key actions is error 1785: `Schema.text` refuses it (03 R542).
+			cascade_paths: One,
 			history_table: "IF OBJECT_ID(N'_reify_sql_migration', N'U') IS NULL CREATE TABLE [_reify_sql_migration] ([name] NVARCHAR(450) COLLATE ${Mssql.collation} NOT NULL, [checksum] NVARCHAR(64) COLLATE ${Mssql.collation} NOT NULL, [sections] INT NOT NULL, [done] INT NOT NULL, [kind] NVARCHAR(16) COLLATE ${Mssql.collation} NOT NULL, [applied_at] DATETIME2(6), CONSTRAINT [_reify_sql_migration_pkey] PRIMARY KEY ([name]))",
 		},
 		capabilities: ["mssql", "returning", "right_join", "on_conflict", "savepoints", "schemas"],
