@@ -16,8 +16,10 @@ import sql.Dialect
 ## each foreign key column has the type of
 ## the column it references; per enum a tag union (labels that are tag names) or an opaque
 ## `Str`; per domain over a type of the package a wrapper type; and the
-## `Postgres.native_types` plugin with the types. What it cannot write is
-## in `unwritten`, one line per item.
+## `Postgres.native_types` plugin with the types (its statements safe to run
+## twice); a column of a bounded text is `varchar`, and a column of a type that
+## a `u128` plugin makes is a `U128`, with the plugin in the config. What it
+## cannot write is in `unwritten`, one line per item.
 Import :: [].{
 
 	## A column: `ty` is the catalog's type text; `kind` is `b` for a type of
