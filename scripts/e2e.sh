@@ -66,15 +66,15 @@ build_nested() {
 	}
 	nested_built=1
 }
-# E2E_PARTS="cli server uniques dialects import" (default all) splits the run without LIBRARY:
-# cli (the basic-cli and search checks), server (basic-webserver, the race)
+# E2E_PARTS="cli search server uniques dialects import" (default all) splits the run without LIBRARY:
+# cli (the basic-cli checks), search (tests/search/, its own part: its build takes about 500 s), server (basic-webserver, the race)
 # and uniques (tests/e2e/uniques.roc, which key a unique violation names,
 # 03 R270: a small app of its own, built and run with each LIBRARY too).
 # The uniques part also builds and runs tests/e2e/rows.roc (ready_single, raw
 # rows and the reply check, 03 R297, R301, R302) on basic-cli's SQLite. The
 # part dialects builds and runs tests/e2e/dialects_lite.roc (03 R422, R480);
 # with a SQLite LIBRARY, E2E_PARTS="cli dialects" (default all) splits the
-# run too: cli runs cli_lite and search through tests/e2e.py, dialects runs
+# run too: cli runs cli_lite and search runs search through tests/e2e.py, dialects runs
 # dialects_lite through it.
 e2e_part() {
 	[ -z "${E2E_PARTS:-}" ] && return 0
@@ -133,7 +133,8 @@ runs_app() {
 	shift
 	if [ "$#" = 0 ]; then
 		case "$app" in
-		cli_lite | search) e2e_part cli ;;
+		cli_lite) e2e_part cli ;;
+		search) e2e_part search ;;
 		uniques) e2e_part uniques ;;
 		*) return 1 ;;
 		esac
@@ -149,7 +150,8 @@ runs_app() {
 		postgres:keys_pg) [ -n "${E2E_BUILD_ONLY:-}" ] || pg_part cli ;;
 		postgres:* | duckdb:* | mysql:* | mssql:*) false ;;
 		# A SQLite library: tests/e2e.py runs cli_lite and search (the part cli).
-		*:cli_lite | *:search) [ -n "${E2E_BUILD_ONLY:-}" ] || e2e_part cli ;;
+		*:cli_lite) [ -n "${E2E_BUILD_ONLY:-}" ] || e2e_part cli ;;
+		*:search) [ -n "${E2E_BUILD_ONLY:-}" ] || e2e_part search ;;
 		*) false ;;
 		esac && return 0
 	done
@@ -207,6 +209,8 @@ if [ "$#" = 0 ]; then
 	echo "# basic-cli 0.29.0"
 	# Its transaction checks make a database file in the current directory.
 	(cd "$out" && "$CAPPED" 4G 120 ./cli_lite)
+	fi
+	if e2e_part search; then
 	echo "# search, basic-cli 0.29.0"
 	"$CAPPED" 4G 120 "$out/search"
 	fi
@@ -430,6 +434,8 @@ else
 		fi
 		if e2e_part cli; then
 		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/cli_lite" "$lib"
+		fi
+		if e2e_part search; then
 		"$CAPPED" 4G 120 python3 -I tests/e2e.py "$out/search" "$lib"
 		fi
 		if e2e_part dialects; then
