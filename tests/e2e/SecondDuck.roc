@@ -33,6 +33,7 @@ SecondDuck :: [].{
 		$out = $out.concat(scripts!(conn))
 		$out = $out.concat(lists!(conn))
 		$out = $out.concat(numerics!(conn))
+		$out = $out.concat(varchars!(conn))
 		$out = $out.concat(replies!(conn))
 		$out = $out.concat(natives!(conn))
 		$out
@@ -516,3 +517,30 @@ driver_error = |Db(e)| match e {
 app_accts_new = app_accts.without(|{ id: _, ..r }| r)
 
 audit_accts_new = audit_accts.without(|{ id: _, ..r }| r)
+
+# ------------------------------------------------------------ Def.varchar
+
+VarcharLabel : { id : I64, code : Str, note ?: Str }
+
+varchar_labels : Sql.Table(Duck, VarcharLabel)
+varchar_labels = Sql.table("varchar_labels")
+
+varchar_labels_def : Sql.Defined(Duck)
+varchar_labels_def = varchar_labels.define().identity(|l| l.id).varchar(|l| l.code, 12).varchar(|l| l.?note, 5).unique(|l| l.code).done()
+
+## `Def.varchar` on the live engine: a text of the column's length is kept, one
+## character more is refused, and `verify!` reads the lengths back equal to the
+## definition.
+varchars! : Sql.Conn(Duck) => List(Str)
+varchars! = |conn| {
+	made = conn.run!(Sql.create([varchar_labels_def])).map_ok(|_| {}).map_err(Str.inspect)
+	fits = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('abcdefghijkl', 'abcde')").map_err(Str.inspect)
+	too_long = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('abcdefghijklm', NULL)")
+	too_long_note = exec!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('a', 'abcdef')")
+	drift = conn.verify!([varchar_labels_def]).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+	check("varchar: Sql.create", made, Ok({}))
+		.concat(check("varchar: a text of the length is kept", fits, Ok({})))
+		.concat(check("varchar: a code one character too long is refused", too_long.is_err(), Bool.True))
+		.concat(check("varchar: a note one character too long is refused", too_long_note.is_err(), Bool.True))
+		.concat(check("varchar: verify! is clean", drift, Ok([])))
+}

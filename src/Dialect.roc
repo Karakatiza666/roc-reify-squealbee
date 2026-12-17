@@ -1746,6 +1746,12 @@ column_check = |r, c, k| match k {
 		items = names.map_try(|n| r.literal(Text(n)))?
 		Ok(cat([t(" CHECK ("), r.ident(c.name)?, t(" IN ("), Dialect.Pieces.join(items, ", "), t("))")]))
 	}
+	MaxLength(n) =>
+		if r.dialect() == "sqlite" or r.dialect() == "duckdb" {
+			Ok(cat([t(" CHECK (length("), r.ident(c.name)?, t(") <= ${n.to_str()})")]))
+		} else {
+			Ok(t(""))
+		}
 }
 
 ## Whether a column type holds exactly this range, so the range needs no `CHECK`.

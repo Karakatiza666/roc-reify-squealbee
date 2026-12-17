@@ -37,6 +37,9 @@ Schema :: {}.{
 
 		## The precision and scale of `Sql.Numeric` columns (`Def.numeric`).
 		numerics : List({ column : Str, precision : U16, scale : U16 }),
+
+		## The most characters of text columns (`Def.varchar`).
+		varchars : List({ column : Str, length : U32 }),
 		problems : List(Str),
 	}
 
@@ -86,7 +89,7 @@ Schema :: {}.{
 
 	## The start of a definition.
 	draft : Str, Str, Code.Ty -> Schema.Draft
-	draft = |schema, name, row| { schema, table: name, row, inserts: [], identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], problems: [] }
+	draft = |schema, name, row| { schema, table: name, row, inserts: [], identity: [], primary: [], uniques: [], unique_indexes: [], defaults: [], checks: [], refs: [], indexes: [], numerics: [], varchars: [], problems: [] }
 
 	## The fields of an insert type `new` of the row type `row`, when each is
 	## a column of the row with the same type: what
@@ -234,6 +237,51 @@ Schema :: {}.{
 		)
 	}
 
+	## The columns with the length that `Def.varchar` gives a text column:
+	## `Varchar(n)`, and a `MaxLength(n)` check for the dialects whose column type
+	## has no length (SQLite, DuckDB). A tag union is text too, but its length is
+	## the longest tag, so it takes no `varchar`.
+	with_varchars : List(Ast.ColumnDef), List({ name : Str, ty : Code.Ty, presence : [Required, Optional, Default(Code.Value), DefaultComputed] }), List(Dialect.ColumnType), List({ column : Str, length : U32 }), Str -> Try(List(Ast.ColumnDef), Str)
+	with_varchars = |columns, row_fields, types, varchars, dialect| {
+		most = varchar_most(dialect)
+		for x in varchars {
+			if varchars.keep_if(|y| y.column == x.column).len() > 1 {
+				return Err("the column `${x.column}` has more than one `varchar`")
+			}
+			found = match columns.find_first(|c| c.name == x.column) {
+				Ok(c) => c
+				Err(_) => return Err("`varchar` names the column `${x.column}`, which the row type does not have")
+			}
+			field = row_fields.find_first(|f| f.name == x.column) ?? { name: x.column, ty: Bool, presence: Required }
+			stored = strip(field.ty)
+			match mapped_type_name(stored, types) {
+				Ok(plugin) => return Err("the column `${x.column}` has the type ${plugin}, which a plugin or the dialect maps; `varchar` does not apply")
+				Err(_) => {}
+			}
+			is_tags = found.checks.any(
+				|k| match k {
+					OneOf(_) => Bool.True
+					_ => Bool.False
+				},
+			)
+			if found.ty != Text or is_tags {
+				return Err("`varchar` is for a column stored as text; the column `${x.column}` has the type ${shown_type(stored)}")
+			}
+			if x.length == 0 or x.length > most {
+				hint = if (dialect == "mssql") "; leave `varchar` out for `NVARCHAR(MAX)`" else ""
+				return Err("`varchar` on the column `${x.column}`: ${x.length.to_str()} is not from 1 to ${most.to_str()} on ${dialect}${hint}")
+			}
+		}
+		Ok(
+			columns.map(
+				|c| match varchars.find_first(|x| x.column == c.name) {
+					Ok(x) => { ..c, ty: Varchar(x.length), checks: c.checks.append(MaxLength(x.length)) }
+					Err(_) => c
+				},
+			),
+		)
+	}
+
 	## Checks a definition and builds its statements, rendered for
 	## the dialect. `Err` names the first problem.
 	##
@@ -251,7 +299,7 @@ Schema :: {}.{
 			[] => {}
 		}
 		row_fields = record_fields(d.row).map_err(|why| "the row type: ${why}")?
-		columns = Schema.with_numerics(row_fields.map_try(|f| Schema.column(f, types))?, d.numerics)?
+		columns = Schema.with_varchars(Schema.with_numerics(row_fields.map_try(|f| Schema.column(f, types))?, d.numerics)?, row_fields, types, d.varchars, spec.name)?
 
 		# Names equal with ASCII letters lowered are one name on MySQL, SQL
 		# Server and DuckDB: refused on every dialect.
@@ -425,6 +473,28 @@ Schema :: {}.{
 				{ ..c, generated, default, keyed: key_columns.contains(c.name) }
 			},
 		)
+		# K8: the text of each key and index fits the engine's limit.
+		if !primary.is_empty() {
+			check_key_text(spec.name, columns_done, "${d.table}_pkey", primary, Primary, d.table)?
+		}
+		for (i, cols) in d.uniques.map_with_index(|cols, i| (i, cols)) {
+			check_key_text(spec.name, columns_done, unique_names.get(i) ?? "", cols, Other, d.table)?
+		}
+		for (i, cols) in d.unique_indexes.map_with_index(|cols, i| (i, cols)) {
+			check_key_text(spec.name, columns_done, unique_index_names.get(i) ?? "", cols, Other, d.table)?
+		}
+		for r in d.refs {
+			check_key_text(spec.name, columns_done, "${d.table}_${joined(r.columns)}_fkey", r.columns, Other, d.table)?
+		}
+		for (i, keys) in d.indexes.map_with_index(|keys, i| (i, keys)) {
+			cols = keys.keep_oks(
+				|k| match k {
+					Column(x) => Ok(x.name)
+					_ => Err(NotAColumn)
+				},
+			)
+			check_key_text(spec.name, columns_done, index_names.get(i) ?? "", cols, Other, d.table)?
+		}
 		pk : List(Ast.TableConstraint)
 		pk = if (primary.is_empty()) [] else [PrimaryKey(primary)]
 		constraints = pk
@@ -505,6 +575,13 @@ Schema :: {}.{
 				}
 				if target.index_keys.any(|k| same_set(k, r.ref_columns)) and !target.keys.any(|k| same_set(k, r.ref_columns)) {
 					return Err("the table `${shown(t)}` references ${names(r.ref_columns)} of `${shown(target)}`, which is a `unique_index`: a foreign key cannot reference it, because SQL Server does not let a foreign key reference a filtered index; make it `unique` on `${shown(target)}`")
+				}
+				for (i, name) in r.columns.map_with_index(|c, i| (i, c)) {
+					ours = sql_type_of(t, name)
+					theirs = sql_type_of(target, r.ref_columns.get(i) ?? "")
+					if ours != theirs and (is_varchar(ours) or is_varchar(theirs)) {
+						return Err("the foreign key column `${name}` of `${shown(t)}` is ${sql_type_shown(ours)}, and the column it references is ${sql_type_shown(theirs)}: give both the same `varchar`")
+					}
 				}
 				if !target.keys.any(|k| same_set(k, r.ref_columns)) {
 					return Err("the table `${shown(t)}` references ${names(r.ref_columns)} of `${shown(target)}`, which is not its primary key or a unique key; add `unique` to `${shown(target)}`'s definition")
@@ -810,6 +887,98 @@ key_names = |keys, i| keys.map_with_index(
 		_ => "expr${(i + j + 1).to_str()}"
 	},
 )
+
+## The most characters `Def.varchar` takes on a dialect: PostgreSQL's
+## `VARCHAR(n)`, MySQL's (a row holds 65,535 bytes, so 16,383 characters at 4
+## bytes each) and SQL Server's `NVARCHAR(n)` (above 4,000, `MAX`). SQLite and
+## DuckDB check the length themselves.
+varchar_most : Str -> U32
+varchar_most = |dialect| match dialect {
+	"postgres" => 10485760
+	"mysql" => 16383
+	"mssql" => 4000
+	_ => 4294967295
+}
+
+## The name of the type that the dialect or a plugin maps to a column type,
+## when `ty` is one (or a nominal type over one), so a `Str` is not.
+mapped_type_name : Code.Ty, List(Dialect.ColumnType) -> Try(Str, [Unmapped])
+mapped_type_name = |ty, types| match ty {
+	Opaque(name, id, _) => if (types.any(|m| m.type == id)) Ok(name) else Err(Unmapped)
+	Named(name, _, backing) => if (types.any(|m| m.name == name)) Ok(name) else mapped_type_name(backing, types)
+	_ => Err(Unmapped)
+}
+
+## The limit of the text of one key or index in bytes (K8): InnoDB 3,072 for
+## any key (`utf8mb4`, 4 bytes a character), SQL Server 900 for a clustered
+## primary key and 1,700 for any other (`NVARCHAR`, 2 bytes a character).
+## `always` is whether the engine refuses a longer key when it makes it. SQL
+## Server only warns for a key other than the primary key (an insert of a long
+## text then fails), so a key of columns with the default key type stays valid
+## and only a key with a `varchar` column is checked. `Err` for a dialect with
+## no limit of the package.
+key_text_limit : Str, [Primary, Other] -> Try({ bytes : U64, per_char : U64, label : Str, always : Bool }, [NoLimit])
+key_text_limit = |dialect, kind| match (dialect, kind) {
+	("mysql", _) => Ok({ bytes: 3072, per_char: 4, label: "MySQL", always: Bool.True })
+	("mssql", Primary) => Ok({ bytes: 900, per_char: 2, label: "SQL Server", always: Bool.True })
+	("mssql", Other) => Ok({ bytes: 1700, per_char: 2, label: "SQL Server", always: Bool.False })
+	_ => Err(NoLimit)
+}
+
+## The characters a text column holds in a key: its `varchar`, the longest tag
+## of a tag union, or the type a key gets by default (255 on MySQL, 450 on SQL
+## Server). A column of another type counts 0.
+key_text_chars : Ast.ColumnDef, Str -> U64
+key_text_chars = |c, dialect| {
+	tags = c.checks.join_map(
+		|k| match k {
+			OneOf(tag_names) => tag_names
+			_ => []
+		},
+	)
+	match c.ty {
+		Varchar(n) => n.to_u64()
+		Text if !tags.is_empty() => tags.fold(1, |m, tag| if (tag.count_utf8_bytes() > m) tag.count_utf8_bytes() else m)
+		Text => if (dialect == "mssql") 450 else 255
+		_ => 0
+	}
+}
+
+## Whether the text of a key fits its dialect: `Err` names the key (K8).
+check_key_text : Str, List(Ast.ColumnDef), Str, List(Str), [Primary, Other], Str -> Try({}, Str)
+check_key_text = |dialect, columns, key_name, key_columns, kind, table| match key_text_limit(dialect, kind) {
+	Err(_) => Ok({})
+	Ok(limit) if !limit.always and !key_columns.any(|name| columns.any(|c| c.name == name and is_varchar(Ok(c.ty)))) => Ok({})
+	Ok(limit) => {
+		chars = key_columns.fold(0, |sum, name| sum + (columns.find_first(|c| c.name == name).map_ok(|c| key_text_chars(c, dialect)) ?? 0))
+		bytes = chars * limit.per_char
+		if bytes > limit.bytes {
+			Err("the key `${key_name}` of `${table}` holds ${bytes.to_str()} bytes of text on ${limit.label}, above its limit of ${limit.bytes.to_str()} (${(limit.bytes // limit.per_char).to_str()} characters a column): keep the long text in a column with no key and put a key on a hash of it (guide/keys.md, Long text keys)")
+		} else {
+			Ok({})
+		}
+	}
+}
+
+## The SQL type of a column of a checked table, or `Err` for a name it does not have.
+sql_type_of : Schema.Table, Str -> Try(Ast.SqlType, [NoColumn])
+sql_type_of = |t, name| match t.create {
+	CreateTable(x) => x.columns.find_first(|c| c.name == name).map_ok(|c| c.ty).map_err(|_| NoColumn)
+	_ => Err(NoColumn)
+}
+
+is_varchar : Try(Ast.SqlType, [NoColumn]) -> Bool
+is_varchar = |ty| match ty {
+	Ok(Varchar(_)) => Bool.True
+	_ => Bool.False
+}
+
+sql_type_shown : Try(Ast.SqlType, [NoColumn]) -> Str
+sql_type_shown = |ty| match ty {
+	Ok(Varchar(n)) => "VARCHAR(${n.to_str()})"
+	Ok(Text) => "unbounded text"
+	_ => "of another type"
+}
 
 names : List(Str) -> Str
 names = |cols| Str.join_with(cols.map(|c| "`${c}`"), ", ")

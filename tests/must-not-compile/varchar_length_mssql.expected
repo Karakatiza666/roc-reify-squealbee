@@ -1,0 +1,3 @@
+varchar_length_mssql.roc:17:1
+compile time crash
+schema refused: the table `orders`: `varchar` on the column `code`: 4001 is not from 1 to 4000 on mssql; leave `varchar` out for `NVARCHAR(MAX)`

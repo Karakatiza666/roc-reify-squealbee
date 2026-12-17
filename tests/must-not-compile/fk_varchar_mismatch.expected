@@ -1,0 +1,3 @@
+fk_varchar_mismatch.roc:31:1
+compile time crash
+schema refused: the foreign key column `account` of `orders` is unbounded text, and the column it references is VARCHAR(12): give both the same `varchar`

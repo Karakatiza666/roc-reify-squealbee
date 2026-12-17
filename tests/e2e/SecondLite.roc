@@ -66,6 +66,7 @@ SecondLite :: [].{
 		)
 		$out = $out.concat(same("a script in a transaction that is rolled back", undone, Err(App("undo"))))
 		$out = $out.concat(same("a script in a rolled back transaction: no row stays", ids!(conn, 40), Ok([])))
+		$out = $out.concat(varchars!(conn))
 		$out
 	}
 }
@@ -126,3 +127,30 @@ class_of = |e| match e {
 ## Empty when `got` is `want`, else one line.
 same : Str, a, a -> List(Str) where [a.is_eq : a, a -> Bool]
 same = |name, got, want| if (got == want) [] else ["${name}: got ${Str.inspect(got)}, want ${Str.inspect(want)}"]
+
+# ------------------------------------------------------------ Def.varchar
+
+VarcharLabel : { id : I64, code : Str, note ?: Str }
+
+varchar_labels : Sql.Table(Sqlite.Db({}), VarcharLabel)
+varchar_labels = Sql.table("varchar_labels")
+
+varchar_labels_def : Sql.Defined(Sqlite.Db({}))
+varchar_labels_def = varchar_labels.define().identity(|l| l.id).varchar(|l| l.code, 12).varchar(|l| l.?note, 5).unique(|l| l.code).done()
+
+## `Def.varchar` on the live engine: a text of the column's length is kept, one
+## character more is refused, and `verify!` reads the lengths back equal to the
+## definition.
+varchars! : Sql.Conn(Sqlite.Db({})) => List(Str)
+varchars! = |conn| {
+	made = conn.run!(Sql.create([varchar_labels_def])).map_ok(|_| {}).map_err(Str.inspect)
+	fits = run!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('abcdefghijkl', 'abcde')").map_err(Str.inspect)
+	too_long = run!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('abcdefghijklm', NULL)")
+	too_long_note = run!(conn, "INSERT INTO varchar_labels (code, note) VALUES ('a', 'abcdef')")
+	drift = conn.verify!([varchar_labels_def]).map_ok(|ds| ds.map(Sql.drift_text).keep_if(|d| !d.ends_with("is not in the schema"))).map_err(Str.inspect)
+	same("varchar: Sql.create", made, Ok({}))
+		.concat(same("varchar: a text of the length is kept", fits, Ok({})))
+		.concat(same("varchar: a code one character too long is refused", too_long.is_err(), Bool.True))
+		.concat(same("varchar: a note one character too long is refused", too_long_note.is_err(), Bool.True))
+		.concat(same("varchar: verify! is clean", drift, Ok([])))
+}

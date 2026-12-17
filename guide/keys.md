@@ -158,13 +158,13 @@ The column type of a key is the column type of its storage type. `Sql.Key(Row)` 
 | `Sql.KeyOf(Row, Str)` | `TEXT` | `TEXT` | `VARCHAR` | `VARCHAR(255)`, binary collation | `NVARCHAR(450)`, binary collation |
 | `Sql.KeyOf(Row, Sql.Uuid)` | `UUID` | `TEXT` | `UUID` | `CHAR(36)`, `ascii_bin` | `CHAR(36)`, binary collation |
 
-A text key is bounded on MySQL and SQL Server, because those engines do not index an unbounded text column: the same `Str` column is `LONGTEXT` or `NVARCHAR(MAX)` when it is not in a key, an index or a foreign key. A key longer than 255 characters (MySQL) or 450 (SQL Server) does not fit; the other dialects have no limit.
+A text key is bounded on MySQL and SQL Server, because those engines do not index an unbounded text column: the same `Str` column is `LONGTEXT` or `NVARCHAR(MAX)` when it is not in a key, an index or a foreign key. A key longer than 255 characters (MySQL) or 450 (SQL Server) does not fit, unless the column has a `varchar` ([Long text keys](#long-text-keys)). The other dialects have no limit.
 
 The storage type of a key is any Roc type that has a column type ([Types](types.md)). The ones that make keys in practice are `I64`, `I32`, `I16`, `Str`, `Sql.Uuid` and a type of your own.
 
 ### A column type of your own
 
-The column type is the storage type's, and the definition (`define()`) has no way to change it for one column: there is no `.varchar(|p| p.code, 12)`, and no `.column_type(..)`. To get another SQL type, give the key a storage type of your own and say what its column is. That is a plugin with one column type ([Plugins](plugins.md)). The next code makes a product code that is a `VARCHAR(12)`:
+The column type is the storage type's. The definition (`define()`) can set the length of a text column with `varchar` ([Long text keys](#long-text-keys)), and the precision of a `Sql.Numeric` with `numeric`, but it has no `.column_type(..)`. To get another SQL type, give the key a storage type of your own and say what its column is. That is a plugin with one column type ([Plugins](plugins.md)). The next code makes a product code that is a `VARCHAR(12)`, as `varchar(|p| p.code, 12)` does for a `Str`:
 
 <!-- snippet: guide/snippets/key_types.roc#type -->
 ```roc
@@ -238,7 +238,65 @@ expect create_of(stock_def).contains("\"product\" VARCHAR(12) NOT NULL")
 
 The same plugin works on every dialect. `Varchar(12)` is `VARCHAR(12)` on PostgreSQL, `VARCHAR(12)` with the binary collation on MySQL, `NVARCHAR(12)` with the binary collation on SQL Server, `VARCHAR` with no length on DuckDB and `TEXT` on SQLite. Any other `Ast.SqlType` goes the same way (`Integer`, `Uuid`, ..). `Named("name")` writes a type name as it is, as the Pgvector plugin does for `vector`; the name goes into the DDL and into the casts of captured values. For the database's own enum or domain type, see [Native enum and domain columns](types.md#native-enum-and-domain-columns).
 
-The package cannot do these, so far: set the length or the type of one key column in `define()`, give a key column a database default such as `gen_random_uuid()`, and make a generated key of another type than an `I64` (`identity` is for an `I64` and a `Sql.Key`).
+The package cannot do these, so far: give a key column a database default such as `gen_random_uuid()`, and make a generated key of another type than an `I64` (`identity` is for an `I64` and a `Sql.Key`).
+
+### Long text keys
+
+`varchar(|p| p.code, n)` makes a column that holds at most `n` characters (the column is `Str`, a key over `Str`, or a nominal type over `Str`; it may be nullable):
+
+<!-- snippet: guide/snippets/long_text.roc#varchar -->
+```roc
+Product : { code : Str, name : Str }
+
+products : Sql.Table(My, Product)
+products = Sql.table("products")
+
+## `code` is a `VARCHAR(12)` and the primary key. `name` stays `LONGTEXT`.
+products_def : Sql.Defined(My)
+products_def = products.define().primary_key(|p| p.code).varchar(|p| p.code, 12).done()
+
+```
+
+| Dialect | `varchar(c, 12)` | Largest `n` |
+| --- | --- | --- |
+| PostgreSQL | `VARCHAR(12)` | 10485760 |
+| SQLite | `TEXT` with `CHECK (length("c") <= 12)` | any |
+| DuckDB | `VARCHAR` with `CHECK (length("c") <= 12)`; DuckDB ignores the length of a `VARCHAR` | any |
+| MySQL | `VARCHAR(12)`, binary collation | 16383 |
+| SQL Server | `NVARCHAR(12)`, binary collation; it counts UTF-16 units, so a letter outside the Basic Multilingual Plane counts 2 | 4000 |
+
+An `n` of 0, or above the largest, stops the build. On SQL Server a text above 4000 characters is `NVARCHAR(MAX)`, which is the column with no `varchar`. A foreign key column and the column it references need the same `varchar` (or none), on every dialect: `VARCHAR(12)` against `TEXT` stops the build. A `varchar` on a column that is not text, on a tag union, on a column with the type of a plugin, or twice on one column, stops the build too.
+
+A text key has a width on MySQL and SQL Server. InnoDB holds 3072 bytes in a key and counts 4 bytes for each character, which is 768 characters. SQL Server holds 900 bytes in a primary key and 1700 in any other key or index, and counts 2 bytes for each character, which is 450 and 850 characters. The width is the sum of the text columns of one key, so two `varchar(|p| .., 400)` columns of one MySQL key (3200 bytes) are too wide. A key over the limit stops the build, and the message gives the bytes and the limit:
+
+```
+the key `pages_url_unique` of `pages` holds 4000 bytes of text on MySQL, above its limit of 3072 (768 characters a column): keep the long text in a column with no key and put a key on a hash of it (guide/keys.md, Long text keys)
+```
+
+A text column that has no `varchar` is `VARCHAR(255)` (MySQL) or `NVARCHAR(450)` (SQL Server) in a key, so `varchar` also raises that default: `varchar(|p| p.url, 768)` is a key column on MySQL that holds 768 characters. SQL Server only warns when a key other than the primary key could hold more than 1700 bytes, so the package checks a key of that kind only when it has a `varchar` column.
+
+The package has no prefix index (`CREATE INDEX .. (url(255))`). A unique prefix index makes two addresses that start alike collide, so it is not a key. For a text too long for a key, keep the text in a column with no key and put the key on a hash of it, which the app writes with the text:
+
+<!-- snippet: guide/snippets/long_text.roc#hash -->
+```roc
+## A page by its address. The address (`url`) is too long for a key, so it has
+## no key. `url_hash` holds its SHA-256 as 64 hexadecimal characters, which the
+## app writes with the address, and it is the unique key.
+Page : { id : I64, url : Str, url_hash : Str }
+
+pages : Sql.Table(My, Page)
+pages = Sql.table("pages")
+
+pages_def : Sql.Defined(My)
+pages_def = pages.define().identity(|p| p.id).varchar(|p| p.url_hash, 64).unique(|p| p.url_hash).done()
+
+## The page of an address, found by the hash of the address.
+page_of : Str -> Sql.Prepared(My, Try(Page, [NotFound]))
+page_of = |url_hash| Sql.from(pages).filter(|p| p.url_hash == url_hash).ready_one()
+
+```
+
+A change of the length is a migration. A longer `varchar`, or none, changes the column type with no check of the values. A shorter one, or a `varchar` on a column that had none, is `-- reify: edit`: check that the old values fit. On SQLite and DuckDB the plan rebuilds the table with the new `CHECK`, and a value that does not fit stops the copy.
 
 ## Foreign keys
 

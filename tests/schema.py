@@ -57,6 +57,7 @@ REFUSALS = {
         'range': ['out of range', 'violates check constraint', 'numeric field overflow'],
         'type': ['invalid input syntax', 'out of range', 'is of type'],
         'json': ['invalid input syntax for type json'],
+        'long': ['value too long for type'],
     },
     'sqlite': {
         'not_null': ['NOT NULL constraint failed'],
@@ -66,6 +67,7 @@ REFUSALS = {
         'range': ['CHECK constraint failed'],
         'type': ['cannot store'],
         'json': ['CHECK constraint failed'],
+        'long': ['CHECK constraint failed'],
     },
     'duckdb': {
         'not_null': ['NOT NULL constraint failed'],
@@ -75,6 +77,7 @@ REFUSALS = {
         'range': ['CHECK constraint failed', 'out of range'],
         'type': ['Conversion Error'],
         'json': ['Malformed JSON'],
+        'long': ['CHECK constraint failed'],
     },
     # SQL Server: the error numbers (19 §2.8), which differential.Ms puts first.
     'mssql': {

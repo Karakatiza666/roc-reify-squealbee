@@ -1,0 +1,3 @@
+mssql_key_too_long.roc:17:1
+compile time crash
+the key `pages_pkey` of `pages` holds 902 bytes of text on SQL Server, above its limit of 900 (450 characters a column): keep the long text in a column with no key and put a key on a hash of it (guide/keys.md, Long text keys)

@@ -16,7 +16,7 @@ What this engine does for each feature that release 0.0.2 added, next to the oth
 | `on_duplicate_key` and unique keys | The update fires on a clash with any unique key of the table, the primary key too, not on one key that you name. A row with a taken `id` and a free `name` updates the row of that `id` | Give the table one unique key besides the identity, or send rows with no identity value |
 | Identity columns | `AUTO_INCREMENT`. An upsert that updates uses up a number | Do not read meaning into gaps in the ids |
 | Text | Text columns are binary (`utf8mb4_0900_bin`, `NO PAD`): `'a' = 'A'` is false and `'a ' = 'a'` is false, as in Roc | Nothing |
-| A text in a key | A `Str` that is a key or has an index is `VARCHAR(255)`. A longer value is an error (1406, `Data too long`), never cut | Keep key texts to 255 characters, or check them before the write |
+| A text in a key | A `Str` that is a key or has an index is `VARCHAR(255)`, or `VARCHAR(n)` with `Def.varchar`. A longer value is an error (1406, `Data too long`), never cut. InnoDB holds 3072 bytes in a key, 4 for each character: a key over that stops the build ([Long text keys](keys.md#long-text-keys)) | Keep key texts to 255 characters (768 with `varchar`), or put the key on a hash column |
 | Other text | `LONGTEXT`. A column of a tag union is `VARCHAR(n)` with a `CHECK` | Nothing |
 | `Postgres.Timestamptz` | MySQL has no type that keeps an instant: the type has no column type, and the build stops | Store a `Sql.Timestamp` in UTC |
 | `FULL JOIN`, `RIGHT JOIN` | `right_join` does not compile (`Mysql.Caps` has no `right_join`) | Write a `LEFT JOIN` the other way round |

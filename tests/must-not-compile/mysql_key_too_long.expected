@@ -1,0 +1,3 @@
+mysql_key_too_long.roc:17:1
+compile time crash
+the key `pages_url_unique` of `pages` holds 4000 bytes of text on MySQL, above its limit of 3072 (768 characters a column): keep the long text in a column with no key and put a key on a hash of it (guide/keys.md, Long text keys)

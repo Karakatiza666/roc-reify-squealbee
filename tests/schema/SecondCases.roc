@@ -3,6 +3,7 @@ import sql.Mssql
 import sql.Duckdb
 import sql.Mysql
 import sql.Postgres
+import sql.Sqlite
 
 ## The DDL cases of the dialects pass of Phase 15, one list per engine, so
 ## that the package of each engine adds its cases to its own list (03 R423).
@@ -23,7 +24,7 @@ SecondCases :: [].{
 
 	## Every case of the four lists.
 	cases : List(SecondCases.Case)
-	cases = SecondCases.sqlite.concat(SecondCases.duckdb).concat(SecondCases.mysql).concat(SecondCases.mssql)
+	cases = SecondCases.sqlite.concat(SecondCases.duckdb).concat(SecondCases.mysql).concat(SecondCases.mssql).concat(varchar_cases)
 
 	sqlite : List(SecondCases.Case)
 	sqlite = []
@@ -296,3 +297,85 @@ ms_prices = Sql.table("prices")
 
 ms_prices_def : Sql.Defined(Ms)
 ms_prices_def = ms_prices.define().identity(|p| p.id).numeric(|p| p.amount, 30, 2).done()
+
+# ------------------------------------------------------------ Def.varchar
+
+Pg : Postgres.Db({})
+
+Lite : Sqlite.Db({})
+
+Label : { id : I64, code : Str, note ?: Str }
+
+labels : {} -> Sql.Table(db, Label)
+labels = |{}| Sql.table("labels")
+
+## `code` holds 12 characters and is a key, `note` 5 and may be absent.
+labels_def = |{}| labels({}).define().identity(|l| l.id).varchar(|l| l.code, 12).varchar(|l| l.?note, 5).unique(|l| l.code).done()
+
+pg_labels : List(Sql.Defined(Pg))
+pg_labels = [labels_def({})]
+
+lite_labels : List(Sql.Defined(Lite))
+lite_labels = [labels_def({})]
+
+duck_labels : List(Sql.Defined(Duck))
+duck_labels = [labels_def({})]
+
+my_labels : List(Sql.Defined(My))
+my_labels = [labels_def({})]
+
+ms_labels : List(Sql.Defined(Ms))
+ms_labels = [labels_def({})]
+
+lines_of : Str -> List(Str)
+lines_of = |text| text.split_on("\n").keep_if(|l| !l.is_empty())
+
+varchar_setup : Str -> List(Str)
+varchar_setup = |target| match target {
+	"postgres" => lines_of(Sql.schema_text(pg_labels))
+	"sqlite" => lines_of(Sql.schema_text(lite_labels))
+	"duckdb" => texts(Sql.create(duck_labels))
+	"mysql" => my_create(my_labels)
+	_ => ms_steps(Sql.create(ms_labels).to_sql())
+}
+
+quoted : Str, Str -> Str
+quoted = |target, name| match target {
+	"mysql" => "`${name}`"
+	"mssql" => "[${name}]"
+	_ => "\"${name}\""
+}
+
+## A text literal; SQL Server needs the `N` prefix for characters beyond its code page.
+text_lit : Str, Str -> Str
+text_lit = |target, text| if (target == "mssql") "N'${text}'" else "'${text}'"
+
+## An insert into `labels` of this code and note (`Null` for an absent note).
+label_insert : Str, Str, [Null, Note(Str)] -> Str
+label_insert = |target, code, note| {
+	note_sql = match note {
+		Null => "NULL"
+		Note(n) => text_lit(target, n)
+	}
+	"INSERT INTO ${quoted(target, "labels")} (${quoted(target, "code")}, ${quoted(target, "note")}) VALUES (${text_lit(target, code)}, ${note_sql})"
+}
+
+label_read : Str -> Str
+label_read = |target| "SELECT ${quoted(target, "code")}, ${quoted(target, "note")} FROM ${quoted(target, "labels")}"
+
+varchar_targets : List(Str)
+varchar_targets = ["postgres", "sqlite", "duckdb", "mysql", "mssql"]
+
+## A text of exactly the column's length is kept (characters, not bytes: twelve
+## accented letters are 24 bytes), one character more is refused (the engine's
+## own error on PostgreSQL, MySQL and SQL Server; the length `CHECK` on SQLite
+## and DuckDB).
+varchar_cases : List(SecondCases.Case)
+varchar_cases = varchar_targets.join_map(
+	|target| [
+		{ name: "varchar_fits", target, setup: varchar_setup(target), steps: [label_insert(target, "abcdefghijkl", Note("abcde")), label_read(target)], refused: "", want: ["{\"code\":\"abcdefghijkl\",\"note\":\"abcde\"}"] },
+		{ name: "varchar_counts_characters", target, setup: varchar_setup(target), steps: [label_insert(target, "éééééééééééé", Null), label_read(target)], refused: "", want: ["{\"code\":\"éééééééééééé\",\"note\":null}"] },
+		{ name: "varchar_code_too_long", target, setup: varchar_setup(target), steps: [label_insert(target, "abcdefghijklm", Null)], refused: "long", want: [] },
+		{ name: "varchar_note_too_long", target, setup: varchar_setup(target), steps: [label_insert(target, "a", Note("abcdef"))], refused: "long", want: [] },
+	],
+)

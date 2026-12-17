@@ -1,0 +1,3 @@
+varchar_not_text.roc:16:1
+compile time crash
+schema refused: the table `orders`: `varchar` is for a column stored as text; the column `count` has the type I64

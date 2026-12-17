@@ -3312,6 +3312,30 @@ SqlDef(db, row) :: { cfg : Sql.Config, draft : Schema.Draft }.{
 		}
 	}
 
+	## A column stored as text (`Str`, a key over `Str`, a nominal type over
+	## `Str`) with at most `n` characters: `VARCHAR(n)` on PostgreSQL, MySQL
+	## (binary collation) and SQL Server (`NVARCHAR(n)`, which counts UTF-16
+	## units). SQLite and DuckDB have no text length, so the column is `TEXT`
+	## or `VARCHAR` with `CHECK (length("c") <= n)`. `n` is from 1 to 10485760
+	## on PostgreSQL, 16383 on MySQL and 4000 on SQL Server. On MySQL and SQL
+	## Server the text of a key or index is also limited by the width of the key
+	## (`guide/keys.md`, "Long text keys"); a longer key stops the build. A foreign
+	## key column and the column it references need the same `varchar`.
+	## `.varchar(|p| p.code, 12)`.
+	varchar : Sql.Def(db, row), Code(row -> v), U32 -> Sql.Def(db, row)
+	varchar = |SqlDef.(d), path, length| {
+		env = stored_env(d.cfg, "the column of `varchar`")
+		column = match Translate.lowered(path, env, [Translate.row("", d.draft.table)]) {
+			Ok(v) => Schema.columns_of(v, "the column of `varchar`")
+			Err(why) => Err(why)
+		}
+		match column {
+			Ok([one]) => SqlDef.({ ..d, draft: { ..d.draft, varchars: d.draft.varchars.append({ column: one, length }) } })
+			Ok(_) => SqlDef.(def_problem(d, "`varchar` is for one column"))
+			Err(why) => SqlDef.(def_problem(d, why))
+		}
+	}
+
 	## A rule every row keeps: `CONSTRAINT "<name>" CHECK (..)`. The lambda is
 	## an ordinary Roc function of the row, so a program can call it too; the
 	## database rejects a row for which it is false, with Roc's meaning of `==`

@@ -331,8 +331,53 @@ clock_plans = |{}| {
 	c = sequence_of("duckdb clock", clock_steps, duck_clock)?
 	d = sequence_of("mysql clock", clock_steps, my_clock)?
 	e = sequence_of("mssql clock", clock_steps, ms_clock)?
-	Ok(Str.join_with([a, b, c, d, e], ""))
+	f = sequence_of("postgres varchar", varchar_steps, pg_varchar)?
+	g = sequence_of("sqlite varchar", varchar_steps, lite_varchar)?
+	h = sequence_of("duckdb varchar", varchar_steps, duck_varchar)?
+	i = sequence_of("mysql varchar", varchar_steps, my_varchar)?
+	j = sequence_of("mssql varchar", varchar_steps, ms_varchar)?
+	Ok(Str.join_with([a, b, c, d, e, f, g, h, i, j], ""))
 }
+
+# ------------------------------------------------------------- varchar
+
+# `Def.varchar` (K2): a text column bounded, widened, and unbounded again. The
+# length is the column type on PostgreSQL, MySQL and SQL Server, and a
+# `CHECK` on SQLite (a rebuild) and DuckDB.
+Code0 : { id : I64, code : Str }
+
+codes : {} -> Sql.Table(db, Code0)
+codes = |{}| Sql.table("codes")
+
+varchar_versions = |{}| [
+	[codes({}).define().identity(|x| x.id).done()],
+	[codes({}).define().identity(|x| x.id).varchar(|x| x.code, 12).done()],
+	[codes({}).define().identity(|x| x.id).varchar(|x| x.code, 40).done()],
+	[codes({}).define().identity(|x| x.id).done()],
+]
+
+varchar_steps : List(Step)
+varchar_steps = [
+	{ name: "0001_codes", mode: KeepData, renames: [], tables: [] },
+	{ name: "0002_code_varchar_12", mode: KeepData, renames: [], tables: [] },
+	{ name: "0003_code_varchar_40", mode: KeepData, renames: [], tables: [] },
+	{ name: "0004_code_unbounded", mode: KeepData, renames: [], tables: [] },
+]
+
+pg_varchar : List(List(Sql.Defined(Pg)))
+pg_varchar = varchar_versions({})
+
+lite_varchar : List(List(Sql.Defined(Lite)))
+lite_varchar = varchar_versions({})
+
+duck_varchar : List(List(Sql.Defined(Duck)))
+duck_varchar = varchar_versions({})
+
+my_varchar : List(List(Sql.Defined(My)))
+my_varchar = varchar_versions({})
+
+ms_varchar : List(List(Sql.Defined(Ms)))
+ms_varchar = varchar_versions({})
 
 expect
 	match Sql.plan(Sql.schema_text(lite_clock.get(0) ?? []), lite_clock.get(1) ?? []) {

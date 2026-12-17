@@ -922,6 +922,8 @@ column_def = |r, table, c| {
 				items = names.map_try(|n| r.literal(Text(n)))?
 				Ok([cat([name, t(" IN ("), Dialect.Pieces.join(items, ", "), t(")")])])
 			}
+			# The column type (`VARCHAR(n)`) holds the length.
+			MaxLength(_) => Ok([])
 		},
 	)?
 	all = bool_check.concat(tests.join())

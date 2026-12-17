@@ -1192,7 +1192,27 @@ widens = |from_text, to_text| {
 	match (ints.find_first_index(|x| x == from), ints.find_first_index(|x| x == to)) {
 		(Ok(a), Ok(b)) => a < b
 		(Ok(_), Err(_)) => to.starts_with("NUMERIC(")
-		_ => (from == "REAL" and to == "DOUBLE PRECISION") or (from == "INTEGER" and to == "REAL")
+		_ => (from == "REAL" and to == "DOUBLE PRECISION") or (from == "INTEGER" and to == "REAL") or widens_text(from_text, to_text)
+	}
+}
+
+## Whether a text column's new type holds every value of the old one
+## (`Def.varchar`): a longer `VARCHAR(n)`, or no length at all. The types are
+## as a snapshot writes them, with a MySQL or SQL Server collation after them.
+widens_text : Str, Str -> Bool
+widens_text = |from_text, to_text| {
+	bare = |ty| ty.split_first(" COLLATE ").map_ok(|parts| parts.before) ?? ty
+	length = |ty| match ty.split_first("VARCHAR(") {
+		Ok(parts) => U64.from_str(parts.after.drop_suffix(")")).map_err(|_| NoLength)
+		Err(_) => Err(NoLength)
+	}
+	old_type = bare(from_text)
+	new_type = bare(to_text)
+	unbounded = ["TEXT", "LONGTEXT", "NVARCHAR(MAX)"]
+	match (length(old_type), length(new_type)) {
+		(Ok(a), Ok(b)) => a <= b and old_type.starts_with("N") == new_type.starts_with("N")
+		(Ok(_), Err(_)) => unbounded.contains(new_type)
+		_ => Bool.False
 	}
 }
 
