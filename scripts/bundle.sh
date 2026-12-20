@@ -30,7 +30,8 @@
 # copied from .cache/xdg) and a closed proxy make sure nothing is fetched
 # from the network: a missing package fails the build.
 #
-# A package.toml next to a main.roc goes into that bundle (its description and tags for people).
+# Each bundle of roc-reify-squealbee has the package.toml next to its main.roc (the description and tags that
+# Talon shows). A bundle without one fails the build. roc-postgres-wire has none here.
 #
 # OUT/urls.txt lists each bundle's name, file and URL.
 set -euo pipefail
@@ -84,7 +85,13 @@ done
 bundle() {
 	local name="$1" main="$2" dir="$3" prefix="$4" base="$5" log="$out/$1.log"
 	local files=("$main")
-	[ ! -f "${main%/*}/package.toml" ] || files+=("${main%/*}/package.toml")
+	if [ "$dir" = "$sql_dir" ]; then
+		[ -f "${main%/*}/package.toml" ] || {
+			echo "bundle.sh: $name has no ${main%/*}/package.toml" >&2
+			exit 1
+		}
+		files+=("${main%/*}/package.toml")
+	fi
 	roc_capped bundle "${files[@]}" --output-dir "$dir" >"$log" 2>&1 || {
 		cat "$log"
 		exit 1

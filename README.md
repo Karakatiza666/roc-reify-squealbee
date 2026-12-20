@@ -93,7 +93,7 @@ Read these before you use the package.
 | Engines in CI | PostgreSQL 15; PostgreSQL 15 with pgvector; SQLite 3.37.2 built without JSON1; the current SQLite; the SQLite of basic-cli 0.29.0 and basic-webserver 0.22.0; DuckDB 2.0.1; MySQL 8.4. SQL Server 2022 runs in `scripts/ci_local.sh` only |
 | Tests | `scripts/all_tests.sh`; the CI steps on this machine: `scripts/ci_local.sh [--budget]` |
 | API reference | `scripts/api_docs.sh [OUT]`: `roc docs` for each of the five packages, and an index page |
-| Bundles | `scripts/bundle.sh` builds the five release bundles; `scripts/bundle_test.sh` serves them on `127.0.0.1` and builds the consumers against their URLs |
+| Bundles | `scripts/bundle.sh` builds the five release bundles, with the `package.toml` (description, tags) of each package of this repository; `scripts/bundle_test.sh` serves them on `127.0.0.1` and builds the consumers against their URLs |
 
 Inside this repository the packages import each other by relative path (`"../../src/main.roc"`). `scripts/bundle.sh` replaces each relative path with the dependency's release URL in a copy, then bundles it.
 
