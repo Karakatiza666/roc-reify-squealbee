@@ -30,6 +30,8 @@
 # copied from .cache/xdg) and a closed proxy make sure nothing is fetched
 # from the network: a missing package fails the build.
 #
+# A package.toml next to a main.roc goes into that bundle (its description and tags for people).
+#
 # OUT/urls.txt lists each bundle's name, file and URL.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
@@ -81,7 +83,9 @@ done
 # bundle NAME SOURCE_MAIN DIR PREFIX BASE: one bundle; sets $file.
 bundle() {
 	local name="$1" main="$2" dir="$3" prefix="$4" base="$5" log="$out/$1.log"
-	roc_capped bundle "$main" --output-dir "$dir" >"$log" 2>&1 || {
+	local files=("$main")
+	[ ! -f "${main%/*}/package.toml" ] || files+=("${main%/*}/package.toml")
+	roc_capped bundle "${files[@]}" --output-dir "$dir" >"$log" 2>&1 || {
 		cat "$log"
 		exit 1
 	}
@@ -95,6 +99,10 @@ bundle() {
 	[ "$made" = "$file" ] || mv "$dir/$made" "$dir/$file"
 	if zstd -dc "$dir/$file" | tar -xO main.roc | grep -q '"\.\{1,2\}/'; then
 		echo "bundle.sh: the header of $name names a relative path" >&2
+		exit 1
+	fi
+	if [ "${#files[@]}" = 2 ] && ! zstd -dc "$dir/$file" | tar -xO package.toml | cmp -s - "${files[1]}"; then
+		echo "bundle.sh: $name has no package.toml at its root" >&2
 		exit 1
 	fi
 	echo "$name $file $base/$file" >>"$out/urls.txt"
@@ -116,6 +124,7 @@ stage() {
 	mkdir -p "$d"
 	find "$d" -maxdepth 1 -name '*.roc' -delete
 	cp "$2"/*.roc "$d/"
+	cp "$2/package.toml" "$d/"
 	sed -i \
 		-e "s#\"../../postgres-wire/src/main.roc\"#\"$WIRE_URL_BASE/$wire_file\"#" \
 		-e "s#\"../../src/main.roc\"#\"$SQL_URL_BASE/$sql_file\"#" \

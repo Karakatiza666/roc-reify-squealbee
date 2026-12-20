@@ -1,0 +1,5 @@
+# The metadata of this package for people: search and the package page of Talon (roc-talon.org). It is in the release bundle (scripts/bundle.sh), so a new text needs a new release.
+description = "Runs squealbee queries in basic-cli apps: PostgreSQL and SQLite drivers, and a database migration tool. Needs the reify fork of Roc"
+tags = ["squealbee", "basic-cli", "database-driver", "postgresql", "sqlite", "migrations"]
+license = "UPL-1.0"
+docs = "https://karakatiza666.github.io/roc-reify-squealbee/"

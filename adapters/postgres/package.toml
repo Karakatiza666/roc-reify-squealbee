@@ -1,0 +1,5 @@
+# The metadata of this package for people: search and the package page of Talon (roc-talon.org). It is in the release bundle (scripts/bundle.sh), so a new text needs a new release.
+description = "The PostgreSQL login and session shared by the squealbee drivers, with no platform. Use it to write a driver for another platform. Needs the reify fork of Roc"
+tags = ["squealbee", "database-driver", "postgresql"]
+license = "UPL-1.0"
+docs = "https://karakatiza666.github.io/roc-reify-squealbee/"
