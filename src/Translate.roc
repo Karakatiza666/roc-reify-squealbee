@@ -262,7 +262,7 @@ Translate :: {}.{
 	## where it is a builtin integer (`U128`).
 	sql_type_in : Code.Ty, List(Translate.ColumnType) -> Try(Ast.SqlType, Str)
 	sql_type_in = |ty, types| match ty {
-		Opaque(name, id, _) =>
+		Abstract(name, id, _) =>
 			match types.find_first(|m| m.type == id) {
 				Ok(m) => Ok(m.sql_type)
 				Err(_) => Err("the type ${name} has no column form: neither the package, the dialect nor a plugin of this database maps it")
@@ -1165,7 +1165,7 @@ element_ok = |ty| match ty {
 	ListOf(U8) => Err("bytes (`List(U8)`) in a nested list have no form: each engine writes them into JSON its own way; read them with a second query")
 	ListOf(_) => Err("a nested list inside a nested list has no form; read the inner rows with a second query and put them together in Roc (`Sql.group_children`)")
 	Dec => Err("a `Dec` in a nested list has no form: the engines write it into JSON as a number, which does not keep its digits; read it with a second query, or store an `I64` in fixed units")
-	Opaque(name, _, _) => Err("the column type ${name} in a nested list has no form yet: the engines write it into JSON in different forms; read it with a second query")
+	Abstract(name, _, _) => Err("the column type ${name} in a nested list has no form yet: the engines write it into JSON in different forms; read it with a second query")
 	# A typed key is its stored value (26 R514).
 	Named(n, _, backing) if n == "Sql.Keyed" => element_ok(backing)
 	Named(n, _, backing) =>

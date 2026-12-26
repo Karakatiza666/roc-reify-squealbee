@@ -352,7 +352,7 @@ native_column = |ty, id, name| {
 		crash "Postgres.native_type: `${name}` is not a type name: letters, digits and `_`, with one `.` after a schema"
 	}
 	match ty {
-		Opaque(n, _, _) | Named(n, _, _) => { type: id, name: n, sql_type: Named(name) }
+		Abstract(n, _, _) | Named(n, _, _) => { type: id, name: n, sql_type: Named(name) }
 		_ => crash "Postgres.native_type: the type ${ty.name()} has no name of its own; a native type is an opaque (`::`) type"
 	}
 }

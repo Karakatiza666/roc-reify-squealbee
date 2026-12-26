@@ -691,7 +691,7 @@ Sb :: {}.{
 	## An opaque type names its own column type: a plugin value is cast to it.
 	slot_type : Code.Ty -> Ast.SqlType
 	slot_type = |t| match t {
-		Opaque(name, _, _) => Named((name.split_on(".").last() ?? name).with_ascii_lowercased())
+		Abstract(name, _, _) => Named((name.split_on(".").last() ?? name).with_ascii_lowercased())
 		other => Sb.sql_type(other)
 	}
 
