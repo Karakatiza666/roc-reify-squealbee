@@ -2,7 +2,7 @@
 
 A typed query builder for PostgreSQL (15 and newer) and SQLite (3.37 and newer), with drivers for both, for the `reify` fork of Roc. It also writes the SQL, the types and the migrations of DuckDB 2.0.1, MySQL 8.4 and SQL Server 2022, for a driver of your own. You write queries as plain Roc lambdas over plain records. The compiler gives each lambda to a translator, which writes the SQL for the one dialect that the table's type names, at compile time. Run-time values are always bound parameters. Dialects and plugins are open: a third party adds a dialect, a function, a column type or a statement transform with no change to the package.
 
-Version 0.0.6.
+Version 0.0.7.
 
 ## Example
 
@@ -74,7 +74,7 @@ Read these before you use the package.
 
 | Limit | What it means for you | More |
 | --- | --- | --- |
-| Needs the `reify` fork of Roc | The upstream compiler cannot build the package. Use the pinned fork nightly, `nightly-reify-2026-12-16-874f20a` (`.roc-version`) | [Setup](guide/setup.md) |
+| Needs the `reify` fork of Roc | The upstream compiler cannot build the package. Use the pinned fork nightly, `nightly-reify-2026-12-26-e7d804c` (`.roc-version`) | [Setup](guide/setup.md) |
 | No TLS for PostgreSQL | Every byte to PostgreSQL is plain text. Use the driver only on the same host, on a private network that you control, or through a local TLS tunnel (`stunnel`, `ssh -L`, a cloud SQL proxy). Services that require TLS refuse the connection | [PostgreSQL driver](guide/postgres.md#no-tls) |
 | No PostgreSQL pool on basic-webserver | Each request makes its own `Conn`: one login per request (about 5 ms on localhost). At most 64 open streams per process: the 65th connect is a `CapacityExhausted` error, which you answer with HTTP 503 | [basic-webserver](guide/basic-webserver.md) |
 | A handler crash ends the basic-webserver process | A Roc `crash` in any handler stops the whole server. Return errors as values, and run the server under a supervisor that restarts it | [basic-webserver](guide/basic-webserver.md#a-crash-ends-the-whole-server) |
@@ -89,7 +89,7 @@ Read these before you use the package.
 
 | Item | Value |
 | --- | --- |
-| Compiler | the `reify` branch of [Karakatiza666/roc](https://github.com/Karakatiza666/roc) at `874f20a2fe` (`nightly-reify-2026-12-16-874f20a`), pinned in `.roc-version` |
+| Compiler | the `reify` branch of [Karakatiza666/roc](https://github.com/Karakatiza666/roc) at `e7d804cac3` (`nightly-reify-2026-12-26-e7d804c`), pinned in `.roc-version` |
 | Engines in CI | PostgreSQL 15; PostgreSQL 15 with pgvector; SQLite 3.37.2 built without JSON1; the current SQLite; the SQLite of basic-cli 0.29.0 and basic-webserver 0.22.0; DuckDB 2.0.1; MySQL 8.4. SQL Server 2022 runs in `scripts/ci_local.sh` only |
 | Tests | `scripts/all_tests.sh`; the CI steps on this machine: `scripts/ci_local.sh [--budget]` |
 | API reference | `scripts/api_docs.sh [OUT]`: `roc docs` for each of the five packages, and an index page |

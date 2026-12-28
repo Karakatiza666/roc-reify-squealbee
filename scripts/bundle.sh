@@ -15,9 +15,9 @@
 # The in-repository headers name relative paths ("../../src/main.roc"). A
 # bundle cannot: the path does not exist after a download. So each adapter
 # is copied to OUT/stage/, and its header gets the URL of each dependency:
-#   WIRE_URL_BASE/<file>  (default https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$VERSION)
+#   WIRE_URL_BASE/<file>  (default https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$WIRE_VERSION)
 #   SQL_URL_BASE/<file>   (default https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/$VERSION)
-# VERSION defaults to 0.0.1. The file name holds the bundle's hash, so a
+# VERSION and WIRE_VERSION default to the values below. The file name holds the bundle's hash, so a
 # dependent bundle is built after its dependencies. The prefix of the file
 # name (`squealbee-`, `pg-session-`, ..) keeps the packages of one release apart:
 # the compiler groups URLs by the text around the version.
@@ -37,8 +37,10 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 cd "$REPO"
-VERSION="${VERSION:-0.0.6}"
-WIRE_URL_BASE="${WIRE_URL_BASE:-https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$VERSION}"
+VERSION="${VERSION:-0.0.7}"
+# The release of roc-postgres-wire that has this bundle. It moves only when the bundle's hash changes.
+WIRE_VERSION="${WIRE_VERSION:-0.0.6}"
+WIRE_URL_BASE="${WIRE_URL_BASE:-https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$WIRE_VERSION}"
 SQL_URL_BASE="${SQL_URL_BASE:-https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/$VERSION}"
 out="$(mkdir -p "${1:-$REPO/.tmp/bundles}" && cd "${1:-$REPO/.tmp/bundles}" && pwd)"
 wire_dir="$out/roc-postgres-wire"

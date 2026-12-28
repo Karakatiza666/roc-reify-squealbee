@@ -4,7 +4,7 @@
 
 | Item | Version |
 | --- | --- |
-| Compiler | The `reify` fork of Roc, [Karakatiza666/roc](https://github.com/Karakatiza666/roc), nightly `nightly-reify-2026-12-16-874f20a` (the file `.roc-version`). The upstream compiler cannot build the package: the translator needs the fork's `Code` reflection |
+| Compiler | The `reify` fork of Roc, [Karakatiza666/roc](https://github.com/Karakatiza666/roc), nightly `nightly-reify-2026-12-26-e7d804c` (the file `.roc-version`). The upstream compiler cannot build the package: the translator needs the fork's `Code` reflection |
 | Platform | basic-cli 0.29.0 or basic-webserver 0.22.0 (the adapters), or your own driver |
 | Database | PostgreSQL 15 or newer; SQLite 3.37 or newer (`json1` is optional, [SQLite](sqlite.md)); DuckDB 2.0.1 with a driver of your own ([DuckDB](duckdb.md)); MySQL 8.4 with a driver of your own ([MySQL](mysql.md)); SQL Server 2022 with a driver of your own ([SQL Server](mssql.md)). The package has no driver for DuckDB, MySQL and SQL Server ([Dialects and drivers](dialects.md)) |
 
@@ -14,10 +14,10 @@ The release has five bundles. Each is a `.tar.zst` file on a GitHub release. The
 
 | Bundle | Release | What it has | Import it when |
 | --- | --- | --- | --- |
-| `squealbee-<hash>.tar.zst` | roc-reify-squealbee 0.0.6 | `Sql`, `Dialect`, `Ast`, and the dialects `Postgres`, `Sqlite`, `Duckdb`, `Mysql`, `Mssql` | Always |
-| `basic-cli-<hash>.tar.zst` | roc-reify-squealbee 0.0.6 | `SqliteCli`, `PgCli` | Your app is on basic-cli |
-| `basic-webserver-<hash>.tar.zst` | roc-reify-squealbee 0.0.6 | `SqliteServer`, `PgServer` | Your app is on basic-webserver |
-| `pg-session-<hash>.tar.zst` | roc-reify-squealbee 0.0.6 | `PgSession`, the part of the PostgreSQL drivers that both platforms share | Never directly: the adapters import it |
+| `squealbee-<hash>.tar.zst` | roc-reify-squealbee 0.0.7 | `Sql`, `Dialect`, `Ast`, and the dialects `Postgres`, `Sqlite`, `Duckdb`, `Mysql`, `Mssql` | Always |
+| `basic-cli-<hash>.tar.zst` | roc-reify-squealbee 0.0.7 | `SqliteCli`, `PgCli` | Your app is on basic-cli |
+| `basic-webserver-<hash>.tar.zst` | roc-reify-squealbee 0.0.7 | `SqliteServer`, `PgServer` | Your app is on basic-webserver |
+| `pg-session-<hash>.tar.zst` | roc-reify-squealbee 0.0.7 | `PgSession`, the part of the PostgreSQL drivers that both platforms share | Never directly: the adapters import it |
 | `<hash>.tar.zst` | [roc-postgres-wire](https://github.com/Karakatiza666/roc-postgres-wire) 0.0.6 | `PgWire`, `Scram`, `Md5`: the PostgreSQL protocol with no platform | Only when your code calls `PgWire` itself. The adapters import it |
 
 The bundles name each other by URL, so your header names only the bundles that your code imports. The compiler gets the others. Copy the URLs from the release page. This is the header of an app on basic-cli:
@@ -25,10 +25,10 @@ The bundles name each other by URL, so your header names only the bundles that y
 <!-- snippet: guide/snippets/bundle_header.txt -->
 ```roc
 app [main!] {
-	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.6/basic-cli-HUFHPDKQ5avTvS9quysDViMcLwUF1gU6Tk3aMLhL4pPn.tar.zst",
+	cli_sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.7/basic-cli-ALd3JZGDCVB8xdRwuF7dJtkmmM8TT4ENRKFJvpgovuui.tar.zst",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
-	roc: "nightly-reify-2026-12-16-874f20a",
-	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.6/squealbee-AhbBbsQnDjukzZWRxM3xKjE4S2Vb91oPmrtuF6MfwR6B.tar.zst",
+	roc: "nightly-reify-2026-12-26-e7d804c",
+	sql: "https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/0.0.7/squealbee-q8prx2j6bBUvZaLfehoBaShNB7HwDmDv5CtbwjGRmMd.tar.zst",
 }
 ```
 
@@ -136,9 +136,8 @@ On basic-webserver, see [basic-webserver](basic-webserver.md).
 | Write | Not | Why |
 | --- | --- | --- |
 | `{ owner: owner }` | `{ owner }` | This compiler reads a one-field record that names only the field (`{ owner }`) as a block that returns `owner`, not as a record (fork issue [Karakatiza666/roc#14](https://github.com/Karakatiza666/roc/issues/14)). A record with two or more fields can use the short form: `{ user, database }` |
-| `checked()`, or `to_sql()` read in a match, of a statement that captures a typed key | `Str.inspect(q.checked())` | With nominal rows, the compiler can crash (a segmentation fault in `boxy_lowering`) on a program that calls `checked()` or `Str.inspect(q.to_sql())` on such a statement (fork issue [Karakatiza666/roc#18](https://github.com/Karakatiza666/roc/issues/18)). `conn.run!(q)` is not affected. If `roc check` crashes, read the steps in a `match` (`Ok(steps) => ..`) |
 | `.map_err(\|e\| Db(e))` | `.map_err(Db)` | A tag is not a function on this compiler |
-| `conn.run!(p)?` in `main!` | `conn.run!(p) ? \|e\| Db(e)` | Since 0.0.2 every function that can fail with a `Sql.Error` gives it tagged, `[Db(Sql.Error)]`, so `?` joins it to the other errors of `main!` as it is ([errors](errors.md#run-time-errors)). Do not tag it again |
+| `conn.run!(p)?` in `main!` | `conn.run!(p) ? \|e\| Db(e)` | Since 0.0.2 every function that can fail with a `Sql.Error` gives it tagged, `[Db(Sql.Error)]`, so `?` joins it to the other errors of `main!` as it is ([errors](errors.md#run-time-errors)). Do not tag it again: this nightly does not refuse a transaction body that does (`conn.transaction!({}, \|tx\| tx.run!(q).map_err(\|e\| Db(e)))`), and the program can then read a wrong error value (upstream issue [roc-lang/roc#15061](https://github.com/roc-lang/roc/issues/15061)) |
 
 <!-- snippet: guide/snippets/record_field.roc#field -->
 ```roc
