@@ -1,6 +1,6 @@
 # Transactions with logic between statements. Run: roc guide/snippets/transactions.roc
 app [] {
-	roc: "nightly-reify-2026-12-16-874f20a",
+	roc: "nightly-reify-2026-12-26-e7d804c",
 	sql: "../../src/main.roc",
 }
 

@@ -8,7 +8,7 @@
 app [main!] {
 	cli_sql: "../adapters/basic-cli/main.roc",
 	pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
-	roc: "nightly-reify-2026-12-16-874f20a",
+	roc: "nightly-reify-2026-12-26-e7d804c",
 	sql: "../src/main.roc",
 }
 

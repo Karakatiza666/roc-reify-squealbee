@@ -1,7 +1,7 @@
 # The length of a text column (`Def.varchar`), and a key on a hash of a text that is too long for a key.
 # Run: roc test guide/snippets/long_text.roc
 app [] {
-	roc: "nightly-reify-2026-12-16-874f20a",
+	roc: "nightly-reify-2026-12-26-e7d804c",
 	sql: "../../src/main.roc",
 }
 

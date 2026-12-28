@@ -18,6 +18,10 @@ break of the report. The report must have exactly one error, unless the
 `.expected` file has a line `errors: N`. A case that fails for another reason
 than the one it names therefore fails here.
 
+A `.expected` file with a line `known failure: REASON` names a compiler bug that
+lets the case compile. Such a case is reported as `known` and fails nothing. When
+it is refused again it fails here, so that the line is removed.
+
 Each `NAME.roc` under tests/must-compile/ is a control: `roc check` must
 pass. Most controls are the negative cases with the mistake taken out, so a
 negative case cannot pass only because the program is broken elsewhere.
@@ -42,6 +46,8 @@ WORK = os.path.join(REPO, '.tmp', 'harness')
 PROTO = os.path.join(REPO, 'proto')
 TIME_LIMIT = '300'
 MEMORY = '16G'
+COMPILED = 'it compiled'
+KNOWN_FAILURE = 'known failure: '
 
 
 def env():
@@ -91,11 +97,25 @@ def cases(base, kind, only):
     return [f for f in found if only in os.path.basename(f)]
 
 
+def expected_file(path):
+    return os.path.splitext(path)[0] + '.expected'
+
+
+def known_failure(path):
+    """The reason on the case's `known failure:` line, or None."""
+    if not os.path.exists(expected_file(path)):
+        return None
+    for l in open(expected_file(path)):
+        if l.startswith(KNOWN_FAILURE):
+            return l[len(KNOWN_FAILURE):].strip()
+    return None
+
+
 def negative(roc, path):
-    expected_path = os.path.splitext(path)[0] + '.expected'
+    expected_path = expected_file(path)
     if not os.path.exists(expected_path):
         return 'no .expected file next to it'
-    lines = [l.rstrip('\n') for l in open(expected_path) if l.strip()]
+    lines = [l.rstrip('\n') for l in open(expected_path) if l.strip() and not l.startswith(KNOWN_FAILURE)]
     errors = 1
     fragments = []
     for l in lines:
@@ -108,7 +128,7 @@ def negative(roc, path):
     if rc == 124:
         return 'roc check hit the time limit'
     if rc == 0:
-        return 'it compiled'
+        return COMPILED
     flat = squash(out)
     missing = [f for f in fragments if squash(f) not in flat]
     if missing:
@@ -148,6 +168,12 @@ def main():
             total += 1
             rel = os.path.relpath(path, REPO)
             why = run(roc, path)
+            known = known_failure(path)
+            if known and why == COMPILED:
+                print('known %s: it compiled (%s)' % (rel, known))
+                continue
+            if known and not why:
+                why = 'it is refused again: remove its `known failure:` line (%s)' % known
             if why:
                 failures += 1
                 print('FAIL %s: %s' % (rel, why))

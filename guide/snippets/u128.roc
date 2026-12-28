@@ -1,7 +1,7 @@
 # 128-bit unsigned integers: the built-in plugin `Postgres.u128`.
 # Run: roc test guide/snippets/u128.roc
 app [] {
-	roc: "nightly-reify-2026-12-16-874f20a",
+	roc: "nightly-reify-2026-12-26-e7d804c",
 	sql: "../../src/main.roc",
 }
 
