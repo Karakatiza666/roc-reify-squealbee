@@ -20,7 +20,7 @@ import Builtins
 import Clock
 import Decimal
 import Decode
-import Dialect
+import Dialect as Dialects
 import Migrate
 import Render
 import Schema
@@ -44,11 +44,11 @@ Sql :: {}.{
 	## Everything the translator and the renderer need, fixed at compile time:
 	## the dialect's spec and the plugins, merged and checked by `Sql.config`,
 	## and the shapes of the tables that plugin transforms see.
-	Config :: { spec : Dialect.Spec, plugins : List(Dialect.Plugin), capabilities : List(Str), tables : List(Dialect.TableShape) }.{
-		spec : Config -> Dialect.Spec
+	Config :: { spec : Dialects.Spec, plugins : List(Dialects.Plugin), capabilities : List(Str), tables : List(Dialects.TableShape) }.{
+		spec : Config -> Dialects.Spec
 		spec = |Config.(c)| c.spec
 
-		plugins : Config -> List(Dialect.Plugin)
+		plugins : Config -> List(Dialects.Plugin)
 		plugins = |Config.(c)| c.plugins
 
 		## The capability names the config provides: the dialect's, then each plugin's.
@@ -56,7 +56,7 @@ Sql :: {}.{
 		capabilities = |Config.(c)| c.capabilities
 
 		## The table shapes a transform sees (`TransformContext.tables`).
-		tables : Config -> List(Dialect.TableShape)
+		tables : Config -> List(Dialects.TableShape)
 		tables = |Config.(c)| c.tables
 	}
 
@@ -64,13 +64,13 @@ Sql :: {}.{
 	## calling this in a top-level constant (as `Postgres.config` and `Sqlite.config`
 	## are, through a dialect type's `sql_config`) makes a conflict a compile error
 	## that names both plugins.
-	config : Dialect.Spec, List(Dialect.Plugin) -> Sql.Config
+	config : Dialects.Spec, List(Dialects.Plugin) -> Sql.Config
 	config = |spec, plugins| Sql.config_with(spec, plugins, [])
 
 	## As `config`, with the shapes of the tables that the plugins' transforms
 	## see (`Sql.shape`), so that a transform such as soft delete finds the
 	## tables that have its column without a list of its own.
-	config_with : Dialect.Spec, List(Dialect.Plugin), List(Dialect.TableShape) -> Sql.Config
+	config_with : Dialects.Spec, List(Dialects.Plugin), List(Dialects.TableShape) -> Sql.Config
 	config_with = |spec, plugins, tables| match Sql.conflicts(spec, plugins) {
 		[] => Config.({ spec, plugins, capabilities: spec.capabilities.concat(plugins.map(|p| p.capability)), tables })
 		[first, ..] => crash "plugin conflict: ${first}"
@@ -79,7 +79,7 @@ Sql :: {}.{
 	## The shape of a table, from its handle: its name, its columns (the
 	## fields of its row type) and the ones that may be absent. For
 	## `config_with`: `Postgres.config_with([SoftDelete.plugin("deleted_at")], [Sql.shape(users)])`.
-	shape : Sql.Table(db, row) -> Dialect.TableShape
+	shape : Sql.Table(db, row) -> Dialects.TableShape
 	shape = |Table.(t)| Translate.shape_of(t.name, Box.unbox(t.ty))
 
 	## What a table's definition finds wrong with its database type and config,
@@ -103,7 +103,7 @@ Sql :: {}.{
 
 	## The conflicts between a dialect and its plugins, each as a sentence. Empty
 	## when the plugins can be used together.
-	conflicts : Dialect.Spec, List(Dialect.Plugin) -> List(Str)
+	conflicts : Dialects.Spec, List(Dialects.Plugin) -> List(Str)
 	conflicts = |spec, plugins| {
 		var $found = []
 		var $seen = []
@@ -1179,7 +1179,7 @@ Sql :: {}.{
 	}
 
 	## The column types of the package itself.
-	column_types : List(Dialect.ColumnType)
+	column_types : List(Dialects.ColumnType)
 	column_types = [
 		{ type: Code.type_id(date_proxy), name: "Sql.Date", sql_type: Date },
 		{ type: Code.type_id(time_proxy), name: "Sql.Time", sql_type: Time },
@@ -1191,7 +1191,7 @@ Sql :: {}.{
 	]
 
 	## The column types a config knows: the package's, the dialect's, each plugin's.
-	types_of : Sql.Config -> List(Dialect.ColumnType)
+	types_of : Sql.Config -> List(Dialects.ColumnType)
 	types_of = |cfg| Sql.column_types.concat(cfg.spec().types).concat(cfg.plugins().join_map(|p| p.types))
 
 	## Where one placeholder's value comes from: a captured input of the bound
@@ -1217,7 +1217,7 @@ Sql :: {}.{
 	## statements when the statement runs, and their replies one reply; its
 	## `expand` writes it out, so only a program with such a step holds that
 	## code.
-	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Str), List(Dialect.Reply) -> Try(out, Sql.Error), nullable : List(Str), atomic : Bool, batches : List({ step : U64, template : Batch.Template, expand : Batch.Expander }) }
+	Payload(out) : { steps : List(Sql.Step), pre : List(Code.Value), read : List(Str), List(Dialects.Reply) -> Try(out, Sql.Error), nullable : List(Str), atomic : Bool, batches : List({ step : U64, template : Batch.Template, expand : Batch.Expander }) }
 
 	## What a result type provides so that its rows decode: the derived
 	## `parser_for` of the row format, which every record, tuple, `Try(a, [Null])`,
@@ -1262,12 +1262,12 @@ Sql :: {}.{
 		## them, with no connection. A value a transform asks for
 		## (`with_extra`) is not here, so a statement that needs one is a `Bind`
 		## error; `params_with` takes those values.
-		params : Prepared(Sql.Db(d, c), out) -> Try(List(List(Dialect.Param)), [Db(Sql.Error)]) where [d.Sql.Dialect]
+		params : Prepared(Sql.Db(d, c), out) -> Try(List(List(Dialects.Param)), [Db(Sql.Error)]) where [d.Sql.Dialect]
 		params = |p| p.params_with([])
 
 		## As `params`, with the values that transforms ask for by name, as a
 		## connection holds them (`Conn.with_extra`).
-		params_with : Prepared(Sql.Db(d, c), out), List({ name : Str, value : Dialect.Param }) -> Try(List(List(Dialect.Param)), [Db(Sql.Error)]) where [d.Sql.Dialect]
+		params_with : Prepared(Sql.Db(d, c), out), List({ name : Str, value : Dialects.Param }) -> Try(List(List(Dialects.Param)), [Db(Sql.Error)]) where [d.Sql.Dialect]
 		params_with = |Prepared.(b), extras| {
 			D : d
 			lists = D.sql_config({}).spec().adapter.list_param
@@ -1505,7 +1505,7 @@ Sql :: {}.{
 
 	## The decoder of a statement that returns rows of type `row`: the `read`
 	## argument of `from_ast` for a hand-built `SELECT` or `RETURNING`.
-	read_rows : List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
+	read_rows : List(Dialects.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
 	read_rows = |replies| {
 		proxy : Code.Proxy(row)
 		proxy = Code.proxy()
@@ -1514,7 +1514,7 @@ Sql :: {}.{
 
 	## The decoder of statements that return no rows: how many rows they
 	## changed, summed over the steps.
-	read_written : List(Dialect.Reply) -> Try(Sql.Written, Sql.Error)
+	read_written : List(Dialects.Reply) -> Try(Sql.Written, Sql.Error)
 	read_written = |replies| Ok({ affected: replies.fold(0, |n, r| n + r.affected) })
 
 	## A statement from an AST: the last step of every builder's `ready()`. It runs
@@ -1526,7 +1526,7 @@ Sql :: {}.{
 	## Called directly, it is the escape hatch for a statement the builders cannot
 	## express, and the way the package's tests render hand-built ASTs. Its
 	## `inputs` are empty: a slot's value is supplied when the statement runs.
-	from_ast : Ast.Stmt, (List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(Sql.Db(d, c), out) where [d.Sql.Dialect]
+	from_ast : Ast.Stmt, (List(Dialects.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(Sql.Db(d, c), out) where [d.Sql.Dialect]
 	from_ast = |stmt, read| {
 		D : d
 		cfg = D.sql_config({})
@@ -1556,7 +1556,7 @@ Sql :: {}.{
 
 		## One piece of an unchecked statement: SQL text, sent as it is, or a
 		## value, bound as a parameter.
-		Piece : [Text(Str), Value(Dialect.Param)]
+		Piece : [Text(Str), Value(Dialects.Param)]
 
 		## The text of an unchecked statement and its values, in order. A string
 		## literal is one (`"VACUUM"`), and so is an interpolated one, whose
@@ -1567,7 +1567,7 @@ Sql :: {}.{
 			from_quote : Str -> Try(Sql.Unchecked.Raw, [BadQuotedBytes(Str)])
 			from_quote = |text| Ok(Raw.([Text(text)]))
 
-			from_interpolation : List(Str) -> Try((Iter(Dialect.Param) -> Sql.Unchecked.Raw), [InvalidInterpolation(Str)])
+			from_interpolation : List(Str) -> Try((Iter(Dialects.Param) -> Sql.Unchecked.Raw), [InvalidInterpolation(Str)])
 			from_interpolation = |segments| Ok(|values| Raw.(interleaved(segments, values.fold([], |acc, v| acc.append(v)))))
 
 			## The pieces, in order.
@@ -1603,7 +1603,7 @@ Sql :: {}.{
 		## each row's cells by name. `columns` is the reply's columns when the
 		## driver gives them (PostgreSQL), else the names of the first row
 		## (none for a reply with no rows).
-		Rows : { columns : List(Str), rows : List(Dialect.Row) }
+		Rows : { columns : List(Str), rows : List(Dialects.Row) }
 
 		## A statement whose rows are read as they come, for an admin page or
 		## an export whose columns the program does not know when it is built.
@@ -1623,7 +1623,7 @@ Sql :: {}.{
 		}
 
 		## The cell of the column `name` in a row.
-		cell : Dialect.Row, Str -> Try(Dialect.Cell, [NoColumn(Str)])
+		cell : Dialects.Row, Str -> Try(Dialects.Cell, [NoColumn(Str)])
 		cell = |r, name| match r.find_first(|c| c.name == name) {
 			Ok(c) => Ok(c.cell)
 			Err(_) => Err(NoColumn(name))
@@ -1631,7 +1631,7 @@ Sql :: {}.{
 
 		## A cell as text: NULL as "", bytes as `\x` and lowercase hex, numbers
 		## and booleans as Roc writes them, a typed value as its text.
-		cell_text : Dialect.Cell -> Str
+		cell_text : Dialects.Cell -> Str
 		cell_text = |c| match c {
 			Null => ""
 			Bool(b) => if (b) "true" else "false"
@@ -1644,7 +1644,7 @@ Sql :: {}.{
 
 		## One row read into a type, as `query` reads its rows: a column for
 		## each field, by name.
-		read : Dialect.Row -> Try(row, Sql.Error) where [row.Sql.Readable]
+		read : Dialects.Row -> Try(row, Sql.Error) where [row.Sql.Readable]
 		read = |r| {
 			proxy : Code.Proxy(row)
 			proxy = Code.proxy()
@@ -2793,7 +2793,7 @@ Sql :: {}.{
 
 	## `Sql.Numeric.round_to` in a lambda: `round(x, places)`, the places as an
 	## `INTEGER` (PostgreSQL has no `round(numeric, bigint)`).
-	numeric_functions : List(Dialect.Function)
+	numeric_functions : List(Dialects.Function)
 	numeric_functions = [
 		{
 			prim: Code.prim(Sql.Numeric.round_to),
@@ -2813,7 +2813,7 @@ Sql :: {}.{
 	##
 	## conn : Sql.Conn(Lite)
 	## conn = Sql.connect!(SqliteCli.driver(db))?
-	connect! : Dialect.Driver => Try(Sql.Conn(Sql.Db(d, c)), [Db(Sql.Error)]) where [d.Sql.Dialect]
+	connect! : Dialects.Driver => Try(Sql.Conn(Sql.Db(d, c)), [Db(Sql.Error)]) where [d.Sql.Dialect]
 	connect! = |driver| {
 		D : d
 		match open_conn!(driver, D.sql_config({})) {
@@ -2851,7 +2851,7 @@ Sql :: {}.{
 		## The connection with the value a transform asks for under `name`.
 		## A plugin wraps it in a typed function, so application
 		## code does not spell the name: `Tenancy.scoped(conn, tenant_id)`.
-		with_extra : Conn(db), Str, Dialect.Param -> Conn(db)
+		with_extra : Conn(db), Str, Dialects.Param -> Conn(db)
 		with_extra = |Conn.(c), name, value| Conn.({ ..c, extras: c.extras.drop_if(|x| x.name == name).append({ name, value }) })
 
 		## Checks that the connection is alive and not inside a transaction:
@@ -3063,8 +3063,8 @@ Sql :: {}.{
 	## run in a transaction (`Sql.Tx(db)`), and a transaction cannot be
 	## started on it (only `savepoint!` nests).
 	Tx(db) :: {
-		pinned : Dialect.Pinned,
-		extras : List({ name : Str, value : Dialect.Param }),
+		pinned : Dialects.Pinned,
+		extras : List({ name : Str, value : Dialects.Param }),
 		facts : Facts,
 		depth : U64,
 		attempt : U64,
@@ -3124,7 +3124,7 @@ Sql :: {}.{
 		## The transaction with the value a transform asks for under `name`,
 		## as `Conn.with_extra`. The transaction starts with the
 		## connection's values.
-		with_extra : Tx(db), Str, Dialect.Param -> Tx(db)
+		with_extra : Tx(db), Str, Dialects.Param -> Tx(db)
 		with_extra = |Tx.(t), name, value| Tx.({ ..t, extras: t.extras.drop_if(|x| x.name == name).append({ name, value }) })
 	}
 
@@ -3141,7 +3141,7 @@ Sql :: {}.{
 		Unsupported(Str),
 
 		## The database said no, classified.
-		Server(Dialect.ServerError),
+		Server(Dialects.ServerError),
 		Decode({ column : Str, expected : Str, found : Str }),
 
 		## Also a missing extra.
@@ -3636,7 +3636,7 @@ add_filter = |b, t| match t {
 ## so a `Dec` literal, column read, capture or result is refused.
 env_for : Sql.Config -> Translate.Env
 env_for = |cfg| {
-	dec = match Dialect.renderer(cfg.spec(), cfg.plugins()).sql_type(Numeric({ precision: 39, scale: 18 })) {
+	dec = match Dialects.renderer(cfg.spec(), cfg.plugins()).sql_type(Numeric({ precision: 39, scale: 18 })) {
 		Ok(_) => Ok({})
 		Err(e) => Err(e.message())
 	}
@@ -3829,7 +3829,7 @@ last_insert_id_ready = |w, nullable| match w.err {
 }
 
 ## The decoder of `returning_key` on MySQL: the one row of the second reply.
-read_inserted_key : List(Str), List(Dialect.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
+read_inserted_key : List(Str), List(Dialects.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
 read_inserted_key = |nullable, replies| match replies {
 	[_, key] => read_returned_one(nullable, [key])
 	_ => Err(Protocol("`returning_key` reads the reply of the insert and of `LAST_INSERT_ID()`, and the driver gave ${replies.len().to_str()}"))
@@ -3994,7 +3994,7 @@ compound_limit = |c, n, which| match (c.body, n.map_ok(Translate.expr)) {
 ## statement with no SQL form, and one the dialect cannot render (such as a
 ## list parameter without `json1`), stops the build with the reason. It is a crash, not `Code.refuse_or`: `ready_of` has no `Code` of
 ## the chain to refuse at. A clause refusal comes here as an `Err` at run time.
-ready_of : Sql.Config, Try(Ast.Stmt, Str), List(Str), (List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+ready_of : Sql.Config, Try(Ast.Stmt, Str), List(Str), (List(Str), List(Dialects.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
 ready_of = |cfg, body, nullable, read| {
 	stmt = match body {
 		Ok(s) => s
@@ -4009,7 +4009,7 @@ ready_of = |cfg, body, nullable, read| {
 ## A page and its total, rendered while the compiler runs:
 ## the read, then `counted(read)`, as two steps of one `Prepared` sharing its
 ## inputs. A refusal stops the build, as in `ready_of`.
-paged_of : Sql.Config, Try(Ast.Stmt, Str), List(Str), (List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+paged_of : Sql.Config, Try(Ast.Stmt, Str), List(Str), (List(Str), List(Dialects.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
 paged_of = |cfg, body, nullable, read| {
 	stmt = match body {
 		Ok(s) => s
@@ -4038,7 +4038,7 @@ counted = |stmt| {
 ## The decoder of a page and its total: the rows of the first reply, and the
 ## one row of `COUNT(*)` of the second. A top-level function with no captures,
 ## as every decoder that `ready()` writes into its bound value.
-read_paged : List(Str), List(Dialect.Reply) -> Try(Sql.Page(row), Sql.Error) where [row.Sql.Readable]
+read_paged : List(Str), List(Dialects.Reply) -> Try(Sql.Page(row), Sql.Error) where [row.Sql.Readable]
 read_paged = |nullable, replies| match replies {
 	[page, count] => {
 		rows = Decode.rows(page, nullable).map_err(decode_error)?
@@ -4744,7 +4744,7 @@ deleted = |cfg, schema, table, using, test| {
 ## The finished write, rendered while the compiler runs, as `ready_of` does
 ## for a read. An insert of captured rows keeps a template instead of text:
 ## one step that `run!` writes out for its rows (`Batch`).
-write_ready : Sql.Write, List(Str), (List(Str), List(Dialect.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
+write_ready : Sql.Write, List(Str), (List(Str), List(Dialects.Reply) -> Try(out, Sql.Error)) -> Sql.Prepared(db, out)
 write_ready = |w, nullable, read| match w.err {
 	[first, ..] => crash "translation refused: ${first}"
 	[] =>
@@ -4763,7 +4763,7 @@ write_ready = |w, nullable, read| match w.err {
 
 ## The decoder of a write's `RETURNING`: the rows of every reply, in order
 ## (an insert of several shapes on SQLite has a reply per shape).
-read_returned : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
+read_returned : List(Str), List(Dialects.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
 read_returned = |nullable, replies| replies.map_try(|reply| Decode.rows(reply, nullable).map_err(decode_error)).map_ok(|xs| xs.join_map(|x| x))
 
 ## The decoder of a read: one reply, each row as a `row`, with the
@@ -4776,7 +4776,7 @@ read_returned = |nullable, replies| replies.map_try(|reply| Decode.rows(reply, n
 ## function at every call site of a chain whose lambda captures a run-time
 ## value, and the compiler (since roc-lang/roc#13116) then specialises every
 ## user function that takes the `Prepared` once per site.
-read_list : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
+read_list : List(Str), List(Dialects.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
 read_list = |nullable, replies| match replies {
 	[reply] => Decode.rows(reply, nullable).map_err(decode_error)
 	_ => Err(Protocol("a read expects one reply, and the driver gave ${replies.len().to_str()}"))
@@ -4785,7 +4785,7 @@ read_list = |nullable, replies| match replies {
 ## The decoder of `Sql.Unchecked.query`: the reply's shape against
 ## the row type (`Decode.shape`), then its rows. A top-level function with no
 ## captures.
-read_unchecked : List(Str), List(Dialect.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
+read_unchecked : List(Str), List(Dialects.Reply) -> Try(List(row), Sql.Error) where [row.Sql.Readable]
 read_unchecked = |nullable, replies| match replies {
 	[reply] => {
 		proxy : Code.Proxy(row)
@@ -4800,7 +4800,7 @@ read_unchecked = |nullable, replies| match replies {
 
 ## The decoder of `Sql.Unchecked.rows`: the rows as they came, and
 ## the column names from the reply's columns or its first row.
-read_raw_rows : List(Str), List(Dialect.Reply) -> Try(Sql.Unchecked.Rows, Sql.Error)
+read_raw_rows : List(Str), List(Dialects.Reply) -> Try(Sql.Unchecked.Rows, Sql.Error)
 read_raw_rows = |_, replies| match replies {
 	[reply] => {
 		columns = match reply.?columns {
@@ -4829,7 +4829,7 @@ hex_text = |bs| {
 # pattern `Ok([first, ..])`: that form makes `roc build` (088b758) crash
 # with SIGSEGV in `boxy_lowering` for a PostgreSQL chain whose lambda captures
 # a value (Phase 14, agent F).
-read_head : List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound]), Sql.Error) where [row.Sql.Readable]
+read_head : List(Str), List(Dialects.Reply) -> Try(Try(row, [NotFound]), Sql.Error) where [row.Sql.Readable]
 read_head = |nullable, replies| match replies {
 	[reply] =>
 		match Decode.rows(reply, nullable) {
@@ -4846,7 +4846,7 @@ read_head = |nullable, replies| match replies {
 ## The decoder of `ready_single`: the one row of the one reply,
 ## `NotFound` when it has none, `MoreThanOne` when it has more (counted
 ## before any row is decoded). A top-level function with no captures.
-read_single : List(Str), List(Dialect.Reply) -> Try(Try(row, [NotFound, MoreThanOne]), Sql.Error) where [row.Sql.Readable]
+read_single : List(Str), List(Dialects.Reply) -> Try(Try(row, [NotFound, MoreThanOne]), Sql.Error) where [row.Sql.Readable]
 read_single = |nullable, replies| match replies {
 	[reply] =>
 		if reply.rows.len() > 1 {
@@ -4867,7 +4867,7 @@ read_single = |nullable, replies| match replies {
 ## The decoder of `ready_value`: the one row of the one reply. Any
 ## other number of rows is a `Protocol` error: an aggregate over every row
 ## gives one row.
-read_value : List(Str), List(Dialect.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
+read_value : List(Str), List(Dialects.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
 read_value = |nullable, replies| match read_list(nullable, replies) {
 	Ok([one]) => Ok(one)
 	Ok(rows) => Err(Protocol("`ready_value` reads one row, and the driver gave ${rows.len().to_str()}"))
@@ -4876,7 +4876,7 @@ read_value = |nullable, replies| match read_list(nullable, replies) {
 
 ## The decoder of `returning_one`: the one row that the insert
 ## returned. Any other number of rows is a `Protocol` error.
-read_returned_one : List(Str), List(Dialect.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
+read_returned_one : List(Str), List(Dialects.Reply) -> Try(row, Sql.Error) where [row.Sql.Readable]
 read_returned_one = |nullable, replies| match read_returned(nullable, replies) {
 	Ok([one]) => Ok(one)
 	Ok(rows) => Err(Protocol("`returning_one` reads one row, and the driver gave ${rows.len().to_str()}"))
@@ -4889,15 +4889,15 @@ decode_error = |p| match p {
 }
 
 ## The decoder of statements that return no rows (`create`, `setup`).
-read_unit : List(Str), List(Dialect.Reply) -> Try({}, Sql.Error)
+read_unit : List(Str), List(Dialects.Reply) -> Try({}, Sql.Error)
 read_unit = |_, _| Ok({})
 
 ## The decoder of `all([])`: no statements, no results.
-read_empty : List(Str), List(Dialect.Reply) -> Try(List(a), Sql.Error)
+read_empty : List(Str), List(Dialects.Reply) -> Try(List(a), Sql.Error)
 read_empty = |_, _| Ok([])
 
 ## `Sql.read_written` as a payload's decoder.
-read_written_of : List(Str), List(Dialect.Reply) -> Try(Sql.Written, Sql.Error)
+read_written_of : List(Str), List(Dialects.Reply) -> Try(Sql.Written, Sql.Error)
 read_written_of = |_, replies| Sql.read_written(replies)
 
 # ---------------------------------------------------------------------------
@@ -4906,7 +4906,7 @@ read_written_of = |_, replies| Sql.read_written(replies)
 
 ## The pieces of an interpolated literal: each segment's text, then the value
 ## that follows it.
-interleaved : List(Str), List(Dialect.Param) -> List(Sql.Unchecked.Piece)
+interleaved : List(Str), List(Dialects.Param) -> List(Sql.Unchecked.Piece)
 interleaved = |segments, values| {
 	var $out = []
 	var $i = 0
@@ -4956,7 +4956,7 @@ unchecked_step = |placeholder, pieces, columns| {
 
 ## A parameter as the input value that `Bind.param` turns back into it. A
 ## `Typed` value is bound as its text.
-param_value : Dialect.Param -> Code.Value
+param_value : Dialects.Param -> Code.Value
 param_value = |p| match p {
 	Null => Absent
 	Bool(b) => Bool(b)
@@ -5038,13 +5038,13 @@ sequenced = |p, p_inputs, q, q_inputs, combine| {
 ## transaction, how a plan alters a table, and the catalog.
 Facts : {
 	begin : Str,
-	tx_begin : Dialect.TxMode -> Try(Dialect.TxStart, Str),
+	tx_begin : Dialects.TxMode -> Try(Dialects.TxStart, Str),
 	lists : [JsonArray, ArrayLiteral],
 	savepoints : [Standard, SaveTransaction, NoSavepoints],
 	error_aborts : Bool,
-	classify : Dialect.ServerFailure -> Dialect.ServerError,
+	classify : Dialects.ServerFailure -> Dialects.ServerError,
 	dialect : Str,
-	lock : Dialect.MigrationLock,
+	lock : Dialects.MigrationLock,
 	rebuild_outside : { before : List(Str), after : List(Str) },
 	alter : [InPlace, Rebuild, Copy],
 
@@ -5056,14 +5056,14 @@ Facts : {
 	## quotes the history's names.
 	history_table : Str,
 	quote : Str -> Str,
-	catalog : Dialect.Catalog,
+	catalog : Dialects.Catalog,
 
 	## The plugins' `transform_row`, in plugin order.
-	rows : List(Dialect.RowTransform),
+	rows : List(Dialects.RowTransform),
 }
 
 ## The replies with each row rewritten by the plugins' `transform_row`.
-rows_transformed : List(Dialect.Reply), List(Dialect.RowTransform) -> List(Dialect.Reply)
+rows_transformed : List(Dialects.Reply), List(Dialects.RowTransform) -> List(Dialects.Reply)
 rows_transformed = |replies, fs|
 	if fs.is_empty() {
 		replies
@@ -5084,7 +5084,7 @@ rows_transformed = |replies, fs|
 	}
 
 # The body of `connect!`, with the error untagged (03 R488).
-open_conn! : Dialect.Driver, Sql.Config => Try(ConnState, Sql.Error)
+open_conn! : Dialects.Driver, Sql.Config => Try(ConnState, Sql.Error)
 open_conn! = |driver, cfg| {
 	spec = cfg.spec()
 	a = spec.adapter
@@ -5129,8 +5129,8 @@ open_conn! = |driver, cfg| {
 }
 
 ConnState : {
-	connection : Dialect.Connection,
-	extras : List({ name : Str, value : Dialect.Param }),
+	connection : Dialects.Connection,
+	extras : List({ name : Str, value : Dialects.Param }),
 	facts : Facts,
 	sleep! : U64 => {},
 	prepared : List(Named),
@@ -5141,8 +5141,8 @@ Named : { sql : Str, name : Str }
 
 ## A transaction's pinned connection, and how many savepoints are open.
 TxState : {
-	pinned : Dialect.Pinned,
-	extras : List({ name : Str, value : Dialect.Param }),
+	pinned : Dialects.Pinned,
+	extras : List({ name : Str, value : Dialects.Param }),
 	facts : Facts,
 	depth : U64,
 	attempt : U64,
@@ -5150,10 +5150,10 @@ TxState : {
 }
 
 ## A statement with no parameters and no result rows.
-plain : Str -> Dialect.Request
+plain : Str -> Dialects.Request
 plain = |text| { sql: text, params: [], columns: [], returns_rows: Bool.False }
 
-driver_error : Dialect.DriverError, (Dialect.ServerFailure -> Dialect.ServerError) -> Sql.Error
+driver_error : Dialects.DriverError, (Dialects.ServerFailure -> Dialects.ServerError) -> Sql.Error
 driver_error = |e, classify| match e {
 	Server(f) => Server(classify(f))
 	Connection(why) => Connection(why)
@@ -5164,7 +5164,7 @@ driver_error = |e, classify| match e {
 
 ## The class of a server error as the first line of `Sql.error_text` names it,
 ## and the fields that line already shows.
-server_class : Dialect.ServerError -> { label : Str, shows : [Constraint, Column, Neither] }
+server_class : Dialects.ServerError -> { label : Str, shows : [Constraint, Column, Neither] }
 server_class = |s| {
 	named = |what, name| if (name.is_empty()) " (${what})" else " (${what} \"${name}\")"
 	match s {
@@ -5232,7 +5232,7 @@ error_text_of = |e| match e {
 }
 
 ## The requests of a payload: each step with its parameters bound.
-requests_of : List({ name : Str, value : Dialect.Param }), Facts, Sql.Payload({}), List(Code.Value) -> Try(List(Dialect.Request), Sql.Error)
+requests_of : List({ name : Str, value : Dialects.Param }), Facts, Sql.Payload({}), List(Code.Value) -> Try(List(Dialects.Request), Sql.Error)
 requests_of = |extras, facts, p, inputs| {
 	var $out = []
 	for step in p.steps {
@@ -5263,7 +5263,7 @@ core_of : Sql.Payload(out) -> Sql.Payload({})
 core_of = |p| { steps: p.steps, pre: p.pre, read: |_, _| Ok({}), nullable: p.nullable, atomic: p.atomic, batches: p.batches }
 
 ## `run_payload!` up to the replies, one reply per step of the payload.
-run_core! : ConnState, Sql.Payload({}), List(Code.Value) => Try(List(Dialect.Reply), Sql.Error)
+run_core! : ConnState, Sql.Payload({}), List(Code.Value) => Try(List(Dialects.Reply), Sql.Error)
 run_core! = |c, p, inputs| {
 	x = expanded(p, inputs)?
 	requests = requests_of(c.extras, c.facts, x.payload, x.inputs)?
@@ -5301,7 +5301,7 @@ prepare_payload! = |c, p, inputs| {
 }
 
 ## The texts of the requests that are not scripts, each once.
-prepared_texts : List(Dialect.Request), List(StepKind) -> List(Str)
+prepared_texts : List(Dialects.Request), List(StepKind) -> List(Str)
 prepared_texts = |requests, kinds| {
 	var $out = []
 	var $i = 0
@@ -5349,7 +5349,7 @@ expect statement_name("abc") == "rba7816bf8f01cfea414140de"
 ## `execute!`, with a request whose text is prepared sent by its name through
 ## `execute_named!`. A driver without `execute_named!`, or a connection with
 ## nothing prepared, is `execute!` itself.
-named_execute : (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), Try((Str, Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), [MissingField]), List(Named) -> (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError))
+named_execute : (Dialects.Request => Try(Dialects.Reply, Dialects.DriverError)), Try((Str, Dialects.Request => Try(Dialects.Reply, Dialects.DriverError)), [MissingField]), List(Named) -> (Dialects.Request => Try(Dialects.Reply, Dialects.DriverError))
 named_execute = |execute!, named, prepared| match named {
 	Ok(execute_named!) if !prepared.is_empty() =>
 		|r| match prepared.find_first(|x| x.sql == r.sql) {
@@ -5369,7 +5369,7 @@ tx_payload! = |t, p, inputs| {
 }
 
 ## `tx_payload!` up to the replies (`run_core!`).
-tx_core! : TxState, Sql.Payload({}), List(Code.Value) => Try(List(Dialect.Reply), Sql.Error)
+tx_core! : TxState, Sql.Payload({}), List(Code.Value) => Try(List(Dialects.Reply), Sql.Error)
 tx_core! = |t, p, inputs| {
 	x = expanded(p, inputs)?
 	requests = requests_of(t.extras, t.facts, x.payload, x.inputs)?
@@ -5382,7 +5382,7 @@ tx_core! = |t, p, inputs| {
 ## The replies of the statements a payload became, as one reply per step of
 ## the payload: a step written out as several statements gets their rows in
 ## order, and the sum of what they changed.
-regrouped : List(Dialect.Reply), List(U64) -> List(Dialect.Reply)
+regrouped : List(Dialects.Reply), List(U64) -> List(Dialects.Reply)
 regrouped = |replies, counts|
 	if counts.all(|n| n == 1) {
 		replies
@@ -5453,7 +5453,7 @@ expanded = |p, inputs| match p.batches {
 }
 
 ## Each request in turn; the first failure ends the run.
-run_each! : (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), (Dialect.ServerFailure -> Dialect.ServerError), List(Dialect.Request) => Try(List(Dialect.Reply), Sql.Error)
+run_each! : (Dialects.Request => Try(Dialects.Reply, Dialects.DriverError)), (Dialects.ServerFailure -> Dialects.ServerError), List(Dialects.Request) => Try(List(Dialects.Reply), Sql.Error)
 run_each! = |execute!, classify, requests| {
 	var $replies = []
 	for r in requests {
@@ -5471,7 +5471,7 @@ run_each! = |execute!, classify, requests| {
 StepKind : [Read, Write, Script]
 
 ## A driver's optional `script!`.
-ScriptFn : Try((Str => Try({}, Dialect.DriverError)), [MissingField])
+ScriptFn : Try((Str => Try({}, Dialects.DriverError)), [MissingField])
 
 is_script : StepKind -> Bool
 is_script = |k| match k {
@@ -5486,7 +5486,7 @@ is_read = |k| match k {
 }
 
 ## The reply of a script: no rows, nothing counted.
-script_reply : Dialect.Reply
+script_reply : Dialects.Reply
 script_reply = { rows: [], affected: 0, tag: "" }
 
 ## A script on a driver whose connection has no `script!`.
@@ -5494,7 +5494,7 @@ no_script : Sql.Error
 no_script = Unsupported("this driver cannot run a script: its connection has no `script!`")
 
 ## One request: a script through the driver's `script!`, any other through `execute!`.
-run_one! : (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), ScriptFn, StepKind, Dialect.Request => Try(Dialect.Reply, [Driver(Dialect.DriverError), NoScript])
+run_one! : (Dialects.Request => Try(Dialects.Reply, Dialects.DriverError)), ScriptFn, StepKind, Dialects.Request => Try(Dialects.Reply, [Driver(Dialects.DriverError), NoScript])
 run_one! = |execute!, script, kind, r| match kind {
 	Script =>
 		match script {
@@ -5505,7 +5505,7 @@ run_one! = |execute!, script, kind, r| match kind {
 }
 
 ## Each request in turn, a script through `script!`; the first failure ends the run.
-run_steps! : (Dialect.Request => Try(Dialect.Reply, Dialect.DriverError)), ScriptFn, (Dialect.ServerFailure -> Dialect.ServerError), List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+run_steps! : (Dialects.Request => Try(Dialects.Reply, Dialects.DriverError)), ScriptFn, (Dialects.ServerFailure -> Dialects.ServerError), List(Dialects.Request), List(StepKind) => Try(List(Dialects.Reply), Sql.Error)
 run_steps! = |execute!, script, classify, requests, kinds| {
 	var $replies = []
 	var $i = 0
@@ -5523,7 +5523,7 @@ run_steps! = |execute!, script, classify, requests, kinds| {
 }
 
 ## A flight's failure as the error of its step alone (the index is dropped).
-flight_error : Dialect.StepFailure, (Dialect.ServerFailure -> Dialect.ServerError) -> Sql.Error
+flight_error : Dialects.StepFailure, (Dialects.ServerFailure -> Dialects.ServerError) -> Sql.Error
 flight_error = |f, classify| driver_error(f.error, classify)
 
 ## Whether a sequence that is not `atomic()` goes in one flight: two or more
@@ -5534,14 +5534,14 @@ flies = |kinds| kinds.len() >= 2 and kinds.all(is_read)
 
 ## A sequence that is not `atomic()`, on an unpinned connection: reads in one
 ## `run_all!` where the driver has it, else each request in turn.
-run_sequence! : ConnState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+run_sequence! : ConnState, List(Dialects.Request), List(StepKind) => Try(List(Dialects.Reply), Sql.Error)
 run_sequence! = |c, requests, kinds| match c.connection.?run_all! {
 	Ok(all!) if flies(kinds) => all!(requests).map_err(|f| flight_error(f, c.facts.classify))
 	_ => run_steps!(named_execute(c.connection.execute!, c.connection.?execute_named!, c.prepared), c.connection.?script!, c.facts.classify, requests, kinds)
 }
 
 ## The same in a transaction, on its pinned connection.
-tx_sequence! : TxState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+tx_sequence! : TxState, List(Dialects.Request), List(StepKind) => Try(List(Dialects.Reply), Sql.Error)
 tx_sequence! = |t, requests, kinds| match t.pinned.?run_all! {
 	Ok(all!) if flies(kinds) => all!(requests).map_err(|f| flight_error(f, t.facts.classify))
 	_ => run_steps!(named_execute(t.pinned.execute!, t.pinned.?execute_named!, t.prepared), t.pinned.?script!, t.facts.classify, requests, kinds)
@@ -5553,14 +5553,14 @@ tx_sequence! = |t, requests, kinds| match t.pinned.?run_all! {
 ## (the dialect's text), each request, `COMMIT`. A failure sends `ROLLBACK`
 ## and is the result; a `COMMIT` that the server answers with the tag
 ## `ROLLBACK` is `RolledBack`.
-run_atomic! : ConnState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+run_atomic! : ConnState, List(Dialects.Request), List(StepKind) => Try(List(Dialects.Reply), Sql.Error)
 run_atomic! = |c, requests, kinds| match c.connection.?run_all! {
 	Ok(all!) if !kinds.any(is_script) and !requests.is_empty() => all!(requests).map_err(|f| flight_error(f, c.facts.classify))
 	_ => run_begun!(c, requests, kinds)
 }
 
 ## `BEGIN`, each request, `COMMIT`.
-run_begun! : ConnState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+run_begun! : ConnState, List(Dialects.Request), List(StepKind) => Try(List(Dialects.Reply), Sql.Error)
 run_begun! = |c, requests, kinds| {
 	pinned = match (c.connection.begin!)(c.facts.begin) {
 		Ok(x) => x
@@ -5601,7 +5601,7 @@ run_begun! = |c, requests, kinds| {
 
 ## The statements that start and end a transaction with these options, or
 ## why the dialect has none.
-tx_start : Facts, Sql.TxOptions -> Try(Dialect.TxStart, Str)
+tx_start : Facts, Sql.TxOptions -> Try(Dialects.TxStart, Str)
 tx_start = |facts, o| (facts.tx_begin)({ isolation: o.isolation, sqlite_mode: o.sqlite_mode, read_only: o.read_only })
 
 ## The wait after failed attempt `n` of a transaction, when the driver can
@@ -5625,7 +5625,7 @@ retryable = |e| match e {
 
 ## `BEGIN` (through `Connection.begin!`, which pins the connection), then the
 ## mode's `enter` statements.
-tx_open! : ConnState, Dialect.TxStart, U64 => Try(TxState, Sql.Error)
+tx_open! : ConnState, Dialects.TxStart, U64 => Try(TxState, Sql.Error)
 tx_open! = |c, mode, attempt| {
 	pinned = match (c.connection.begin!)(mode.begin) {
 		Ok(x) => x
@@ -5651,7 +5651,7 @@ tx_open! = |c, mode, attempt| {
 ## A failed `leave` statement is followed by `ROLLBACK`, then every `leave`
 ## statement once more: `PRAGMA query_only = OFF` must run on every exit
 ## path, so that the connection does not stay read-only.
-tx_commit! : TxState, Dialect.TxStart => Try({}, [Failed(Sql.Error), RolledBack])
+tx_commit! : TxState, Dialects.TxStart => Try({}, [Failed(Sql.Error), RolledBack])
 tx_commit! = |t, mode| {
 	if t.facts.error_aborts {
 		match tx_probe!(t) {
@@ -5695,7 +5695,7 @@ tx_commit! = |t, mode| {
 ## between the body's statements, so the runner asks the engine once, before
 ## `COMMIT`: a server error means the transaction was aborted;
 ## any other driver error means its state is not known.
-tx_probe! : TxState => Try({}, [Aborted, Lost(Dialect.DriverError)])
+tx_probe! : TxState => Try({}, [Aborted, Lost(Dialects.DriverError)])
 tx_probe! = |t| match (t.pinned.execute!)({ sql: "SELECT 1 AS \"alive\"", params: [], columns: ["alive"], returns_rows: Bool.True }) {
 	Ok(_) => Ok({})
 	Err(Server(_)) => Err(Aborted)
@@ -5706,7 +5706,7 @@ tx_probe! = |t| match (t.pinned.execute!)({ sql: "SELECT 1 AS \"alive\"", params
 ## ignored: the transaction ends either way (a lost connection ends it on the
 ## server). `tx_open!` calls it when an `enter` statement fails too, so the
 ## `leave` statements run on every exit path.
-tx_rollback! : TxState, Dialect.TxStart => {}
+tx_rollback! : TxState, Dialects.TxStart => {}
 tx_rollback! = |t, mode| {
 	for text in mode.leave {
 		_ = (t.pinned.execute!)(plain(text))
@@ -5773,7 +5773,7 @@ sp_undo! = |t| {
 ## `run_all!` (and no script among them), the savepoint, the requests and its
 ## release are one flight; a failed request is undone as below (one more
 ## round trip, on failure only).
-sp_run! : TxState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+sp_run! : TxState, List(Dialects.Request), List(StepKind) => Try(List(Dialects.Reply), Sql.Error)
 sp_run! = |t, requests, kinds| match t.pinned.?run_all! {
 	Ok(all!) if !kinds.any(is_script) and !requests.is_empty() => {
 		inner = { ..t, depth: t.depth + 1 }
@@ -5794,7 +5794,7 @@ sp_run! = |t, requests, kinds| match t.pinned.?run_all! {
 }
 
 ## `sp_run!` one request at a time.
-sp_steps! : TxState, List(Dialect.Request), List(StepKind) => Try(List(Dialect.Reply), Sql.Error)
+sp_steps! : TxState, List(Dialects.Request), List(StepKind) => Try(List(Dialects.Reply), Sql.Error)
 sp_steps! = |t, requests, kinds| {
 	inner = sp_open!(t)?
 	match run_steps!(named_execute(inner.pinned.execute!, inner.pinned.?execute_named!, inner.prepared), inner.pinned.?script!, inner.facts.classify, requests, kinds) {
@@ -6084,51 +6084,51 @@ mig_rebuild! = |t, name, part| {
 	}
 }
 
-plugin = |name, capability, extras| { ..Dialect.plugin(name, capability), extras }
+plugin = |name, capability, extras| { ..Dialects.plugin(name, capability), extras }
 
-test_spec : Dialect.Spec
+test_spec : Dialects.Spec
 test_spec = {
 	name: "test",
-	quote_ident: Dialect.sql_ident,
+	quote_ident: Dialects.sql_ident,
 	placeholder: |k| "$${(k + 1).to_str()}",
 	typed_placeholder: Bool.False,
-	literal: |_| Ok(Dialect.Pieces.text("NULL")),
+	literal: |_| Ok(Dialects.Pieces.text("NULL")),
 	null_safe_eq: { same: "IS", not_same: "IS NOT" },
-	compiler: Dialect.standard,
+	compiler: Dialects.standard,
 	adapter: { begin_atomic: "BEGIN", begin: |_| Ok({ begin: "BEGIN", enter: [], leave: [] }), list_param: JsonArray, default_in_values: Bool.True, max_params: 2 },
-	migrations: { transactional_ddl: Bool.True, alter: InPlace, rebuild_outside: { before: [], after: [] }, drop_dependents: Bool.False, identity: Inline, lock: { poll: Err(None), in_tx: [] }, catalog: Dialect.Catalog.from({ requests: [], read: |_| Ok([]), column_type: |ty| ty, reports: { identity: Bool.False, strict: Bool.False } }) },
+	migrations: { transactional_ddl: Bool.True, alter: InPlace, rebuild_outside: { before: [], after: [] }, drop_dependents: Bool.False, identity: Inline, lock: { poll: Err(None), in_tx: [] }, catalog: Dialects.Catalog.from({ requests: [], read: |_| Ok([]), column_type: |ty| ty, reports: { identity: Bool.False, strict: Bool.False } }) },
 	capabilities: ["test", "returning"],
 	types: [],
 	on_connect: [],
-	classify: |f| Other(Dialect.info_of(f)),
+	classify: |f| Other(Dialects.info_of(f)),
 }
 
 # `Sql.error_text`: the class and key, then one line per field the server gave (03 R283, R311).
 expect {
-	f : Dialect.ServerFailure
+	f : Dialects.ServerFailure
 	f = { code: "23505", message: "duplicate key value violates unique constraint \"users_email_unique\"", detail: "Key (email)=(a@b.c) already exists.", schema: "public", table: "users", constraint: "users_email_unique" }
 	e : Sql.Error
-	e = Server(Dialect.postgres_classify(f))
+	e = Server(Dialects.postgres_classify(f))
 	Sql.error_text(e) == "server error 23505 (unique key \"users_email_unique\"): duplicate key value violates unique constraint \"users_email_unique\"\ndetail: Key (email)=(a@b.c) already exists.\ntable: public.users"
 }
 expect {
 	e : Sql.Error
-	e = Server(Dialect.postgres_classify({ code: "23502", message: "null value in column \"email\"", column: "email", table: "users", hint: "h", position: 3, context: "c", data_type: "text" }))
+	e = Server(Dialects.postgres_classify({ code: "23502", message: "null value in column \"email\"", column: "email", table: "users", hint: "h", position: 3, context: "c", data_type: "text" }))
 	Sql.error_text(e) == "server error 23502 (not null column \"email\"): null value in column \"email\"\nhint: h\nposition: 3\ncontext: c\ntable: users\ndata_type: text"
 }
 expect {
 	e : Sql.Error
-	e = Server(Dialect.sqlite_classify({ code: "787", message: "FOREIGN KEY constraint failed" }))
+	e = Server(Dialects.sqlite_classify({ code: "787", message: "FOREIGN KEY constraint failed" }))
 	Sql.error_text(e) == "server error 787 (foreign key): FOREIGN KEY constraint failed"
 }
 expect {
 	e : Sql.Error
-	e = Server(Dialect.postgres_classify({ code: "42P01", message: "relation \"x\" does not exist", position: 15, constraint: "k" }))
+	e = Server(Dialects.postgres_classify({ code: "42P01", message: "relation \"x\" does not exist", position: 15, constraint: "k" }))
 	Sql.error_text(e) == "server error 42P01: relation \"x\" does not exist\nposition: 15\nconstraint: k"
 }
 expect {
 	e : Sql.Error
-	e = Server(Dialect.postgres_classify({ code: "40P01", message: "deadlock detected" }))
+	e = Server(Dialects.postgres_classify({ code: "40P01", message: "deadlock detected" }))
 	(Sql.error_text(e), retryable(e)) == ("server error 40P01 (deadlock): deadlock detected", Bool.True)
 }
 expect {
@@ -6154,7 +6154,7 @@ expect {
 }
 expect {
 	e : Sql.Error
-	e = Server(Dialect.postgres_classify({ code: "23503", message: "m", detail: "d", constraint: "k" }))
+	e = Server(Dialects.postgres_classify({ code: "23503", message: "m", detail: "d", constraint: "k" }))
 	got = match e {
 		Server(s) => {
 			i = s.info()
@@ -6174,27 +6174,27 @@ expect Sql.conflicts(test_spec, [plugin("a", "returning", [])]) == ["the plugin 
 expect Sql.config(test_spec, [plugin("a", "a", [])]).capabilities() == ["test", "returning", "a"]
 # `native_types` on PostgreSQL, DuckDB and MySQL only (03 R415).
 # A plugin's dialects (27 R543): `[]` is any; a config of another dialect is a conflict.
-expect Sql.conflicts({ ..test_spec, name: "postgres" }, [{ ..Dialect.plugin("u128", "u128"), dialects: ["sqlite"] }]) == ["the plugin u128 is for sqlite; this config is for postgres"]
-expect Sql.conflicts({ ..test_spec, name: "mysql" }, [{ ..Dialect.plugin("u128", "u128"), dialects: ["postgres", "duckdb"] }]) == ["the plugin u128 is for postgres, duckdb; this config is for mysql"]
-expect Sql.conflicts({ ..test_spec, name: "duckdb" }, [{ ..Dialect.plugin("u128", "u128"), dialects: ["postgres", "duckdb"] }]) == []
-expect Sql.conflicts({ ..test_spec, name: "mssql" }, [Dialect.plugin("u128", "u128")]) == []
+expect Sql.conflicts({ ..test_spec, name: "postgres" }, [{ ..Dialects.plugin("u128", "u128"), dialects: ["sqlite"] }]) == ["the plugin u128 is for sqlite; this config is for postgres"]
+expect Sql.conflicts({ ..test_spec, name: "mysql" }, [{ ..Dialects.plugin("u128", "u128"), dialects: ["postgres", "duckdb"] }]) == ["the plugin u128 is for postgres, duckdb; this config is for mysql"]
+expect Sql.conflicts({ ..test_spec, name: "duckdb" }, [{ ..Dialects.plugin("u128", "u128"), dialects: ["postgres", "duckdb"] }]) == []
+expect Sql.conflicts({ ..test_spec, name: "mssql" }, [Dialects.plugin("u128", "u128")]) == []
 
 expect ["postgres", "duckdb", "mysql"].all(|name| Sql.conflicts({ ..test_spec, name }, [plugin("native_types", "native_types", [])]) == [])
 expect Sql.conflicts({ ..test_spec, name: "mssql" }, [plugin("native_types", "native_types", [])]) == ["the plugin native_types is for PostgreSQL, DuckDB and MySQL; SQL Server has no enum types and cannot CAST to an alias type: use a tag union without payloads"]
 expect Sql.conflicts({ ..test_spec, name: "sqlite" }, [plugin("native_types", "native_types", [])]) == ["the plugin native_types (`Postgres.native_types`) is for PostgreSQL, DuckDB and MySQL; sqlite has no native enum or domain types: use a tag union without payloads (a TEXT column with a CHECK)"]
 
 # Functions, types and nodes (05 §7.6).
-fn_plugin : Str, Str, Code.PrimId -> Dialect.Plugin
-fn_plugin = |name, fn_name, prim| { ..Dialect.plugin(name, name), functions: [{ prim, name: fn_name, lower: |_| Ok(Literal(Null)) }] }
+fn_plugin : Str, Str, Code.PrimId -> Dialects.Plugin
+fn_plugin = |name, fn_name, prim| { ..Dialects.plugin(name, name), functions: [{ prim, name: fn_name, lower: |_| Ok(Literal(Null)) }] }
 
-node : Str, List(Str) -> Dialect.Node
-node = |name, dialects| { name, dialects, render: |_, _, _| Ok(Dialect.Pieces.text("")) }
+node : Str, List(Str) -> Dialects.Node
+node = |name, dialects| { name, dialects, render: |_, _, _| Ok(Dialects.Pieces.text("")) }
 
 expect Sql.conflicts(test_spec, [fn_plugin("a", "to_str", Code.prim(I64.to_str)), fn_plugin("b", "to_str", Code.prim(I64.to_str))]) == ["the plugins a and b both lower the function to_str"]
 expect Sql.conflicts(test_spec, [fn_plugin("a", "to_str", Code.prim(I64.to_str)), fn_plugin("b", "to_str", Code.prim(U8.to_str))]) == []
 expect Sql.conflicts(test_spec, [fn_plugin("a", "not", Code.prim(Bool.not))]) == ["the plugin a lowers not, which the package already translates; a dialect's `Spec` is the place to change a core form"]
-expect Sql.conflicts(test_spec, [{ ..Dialect.plugin("a", "a"), nodes: [node("x", ["test", "other"]), node("x", ["other"])] }]) == ["the plugin a renders the node x twice on other"]
-expect Sql.conflicts(test_spec, [{ ..Dialect.plugin("a", "a"), types: [{ type: Code.type_id(date_proxy), name: "Sql.Date", sql_type: Text }] }]) == ["the plugin a maps the type Sql.Date, which the package or the dialect test already maps"]
+expect Sql.conflicts(test_spec, [{ ..Dialects.plugin("a", "a"), nodes: [node("x", ["test", "other"]), node("x", ["other"])] }]) == ["the plugin a renders the node x twice on other"]
+expect Sql.conflicts(test_spec, [{ ..Dialects.plugin("a", "a"), types: [{ type: Code.type_id(date_proxy), name: "Sql.Date", sql_type: Text }] }]) == ["the plugin a maps the type Sql.Date, which the package or the dialect test already maps"]
 
 # A table's shape for transforms.
 expect {
@@ -6210,15 +6210,15 @@ expect {
 
 # Decoding the column types (R10): each reads its text form, NULL only through
 # `Try(_, [Null])`, and any other text is refused with the column's name.
-col_cell : Str, Dialect.Cell -> { name : Str, cell : Dialect.Cell }
+col_cell : Str, Dialects.Cell -> { name : Str, cell : Dialects.Cell }
 col_cell = |name, c| { name, cell: c }
 
 Stamped : { day : Sql.Date, at : Sql.Timestamp, clock : Sql.Time, key : Sql.Uuid, doc : Sql.JsonOf({ a : I64, b : List(Str) }) }
 
-stamped : Dialect.Row -> Try(Stamped, Decode.Problem)
+stamped : Dialects.Row -> Try(Stamped, Decode.Problem)
 stamped = |r| Decode.row(r, [])
 
-stamped_row : Str, Str, Str, Str -> Dialect.Row
+stamped_row : Str, Str, Str, Str -> Dialects.Row
 stamped_row = |day, at, clock, key| [col_cell("day", Text(day)), col_cell("at", Text(at)), col_cell("clock", Text(clock)), col_cell("key", Text(key)), col_cell("doc", Text("{\"a\":1,\"b\":[\"x\"]}"))]
 
 expect {
