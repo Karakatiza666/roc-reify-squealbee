@@ -1,3 +1,4 @@
-tx_run_tagged_twice.roc:20:70
+tx_run_tagged_twice.roc:20:38
 type mismatch
-Db([Db(Sql.Error), ..f])
+Sql.Tx(Lite) => Try(Sql.Written, [App(_e), Db([Bind({ message: Str, slot: U64 }),
+Sql.Tx(Lite) => Try(Sql.Written, [App(_e), Db(Sql.Error)])

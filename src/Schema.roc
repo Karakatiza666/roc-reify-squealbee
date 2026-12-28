@@ -206,7 +206,7 @@ Schema :: {}.{
 				}
 			Record(_) => Err("a record has no column type; use Sql.JsonOf(a), or a column for each field")
 			Tuple(_) => Err("a tuple has no column type; use Sql.JsonOf(a), or a column for each item")
-			Opaque(name, id, _) =>
+			Abstract(name, id, _) =>
 				match types.find_first(|m| m.type == id) {
 					Ok(m) => mapped(m)
 					Err(_) => Err("the type ${name} has no column type: neither the dialect nor a plugin of this database maps it")
@@ -1142,7 +1142,7 @@ varchar_most = |dialect| match dialect {
 ## when `ty` is one (or a nominal type over one), so a `Str` is not.
 mapped_type_name : Code.Ty, List(Dialect.ColumnType) -> Try(Str, [Unmapped])
 mapped_type_name = |ty, types| match ty {
-	Opaque(name, id, _) => if (types.any(|m| m.type == id)) Ok(name) else Err(Unmapped)
+	Abstract(name, id, _) => if (types.any(|m| m.type == id)) Ok(name) else Err(Unmapped)
 	Named(name, _, backing) => if (types.any(|m| m.name == name)) Ok(name) else mapped_type_name(backing, types)
 	_ => Err(Unmapped)
 }
