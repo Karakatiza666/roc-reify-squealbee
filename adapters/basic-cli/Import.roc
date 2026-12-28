@@ -529,7 +529,8 @@ Import :: [].{
 								$notes = $notes.append("${name}: ${fk} references ${ref_shown}, a table not written; not written")
 							}
 							Ok(x) => {
-								theirs = x.table.columns.map(|c| (c.name, typed_column(keyed, x.table, c, column_of(profile, $types, x.table, c).0).roc))
+								types = $types
+								theirs = x.table.columns.map(|c| (c.name, typed_column(keyed, x.table, c, column_of(profile, types, x.table, c).0).roc))
 								if types_of(roc_of, k.columns) != types_of(theirs, k.ref_columns) {
 									$notes = $notes.append("${name}: ${fk}: its columns and the referenced columns have different Roc types; not written")
 								} else {

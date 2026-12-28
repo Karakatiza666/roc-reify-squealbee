@@ -250,7 +250,8 @@ quoted = |bytes, start, close| {
 				$text = $text.append(c)
 				$j = $j + 2
 			} else {
-				return Str.from_utf8($text).map_ok(|text| { text, end: $j + 1 }).map_err(|_| Unread)
+				end = $j + 1
+				return Str.from_utf8($text).map_ok(|text| { text, end }).map_err(|_| Unread)
 			}
 		} else {
 			$text = $text.append(c)
@@ -557,9 +558,10 @@ postfix = |toks, at| {
 type_of : List(Canon.Tok), U64 -> Try({ text : Str, at : U64 }, [Unread])
 type_of = |toks, at| {
 	stops = ["and", "or", "not", "is", "in", "between", "like", "collate", "as"]
+	stops_at = |i| stops.any(|w| at_kw(toks, i, w))
 	var $words = []
 	var $at = at
-	while at_kind(toks, $at, Word) and !stops.any(|w| at_kw(toks, $at, w)) {
+	while at_kind(toks, $at, Word) and !stops_at($at) {
 		$words = $words.append((toks.get($at) ?? none).text.with_ascii_lowercased())
 		$at = $at + 1
 	}

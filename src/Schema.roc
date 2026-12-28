@@ -963,13 +963,15 @@ cycle_of = |rest| {
 	var $steps = 0
 	while !$path.contains($at) and $steps <= rest.len() {
 		$path = $path.append($at)
-		next = rest.find_first(|x| shown(x) == $at).map_ok(|t| others(t).first() ?? "") ?? ""
+		here = $at
+		next = rest.find_first(|x| shown(x) == here).map_ok(|t| others(t).first() ?? "") ?? ""
 		$at = next
 		$steps = $steps + 1
 	}
 	# The cycle starts where the path meets itself.
-	start = $path.find_first_index(|n| n == $at) ?? 0
-	ring = $path.drop_first(start).append($at)
+	met = $at
+	start = $path.find_first_index(|n| n == met) ?? 0
+	ring = $path.drop_first(start).append(met)
 	"the tables ${names($path.drop_first(start))} reference each other in a cycle (${Str.join_with(ring.map(|n| "`${n}`"), " → ")}): no order creates each after the tables it references; make one of the foreign keys a plain column"
 }
 

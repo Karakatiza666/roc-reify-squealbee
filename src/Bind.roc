@@ -331,11 +331,12 @@ read_value = |bytes, at, names| match bytes.get(at) {
 		if bytes.get($at) != Ok(0) {
 			return Err(bad_bytes)
 		}
+		fields = $fields
 		values = if names.is_empty() {
-			$fields.map(|f| f.v)
+			fields.map(|f| f.v)
 		} else {
 			names.map(
-				|n| match $fields.find_first(|f| f.name == n) {
+				|n| match fields.find_first(|f| f.name == n) {
 					Ok(f) => f.v
 					Err(_) => Absent
 				},

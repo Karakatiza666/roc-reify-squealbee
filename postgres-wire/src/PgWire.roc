@@ -252,7 +252,8 @@ PgWire :: [].{
 		var $rows = []
 		var $failure = Ok({})
 		while Bool.True {
-			(kind, body) = read_message!(stream).map_err(|e| { index: $done.len(), error: e })?
+			index = $done.len()
+			(kind, body) = read_message!(stream).map_err(|e| { index, error: e })?
 			if kind == 'I' {
 				# EmptyQueryResponse: a statement of no text ends here.
 				$done = $done.append({ columns: [], rows: [], tag: "", status: Idle })
@@ -261,7 +262,7 @@ PgWire :: [].{
 			} else if kind == 'n' {
 				$columns = []
 			} else {
-				match PgWire.decode(kind, body).map_err(|e| { index: $done.len(), error: e })? {
+				match PgWire.decode(kind, body).map_err(|e| { index, error: e })? {
 					Columns(c) => {
 						$columns = c
 					}

@@ -1365,7 +1365,8 @@ Sql :: {}.{
 			k = child_key(c)
 			$by_key = $by_key.insert(k, $by_key.get(k).map_ok(|cs| cs.append(c)) ?? [c])
 		}
-		parents.map(|p| (p, $by_key.get(parent_key(p)) ?? []))
+		by_key = $by_key
+		parents.map(|p| (p, by_key.get(parent_key(p)) ?? []))
 	}
 
 	# -----------------------------------------------------------------------
@@ -4275,17 +4276,19 @@ dyn_stmt = |cfg, d, bound| {
 	# parts' inputs.
 	limit = match $limit {
 		Ok(n) => {
-			_ = Bind.limit(n) ? |why| Bind({ slot: $inputs.len(), message: why })
+			slot = $inputs.len()
+			_ = Bind.limit(n) ? |why| Bind({ slot, message: why })
 			$inputs = $inputs.append(Int(n.to_i128()))
-			Ok(Slot({ at: $inputs.len() - 1, ty: BigInt }))
+			Ok(Slot({ at: slot, ty: BigInt }))
 		}
 		Err(_) => base.limit
 	}
 	offset = match $offset {
 		Ok(n) => {
-			_ = Bind.limit(n) ? |why| Bind({ slot: $inputs.len(), message: why })
+			slot = $inputs.len()
+			_ = Bind.limit(n) ? |why| Bind({ slot, message: why })
 			$inputs = $inputs.append(Int(n.to_i128()))
-			Ok(Slot({ at: $inputs.len() - 1, ty: BigInt }))
+			Ok(Slot({ at: slot, ty: BigInt }))
 		}
 		Err(_) => base.offset
 	}
@@ -5412,7 +5415,8 @@ expanded = |p, inputs| match p.batches {
 		var $counts = []
 		var $i = 0
 		for step in s.steps {
-			match s.batches.find_first(|b| b.step == $i) {
+			index = $i
+			match s.batches.find_first(|b| b.step == index) {
 				Ok(b) => {
 					given = match b.template.source {
 						Pre(k) => s.pre.get(k) ?? Absent
