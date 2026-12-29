@@ -1,7 +1,7 @@
 # The column type of a key, on each dialect (guide/keys.md). The expects check
 # the table of the guide. Run: roc test guide/snippets/key_columns.roc
 app [] {
-	roc: "nightly-reify-2026-12-26-e7d804c",
+	roc: "nightly-reify-2026-12-28-e3c2e07",
 	sql: "../../src/main.roc",
 }
 

@@ -1,7 +1,7 @@
 # `Sql.Numeric`: exact decimals of any size, with PostgreSQL's scales.
 # Run: roc test guide/snippets/numeric.roc
 app [] {
-	roc: "nightly-reify-2026-12-26-e7d804c",
+	roc: "nightly-reify-2026-12-28-e3c2e07",
 	sql: "../../src/main.roc",
 }
 

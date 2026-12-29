@@ -3,7 +3,7 @@
 # row with a marker, and keys at the program's edges.
 # Run: roc guide/snippets/keys.roc
 app [] {
-	roc: "nightly-reify-2026-12-26-e7d804c",
+	roc: "nightly-reify-2026-12-28-e3c2e07",
 	sql: "../../src/main.roc",
 }
 

@@ -1,7 +1,7 @@
 # An inline enum column on MySQL.
 # Run: roc test guide/snippets/mysql.roc
 app [] {
-	roc: "nightly-reify-2026-12-26-e7d804c",
+	roc: "nightly-reify-2026-12-28-e3c2e07",
 	sql: "../../src/main.roc",
 }
 
