@@ -4,8 +4,6 @@ import Bf
 import Rd2
 
 Sb :: {}.{
-	Ast : Ast.Stmt
-
 	## One plugin function: identity and lowering.
 	Ext : { prim : Code.PrimId, lower : List(Ast.Expr) -> Try(Ast.Expr, Str) }
 
