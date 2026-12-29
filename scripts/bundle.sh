@@ -37,9 +37,9 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 cd "$REPO"
-VERSION="${VERSION:-0.0.7}"
+VERSION="${VERSION:-0.0.8}"
 # The release of roc-postgres-wire that has this bundle. It moves only when the bundle's hash changes.
-WIRE_VERSION="${WIRE_VERSION:-0.0.6}"
+WIRE_VERSION="${WIRE_VERSION:-0.0.7}"
 WIRE_URL_BASE="${WIRE_URL_BASE:-https://github.com/Karakatiza666/roc-postgres-wire/releases/download/$WIRE_VERSION}"
 SQL_URL_BASE="${SQL_URL_BASE:-https://github.com/Karakatiza666/roc-reify-squealbee/releases/download/$VERSION}"
 out="$(mkdir -p "${1:-$REPO/.tmp/bundles}" && cd "${1:-$REPO/.tmp/bundles}" && pwd)"

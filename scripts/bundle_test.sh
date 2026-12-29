@@ -41,7 +41,7 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 cd "$REPO"
-VERSION="${VERSION:-0.0.7}"
+VERSION="${VERSION:-0.0.8}"
 base="$REPO/.tmp/bundle-test"
 out="$base/bundles"
 serve="$base/serve"
